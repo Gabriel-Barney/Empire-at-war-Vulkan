@@ -38,8 +38,7 @@ RejectReason GalacticSim::move_fleet_path(int32_t player, uint32_t fleet, std::s
     if (f.moving || f.planet == kInvalidPlanet) return RejectReason::NotAllowed;
     std::vector<PlanetIndex> p(path.begin(), path.end());
     if (p.empty() || p.front() != f.planet) p.insert(p.begin(), f.planet);
-    for (size_t i = 1; i < p.size(); ++i)
-        if (story_.gates.has(p[i], StoryGates::kRestricted)) return RejectReason::NotAllowed;  // SET_PLANET_RESTRICTED (STY1)
+    if (p.size() > 1 && story_.gates.has(p.back(), StoryGates::kRestricted)) return RejectReason::NotAllowed;  // as in order_path
     for (size_t i = 0; i + 1 < p.size(); ++i) {
         if (!valid_planet(p[i + 1])) return RejectReason::InvalidTarget;
         bool adjacent = false;
@@ -176,9 +175,9 @@ void GalacticSim::depart_hop(uint32_t fleet, PlanetIndex from, PlanetIndex to, b
     f.to = to;
     f.moving = true;
     ++reveal_.force_gen;
-    if (emit_events_) {
+    if (leave_orbit && emit_events_) {
         GalacticEvent ev;
-        ev.kind = leave_orbit ? GalacticEventKind::FleetDeparted : GalacticEventKind::FleetBounced;
+        ev.kind = GalacticEventKind::FleetDeparted;
         ev.fleet = fleet;
         ev.object = static_cast<int32_t>(store_->id(f.object));
         ev.player = f.owner;
@@ -231,8 +230,29 @@ void GalacticSim::arrive(uint32_t fleet) {
     PlanetState& p = planets_[at];
     f.moving = false;
     ++reveal_.force_gen;
-    // 1. inaccessible planet: turn back to the previous hop and stop there [H].
+    const bool intermediate = f.path_index + 1 < f.path.size();
+    auto notify = [&](GalacticEventKind kind, uint32_t index, int32_t reason) {
+        if (!emit_events_) return;
+        const FleetState& arriving = fleets_[index];
+        GalacticEvent ev;
+        ev.kind = kind;
+        ev.fleet = index;
+        ev.object = static_cast<int32_t>(store_->id(arriving.object));
+        ev.player = arriving.owner;
+        ev.planet = at;
+        ev.other_planet = arriving.from;
+        ev.value = reason;
+        emit(ev);
+    };
+    // 1. inaccessible planet (0x569980) [H]: on the way the fleet flies past it without entering its orbit (#2287); as the
+    // destination it turns the fleet back to the previous hop, which stops there.
     if (is_planet_hidden(at) && (!players_[static_cast<size_t>(f.owner)].human || !p.in_battle)) {
+        if (intermediate) {
+            ++f.path_index;
+            depart_hop(fleet, at, f.path[f.path_index], false);
+            return;
+        }
+        notify(GalacticEventKind::FleetBounced, fleet, 0);
         f.path = {at, prev};
         f.path_index = 1;
         depart_hop(fleet, at, prev, false);
@@ -242,22 +262,8 @@ void GalacticSim::arrive(uint32_t fleet) {
     f.planet = at;
     p.orbit.push_back(fleet);
     const bool conflict = orbit_conflict(at, f.owner);
-    const bool intermediate = f.path_index + 1 < f.path.size();
     const bool pass = intermediate && (!conflict || benefits(f.owner));
-    auto notify = [&](uint32_t index, int32_t reason) {
-        if (!emit_events_) return;
-        const FleetState& arriving = fleets_[index];
-        GalacticEvent ev;
-        ev.kind = GalacticEventKind::FleetArrived;
-        ev.fleet = index;
-        ev.object = static_cast<int32_t>(store_->id(arriving.object));
-        ev.player = arriving.owner;
-        ev.planet = at;
-        ev.other_planet = arriving.from;
-        ev.value = reason;
-        emit(ev);
-    };
-    notify(fleet, pass ? kArrivePassThrough : intermediate ? kArriveIntercepted : kArriveFinal);
+    notify(GalacticEventKind::FleetArrived, fleet, pass ? kArrivePassThrough : intermediate ? kArriveIntercepted : kArriveFinal);
     // 3. intermediate hop: continue unless intercepted; Underworld (benefits from corruption) runs through [H].
     if (pass) {
         ++f.path_index;
@@ -303,7 +309,7 @@ void GalacticSim::arrive(uint32_t fleet) {
             p.orbit.push_back(other);
             stop(incoming);
             auto_slot(other);
-            if (hidden(h)) notify(other, kArriveFinal);
+            if (hidden(h)) notify(GalacticEventKind::FleetArrived, other, kArriveFinal);
         }
         auto_slot(fleet);
         settle_slots(at);

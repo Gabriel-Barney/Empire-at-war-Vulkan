@@ -19,16 +19,12 @@ struct MovementConfig {
     // keeps its speed) flying formations re-path at their updates, so retail reaches it. Off: an air lead keeps the plain
     // move the slot loop gave (the behaviour before #648; unit tests compare the two).
     bool air_formation_approach = true;
-    // [port] Space plan spread (Performance goal, tier 3, CHANGES per-seed outcomes): a tick with more than 256 space path
-    // requests (a fleet-wide re-order) plans only the units whose index % spread == frame % spread; the others keep
-    // need_path and their current route, so each waits at most spread - 1 ticks and the burst is split about spread ways.
-    // 0 or 1 = every request in its tick (retail); battles default to 8 (sim::BattleSettings). Set per
-    // run, the same for a save and its load (headless --space-plan-spread); stateless (the pick depends only on the
-    // frame and the waiting units): no save state.
-    uint32_t space_plan_spread = 0;
     // [port] Space steering mode (--space-steering, tier 3, CHANGES per-seed outcomes): replaces retail's space-time
     // A* retry chain with 2D static/threat navgrid routing + parallel turn-clamped, layer-filtered ORCA/RVO avoidance.
     bool space_steering = false;
+    // Steering starts with this many ships on the field, fighters not counted, and ends below three quarters of it; the
+    // others fly retail's planner. 0 = always steering.
+    uint32_t space_steering_ships = 0;
     // [port] #1605: constrain close passes of ships in scripted menu battles.
     bool space_demo = false;
 };
@@ -36,12 +32,13 @@ struct MovementConfig {
 // #649 (#482 slice 2): 0x417520's speed fit for the type-2 plan request (read 2026-11-26 [H] structure). The lead at `pos`
 // heading `yaw_deg`, moving at `speed`, plans to `goal` at `cruise` (units / frame) with turn rate `turn_rate` (degrees /
 // frame) and acceleration `accel` (units / frame^2). Returns the plan speed: `cruise` when nothing fits, else lower.
-struct AirSpeedFit {
+struct SpeedFit {
     V2 pos, goal;
     float yaw_deg = 0.0f, speed = 0.0f, cruise = 0.0f, turn_rate = 0.0f, accel = 0.0f;
     bool team = false;  // the lead has a TEAM behaviour (0x16): no turn-circle test
+    bool facing = false;  // a final facing is required: no turn-circle test, three times the room to turn
 };
-float air_speed_fit(const AirSpeedFit& in);
+float speed_fit(const SpeedFit& in);
 
 // s78n t25.2 (MOVEMENT §4.3.2 items 1, 2, 6 and 7): one unit of a land attack order. range = its raw attack range
 // (0x3749d0); engage = item 1's engagement range (range + min(hx, hy) of the target's extents; guard: min(that, 150));
@@ -113,10 +110,20 @@ struct MoveOrder {
     bool skip_destination_check = false;
     // #1407: start the free-spot search at radius zero (0x59caa0).
     bool search_from_goal = false;
-    // #1776: a space task force reserves its firing positions in one pass.
-    // Hidden and locked members may drop out before formation layout.
-    std::map<ObjectId, V2> attack_points;
-    std::vector<ObjectId> retained_goals;  // reserve unchanged endpoints during a partial re-plan
+    // #1776, #2217: the ships of a space attack. The ships of a layer stop side by side around their `aim`
+    // (place_space_attack); one without a place on an arc flies to its own point. `attack_target` = where the target is now.
+    struct SpaceAttacker {
+        V2 point;
+        V2 aim;                  // where the target will be: the same for a layer's ships
+        float stand_off = 0.0f;  // the distance it attacks from
+        float nearest = 0.0f;    // its minimum attack distance
+    };
+    std::map<ObjectId, SpaceAttacker> attackers;
+    V2 attack_target;
+    std::vector<ObjectId> holding;  // ships of the attack that keep their place
+    // #2268: a running attack is planned again (0x5d55f0). Its ships are not paced: retail hands 0x5d4730 a speed where a
+    // first order hands it the longest way's time.
+    bool attack_again = false;
     // s78n t25.2 (MOVEMENT §4.3.2): the land attack block. With attack.target >= 0 (land) the order is an object goal:
     // no destination check and no single-member shortcut (as skip_destination_check), the attack slots 0x438c10 at a new
     // order and the attack plan (item 6 stop, slot leg, fire trim) per formation. Space ignores it.

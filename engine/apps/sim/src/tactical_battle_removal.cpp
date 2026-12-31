@@ -1,6 +1,11 @@
 #include "tactical_battle_internal.hpp"
 #include "alamo/sim/reinforcement.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/conflicts.hpp"
+#include "alamo/galactic/special_data.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
 
 namespace alamo::sim {
 
@@ -80,12 +85,10 @@ void TacticalBattle::remove_unit(TacticalMode& mode, Unit& u, RemovalCause cause
             movement_->object_removed(u.id);  // s78f review: fighter formation blocks naming a station / structure
         }
     }
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     if (p.damage_tracking && u.tracked) {
         rm_note(u.id, RemovalStep::DamageTracking);
         damage_tracking_.disable(u.id);
     }
-#endif
     if (before_container) before_container();
     rm_note(u.id, RemovalStep::Container);
     unit_gone(mode, u);
@@ -111,14 +114,12 @@ void TacticalBattle::unit_gone(TacticalMode& mode, Unit& u) {
 }
 
 void TacticalBattle::service_damage_tracking() {
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     // Behaviour service step of DAMAGE_TRACKING (object service order is irrelevant: per-object state only).
     for (Unit& u : units_) {
         if (!u.tracked || !u.alive || u.retreated || frame_ < u.dt_next) continue;
         damage_tracking_.service(u.id, catalog_->threat_decay_step());
         u.dt_next = frame_ + kDamageTrackingInterval;
     }
-#endif
 }
 
 void TacticalBattle::finish(int32_t winner, uint8_t victory, int32_t retreated) {
@@ -142,6 +143,15 @@ void TacticalBattle::finish(int32_t winner, uint8_t victory, int32_t retreated) 
             std::vector<uint32_t> dead;
             for (const Unit& u : units_)
                 if (u.participant == pi && !u.alive && !u.retreated) dead.push_back(u.type);
+            if (flies_as_transport(p)) {  // #2147: the members aboard the lost ships
+                std::vector<uint32_t> aboard;
+                for (const galactic::CompanyShip& ship : galactic::company_ships(*rules_, p.type, participant_members(p)))
+                    if (const auto it = std::find(dead.begin(), dead.end(), ship.type); it != dead.end()) {
+                        dead.erase(it);
+                        aboard.insert(aboard.end(), ship.members.begin(), ship.members.end());
+                    }
+                dead = std::move(aboard);
+            }
             if (galactic::company_team_lost(*rules_, p.type, dead)) {
                 result_.destroyed.push_back(p.galactic);
             } else if (!dead.empty() && rules_->type(p.type).company) {
@@ -149,7 +159,7 @@ void TacticalBattle::finish(int32_t winner, uint8_t victory, int32_t retreated) 
                 // member list less one entry per dead member. [port] a squadron (Squadron_Units) comes back whole: the
                 // space end 0x2b4660 refills it unless its alive share is below Squadron_Refill_Threshold, whose default
                 // was not read (MCX4_GAL2_RE_ANSWERS Q4).
-                std::vector<uint32_t> left = spawn_types(p);
+                std::vector<uint32_t> left = participant_members(p);
                 for (const uint32_t t : dead)
                     if (const auto it = std::find(left.begin(), left.end(), t); it != left.end()) left.erase(it);
                 result_.survivors.emplace_back(p.galactic, std::move(left));
@@ -171,7 +181,7 @@ void TacticalBattle::finish(int32_t winner, uint8_t victory, int32_t retreated) 
     bt_battle_end();  // battle host: lead object / super-weapon step 4 (TACTICAL_GAPS §4.8)
     // battle host: every unit / container still on the map (or retreated) leaves the mode alive, ascending id.
     for (const Unit& u : units_)
-        if (u.alive) bt_.record_removal({parts_[u.participant].owner, u.type, u.container != kNoContainer ? teams_.containers[u.container].type : u.type, true});
+        if (u.alive) bt_.record_removal({parts_[u.participant].owner, u.type, recorded_type(u), true});
     for (const Container& c : teams_.containers)
         if (!c.removed) bt_.record_removal({c.owner, c.type, c.type, true});
 }

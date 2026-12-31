@@ -75,27 +75,59 @@ target_compile_features(alamo_engine_flags INTERFACE cxx_std_20)
 
 find_package(Threads REQUIRED)
 
-# Shared precompiled header. alamo_pch is a tiny static library that owns the PCH; every engine target
-# created below reuses it (CMAKE_PRECOMPILE_HEADERS_REUSE_FROM), so the standard headers are parsed once per tree instead of
-# once per target (the loop at the end of this file points every target at it). -DALAMO_PCH=OFF builds without it. A target whose flags differ (vendored Lua) opts out in its own file.
-# Default: ON only when no compiler cache is active. sccache cannot cache a compile that uses /Fp (measured 2026-11-13:
-# 519 of ~880 compiles uncacheable), so with the cache on the PCH costs more in cross-tree cache hits than it saves.
-if(CMAKE_CXX_COMPILER_LAUNCHER)
+# Shared precompiled headers. alamo_pch owns the /O2 PCH for engine libraries, apps, and compute-heavy tests
+# (ALAMO_O2_TEST_TARGETS); when ALAMO_FAST_TEST_COMPILE is active in a plain Release build, alamo_pch_test owns a
+# matching /Od PCH for the remaining test executables so every consumer matches its PCH optimization level under /WX.
+# -DALAMO_PCH=OFF builds without PCH. Targets whose flags differ (vendored Lua, miniaudio, checked shaderxlat) opt out.
+# Default: ON with ccache (4.x + /showIncludes caches both PCH producers and consumers in Direct Mode) or no launcher;
+# OFF only with sccache (cannot cache /Fp), ALAMO_STACK_USAGE (analyze preset), or PGO (ALAMO_PROFILE != none).
+set(_alamo_cxx_launcher "${CMAKE_CXX_COMPILER_LAUNCHER};$ENV{CMAKE_CXX_COMPILER_LAUNCHER}")
+string(TOLOWER "${_alamo_cxx_launcher}" _alamo_cxx_launcher_lower)
+string(REPLACE "\\" "/" _alamo_cxx_launcher_lower "${_alamo_cxx_launcher_lower}")
+if(_alamo_cxx_launcher_lower MATCHES "(^|[/;])sccache(\\.exe)?($|;)"
+   OR ALAMO_STACK_USAGE
+   OR (DEFINED ALAMO_PROFILE AND NOT "${ALAMO_PROFILE}" STREQUAL "none"))
   set(_alamo_pch_default OFF)
 else()
   set(_alamo_pch_default ON)
 endif()
 option(ALAMO_PCH "Use the shared precompiled header (engine/pch)" ${_alamo_pch_default})
+
 if(ALAMO_PCH)
   add_library(alamo_pch STATIC pch/pch_host.cpp)
   target_include_directories(alamo_pch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/include)
   target_link_libraries(alamo_pch PRIVATE alamo_engine_flags Threads::Threads)
   target_precompile_headers(alamo_pch PRIVATE pch/pch.hpp)
+  # Omit file timestamps from .pch ASTs so independently built PCHs on split CI shards match byte-for-byte.
+  target_compile_options(alamo_pch PRIVATE "SHELL:-Xclang -fno-pch-timestamp")
+  if(ALAMO_FAST_TEST_OD_ACTIVE)
+    add_library(alamo_pch_test STATIC pch/pch_host.cpp)
+    target_include_directories(alamo_pch_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/include)
+    target_link_libraries(alamo_pch_test PRIVATE alamo_engine_flags Threads::Threads)
+    target_precompile_headers(alamo_pch_test PRIVATE pch/pch.hpp)
+    target_compile_options(alamo_pch_test PRIVATE /Od "SHELL:-Xclang -fno-pch-timestamp")
+  endif()
   # clang warns when a target defines a macro the header was built without. This header holds only standard headers, which
   # read none of the project's macros.
   target_compile_options(alamo_engine_flags INTERFACE -Wno-clang-cl-pch)
-  set(CMAKE_PRECOMPILE_HEADERS_REUSE_FROM alamo_pch)
 endif()
+
+# Register a case inside a consolidated per-module test runner as a CTest entry with the original test name,
+# plus a phony build target alias on the case name so `dev.cmd build <case>` and `dev.cmd check --target <case>`
+# keep working without creating partial-dependency aliases for secondary CTest-only entries.
+function(alamo_add_test_case runner name)
+  cmake_parse_arguments(PARSE_ARGV 2 _tc "" "CASE" "ARGS")
+  if(_tc_UNPARSED_ARGUMENTS)
+    message(FATAL_ERROR "alamo_add_test_case(${runner} ${name}): unexpected arguments: ${_tc_UNPARSED_ARGUMENTS}")
+  endif()
+  if(NOT _tc_CASE)
+    set(_tc_CASE "${name}")
+  endif()
+  add_test(NAME ${name} COMMAND ${runner} --case ${_tc_CASE} ${_tc_ARGS})
+  if(NOT TARGET ${_tc_CASE})
+    add_custom_target(${_tc_CASE} DEPENDS ${runner})
+  endif()
+endfunction()
 
 # Test tiers: tests that take more than a few seconds carry the ctest label "slow". The inner loop runs the fast tier
 # (dev.cmd suite synthetic --fast, or dev.cmd test -LE slow); dev.cmd suite all runs everything. Call from the
@@ -117,7 +149,8 @@ endfunction()
 #   alamo_add_worker_count_check(<name> COMMAND <exe> [arg...]
 #       [SETUP_ARGS arg...]   extra args for the 0-worker entry only (e.g. --golden <checked-in file>, an --expect check)
 #       [CHECK_ARGS arg...]   extra args for the other entries only
-#       [WORKERS n...]        counts besides 0 (default 1 4 16, plus <name>_wmax at the machine default; duplicates and 0 dropped)
+#       [WORKERS n...]        counts besides 0 (default 1 4 16, plus <name>_wmax at the machine default; duplicates and 0 dropped;
+#                             non-synthetic checks omit _wmax when cores - 1 is within +-1 of an explicit count)
 #       [TIMEOUT s] [SLOW]    TIMEOUT for every entry; SLOW labels them all "slow" (do it for runs over ~5 s)
 #       [PROPERTIES p v...]   more test properties for every entry (e.g. SKIP_RETURN_CODE 77)
 #       [REFERENCE])          the behaviour check (docs/SIMULATION.md "Behaviour check"): <name>_reference compares the
@@ -131,8 +164,9 @@ function(alamo_add_worker_count_check name)
   if(NOT _wc_COMMAND)
     message(FATAL_ERROR "alamo_add_worker_count_check(${name}): COMMAND is required")
   endif()
-  # The machine default gets a fixed name, <name>_wmax, so the entry list (tests/required_synthetic.txt) is the same on
-  # every machine whatever its core count.
+  # The machine default gets a fixed name, <name>_wmax, so the synthetic entry list (tests/required_synthetic.txt) is
+  # the same on every machine whatever its core count. Non-synthetic checks (e.g. retail) omit _wmax when cores - 1 is
+  # already within +-1 of an explicit worker count.
   set(_max "")
   if(NOT _wc_WORKERS)
     cmake_host_system_information(RESULT _cores QUERY NUMBER_OF_LOGICAL_CORES)
@@ -141,6 +175,16 @@ function(alamo_add_worker_count_check name)
       set(_max 1)
     endif()
     set(_wc_WORKERS 1 4 16)
+    alamo_test_is_synthetic(${name} _wc_is_synthetic)
+    if(NOT _wc_is_synthetic)
+      foreach(_w IN LISTS _wc_WORKERS)
+        math(EXPR _diff "${_max} - ${_w}")
+        if(_diff GREATER_EQUAL -1 AND _diff LESS_EQUAL 1)
+          set(_max "")
+          break()
+        endif()
+      endforeach()
+    endif()
   endif()
   list(REMOVE_DUPLICATES _wc_WORKERS)
   list(REMOVE_ITEM _wc_WORKERS 0)
@@ -238,6 +282,19 @@ foreach(m IN LISTS ALAMO_ENGINE_MODULES)
     message(FATAL_ERROR "ALAMO_ENGINE_MODULES: '${m}' is not an engine module${_hint}. Modules: ${_alamo_modules}")
   endif()
 endforeach()
+# Story, animation, Lua and AI are part of the simulation (docs/DECISIONS.md "Build speed"): a list that selects every
+# module engine/apps builds alamo_sim from gets them too. Added here, before any module is configured, so that they are
+# configured in their usual order (engine/ui and engine/render test for them).
+set(_alamo_sim_selected ON)
+foreach(m IN ITEMS data jobs galactic objects commands tactical terrain apps)
+  if(NOT m IN_LIST ALAMO_ENGINE_MODULES)
+    set(_alamo_sim_selected OFF)
+  endif()
+endforeach()
+if(_alamo_sim_selected)
+  list(APPEND ALAMO_ENGINE_MODULES anim lua ai)
+  list(REMOVE_DUPLICATES ALAMO_ENGINE_MODULES)
+endif()
 # Targets whose name does not start with their module's name.
 set(_alamo_target_module_vma rhi)
 set(_alamo_target_module_vulkan_headers rhi)
@@ -304,8 +361,19 @@ function(_alamo_apply_shared_pch)
     get_target_property(_type ${_t} TYPE)
     get_target_property(_off ${_t} DISABLE_PRECOMPILE_HEADERS)
     get_target_property(_own ${_t} PRECOMPILE_HEADERS)
-    if(NOT _t STREQUAL alamo_pch AND NOT _off AND NOT _own AND _type MATCHES "^(STATIC_LIBRARY|EXECUTABLE|OBJECT_LIBRARY)$")
-      set_property(TARGET ${_t} PROPERTY PRECOMPILE_HEADERS_REUSE_FROM alamo_pch)
+    get_target_property(_reuse ${_t} PRECOMPILE_HEADERS_REUSE_FROM)
+    if(NOT _t STREQUAL alamo_pch AND NOT _t STREQUAL alamo_pch_test
+       AND NOT _off AND NOT _own AND NOT _reuse
+       AND _type MATCHES "^(STATIC_LIBRARY|EXECUTABLE|OBJECT_LIBRARY)$")
+      if(TARGET alamo_pch_test
+         AND _type STREQUAL "EXECUTABLE"
+         AND _t MATCHES "(_tests|_selftest)$"
+         AND NOT _t IN_LIST ALAMO_O2_TEST_TARGETS)
+        target_compile_options("${_t}" PRIVATE /Od)
+        target_precompile_headers("${_t}" REUSE_FROM alamo_pch_test)
+      else()
+        target_precompile_headers("${_t}" REUSE_FROM alamo_pch)
+      endif()
     endif()
   endforeach()
 endfunction()

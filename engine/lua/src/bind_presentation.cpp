@@ -288,7 +288,7 @@ int g_end_cinematic_mode(Call& c) {
 int set_key(Call& c, const char* cls, PresentationOp op, bool camera, bool transition) {
     const int expected = transition ? 9 : 8;
     if (c.nargs < expected) return c.script_error_stop("%s -- Expected %d parameters", cls, expected);
-    if (!is_position(c, 1)) return c.script_warning("%s -- Invalid parameter 1, expected a position.", cls);
+    if (!is_position(c, 1)) return c.script_warning(Call::Warning::InvalidArgument, "%s -- Invalid parameter 1, expected a position.", cls);
     if (!c.is_number(2)) return c.script_error_stop("%s -- Invalid parameter 2, expected a float", cls);
     append_position(c, record(c, op), 1);
     PresentationState& s = state(c);
@@ -328,7 +328,7 @@ int g_transition_to_tactical(Call& c) {
 }
 
 int focus(Call& c, const char* msg, PresentationOp op) {
-    if (!is_position(c, 1)) return c.script_warning("%s", msg);  // a warning (legacy docs/re/LUA_API.md, the warning list)
+    if (!is_position(c, 1)) return c.script_warning(Call::Warning::InvalidArgument, "%s", msg);
     append_position(c, record(c, op), 1);
     PresentationState& s = state(c);
     s.camera_focus = to_arg(c, 1);
@@ -687,8 +687,10 @@ int m_attach_particle_effect(Call& c) {
         }
 #if ALAMO_LUA_PLAYERS
         else if (LuaPlayerWorld* world = c.vm->owner ? player_world(*c.vm->owner) : nullptr) {
-            if (auto* sim = world->galactic(); sim && &sim->store() == st)
+            if (auto* sim = world->galactic(); sim && &sim->store() == st) {
                 sim->attach_particle(parent, types->get(type, objects::tags::Particle_Lifetime_Frames));
+                r.frame = static_cast<uint32_t>(sim->frame());
+            }
         }
 #endif
     }

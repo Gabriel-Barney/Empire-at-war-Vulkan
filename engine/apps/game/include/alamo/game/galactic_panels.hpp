@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 
 #include <array>
 #include <map>
@@ -67,16 +68,16 @@ public:
     void pending_rename_request(RequestId req_id, uint32_t id, std::string name);
     void on_rename_ack(const AdmissionAck& ack);
     void expire_renames(uint64_t frame);
-    std::string_view displayed_object_name(const galactic::GalacticSim& galaxy, objects::ObjectHandle object) const;
+    std::optional<std::string_view> pending_name(uint32_t object_id) const;
     std::string_view displayed_object_name(uint32_t object_id, std::string_view fallback_name) const;
 
-    std::array<ui::HudPanel*, 5> all() { return {&heroes, &market, &sabotage, &corruption, &hack}; }
+    std::array<ui::HudPanel*, 6> all() { return {&heroes, &enemy_heroes, &market, &sabotage, &corruption, &hack}; }
     bool special_open() const { return market.open() || sabotage.open() || corruption.open() || hack.open(); }
     void build_special(const ui::PanelFrame& frame, uint32_t kind, uint32_t planet_id, const SpecialPanelData& data);
 
     std::unique_ptr<GalacticHudFeed> feed;  // bound to the loaded UI when the session starts
     ui::RenamePrompt rename;
-    ui::HeroPanel heroes;
+    ui::HeroPanel heroes, enemy_heroes;  // enemy_heroes: battles only
     std::vector<std::pair<uint32_t, objects::TypeIndex>> hero_types;  // object -> type for the hover pop-up
     size_t galactic_hero_count = 0;
     ui::BlackMarketPanel market;

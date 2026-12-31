@@ -8,6 +8,7 @@
 
 #include "alamo/galactic/economy.hpp"
 #include "alamo/game/hud_feeds.hpp"
+#include "alamo/sim/story_session.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/ui/hud_buttons.hpp"
 
@@ -38,52 +39,41 @@ void App::story_present_setup() {
     session_ui_.presenter.set_hooks(std::move(h));
 }
 
-// the presenter the loaded save carried (GameSession "game" chunk v2), read at this frame's clock. False (presenter
-// reset) when the save has none (v1) or it does not read.
 void App::sync_live_story_scripts() {
-#ifdef ALAMO_SIM_HAVE_STORY
     auto& loads = session_ui_.live_story.batch.dialog_loads;
     if (!loads.empty()) {
         sync_story_script_names(loads, data_, session_ui_.story_scripts);
         loads.clear();
     }
-#endif
 }
 
 std::vector<ui::StoryDialogInfo> App::take_live_story_dialogs(std::vector<StoryMovie>* movies,
                                                               std::vector<StoryDialogMeta>* meta) {
-#ifdef ALAMO_SIM_HAVE_STORY
     sync_live_story_scripts();
     auto& entries = session_ui_.live_story.batch.dialog_entries;
     if (entries.empty()) return {};
     std::vector<ui::StoryDialogInfo> out = build_story_dialogs(entries, session_ui_.story_scripts, ui_.text, movies, meta);
     entries.clear();
     return out;
-#else
-    (void)movies;
-    (void)meta;
-    return {};
-#endif
 }
 
+// Read the v2 presenter at this frame's clock. A v1 save has none.
 bool App::story_present_restore() {
     std::optional<std::vector<uint8_t>> saved;
     if (session_) saved = session_->take_loaded_presentation();
-    else if (auto* live = game::live_session_host_ptr(session_ui_.live_sim)) saved = live->take_loaded_presentation();
+    else if (auto* live = session_ui_.live_sim.get()) saved = live->take_loaded_presentation();
     if (!saved) return false;
     ByteReader r(*saved);
-    if (session_ui_.presenter.read(r, now_s_) && ui_.galactic_hud.read_fleet_order(r)) return true;
+    if (session_ui_.presenter.read(r, now_s_) && ui_.galactic_hud.read_fleet_order(r)) {
+        // #2286 (0x28fda0): the start of a battle clears the text column. [AutoSave] was written just before.
+        const auto* live = session_ ? nullptr : session_ui_.live_sim.get();
+        if (session_ ? session_->battle_at_start() : live->in_battle() && session_ui_.live_story.state.battle_frame == 0)
+            session_ui_.presenter.remove_all_text();
+        return true;
+    }
     std::printf("saves: the story presentation state did not read; the lasting rewards are fed again\n");
     session_ui_.presenter.reset();
     return false;
-}
-
-// Feed one reward and the clocks; called by story_reward_step for every reward of a local plot set.
-void App::story_present_reward(const lua::StoryFired& f, uint8_t mode) {
-    std::vector<std::string> params;
-    params.reserve(f.reward_params.size());
-    for (const lua::StoryParam& p : f.reward_params) params.push_back(p.text);
-    session_ui_.presenter.on_reward(f.reward_type, params, now_s_, mode);
 }
 
 // Lua calls that reach the presenter (lua_presentation).
@@ -102,7 +92,7 @@ void App::story_present_lua(const lua::PresentationEvent& e) {
 // ticks after the mode starts, then every Advisor_Hint_Interval seconds; the hint sound per queue entry (6.6). Retail runs it per
 // sim tick of the mode: a battle uses its frame (a pause stops it), the galactic mode the render clock since it began [port].
 void App::story_advisor_frame() {
-    const auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    const auto* live = session_ui_.live_sim.get();
     if ((!session_ && !live) || bench_active() || demo_session()) return;
     // #149: the clock (mode, tick, galactic seconds) is the presenter's (advisor_step), so a save carries it and a load
     // continues the schedule; the galactic seconds stop while the session is paused.
@@ -173,7 +163,7 @@ void App::story_present_frame() {
         if (sh && screen() == Screen::Galactic) {
             std::optional<int32_t> gal_day;
             if (const galactic::GalacticSim* g = galaxy()) gal_day = static_cast<int32_t>(g->galactic_day());
-            else if (game::live_session_host_ptr(session_ui_.live_sim))
+            else if (session_ui_.live_sim)
                 gal_day = static_cast<int32_t>(session_ui_.live_story.state.galactic_day);
             if (gal_day) {
                 const std::u16string* day = ui_.text.find("TEXT_LOG_CYCLE_01");
@@ -206,7 +196,7 @@ void App::light_loop_step(bool popup) {
             advisor_.light_loop = true;
         } else {
             advisor_.light_loop_failed = true;  // once per run: no retry every frame
-            std::fprintf(stderr, "advisor movie Light_Loop: %s\n", err.c_str());
+            log::warnf("video", "advisor movie Light_Loop: %s", err.c_str());
         }
     } else if (!want && advisor_.light_loop) {
         advisor_movie_.stop(audio_);
@@ -294,24 +284,17 @@ void App::build_story_hint(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
 
 namespace {
 constexpr uint32_t kPointerLayer = 10;
-constexpr ui::Rgba8 kArrowColor{255, 224, 40, 255}, kFlashColor{255, 255, 80, 255}, kHighlightColor{80, 255, 120, 255};
+constexpr ui::Rgba8 kFlashColor{255, 255, 80, 255}, kHighlightColor{80, 255, 120, 255};
 
-// A downward arrow whose tip is at `tip` (canvas units) bouncing with the clock: [port] a 2D stand-in for the 3D model
-// i_tutorial_arrow.alo (legacy docs/re/STORY_PRESENTATION_REWARDS.md §3.2).
-void draw_arrow(ui::HudDrawList& dl, ui::Vec2f tip, double now, float scale = 1.0f) {
-    const float bob = 5.0f * static_cast<float>(std::sin(now * 6.0));
-    const float x = tip.x, y = tip.y + 6.0f * scale + std::abs(bob);
-    ui::HudQuad head;
-    head.has_corners = true;
-    head.corners = {ui::Vec2f{x - 11.0f * scale, y + 16.0f * scale}, ui::Vec2f{x + 11.0f * scale, y + 16.0f * scale}, ui::Vec2f{x, y},
-                    ui::Vec2f{x, y}};
-    head.color = kArrowColor;
-    dl.add(kPointerLayer, ui::HudList::Alpha, head);
-    ui::HudQuad stem;
-    stem.min = {x - 4.0f * scale, y + 16.0f * scale};
-    stem.max = {x + 4.0f * scale, y + 34.0f * scale};
-    stem.color = kArrowColor;
-    dl.add(kPointerLayer, ui::HudList::Alpha, stem);
+// #2183 (0x2fd210 loads it, 0x31d5d0 places it [H]): a story arrow is i_tutorial_arrow.alo, four cones around the target,
+// unscaled in canvas units, playing its idle clip in a loop.
+ui::HudModelDraw story_arrow(ui::Vec2f target, double now) {
+    ui::HudModelDraw d;
+    d.model = "i_tutorial_arrow.alo";
+    d.center = target;
+    d.age = static_cast<float>(now);
+    d.loop_idle = true;
+    return d;
 }
 
 // Four corner brackets around `center` pulsing with the clock: the stand-in for the Object_Highlight effect.
@@ -381,24 +364,13 @@ bool App::story_type_position(std::string_view type, ui::Vec3& out) const {
 }
 
 bool App::story_container_position(std::string_view type, ui::Vec3& out) const {
-    const uint32_t t = data_.rules.find_type(type);
-    const galactic::GalacticSim* g = screen() == Screen::Galactic ? galaxy() : nullptr;
-    if (t == galactic::kNoIndex || !g) return false;
-    for (const galactic::FleetState& f : g->fleets()) {
-        if (!f.alive) continue;
-        for (const objects::ObjectHandle h : f.contents)
-            if (static_cast<uint32_t>(g->store().type(h)) == t) {
-                out = {f.position.x, f.position.y, f.position.z};
-                return true;
-            }
-    }
-    for (const galactic::PlanetState& p : g->planets())
-        for (const objects::ObjectHandle h : p.surface)
-            if (static_cast<uint32_t>(g->store().type(h)) == t) {
-                out = {p.position.x, p.position.y, p.position.z};
-                return true;
-            }
-    return false;
+    if (screen() != Screen::Galactic) return false;
+    const auto snap = gview_.latest_snapshot();
+    if (!snap) return false;
+    const auto p = snap->unit_container_position(data_.rules.find_type(type));
+    if (!p) return false;
+    out = {p->x, p->y, p->z};
+    return true;
 }
 
 bool App::story_object_position(int32_t object, ui::Vec3& out) const {
@@ -474,7 +446,7 @@ void App::build_story_pointers(ui::HudDrawList& dl, const ui::HudCanvas& canvas)
                 const ui::ComponentPlacement& pl = layout.placement(static_cast<uint32_t>(idx));
                 const ui::ButtonRuntime* st = buttons.find_state(static_cast<uint32_t>(idx));
                 if (pl.placed && !(st && st->hidden)) {
-                    at = {pl.center.x, pl.center.y + 0.5f * std::max(pl.size.y, 24.0f)};
+                    at = pl.center;
                     ok = true;
                 }
             }
@@ -494,30 +466,25 @@ void App::build_story_pointers(ui::HudDrawList& dl, const ui::HudCanvas& canvas)
                     const ui::Vec2f size{std::max(pl.size.x, 24.0f) + 6.0f, std::max(pl.size.y, 24.0f) + 6.0f};
                     if ((static_cast<int64_t>(std::floor(now_s_ / (kFlashSeconds * 0.5))) % 2) == 0)
                         ui::frame_rect(dl, kPointerLayer, pl.center, size, ui::Rgba8{255, 255, 80, 40}, kFlashColor);
-                    at = {pl.center.x, pl.center.y + 0.5f * std::max(pl.size.y, 24.0f)};
+                    at = pl.center;
                     ok = true;
                 }
             }
         } else if (a.kind == StoryArrow::Kind::Fleet) {
             ui::Vec3 p;
-            if (story_container_position(a.target, p) && story_project(canvas, p.x, p.y, p.z, at)) {
-                at.y += 14.0f;
-                ok = true;
-            }
+            ok = story_container_position(a.target, p) && story_project(canvas, p.x, p.y, p.z, at);
         } else if (a.kind == StoryArrow::Kind::Planet || a.kind == StoryArrow::Kind::MapObject) {
             ui::Vec3 p;
-            if (story_type_position(a.target, p) && story_project(canvas, p.x, p.y, p.z, at)) {
-                at.y += 14.0f;
-                ok = true;
-            }
+            ok = story_type_position(a.target, p) && story_project(canvas, p.x, p.y, p.z, at);
         }
-        if (ok) draw_arrow(dl, at, now_s_);
+        if (ok) info_ui_.story_arrows.push_back(story_arrow(at, now_s_));
     }
     // Numeric 2D pointers (HIGHLIGHT_OBJECT P3, FLASH_TERRAIN): at an object type's first instance or a world position.
     for (const StoryPointer& pt : session_ui_.presenter.pointers()) {
         ui::Vec3 p{pt.x, pt.y, pt.z};
         ui::Vec2f at;
-        if ((pt.terrain || story_type_position(pt.object_type, p)) && story_project(canvas, p.x, p.y, p.z, at)) draw_arrow(dl, at, now_s_, 0.8f);
+        if ((pt.terrain || story_type_position(pt.object_type, p)) && story_project(canvas, p.x, p.y, p.z, at))
+            info_ui_.story_arrows.push_back(story_arrow(at, now_s_));
     }
     // Object highlights: the reward's by type (first instance) and Lua Highlight / Highlight_Small by object id.
     for (const StoryHighlight& hl : session_ui_.presenter.highlights()) {
@@ -536,7 +503,6 @@ void App::build_story_pointers(ui::HudDrawList& dl, const ui::HudCanvas& canvas)
             draw_highlight(dl, at, 22.0f, now_s_, kFlashColor);
     }
     // Planet highlights of the story (Add_Planet_Highlight): a bracket frame on the planet while listed.
-#ifdef ALAMO_SIM_HAVE_STORY
     if (gal)
         if (const sim::StorySession* story = session_ && !demo_session() ? session_->host().story() : nullptr)
             for (size_t set = 0; set < story->plot_set_count(); ++set) {
@@ -562,7 +528,6 @@ void App::build_story_pointers(ui::HudDrawList& dl, const ui::HudCanvas& canvas)
             if (story_object_position(object, p) && story_project(canvas, p.x, p.y, p.z, at))
                 draw_highlight(dl, at, 30.0f, now_s_, kHighlightColor);
         }
-#endif
 }
 
 // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameConstants.Win_Lose_Message_Font", 0x365150): the banner text centred horizontally,
@@ -590,9 +555,7 @@ void App::build_win_banner(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
 // build with Build_Countdown_Timer (no owner filter), ground queue first, Spacing apart.
 void App::build_countdown_column(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     if (!ui_.fonts || (screen() != Screen::Battle && screen() != Screen::Galactic)) return;
-    const galactic::GalacticSim* g = galaxy();
-    const game::LiveStoryState* live = dedicated_live() ? &session_ui_.live_story.state : nullptr;  // #2068 the owner's
-    if (!g && !live) return;
+    const auto& sample = session_ui_.live_story.state;
     const std::string_view fname = hud_consts_.countdown_font.empty() ? std::string_view("Arial") : std::string_view(hud_consts_.countdown_font);
     int32_t font = ui_.fonts->font(fname, hud_consts_.countdown_font_size, canvas.font_height());
     if (font < 0) font = ui_.fonts->font("Arial", hud_consts_.countdown_font_size, canvas.font_height());
@@ -606,33 +569,12 @@ void App::build_countdown_column(ui::HudDrawList& dl, const ui::HudCanvas& canva
                            canvas.width, st);
     };
     const auto ascii32 = [](const std::string& s) { return std::u32string(s.begin(), s.end()); };
-    if (screen() == Screen::Battle && live) {
-        if (cine().shot.active() || live->retreat_player < 0) return;
-        ui::Rgba8 col{255, 255, 255, 255};
-        ui::parse_rgba8(live->retreat_faction_rgba, col);
-        line(txt(ascii_trim(live->retreat_faction_label), U"") + ascii32(game::retreat_countdown_number(live->retreat_seconds)), col,
-             hud_consts_.tactical_countdown_x, hud_consts_.tactical_countdown_y);
-        return;
-    }
     if (screen() == Screen::Battle) {
-        const auto b = sim::live_battle_view(battle());
-        if (!b || cine().shot.active()) return;
-        const int32_t rp = b->retreating_player();
-        const float left = b->retreat_seconds_left();
-        if (rp < 0 || left < 0.0f || static_cast<size_t>(rp) >= g->players().size()) return;
-        const uint32_t fi = g->players()[static_cast<size_t>(rp)].faction;
-        if (fi >= g->rules().factions.size()) return;
-        const galactic::FactionRules& fr = g->rules().factions[fi];
-        const bool land = !b->is_space();
-        // ledger: consumes Faction.Land_Retreat_Countdown_Text_ID
-        // ledger: consumes Faction.Space_Retreat_Countdown_Text_ID
-        const std::string_view label = ascii_trim(fr.xml_text(land ? "Land_Retreat_Countdown_Text_ID" : "Space_Retreat_Countdown_Text_ID"));
+        if (cine().shot.active() || sample.retreat_player < 0) return;
         ui::Rgba8 col{255, 255, 255, 255};
-        // ledger: consumes Faction.Land_Retreat_Countdown_Color_RGBA
-        // ledger: consumes Faction.Space_Retreat_Countdown_Color_RGBA
-        ui::parse_rgba8(fr.xml_text(land ? "Land_Retreat_Countdown_Color_RGBA" : "Space_Retreat_Countdown_Color_RGBA"), col);
-        line(txt(label, U"") + ascii32(game::retreat_countdown_number(left)), col, hud_consts_.tactical_countdown_x,
-             hud_consts_.tactical_countdown_y);
+        ui::parse_rgba8(sample.retreat_faction_rgba, col);
+        line(txt(ascii_trim(sample.retreat_faction_label), U"") + ascii32(game::retreat_countdown_number(sample.retreat_seconds)), col,
+             hud_consts_.tactical_countdown_x, hud_consts_.tactical_countdown_y);
         return;
     }
     float y = hud_consts_.strategic_countdown_y;
@@ -644,20 +586,8 @@ void App::build_countdown_column(ui::HudDrawList& dl, const ui::HudCanvas& canva
         line(txt(label, U"") + ascii32(game::build_countdown_clock(rem)), col, hud_consts_.strategic_countdown_x, y);
         y += hud_consts_.strategic_countdown_spacing;
     };
-    if (live) {
-        for (const game::LiveStoryState::BuildTimer& bt : live->build_timers)
-            if (bt.type >= 0 && static_cast<size_t>(bt.type) < data_.types.size()) timer(static_cast<objects::TypeIndex>(bt.type), bt.remaining);
-        return;
-    }
-    for (const galactic::PlanetState& p : g->planets())
-        for (const auto& q : p.queue) {
-            if (q.empty()) continue;
-            const galactic::BuildEntry& e = q.front();
-            if (e.type >= data_.types.size()) continue;
-            const auto t = static_cast<objects::TypeIndex>(e.type);
-            if (!data_.types.get_bool(t, "Build_Countdown_Timer")) continue;  // ledger: consumes GameObjectType.Build_Countdown_Timer
-            timer(t, galactic::econ::timer_remaining_seconds(e.start, e.duration, g->frame()));
-        }
+    for (const auto& bt : sample.build_timers)
+        if (bt.type >= 0 && static_cast<size_t>(bt.type) < data_.types.size()) timer(static_cast<objects::TypeIndex>(bt.type), bt.remaining);
 }
 
 void App::build_story_overlay(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {

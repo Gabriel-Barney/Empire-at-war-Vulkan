@@ -1,3 +1,4 @@
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "test_battles_ai_common.hpp"
 #include "tactical_battle_test_access.hpp"  // ref3 t06
 
@@ -6,7 +7,6 @@
 #include <thread>
 
 namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // `how` 0: the eject ability (unit ability 46 off: Take_Damage kind 13 on the vehicle, REMAINING_GAPS §5.1) - 1: lethal
 // damage on the stolen vehicle. Either way the vehicle dies and the thief is released ALIVE where the vehicle stood, no
@@ -84,11 +84,6 @@ void test_thief_release(const Data& d, int how) {
     for (int i = 0; i < 90; ++i) CHECK(t.tick());
     CHECK(c2.alive(t.thief) && std::fabs(t.pos(t.thief).x - p.x) > 5.0f);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // Save / load with the thief inside the stolen vehicle. `no_garrison_unit`: the thief's type has no GARRISON_UNIT and
 // nothing else in the battle touches the garrison system, so the theft is its first use: the loading session's rebuilt
@@ -155,11 +150,6 @@ void test_thief_save_load(const Data& d, bool no_garrison_unit) {
                 thief_name, static_cast<unsigned long long>(save_tick), same, compared);
     CHECK(compared == 70 && same == compared);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // a save in the window between a command-phase kill and the next battle tick. `how` 0: the eject ability
 // kills the stolen vehicle (unit ability 46 off: Take_Damage kind 13) with the thief inside; 1: a STIM_PACK kills its
@@ -237,11 +227,6 @@ void test_command_kill_save_load(const Data& d, int how) {
                 how == 0 ? "eject" : "STIM_PACK", static_cast<unsigned long long>(save_tick), same, compared);
     CHECK(compared == 40 && same == compared);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // s78n t12 review: the thief dies in the tick of its own theft - after the apply (its unit service in combat phase D) and
 // before the host pass that spawns the clone. The clone still replaces the vehicle, but nobody took it over: it stays the
@@ -300,13 +285,61 @@ void test_thief_dies_same_tick(const Data& d) {
     }
     CHECK(hit);
 }
-#endif
-}  // namespace bo3split
 
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+// #2552. Neither hero has a weapon. Only A has a clash attack, with no model for its requested muzzle.
+static void test_clash_shot(const Data& d, bool valid) {
+    auto data = hero_clash_data("S10_HeroA", "S10_HeroB");
+    tc::HeroClashEntry& e = data->entries.front();
+    e.clash_type = tc::kClashActionDriven;
+    tc::ClashAction& attack = e.actions.emplace_back();
+    attack.object_type = e.first_type;
+    attack.target_type = e.second_type;
+    attack.relevance_type = tc::kRelevanceConstant;
+    attack.relevance_constant = 1.0f;
+    attack.attack_anim = "ATTACK";
+    attack.firing_bone = "MISSING_MUZZLE";
+    attack.projectile_type = valid ? "S10_Laser_Proj" : "Unknown_Projectile";
+
+    CampaignBattleOptions opt;
+    opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    opt.hero_clash = data;
+    ClashSession s(d, 0, opt, {"S10_HeroA_Co"}, {"S10_HeroB_Co"}, true);
+    if (!s.gs) return;
+    const auto a = type_of(d, "S10_HeroA"), b = type_of(d, "S10_HeroB");
+    unsigned together = 0;
+    for (int tick = 0; tick < 8000 && together < 40; ++tick) {
+        TacticalBattle* battle = s.tick();
+        if (!battle || !s.host->tactical()) continue;
+        const auto shooter = s.find(*battle, a), target = s.find(*battle, b);
+        const tc::CombatSystem& cs = battle->combat();
+        if (!cs.alive(shooter) || !cs.alive(target)) continue;
+        ++together;
+        if (!valid) CHECK(battle->hero_clashes().empty());
+        if (!cs.projectile_count()) continue;
+        const auto shot = cs.projectile(0);
+        std::printf("  clash projectile: first shot on battle frame %u, global tick %llu\n", shot.spawn_frame,
+                    static_cast<unsigned long long>(s.host->frame()));
+        CHECK(valid && cs.projectile_count() == 1);
+        CHECK(shot.shooter == shooter && shot.target == target && shot.owner == cs.owner(shooter));
+        CHECK(cs.data().projectiles[shot.desc].name == "S10_Laser_Proj" && shot.damage == 150.0f);
+        CHECK(cs.health(target) == 500.0f);
+        CHECK(battle->hero_clashes().action_clashes().size() == 1);
+        // One impact before the next attack, with no additional melee exchange damage.
+        for (int f = 0; f < 90 && cs.projectile_count() > 0; ++f) {
+            if (s.tick() != battle) {
+                CHECK(false);
+                return;
+            }
+        }
+        CHECK(cs.projectile_count() == 0 && cs.health(target) == 350.0f);
+        return;
+    }
+    CHECK(!valid && together == 40);
+}
 
 void test_hero_clash_battle(const Data& d) {
+    test_clash_shot(d, true);
+    test_clash_shot(d, false);
     const HeroClashRun a = run_hero_clash_battle(d, 0, true);
     std::printf("  hero clash: start frame %u, end frame %u, %u exchanges, health A %.1f B %.1f; saved at %u, %u ticks after the "
                 "load %s\n",
@@ -324,11 +357,6 @@ void test_hero_clash_battle(const Data& d) {
                 q.start_frame, q.end_frame, q.queue_dropped ? 1 : 0, q.queue_moved ? 1 : 0);
     CHECK(q.queued && q.started && q.ended && q.locked && q.queue_dropped && !q.queue_moved);  // review finding 1
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // --hero-clash mode (the worker-count check, alamo_add_worker_count_check in engine/apps/CMakeLists.txt): one run of the
 // hero-clash battle on `workers`; --crc-out writes its per-tick digests (one hex value per line), --golden compares.
@@ -375,11 +403,6 @@ int hero_clash_worker_check(int argc, char** argv) {
     }
     return 0;
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // s78n t06 review finding 2 (HERO_CLASH §2.2 [port]): a garrisoned hero (S10_HeroC, a GARRISON_UNIT, inside a one-slot
 // garrison vehicle of its own side) is no clash candidate; once out, the clash starts; a garrison order in progress at the
@@ -468,11 +491,6 @@ void test_hero_clash_garrison(const Data& d) {
                 stage, inside_no_clash ? 1 : 0, approach_cancelled ? 1 : 0, refused ? 1 : 0, never_in_while_flagged ? 1 : 0);
     CHECK(stage == 5 && inside_no_clash && approach_cancelled && refused && never_in_while_flagged);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // s78j t04 (TACTICAL_COMBAT §3.1.1 "other spawns"): a land reserve drop without a landing object (S10_Squad has no
 // Company_Transport_Unit here) spawns its members - and their TEAM containers - with the owner's entry-facing record
@@ -497,7 +515,7 @@ void test_reserve_drop_facing(bool attacker_marker) {
                             [attacker_marker](const std::string& name, terrain::MapData& m) {
                                 if (name != "S10_Land_B") return false;
                                 m = land_map();
-                                // Entry markers (yaw 180 = facing +y): the attacker has start units, so its entry-facing
+                                // Entry markers (yaw 90 = facing +y): the attacker has start units, so its entry-facing
                                 // record is the marker's (TACTICAL_GAPS §4.2.2 item 1), not the yaw-0 default.
                                 auto place = [&m](const char* type, float x, float y, float yaw) {
                                     terrain::ObjectPlacement p;
@@ -508,8 +526,8 @@ void test_reserve_drop_facing(bool attacker_marker) {
                                     p.rotation_deg[2] = yaw;
                                     m.objects.push_back(p);
                                 };
-                                place("Defending Forces Position", 900.0f, 900.0f, 0.0f);
-                                if (attacker_marker) place("Attacker Entry Position", 300.0f, 300.0f, 180.0f);
+                                place("Defending Forces Position", 900.0f, 900.0f, 270.0f);
+                                if (attacker_marker) place("Attacker Entry Position", 300.0f, 300.0f, 90.0f);
                                 return true;
                             },
                             opt);
@@ -584,11 +602,6 @@ void test_reserve_drop_facing(bool attacker_marker) {
     }
     CHECK(dropped);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // a1g t04 follow-up: BattleAi::land_drop_ok (TACTICAL_GAPS §4.2): the land Reinforce drop validity of a reserve entry. A spot
 // is refused when a slot is impassable (an Obstacle strip on the map), fogged for the player (force 1), or its footprint is
@@ -860,11 +873,6 @@ void test_battle_ai_land_drop(const Data& d) {
     }
     CHECK(checked);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // load_tactical_ai_data, the battle hosts' loader (alamo_headless --skirmish-ai / galactic --battles, alamo_game),
 // fills TacticalAiSetup::constants from GameConstants; a missing tag or no GameConstants keeps the default (a bad value converts as retail does, atof -> 0).
@@ -910,5 +918,4 @@ void test_tactical_ai_constants_load() {
     CHECK(n.land_plans.empty() && n.space_plans.empty());
     remove_all_long(root, ec);
 }
-#endif
 }  // namespace bo3split

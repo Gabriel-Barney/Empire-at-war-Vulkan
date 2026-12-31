@@ -1,6 +1,5 @@
 #include "battle_ai_impl.hpp"
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -12,6 +11,8 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/game_modes.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 
@@ -342,7 +343,10 @@ void BattleAi::apply_lane_batch(uint64_t frame) {
         const cmd::RejectReason r = reinforce && !lane_drop_valid(c) ? cmd::RejectReason::InvalidPosition
                                                                      : execute_order(static_cast<uint8_t>(c.header.player), c.payload);  // uint8_t ids: lossless
         if (r == cmd::RejectReason::None) order_signals(static_cast<uint8_t>(c.header.player), c.payload);
-        else count_mismatch();  // queued only when predicted accepted
+        else {
+            count_mismatch();  // queued only when predicted accepted
+            cmd::record_rejection(c.payload, r);
+        }
         count_executed(c.payload, r);
         if (reinforce) {  // slice 4d: the AI waits for an unload record of every lane drop
             const auto key = static_cast<int32_t>(c.payload.u("unit"));
@@ -424,4 +428,3 @@ void BattleAi::unit_left_task_force_live(int32_t object_id) {
 }
 
 }  // namespace alamo::sim
-#endif

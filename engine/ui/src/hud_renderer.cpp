@@ -146,6 +146,7 @@ bool HudRenderer::init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploader& 
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     si.maxLod = VK_LOD_CLAMP_NONE;
     if (ctx.vkd().vkCreateSampler(ctx.device(), &si, nullptr, &sampler_) != VK_SUCCESS) return false;
+    ctx.set_name(VK_OBJECT_TYPE_SAMPLER, reinterpret_cast<uint64_t>(sampler_), "hud");
     const uint8_t white[4] = {255, 255, 255, 255};
     rhi::ImageDesc id;
     id.format = rhi::Format::RGBA8;
@@ -163,7 +164,7 @@ bool HudRenderer::init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploader& 
     r.samplers = 16;
     r.max_pools = 4;
     for (Slot& s : slots_) {
-        if (!s.desc.init(ctx, r)) return false;
+        if (!s.desc.init(ctx, r, "hud")) return false;
         s.desc_ready = true;
     }
     return true;

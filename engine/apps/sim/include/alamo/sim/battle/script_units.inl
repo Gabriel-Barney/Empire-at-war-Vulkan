@@ -21,8 +21,7 @@
     float ground_height(float x, float y) const;
     // Frame count of clip `anim` (index 0) of the object's model in this mode (sim animation); 0 = unknown.
     uint32_t anim_clip_frames(const TacticalMode& mode, objects::ObjectId id, uint8_t anim) const;
-    // sim frames a one-shot clip of `frames` at `fps` (speed 1) takes until it reports finished (anim::one_shot_frames;
-    // 0 without the anim module).
+    // sim frames a one-shot clip of `frames` at `fps` (speed 1) takes until it reports finished (anim::one_shot_frames).
     static uint32_t clip_finish_frames(uint32_t frames, float fps);
     // Frame count and fps of clip `anim` (a ModelAnimType id, index `variant`) of the object's model (OI t03 ability timings:
     // static clip data, never the playing clock). False without a sim animation, model or clip.
@@ -67,7 +66,7 @@
     // (live or not: script_damage's) and for a dead object.
     bool script_object_damage(TacticalMode& mode, objects::ObjectHandle h, float amount, bool cannot_die);
     // ref2 t04 review: an effect / script object created for a script (attached effects such as Highlight's, Spawn_Special_Weapon
-    // through ObjectBridge::spawn): TacticalMode::spawn, then adopt_spawned with unit = false (the L1 systems only;
+    // through ObjectBridge::spawn): TacticalMode::spawn, then adopt_object (the L1 systems only;
     // never a battle unit).
     objects::ObjectHandle script_spawn_effect(TacticalMode& mode, const objects::SpawnParams& p);
     // Lua Take_Damage(amount) on a battle combat unit (ObjectBridge::take_damage): CombatSystem::take_damage with

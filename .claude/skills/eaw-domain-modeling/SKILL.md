@@ -77,4 +77,4 @@ If any of the three is missing, skip the ADR. Use the format in [ADR-FORMAT.md](
 
 ## In this repository
 
-Read `docs/agents/domain.md` first. Decisions are sections of `docs/DECISIONS.md`, not files under `docs/adr/`; simulation and determinism rules are in `docs/SIMULATION.md`, mod rules in `docs/MODS.md`. Wherever this skill says to create or update an ADR, offer a `docs/DECISIONS.md` section instead (see ADR-FORMAT.md).
+Read `docs/agents/domain.md` first. Decisions are sections of `docs/decisions/<topic>.md`, indexed by `docs/DECISIONS.md`, not files under `docs/adr/`; simulation and determinism rules are in `docs/SIMULATION.md`, mod rules in `docs/MODS.md`. Wherever this skill says to create or update an ADR, offer a `docs/decisions/<topic>.md` section instead (see ADR-FORMAT.md).

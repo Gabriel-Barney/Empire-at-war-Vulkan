@@ -43,40 +43,22 @@ bool App::cancel_picks() {
     return p != game::WorldPick::None;
 }
 
-// NextUnit / PreviousUnit (#461, 0x2fb150 [H]; ui::unit_cycle): the candidates are the local player's units, one per
-// squadron (TacticalBattle::icon_links), ascending id ([port]: retail's filters and order 0x20a9b0 are open). An empty
-// selection selects the first, with no camera move; otherwise the one after (before) the first selected object is
-// selected and the camera centres on it.
+// NextUnit / PreviousUnit (#461, 0x2fb150 [H]; ui::unit_cycle): an empty selection selects the first
+// candidate without moving the camera. Otherwise centre on the unit after or before the first selected.
+// [port] Ascending icon-link unit ids. Retail's filters and order at 0x20a9b0 are open.
 void App::select_cycle(int32_t step) {
     if (!bview_.active()) return;
-    const auto b = sim::live_battle_view(battle());
-    const std::vector<render::SnapshotObject>& objs = bview_.frame().objects;  // ascending id
-    std::vector<const render::SnapshotObject*> mine;
-    if (b) {
-        for (const sim::BattleReadView::IconLink& l : b->icon_links()) {
-            const auto it = std::lower_bound(objs.begin(), objs.end(), l.unit,
-                                             [](const render::SnapshotObject& x, objects::ObjectId v) { return x.id < v; });
-            if (it != objs.end() && it->id == l.unit && it->owner == local_player()) mine.push_back(&*it);
-        }
-    } else if (const auto pub = bview_.latest_publication()) {
-        if (const auto pv = published_pick_view(*pub)) {
-            for (const render::SnapshotObject& o : objs) {
-                const game::PublishedPickObject* po = pv->find(static_cast<uint32_t>(o.id));
-                if (po && pv->selectable_by_local(*po) && po->has_movement) mine.push_back(&o);
-            }
-        }
-    } else {
-        return;
-    }
-    std::sort(mine.begin(), mine.end(), [](const auto* x, const auto* y) { return x->id < y->id; });
-    std::vector<uint32_t> ids;
-    for (const render::SnapshotObject* o : mine) ids.push_back(static_cast<uint32_t>(o->id));
+    const auto pub = bview_.latest_publication();
+    const auto hud = pub ? published_hud_copy(*pub) : nullptr;
+    if (!hud) return;
+    const auto& objs = bview_.frame().objects;
+    const auto ids = game::unit_cycle_candidates(*hud, objs, local_player());
     const ui::UnitCyclePick pick = ui::unit_cycle(session_ui_.orders.selection(), ids, step);
     if (pick.id == 0) return;
     submit(commands::ev::select({pick.id}));
     if (!pick.move_camera) return;
-    const auto o = std::find_if(mine.begin(), mine.end(), [&](const auto* m) { return static_cast<uint32_t>(m->id) == pick.id; });
-    bview_.camera().jump_to({(*o)->position.x, (*o)->position.y, (*o)->position.z});
+    const auto& p = std::ranges::find(objs, static_cast<objects::ObjectId>(pick.id), &render::SnapshotObject::id)->position;
+    bview_.camera().jump_to({p.x, p.y, p.z});
 }
 
 // SelectLike (#461, 0x63f00 -> 0x3a690(type, 1) [H]; ui::select_like): the type of the local player's object under the
@@ -103,7 +85,7 @@ void App::select_like() {
 // A wing button / F2 / F3: select the wing (`add`: the selection plus the wing); a second press of the same wing within
 // 0.4 s [port], or `centre_only`, centres the camera on the wing's members.
 void App::select_wing(size_t wing, bool add, bool centre_only) {
-    const auto wings = (!session_ || bench_live_battle()) ? ui_.published_hud_reader.wings() : session_ui_.battle.hud.feed().wings();
+    const auto wings = session_ui_.battle.hud.reader().wings();
     if (screen() != Screen::Battle || !bview_.active() || wing >= wings.size() || wings[wing].ids.empty()) return;
     const std::vector<uint32_t>& members = wings[wing].ids;
     const bool again = session_ui_.battle.camera.select_wing(static_cast<int32_t>(wing), now_s_);
@@ -199,7 +181,7 @@ void App::tactical_hotkeys(const std::vector<ui::HotkeyEvent>& hk, std::vector<c
                 break;
             // MovieMode (on key up) and CinematicView: the battle cam (battle_cam_input, #462).
             case hk_::kToggleInterface: session_ui_.battle.interface_hidden = !session_ui_.battle.interface_hidden; break;
-            case hk_::kHolocron: session_ui_.battle.hud.toggle_objectives(); break;  // [port] the battle's holocron = the objectives box
+            case hk_::kHolocron: session_ui_.battle.hud.toggle_objectives(); break;  // 0x63f00 [H]: the objectives box
             // Taunts, chat, give credits, player list: multiplayer / not traced - no action (legacy docs/PHASE4.md).
             default: break;
         }

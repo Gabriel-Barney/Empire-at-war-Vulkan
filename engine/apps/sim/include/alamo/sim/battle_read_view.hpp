@@ -19,9 +19,10 @@
 #include "alamo/sim/battle_presentation.hpp"
 #include "alamo/sim/fleet_groups.hpp"
 #include "alamo/tactical/abilities/ability_display.hpp"
+#include "alamo/tactical/abilities/ability_events.hpp"
 #include "alamo/sim/battle_visuals.hpp"
 #include "alamo/tactical/abilities/space_fields.hpp"
-#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/combat/combat_events.hpp"
 #include "alamo/tactical/combat/hero_clash.hpp"
 #include "alamo/tactical/combat/weather.hpp"
 #include "alamo/tactical/fog/fog_of_war.hpp"
@@ -63,6 +64,7 @@ public:
 
     // --- players and diplomacy ---
     virtual bool is_enemy(int32_t a, int32_t b) const = 0;          // CombatSystem::is_enemy (battle diplomacy)
+    virtual bool is_ally(int32_t a, int32_t b) const = 0;           // relation 0, a player with itself too
     virtual float population_used(int32_t player) const = 0;
     virtual float population_cap(int32_t player) const = 0;         // < 0: no cap (#1039: land has one, §3.3)
     virtual bool fleet_cohesion(uint8_t player) const = 0;
@@ -137,26 +139,23 @@ public:
     virtual float movement_speed(ObjectId id) const { return movement_view(id).speed; }
     virtual std::span<const tactical::movement::V2> land_path(ObjectId id) const = 0;
     virtual std::span<const tactical::movement::SpaceWaypoint> space_path(ObjectId id) const = 0;
+    // Orders that can coexist with movement. current_target() also includes automatic fire.
+    struct ActiveOrders {
+        ObjectId attack_target = objects::kNoObjectId;
+        int32_t hardpoint = -1;
+        int32_t pending_ability = -1;
+        ObjectId ability_target = objects::kNoObjectId;
+    };
+    virtual ActiveOrders active_orders(ObjectId) const { return {}; }
     virtual std::vector<QueuedOrder> queued_orders(ObjectId unit) const = 0;
     // Between ticks only. The text in the display state is borrowed from the ability data.
     virtual std::optional<tactical::abilities::AbilityDisplay> ability_display(ObjectId id, uint8_t type) const = 0;
     struct AbilityRadii { float effective, decal; };
-    std::optional<AbilityRadii> ability_radii(ObjectId id, uint8_t type) const {
-        const auto* r = ability_record(id, type);
-        if (!r) return std::nullopt;
-        return AbilityRadii{r->effective_radius, r->area_effect_decal_distance};
-    }
-    bool can_enable_autofire(ObjectId id, uint8_t type) const {
-        if (!has_ability(id, type) || ability_autofire(id, type)) return false;
-        const auto* r = ability_record(id, type);
-        return r && r->supports_autofire;
-    }
-    ObjectId ability_target(ObjectId id, uint8_t type) const {
-        const auto* r = ability_record(id, type);
-        return r ? special_target(id, r->gui_name_crc) : objects::kNoObjectId;
-    }
+    std::optional<AbilityRadii> ability_radii(ObjectId id, uint8_t type) const;
+    bool can_enable_autofire(ObjectId id, uint8_t type) const;
+    ObjectId ability_target(ObjectId id, uint8_t type) const;
     virtual float bribe_cost(std::span<const uint32_t> users, ObjectId target) const = 0;
-    virtual const tactical::abilities::SpecialAbilityDesc* spent_flame(ObjectId id) const = 0;
+    virtual std::string_view spent_flame_emitter(ObjectId id) const = 0;
 
     // --- sidebar and garrison ---
     virtual void sidebar_feed(int32_t player, SidebarFeed& out) const = 0;
@@ -174,6 +173,7 @@ public:
     virtual std::vector<BuildOptionInfo> station_build_options(const objects::ObjectStore& st, int32_t player,
                                                                ObjectId builder) const = 0;
     virtual std::span<const tactical::hangar::BuildOrder> production_queue(int32_t player) const = 0;  // queue order
+    virtual int32_t tactical_price(objects::TypeIndex type) const = 0;
 
     // --- special weapons ---
     virtual bool bombing_run_available(int32_t player) const = 0;
@@ -194,7 +194,7 @@ public:
     // --- retreat ---
     virtual int32_t retreat_block(int32_t player) const = 0;        // 0: a retreat may start
     virtual bool retreat_cancellable(int32_t player) const = 0;
-    virtual float retreat_allowed_progress() const = 0;
+    virtual float retreat_allowed_progress(int32_t player) const = 0;
     virtual float retreat_countdown_progress() const = 0;           // < 0: no countdown running
 
     // --- #811: the game host's remaining reads (each forwards one const read of the battle or a battle subsystem) ---
@@ -242,12 +242,14 @@ public:
     virtual std::string_view hardpoint_fire_sfx(int32_t hardpoint) const = 0;  // a ShotEvent's hardpoint type's Fire_SFXEvent
     virtual std::span<const tactical::combat::ObjectId> cough_events() const = 0;
     virtual std::span<const tactical::combat::HardpointEvent> hardpoint_events() const = 0;
-    virtual std::span<const tactical::combat::CombatSystem::BaseShieldSetState> base_shield_set_states() const = 0;
+    virtual std::span<const tactical::combat::BaseShieldSetState> base_shield_set_states() const = 0;
     virtual size_t projectile_count() const = 0;
     virtual tactical::combat::ProjectileView projectile(size_t index) const = 0;  // serial order
 
     // movement (MovementSystem, HyperspaceDepartures)
     virtual std::vector<ObjectId> movement_unit_ids() const = 0;
+    // A steering member's land team slot (forward, left), before its individual jiggle.
+    virtual bool team_slot(ObjectId member, ObjectId& container, tactical::movement::V2& slot) const = 0;
     virtual const tactical::movement::PassabilityGrid& passability() const = 0;
     virtual uint32_t movement_mask(ObjectId id) const = 0;
     virtual bool hyperspace_departing(ObjectId id) const = 0;
@@ -338,6 +340,7 @@ public:
     const TacticalBattle& battle() const { return *b_; }
 
     bool is_enemy(int32_t a, int32_t b) const override;
+    bool is_ally(int32_t a, int32_t b) const override;
     float population_used(int32_t player) const override;
     float population_cap(int32_t player) const override;
     bool fleet_cohesion(uint8_t player) const override;
@@ -401,10 +404,13 @@ public:
     float movement_speed(ObjectId id) const override;
     std::span<const tactical::movement::V2> land_path(ObjectId id) const override;
     std::span<const tactical::movement::SpaceWaypoint> space_path(ObjectId id) const override;
+#ifdef ALAMO_DEV_TOOLS
+    ActiveOrders active_orders(ObjectId unit) const override;
+#endif
     std::vector<QueuedOrder> queued_orders(ObjectId unit) const override;
     std::optional<tactical::abilities::AbilityDisplay> ability_display(ObjectId id, uint8_t type) const override;
     float bribe_cost(std::span<const uint32_t> users, ObjectId target) const override;
-    const tactical::abilities::SpecialAbilityDesc* spent_flame(ObjectId id) const override;
+    std::string_view spent_flame_emitter(ObjectId id) const override;
     void sidebar_feed(int32_t player, SidebarFeed& out) const override;
     float garrison_respawn(int32_t player) const override;
     std::vector<Reserve> reserves(int32_t player) const override;
@@ -417,6 +423,7 @@ public:
     std::vector<BuildOptionInfo> station_build_options(const objects::ObjectStore& st, int32_t player,
                                                        ObjectId builder) const override;
     std::span<const tactical::hangar::BuildOrder> production_queue(int32_t player) const override;
+    int32_t tactical_price(objects::TypeIndex type) const override;
     bool bombing_run_available(int32_t player) const override;
     float bombing_run_cooldown_fraction(int32_t player) const override;
     bool bombardment_shown(int32_t player) const override;
@@ -431,7 +438,7 @@ public:
     int32_t tsw_state(ObjectId tsw) const override;
     int32_t retreat_block(int32_t player) const override;
     bool retreat_cancellable(int32_t player) const override;
-    float retreat_allowed_progress() const override;
+    float retreat_allowed_progress(int32_t player) const override;
     float retreat_countdown_progress() const override;
     // #811
     bool is_space() const override;
@@ -473,10 +480,11 @@ public:
     std::string_view hardpoint_fire_sfx(int32_t hardpoint) const override;
     std::span<const tactical::combat::ObjectId> cough_events() const override;
     std::span<const tactical::combat::HardpointEvent> hardpoint_events() const override;
-    std::span<const tactical::combat::CombatSystem::BaseShieldSetState> base_shield_set_states() const override;
+    std::span<const tactical::combat::BaseShieldSetState> base_shield_set_states() const override;
     size_t projectile_count() const override;
     tactical::combat::ProjectileView projectile(size_t index) const override;
     std::vector<ObjectId> movement_unit_ids() const override;
+    bool team_slot(ObjectId member, ObjectId& container, tactical::movement::V2& slot) const override;
     const tactical::movement::PassabilityGrid& passability() const override;
     uint32_t movement_mask(ObjectId id) const override;
     bool hyperspace_departing(ObjectId id) const override;

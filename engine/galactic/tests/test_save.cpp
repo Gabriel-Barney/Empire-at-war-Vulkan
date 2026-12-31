@@ -40,6 +40,7 @@
 #include "alamo/objects/type_remap.hpp"
 #include "foc_data.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -714,7 +715,10 @@ void drive_synthetic(GalacticSim& s, ConflictManager& cm, const objects::ObjectS
             s.set_bm_tutorial(pEmpire, true);
             s.count_corruption(pUnder, 1);
             break;
-        case 35: s.set_relation(pEmpire, pNeutral, Relation::Ally); break;
+        case 35:
+            s.set_relation(pEmpire, pNeutral, Relation::Ally);
+            s.set_relation(pNeutral, pEmpire, Relation::Ally);
+            break;
         case 40:
             s.claim_victory(pUnder, 3, 100000);
             s.victory_hold_raise();  // the galactic monitor hold (save v2)
@@ -1205,30 +1209,73 @@ void test_name_rules() {
     CHECK(!commands::read_rename_event(commands::ev::stop(), id, name));
 }
 
+// #2269: GalacticSim::kill_fleet() clears contents, carried, and path and resets path_index = 0 for a fleet killed
+// mid-transit, keeping the dead fleet valid for GalacticSim::read() (path_index <= path.size()).
+void test_kill_fleet_mid_transit_save_load() {
+    std::printf("  kill_fleet mid-transit save/load\n");
+    const GalacticRules rules = make_rules();
+    GalacticSetup setup = make_setup();
+    setup.forces.push_back({pEmpire, rA, tFighters});
+    objects::GameObjectTypes types;
+    objects::IdCounter ids;
+    objects::ObjectStore store(objects::ModeKind::Galactic, objects::StoreKind::Primary, types, &ids);
+    SimRng rng(99u);
+    GalacticSim sim(rules, store, rng);
+    CHECK(sim.start(setup));
+
+    const uint32_t fl = idle_fleet(sim, rA, pEmpire);
+    CHECK(fl != kNoFleet);
+    if (fl == kNoFleet) return;
+    const PlanetIndex hops[] = {rA, rB, rD};
+    CHECK(sim.move_fleet_path(pEmpire, fl, hops) == RejectReason::None);
+    for (int i = 0; i < 60 && !(sim.fleets()[fl].moving && sim.fleets()[fl].path_index >= 1u); ++i) sim.update();
+
+    const FleetState& mid = sim.fleets()[fl];
+    CHECK(mid.alive && mid.moving);
+    CHECK(!mid.contents.empty() && !mid.carried.empty());
+    CHECK(mid.path.size() >= 2u && mid.path_index >= 1u);
+
+    // Killing the fleet object mid-transit invokes kill_fleet(fl).
+    CHECK(sim.destroy_object(mid.object));
+    const FleetState& dead = sim.fleets()[fl];
+    CHECK(!dead.alive && !dead.moving);
+    CHECK(dead.contents.empty() && dead.carried.empty() && dead.path.empty() && dead.path_index == 0u);
+
+    const std::vector<uint8_t> bytes = sim_bytes(sim);
+    const uint64_t expected_hash = sim_hash(sim);
+
+    objects::IdCounter ids2;
+    objects::ObjectStore store2(objects::ModeKind::Galactic, objects::StoreKind::Primary, types, &ids2);
+    SimRng rng2(99u);
+    GalacticSim loaded(rules, store2, rng2);
+    CHECK(loaded.start(setup));
+    store2 = store;
+    ids2.set_next(ids.next());
+    ByteReader r(bytes);
+    CHECK(loaded.read(r) && r.done());
+    CHECK(fl < loaded.fleets().size());
+    if (fl < loaded.fleets().size()) {
+        const FleetState& lf = loaded.fleets()[fl];
+        CHECK(!lf.alive && !lf.moving && lf.contents.empty() && lf.carried.empty() && lf.path.empty() && lf.path_index == 0u);
+    }
+    CHECK(sim_hash(loaded) == expected_hash && sim_bytes(loaded) == bytes);
+}
+
 // ---- 3. FoC data ----------------------------------------------------------------------------------------------------------
 
-using ::alamo::test::env_or_empty;
-
 void test_foc() {
-    const std::string root = env_or_empty("ALAMO_FOC_DATA");
-    std::string how;
-    std::unique_ptr<FileProvider> provider = testing::open_foc_data(root, how);
-    if (!provider) {
-        std::printf("ALAMO_FOC_DATA unset or without Data\\XML: FoC save / load run skipped\n");
+    bool missing = false;
+    const testing::FocGalacticData* d = testing::shared_foc_galactic_data(&missing);
+    if (!d) {
+        if (missing) std::printf("ALAMO_FOC_DATA unset or without Data\\XML: FoC save / load run skipped\n");
         return;
     }
-    std::printf("  FoC data: %s\n", how.c_str());
-    data::GameDatabase db;
-    objects::ObjectTypeDatabase raw;
-    objects::GameObjectTypes types;
-    GalacticRules rules;
-    ConflictRules crules;
+    std::printf("  FoC data: %s\n", d->how.c_str());
+    const data::GameDatabase& db = d->db;
+    const objects::GameObjectTypes& types = d->types;
+    const GalacticRules& rules = d->rules;
+    const ConflictRules& crules = d->crules;
     std::vector<std::string> diag;
-    CHECK(db.load(*provider, {}, &diag));
-    CHECK(raw.load(*provider, &diag));
-    CHECK(types.build(raw, provider.get(), &diag));
-    CHECK(load_galactic_rules(*provider, db, types, rules, &diag));
-    CHECK(load_conflict_rules(*provider, db, types, rules, crules, &diag));
     Scenario sc;
     sc.name = "FoC Sandbox_Heart_Of_The_Maw_Underworld";
     sc.rules = &rules;
@@ -1337,15 +1384,20 @@ void test_foc() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_galactic_save_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-    test_synthetic();
-    test_queue_phases();
-    test_structure_slots_dead();  // map1 t06
-    test_set_marker_id();  // ui4 t13
-    test_set_gui_index();  // #515
-    test_name_rules();
-    test_foc();
+    if (::alamo::test::run_synthetic_part()) {
+        test_synthetic();
+        test_queue_phases();
+        test_structure_slots_dead();  // map1 t06
+        test_set_marker_id();  // ui4 t13
+        test_set_gui_index();  // #515
+        test_name_rules();
+        test_kill_fleet_mid_transit_save_load();  // #2269
+    }
+    if (::alamo::test::run_retail_part()) {
+        test_foc();
+    }
     if (g_fail) {
         std::printf("%d check(s) failed\n", g_fail);
         return 1;

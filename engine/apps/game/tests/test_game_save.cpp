@@ -28,10 +28,16 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/sim_crc.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/conflicts.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/save_games.hpp"
+#include "alamo/lua/players.hpp"
+#include "alamo/sim/campaign_missions.hpp"
+#include "alamo/sim/story_session.hpp"
 #include "alamo/sim/tactical_battle.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -480,6 +486,8 @@ std::string save_check(const game::GameData& data, jobs::JobSystem& js, const ch
         CHECK(b != nullptr);
         if (b) {
             CHECK(b->in_battle() == battle);
+            if (battle && spec.kind == game::SessionKind::Campaign)  // #2178: the battle's scripts reach the galaxy after a load too
+                CHECK(b->host().story() && b->host().story()->player_world()->tactical_galactic());
             for (uint64_t i = 0; i < after; ++i) {
                 b->tick();
                 if (i == 0 && chk.point == SavePoint::MapPending) CHECK(b->in_battle());  // the file held the pending battle
@@ -582,14 +590,12 @@ int main(int argc, char** argv) {
         game::GameSession r(data, js, s);
         CHECK(r.start_from_save(f, &err));
         CHECK(!r.take_loaded_presentation());  // saved without a writer
-#ifdef ALAMO_SIM_HAVE_STORY
         lua::AiGlobalValue seeded;
         seeded.kind = lua::AiGlobalValue::Number;
         seeded.number = 123;
         r.host().global_values()->set("roundtrip", seeded);
         seeded.number = 456;
         r.host().fallback_values()->set("roundtrip", seeded);
-#endif
         const std::vector<uint8_t> pres{1, 2, 3, 250};
         r.set_presentation_writer([&pres](ByteWriter& w) { w.raw(pres); });
         SaveFile f2, f3;
@@ -598,11 +604,9 @@ int main(int argc, char** argv) {
         CHECK(r2.start_from_save(f2, &err));
         CHECK(r2.take_loaded_presentation() == std::optional<std::vector<uint8_t>>(pres) && !r2.take_loaded_presentation());
         CHECK(r2.save(f3, r2.save_meta("pres", 0), &err));
-#ifdef ALAMO_SIM_HAVE_STORY
         CHECK(r2.host().global_values()->get("roundtrip").number == 123);
         CHECK(r2.host().fallback_values()->get("roundtrip").number == 456);
         CHECK(f2.find("globals") && f3.find("globals") && f2.find("globals")->data == f3.find("globals")->data);
-#endif
         CHECK(f2.find("game") && f3.find("game") && f2.find("game")->data == f3.find("game")->data);
         CHECK(f2.encode() == f3.encode());  // #149: save / load / save of an idle session is byte-identical
         // #149: the save dialog checks the save when it opens; the session does not tick behind it, but the presenter's
@@ -662,7 +666,6 @@ int main(int argc, char** argv) {
             CHECK(!old_ok && err.find("game") != std::string::npos);
         }
     }
-#ifdef ALAMO_SIM_HAVE_ANIM
     // Animation on: the check either refuses (naming the chunk) or the save it offers loads.
     {
         game::SessionSpec s = campaign_spec();
@@ -683,7 +686,6 @@ int main(int argc, char** argv) {
             CHECK(b != nullptr);
         }
     }
-#endif
     // N1 stage 2: skirmishes saved DURING the battle (animation on): a space map, and a land map (the human fleet hops and
     // invades; the land battle runs).
     const std::vector<std::string> space = game::skirmish_space_maps(data), land = game::skirmish_land_maps(data);
@@ -797,7 +799,7 @@ int main(int argc, char** argv) {
     // of the Victory_Relevant Tyber_Zann, an Underworld object from frame 0 in the original, §3.1a item 4) survives the
     // branched-map discard: a linked battle keeps attacker-owned objects (REMAINING_GAPS §3.1 item 4, global 0x140b155d8).
     // UM01 sets P13 = 0 (no banner under the game's Pending decide) and P9 0 / P10 1 / P11 1 (the overlay's
-    // letterbox and input block, CampaignBattles::linked_presentation).
+    // letterbox and input block, CampaignMissions::linked_presentation).
     PlanetIndex kessel_planet = kInvalidPlanet;
     int32_t kessel_attacker = -1;
     {
@@ -836,7 +838,7 @@ int main(int argc, char** argv) {
                         after && !after->finished() ? "running" : "ended", frames, after && after->victory_declared() ? 1 : 0,
                         after ? after->victory_hold() : 0);
             CHECK(tyber && r.linked);
-            const sim::CampaignBattles::LinkedPresentation& lp = s.battles()->linked_presentation();
+            const sim::CampaignMissions::LinkedPresentation& lp = s.battles()->missions().linked_presentation();
             CHECK(!banner && lp.letterbox && lp.presentation_a && lp.presentation_b && !lp.hyperspace_hold && lp.skip_battle_dialog);
             kessel_planet = r.info.planet;
             kessel_attacker = r.info.attacker;
@@ -852,7 +854,7 @@ int main(int argc, char** argv) {
         story.faction = "Underworld";
         game::GameSession s(data, js, story);
         CHECK(s.start(nullptr, nullptr, nullptr));
-        sim::CampaignBattles::LinkedRecord rec;
+        sim::CampaignMissions::LinkedRecord rec;
         rec.kind = galactic::ConflictKind::Land;
         rec.planet = kessel_planet;
         rec.attacker = kessel_attacker;
@@ -860,7 +862,7 @@ int main(int argc, char** argv) {
         rec.defender = "Empire";
         rec.resolution = galactic::LinkedResolution::RetreatPlayer;
         rec.banner = true;
-        CHECK(s.battles() && s.battles()->queue_linked(rec));
+        CHECK(s.battles() && s.battles()->missions().queue_linked(rec));
         bool up = false, paused = true;
         for (uint64_t i = 0; i < 40 && s.started() && !s.in_battle(); ++i) {
             s.tick();
@@ -869,7 +871,7 @@ int main(int argc, char** argv) {
                 paused = paused && s.galaxy() && s.galaxy()->paused();
             }
         }
-        const sim::CampaignBattles::LinkedRecord* br = s.linked_banner_record();
+        const sim::CampaignMissions::LinkedRecord* br = s.linked_banner_record();
         CHECK(up && paused && !s.in_battle() && br && br->planet == kessel_planet && br->map == rec.map);
         CHECK(s.begin_linked() && !s.linked_banner_pending() && !s.begin_linked());
         uint64_t started = 0;
@@ -877,7 +879,7 @@ int main(int argc, char** argv) {
             s.tick();
             started = s.host().frame();
         }
-        CHECK(s.in_battle() && s.battle()->request().linked && !s.battles()->linked_banner_up() && !s.linked_banner_pending());
+        CHECK(s.in_battle() && s.battle()->request().linked && !s.battles()->missions().linked_banner_up() && !s.linked_banner_pending());
         std::printf("story link banner: up %d, galaxy paused %d, battle %s at tick %" PRIu64 "\n", up ? 1 : 0, paused ? 1 : 0,
                     s.in_battle() ? "started" : "not started", started);
     }

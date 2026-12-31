@@ -4,6 +4,10 @@
 #include <algorithm>
 
 #include "alamo/core/dmath.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
+#include "classes/sensor_jamming.hpp"
+#include "classes/stealth.hpp"
 
 namespace alamo::tactical::abilities {
 
@@ -73,7 +77,7 @@ bool AbilitySystem::set_active(Obj& o, uint32_t t, bool on, uint32_t frame, Obje
     }
     handler(o, t, on, frame, target);
     if (in.mode == 1) o.active[t] = on ? 1 : 0;
-    update_emitter(o);
+    refresh_emitter(*this, o);
     sync_combat(o);
     event(on ? AbilityEventKind::Activated : AbilityEventKind::Deactivated, static_cast<uint8_t>(t), o.id, target, frame);
     return true;
@@ -152,7 +156,7 @@ void AbilitySystem::handler(Obj& o, uint32_t t, bool on, uint32_t frame, ObjectI
                 if (rec && can(o, t, false, true, frame)) activate_by_name(o, rec->gui_name_crc, o.id, -1, frame, static_cast<uint8_t>(t));
             } else {
                 start_recharge(o, t);
-                if (o.stealthed) break_stealth(o, frame);
+                if (o.stealthed) break_stealth(*this, o, frame);
             }
             return;
         case kFullSalvo:
@@ -295,7 +299,7 @@ void AbilitySystem::handler(Obj& o, uint32_t t, bool on, uint32_t frame, ObjectI
         } else if (t == kSensorJamming) {
             start_recharge(o, t);
             for (SpecialState& sp : o.specials)
-                if (sp.applied && data_->specials[sp.desc].cls == SpecialClass::SensorJamming) remove_special(o, sp, frame);
+                if (sp.applied && desc(sp).cls == SpecialClass::SensorJamming) remove_special(o, sp, frame);
         }
         return;
     }
@@ -327,14 +331,14 @@ void AbilitySystem::interdict(Obj& o, bool on, uint32_t frame) {
             // (owner type name, "INTERDICT") in the list +0x180 of every enemy player, player-list order.
             o.interdicting = 1;
             for (int32_t p = 0; p < static_cast<int32_t>(combat_->player_count()); ++p)
-                if (combat_->is_enemy(o.owner, p)) source_entries_.push_back(SourceEntry{p, o.id, desc(o).name_crc, 0});
+                if (combat_->is_enemy(o.owner, p)) source_entries_.push_back(SourceEntry{p, o.id, desc(o).name_crc, kSourceInterdict});
         }
     } else {
         if (o.interdicting || active_state(o, kInterdict)) {
             o.interdicting = 0;
             const ObjectId id = o.id;
             source_entries_.erase(std::remove_if(source_entries_.begin(), source_entries_.end(),
-                                                 [id](const SourceEntry& e) { return e.source == id && e.kind == 0; }),
+                                                 [id](const SourceEntry& e) { return e.source == id && e.kind == kSourceInterdict; }),
                                   source_entries_.end());
             if (rec && rec->disable_movement) immobilize(o, -1, frame);  // [M]
             event(AbilityEventKind::InterdictOff, kInterdict, o.id, kNoObject, frame);

@@ -1,6 +1,6 @@
-// alamo_game_tactical_hud_feed_tests (#810, data-free): the tactical HUD feed (tactical_hud_feed.hpp) on a hand-built
+// alamo_game_tactical_hud_feed_tests (#810, data-free): the tactical HUD copy and its reader (tactical_hud_feed.hpp) on a hand-built
 // battle read view (alamo/test/stub_battle_view.hpp): no campaign, session or TacticalBattle. Each check sets one piece of
-// battle state in the view and reads the frame field the feed derives from it.
+// battle state in the view and reads the frame field the reader derives from it.
 //   * diplomacy: the hostile test follows the view's enemies; no battle keeps WorldHud's default;
 //   * order buttons: the local player's own selected units only; the story lock disables all;
 //   * command buttons: the reinforcement pad count / gate, the population cap and the retreat dial;
@@ -9,14 +9,18 @@
 //   * fleet groups, the reinforcement pad and the build queue provider.
 // The live adapter (sim::LiveBattleReadView over a running battle) is covered by alamo_game_session_tests'
 // tactical_hud_feed_test.
+#include <algorithm>
+#include <memory>
 #include <cmath>
 #include <cstdio>
 #include <map>
 #include <string>
 #include <vector>
 
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/tactical/abilities/special_weapons.hpp"
 #include "alamo/core/file_provider.hpp"
+#include "alamo/game/hud_feeds.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
 #include "alamo/game/presentation_lifetime.hpp"
 #include "alamo/game/battle_observers.hpp"
@@ -26,7 +30,9 @@
 #include "alamo/objects/object_store.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/test/stub_battle_view.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
+#include "alamo/ui/hud_abilities.hpp"
 
 using ::alamo::test::g_fail;
 namespace game = alamo::game;
@@ -49,7 +55,10 @@ struct Scene {
     std::vector<uint32_t> selection{10, 11, 20};
     ui::HudConstants consts;
     game::TacticalHudView v;
-    game::TacticalHudFeed feed;
+    game::TacticalHudCopy copy;
+    game::TacticalHudReader reader;
+    game::TacticalHudStaticInfo info;
+    uint64_t tick = 0;
     std::vector<ui::HudUnit> units;
 
     Scene() {
@@ -62,11 +71,24 @@ struct Scene {
         v.space = true;
         v.objects = objects;
         v.selection = selection;
-        v.consts = &consts;
     }
-    ui::TacticalHudFrame frame(bool with_battle = true) {
+    void assemble(game::TacticalHudState& hud, ui::TacticalHudFrame& frame, std::vector<ui::HudObjective> objectives = {}) {
+        game::TacticalHudExtra extra;
+        extra.objectives = objectives;
+        info.standalone = v.standalone;
+        CHECK(copy.capture(++tick, view, nullptr, v, hud.units, &extra));
+        hud.assemble(copy, consts, info, frame);
+    }
+    ui::TacticalHudFrame frame(bool with_battle = true, const alamo::objects::ObjectStore* store = nullptr) {
         ui::TacticalHudFrame hf;
-        feed.fill(with_battle ? &view : nullptr, nullptr, nullptr, v, units, hf);
+        if (!with_battle) {
+            reader.fill_full(game::TacticalHudCopy{}, consts, info, units, hf);
+            return hf;
+        }
+        game::TacticalHudExtra extra;
+        info.standalone = v.standalone;
+        CHECK(copy.capture(++tick, view, store, v, units, &extra));
+        reader.fill_full(copy, consts, info, units, hf);
         return hf;
     }
 };
@@ -87,7 +109,7 @@ void battle_hud() {
     const auto draw = [&] {
         ui::TacticalHudFrame frame;
         s.v.selection = s.selection;
-        hud.step(&s.view, nullptr, nullptr, s.v, frame);
+        s.assemble(hud, frame);
         return frame;
     };
     s.selection = {10};
@@ -103,7 +125,8 @@ void battle_hud() {
     s.v.space = false;
     frame = draw();
     CHECK(!frame.objectives_hidden);
-    CHECK(frame.objectives.size() == 1 && frame.objectives.front().text_key == "TEXT_TACTICAL_PRIMARY_LAND_ATTACK");
+    CHECK(frame.objectives.empty());  // #2247: a skirmish has no story, so no objectives
+    CHECK(!frame.command_buttons.story_enabled);  // #2180
 }
 
 // Ctrl+0 comes after Ctrl+1, even when the same unit belongs to both groups.
@@ -115,15 +138,22 @@ void hud_group_digits() {
     hud.units[1].id = 11;
     const alamo::objects::ObjectId both[] = {10, 11}, first[] = {10};
     game::HudControlGroups groups;
-    groups[0] = both;
-    groups[1] = first;
+    groups.add(10, both);
+    CHECK(groups.empty());
+    groups.add(0, both);
+    groups.add(1, first);
+    CHECK(!groups.empty());
+    s.v.control_group = std::cref(groups);
     ui::TacticalHudFrame frame;
-    hud.step(&s.view, nullptr, nullptr, s.v, frame, {}, groups);
+    s.assemble(hud, frame, {{}});
+    CHECK(frame.command_buttons.story_enabled);
     CHECK(hud.units[0].control_group == 1 && hud.units[1].control_group == 0);
-    groups[1] = {};
-    hud.step(&s.view, nullptr, nullptr, s.v, frame, {}, groups);
+    groups = {};
+    groups.add(0, both);
+    s.assemble(hud, frame);
     CHECK(hud.units[0].control_group == 0);
-    hud.step(&s.view, nullptr, nullptr, s.v, frame);
+    s.v.control_group = {};
+    s.assemble(hud, frame);
     CHECK(hud.units[0].control_group == -1 && hud.units[1].control_group == -1);
 }
 
@@ -136,42 +166,225 @@ void hud_hover() {
     ship.hardpoints[0].disabled = true;
     ship.hardpoints[1].max = 40;
     ship.hardpoints[1].health = 10;
+    const auto publish = [&s] {
+        game::PublishedPickView view;
+        view.objects.emplace_back().id = 20;
+        game::read_reticle_hardpoints(s.view, 20, kMe, view.hardpoints);
+        return view;
+    };
     game::TacticalHudState hud;
     game::BattleObservers observers;
     ui::TacticalHudFrame frame;
-    hud.hover(&s.view, kMe, 20, -1, observers);
-    hud.step(&s.view, nullptr, nullptr, s.v, frame);
+    hud.hover(publish(), 20, -1, observers, frame);
+    s.assemble(hud, frame);
     CHECK(frame.hardpoints.size() == 1);
     if (frame.hardpoints.empty()) return;
     CHECK(frame.hardpoints.front().health == 0.25f && !frame.hardpoints.front().tracked);
     // The first point reappears while the mouse is still on the second point's reticle.
     ship.hardpoints[0].disabled = false;
-    hud.hover(&s.view, kMe, 20, 0, observers);
-    hud.step(&s.view, nullptr, nullptr, s.v, frame);
+    hud.hover(publish(), 20, 0, observers, frame);
+    s.assemble(hud, frame);
     CHECK(frame.hardpoints.size() == 2 && !frame.hardpoints[0].tracked && frame.hardpoints[1].tracked);
-    hud.hover(&s.view, kMe, 0, -1, observers);
-    hud.step(&s.view, nullptr, nullptr, s.v, frame);
+    hud.hover(publish(), 0, -1, observers, frame);
+    s.assemble(hud, frame);
     CHECK(frame.hardpoints.empty());
+}
+
+// #2215, #2216: with the simulation on its own thread the HUD is built from the published tick alone, and still draws the
+// hovered object's hard points, a station's as well as a ship's.
+void published_hud_hover() {
+    Scene s;
+    game::PublishedPickView published;
+    for (const uint32_t id : {10u, 20u}) {
+        game::PublishedPickObject o;
+        o.id = id;
+        published.objects.push_back(o);
+        for (uint32_t i = 0; i < 2; ++i) published.hardpoints.push_back({.ship = id, .index = i});
+    }
+    s.view.combat_tables.units.resize(1);
+    s.view.combat_tables.units[0].shield_points = 300.0f;
+    s.view.unit(20).combat = true;
+    s.view.unit(20).shield = 0.4f;
+    game::TacticalHudState hud;
+    hud.units.resize(2);
+    hud.units[0].id = 10;
+    hud.units[0].selected = true;
+    hud.units[1].id = 20;
+    game::TacticalHudCopy copy;
+    const game::TacticalHudExtra extra;
+    CHECK(copy.capture(1, s.view, nullptr, s.v, hud.units, &extra));  // the owner does not know what the cursor is on
+    const game::BattleObservers observers;
+    const std::array<uint32_t, 2> factions{1, 7};
+    game::TacticalHudStaticInfo info;
+    info.owner_factions = factions;
+    info.neutral_faction = 7;
+    const auto drawn = [&](uint32_t hovered) {
+        ui::TacticalHudFrame frame;
+        hud.hover(published, hovered, -1, observers, frame);
+        hud.assemble(copy, s.consts, info, frame);
+        CHECK(frame.radar_neutral && frame.radar_neutral(-1) && !frame.radar_neutral(0));
+        CHECK(frame.radar_neutral && frame.radar_neutral(1) && frame.radar_neutral(2));
+        CHECK(frame.objectives_hidden == hud.objectives_hidden());
+        return ui::filter_hardpoints(frame.hardpoints, hud.units);
+    };
+    const auto points = drawn(20);
+    CHECK(points.size() == 2 && points.front().parent == 20 && hud.units[1].shield == 0.4f);
+    hud.toggle_objectives();  // same published tick
+    CHECK(drawn(10).size() == 2);
+    CHECK(drawn(0).empty());  // retail: a selected ship away from the cursor shows none
+}
+
+// #2256: the published HUD has what the live one asks the battle for a selected or hovered object: ability buttons with their
+// state and text, the bribe cost, the status icons.
+void published_hud_abilities() {
+    Scene s;
+    auto& ship = s.view.unit(10);
+    ship.abilities = {3, 70};
+    ship.active = {3};
+    ship.autofire = {70};
+    ship.records[70].alternate_icon_name = "i_sa_a_name_too_long_for_a_small_string.tga";
+    ship.records[70].alternate_name_text = "TEXT_OF_ABILITY_70";
+    s.view.unit(20).abilities = {3};
+    s.view.unit(20).hud.bombs = 1;
+    s.view.bribe_costs = {{20, 125.0f}};
+    s.selection = {10};
+    s.v.selection = s.selection;
+    s.units.resize(2);
+    s.units[0].id = 10;
+    s.units[0].owner = kMe;
+    s.units[0].selected = true;
+    s.units[1].id = 20;
+    s.units[1].owner = kEnemy;
+    s.units[1].hovered = true;
+    game::TacticalHudExtra extra;
+    const std::array<uint32_t, 1> users{10};
+    extra.bribe_target = 20;
+    extra.bribe_users = users;
+    s.view.unit(10).galactic_id = 123;
+    s.v.unit_name = [](uint32_t) { return U"Confirmed"; };
+    auto copy = std::make_unique<game::TacticalHudCopy>();
+    CHECK(copy->capture(7, s.view, nullptr, s.v, s.units, &extra));
+    const auto published = copy->clone_immutable();
+    copy.reset();
+
+    ui::TacticalHudFrame frame;
+    game::TacticalHudState hud;
+    hud.units = s.units;
+    game::TacticalHudStaticInfo info;
+    info.bribe_target = 20;
+    info.pending_name = [](uint32_t id) -> std::optional<std::string_view> {
+        return id == 123 ? std::optional<std::string_view>("Pending") : std::nullopt;
+    };
+    hud.hover(game::PublishedPickView{}, 20, -1, game::BattleObservers{}, frame);
+    hud.assemble(*published, s.consts, info, frame);
+    CHECK(frame.bribe_cost == 125);
+    CHECK(hud.units[0].name == U"Pending" && hud.units[1].name.empty());
+    info.pending_name = [](uint32_t) { return std::optional<std::string_view>(""); };
+    hud.assemble(*published, s.consts, info, frame);
+    CHECK(hud.units[0].name.empty());
+    info.pending_name = {};
+    hud.assemble(*published, s.consts, info, frame);
+    CHECK(hud.units[0].name == U"Confirmed");
+    CHECK(hud.units[1].bomb);
+    CHECK(published->bribe_cost(20) == 125.0f && published->bribe_cost(10) == 0.0f);
+    CHECK(static_cast<bool>(frame.providers.abilities));
+    if (!frame.providers.abilities) return;
+    for (const uint32_t id : {10u, 11u}) {
+        ui::SelectedGroup group;
+        group.ids = {id};
+        std::vector<ui::HudAbility> live, shown;
+        ui::group_abilities([&s](int32_t unit, uint8_t type) { return s.view.ability_display(unit, type); }, group, live);
+        frame.providers.abilities(group, shown);
+        CHECK(shown.size() == live.size() && shown.size() == (id == 10 ? 2u : 0u));
+        for (size_t i = 0; i < std::min(shown.size(), live.size()); ++i) {
+            const auto &a = shown[i], &b = live[i];
+            CHECK(a.ability_type == b.ability_type && a.icon == b.icon && a.active == b.active && a.enabled == b.enabled &&
+                  a.autofire == b.autofire && a.recharge == b.recharge && a.name_key == b.name_key && a.tooltip_key == b.tooltip_key);
+        }
+    }
+
+    // A focus set after the tick was published: the owner's copy for it stands for that tick, not for the next one.
+    game::HudFocusChannel channel;
+    CHECK(channel.set({{10}, 0}) && !channel.set({{10}, 0}) && channel.set({{10}, 20}) && channel.focus().hovered == 20);
+    game::TacticalHudCopy other;
+    CHECK(other.capture(7, s.view, nullptr, s.v, {}, &extra));
+    const auto same_tick = other.clone_immutable();
+    CHECK(other.capture(8, s.view, nullptr, s.v, {}, &extra));
+    const auto next_tick = other.clone_immutable();
+    CHECK(channel.newest(published) == published);
+    game::HudFocus focus = channel.focus();
+    focus.show_path_lines = true;
+    CHECK(channel.set(focus));
+    focus.bribe_users = {10};
+    CHECK(channel.set(focus));
+    channel.post(same_tick);
+    CHECK(channel.newest(published) == same_tick && channel.newest(next_tick) == next_tick && !channel.newest(nullptr));
+    // The targeting group can be empty while selection still contains a briber.
+    extra.bribe_users = {};
+    CHECK(other.capture(8, s.view, nullptr, s.v, {}, &extra));
+    CHECK(other.bribe_cost(20) == 0.0f);
+    extra.reward_locked = true;
+    CHECK(other.capture(8, s.view, nullptr, s.v, {}, &extra));
+    hud.assemble(other, s.consts, info, frame);
+    CHECK(!other.meta().controls_locked && frame.order_buttons.controls_locked && frame.command_buttons.controls_locked);
+    CHECK(!frame.order_buttons.can_attack && !frame.command_buttons.reinforce_enabled && frame.bombing_run.disabled);
+}
+
+void published_attack_cursor() {
+    using alamo::tactical::combat::CanHit;
+    Scene s;
+    for (const auto id : s.selection) {
+        auto& u = s.view.unit(static_cast<int32_t>(id));
+        u.combat = true;
+        u.owner = id == 20 ? kEnemy : kMe;
+    }
+    s.view.unit(20).hit = CanHit::Yes;  // a selected enemy cannot contribute
+    s.objects.push_back({21, 0, kEnemy, {950, 0, 0}});
+    s.v.objects = s.objects;
+    game::TacticalHudExtra extra;
+    extra.capture_attack_cursors = true;
+    const auto capture = [&](CanHit fixed, CanHit mobile) {
+        s.view.unit(10).hit = fixed;
+        s.view.unit(11).hit = mobile;
+        CHECK(s.copy.capture(++s.tick, s.view, nullptr, s.v, {}, &extra));
+        return s.copy.clone_immutable()->attack_cursor(s.selection, 20);
+    };
+    CHECK(!capture(CanHit::NoTarget, CanHit::NoTarget).can_attack);
+    const auto far = capture(CanHit::OutOfMaxRange, CanHit::NoTarget);
+    CHECK(far.can_attack && !far.in_range);
+    CHECK(capture(CanHit::LineBlocked, CanHit::NoTarget).in_range);
+    CHECK(capture(CanHit::InsideMinRange, CanHit::OutOfMaxRange).in_range);
+    // Moving straight onto a second enemy needs no owner round trip, even while paused.
+    const auto published = s.copy.clone_immutable();
+    CHECK(published->attack_cursor(s.selection, 21).in_range);
+    CHECK(!published->attack_cursor(s.selection, 12).can_attack);
+    CHECK(!s.copy.attack_cursor(s.v.selection.first(1), 20).can_attack);
+    s.v.selection = s.v.selection.first(1);  // only the stationary unit remains
+    CHECK(s.copy.capture(s.tick, s.view, nullptr, s.v, {}, &extra));
+    const auto close = s.copy.attack_cursor(s.v.selection, 21);
+    CHECK(close.can_attack && !close.in_range);
+    CHECK(published->attack_cursor(s.selection, 21).in_range);
 }
 
 void battle_observers() {
     Scene s;
     game::BattleObservers state;
     ui::RadarSettings settings;
-    s.view.captures_on = true;
-    s.view.capture_points.push_back({.id = 11, .owner = kEnemy});
+    game::PublishedRadarTickBatch radar;
+    radar.capture_points_enabled = true;
+    radar.capture_owners.push_back({11, kEnemy, 100.0f, 0.0f, "Test_Capture"});
     const auto draw = [&](float elapsed) {
         state.age_radar(elapsed);
-        state.capture_changes(s.view, s.objects, kMe, settings, [](uint32_t) { return "Test_Capture"; });
+        state.capture_changes(radar, [](int32_t owner) { return owner == kEnemy; }, kMe, settings);
     };
     draw(0.0f);
     CHECK(state.radar_events.items().empty());
-    s.view.capture_points.front().owner = kAlly;
+    radar.capture_owners.front().owner = kAlly;
     draw(0.1f);
     draw(0.1f);
     CHECK(state.radar_events.items().size() == 1);
     ui::TacticalHudFrame frame;
-    state.fill(&s.view, nullptr, kMe, {}, frame);
+    state.fill_published(nullptr, 50, kMe, {}, frame);
     CHECK(frame.radar_events == &state.radar_events);
     CHECK(frame.radar_events->items().front().x == 100.0f);
     state.age_radar(2.0f);  // no HUD assembly
@@ -188,11 +401,11 @@ void battle_observers() {
     CHECK(!state.reserves_grew(s.view, kMe));
 
     s.view.frame_value = 50;
-    state.bounty(s.view, {}, 8, 0.0f);
-    CHECK(state.live_texts(s.view).size() == 1);
-    CHECK(state.live_texts(s.view).front().text == U"+8");
-    s.view.frame_value += ui::kFlyTextFrames + 1;
-    CHECK(state.live_texts(s.view).empty());
+    state.bounty(50, {}, 8);
+    CHECK(state.live_texts(49).size() == 1);  // read before its tick is on the screen
+    CHECK(state.live_texts(50).size() == 1);
+    CHECK(state.live_texts(50).front().text == U"+8");
+    CHECK(state.live_texts(50 + ui::kFlyTextFrames + 1).empty());
     s.view.result = sim::BattleReadView::Victory{kAlly, 0x13, false};
     CHECK(state.victory(s.view, kMe) == true);
     CHECK(!state.victory(s.view, kMe).has_value());
@@ -221,9 +434,16 @@ void battle_observers() {
 
     state.flash(11, 2, 1.5);
     CHECK(state.flash_start(11, 2) == 1.5 && state.flash_start(11, 3) < 0.0);
+    // #2269: flash() expires entries older than 2.0 s while retaining younger ones.
+    state.flash(12, 0, 3.0);  // 1.5 s elapsed: (11, 2) stays
+    CHECK(state.flash_start(11, 2) == 1.5 && state.flash_start(12, 0) == 3.0);
+    state.flash(13, 1, 3.5);  // 2.0 s elapsed: (11, 2) expires, (12, 0) stays
+    CHECK(state.flash_start(11, 2) < 0.0 && state.flash_start(12, 0) == 3.0 && state.flash_start(13, 1) == 3.5);
+    state.flash(14, 0, 6.0);  // > 2.0 s elapsed: (12, 0) and (13, 1) expire
+    CHECK(state.flash_start(12, 0) < 0.0 && state.flash_start(13, 1) < 0.0 && state.flash_start(14, 0) == 6.0);
     state = {};
-    CHECK(state.flash_start(11, 2) < 0.0);
-    s.view.capture_points.front().owner = kEnemy;
+    CHECK(state.flash_start(14, 0) < 0.0);
+    radar.capture_owners.front().owner = kEnemy;
     draw(0.0f);
     CHECK(state.radar_events.items().empty());
 }
@@ -269,6 +489,10 @@ void command_buttons() {
     const ui::HudCommandButtons& c = hf.command_buttons;
     CHECK(c.present && c.reinforce_count == 2 && c.reinforce_enabled);  // 502 can be called
     CHECK(c.pop_used == 3 && c.pop_cap == 7 && c.retreat_enabled && c.retreat_dial == 0.25f);
+    s.v.standalone = true;  // #2238: a skirmish has no retreat
+    const ui::TacticalHudFrame skirmish = s.frame();
+    CHECK(!skirmish.command_buttons.retreat_enabled && skirmish.command_buttons.retreat_dial < 0.0f);
+    s.v.standalone = false;
     std::vector<ui::HudReinforcement> pad;
     CHECK(hf.providers.reinforcements);
     if (hf.providers.reinforcements) hf.providers.reinforcements(pad);
@@ -286,6 +510,11 @@ void command_buttons() {
     hf = s.frame();
     CHECK(hf.command_buttons.pop_cap == -1 && hf.command_buttons.pop_used == -1);
     CHECK(!s.frame(false).command_buttons.present);
+    // #2180 (0x312570 / 0x28afb0 [H]): only a skirmish has beacons.
+    s.info.beacon_ready = true;
+    CHECK(!s.frame().command_buttons.beacon_enabled);
+    s.v.standalone = true;
+    CHECK(s.frame().command_buttons.beacon_enabled);
 }
 
 void queues_and_path_lines() {
@@ -310,6 +539,17 @@ void queues_and_path_lines() {
         const std::vector<ui::Vec3>& p = hf.waypoints[0].points;
         CHECK(p.size() == 3 && p[0].x == 100.0f && p[1].x == 400.0f && p[2].x == 600.0f && p[2].y == 80.0f && p[2].z == 5.0f);
     }
+    // Between ticks the lines meet the ships where the frame draws them, not where the tick left them.
+    s.units.resize(2);
+    s.units[0].id = 11;
+    s.units[0].position = {104.0f, 1.0f, 5.0f};
+    s.units[1].id = 20;
+    s.units[1].position = {890.0f, 2.0f, 0.0f};
+    hf = s.frame();
+    CHECK(hf.waypoints.size() == 1 && hf.waypoints[0].points.front().x == 104.0f && hf.waypoints[0].points[1].x == 400.0f);
+    CHECK(hf.order_queues.size() == 1 && hf.order_queues[0].position.x == 104.0f);
+    CHECK(hf.order_queues[0].steps[0].point.x == 600.0f && hf.order_queues[0].steps[1].point.x == 890.0f);
+    s.units.clear();
     u.movement.arrived = true;  // arrived: no line, the markers stay
     hf = s.frame();
     CHECK(hf.waypoints.empty() && hf.order_queues.size() == 1);
@@ -328,6 +568,23 @@ void queues_and_path_lines() {
         const ui::HudWaypointLine& l = hf.waypoints[0];
         CHECK(l.points.size() >= 3 && l.points.back().x == 600.0f && l.color == ui::kPathLineMove);
     }
+}
+
+// #2274: a selected squadron's queue is marked once, a member with a queue of its own keeps its marker.
+void one_queue_per_squadron() {
+    Scene s;
+    using QK = sim::BattleReadView::QueuedOrder::Kind;
+    s.view.icons = {{.unit = 10, .squad = 10}, {.unit = 11, .squad = 10}, {.unit = 12, .squad = 10}};
+    s.view.unit(10).queued = {{.kind = QK::Move, .x = 600.0f, .y = 80.0f}};
+    s.view.unit(11).queued = {{.kind = QK::Move, .x = 600.0f, .y = 80.0f}};
+    s.view.unit(12).queued = {{.kind = QK::Move, .x = 700.0f, .y = 80.0f}};
+    const std::vector<uint32_t> all{10, 11, 12}, without_lead{11, 12};
+    CHECK(game::queue_marker_units(s.view, all) == (std::vector<uint32_t>{10, 12}));
+    CHECK(game::queue_marker_units(s.view, without_lead) == without_lead);
+    s.selection = {10, 11};
+    s.v.selection = s.selection;
+    const ui::TacticalHudFrame hf = s.frame();
+    CHECK(hf.order_queues.size() == 1 && hf.order_queues[0].unit == 10);
 }
 
 void special_weapons() {
@@ -388,8 +645,9 @@ void fleet_groups_and_queue() {
     CHECK(pad.size() == 3);
     // the build queue provider: queue order, index = position among the builder's orders, built fraction
     s.view.production_on = true;
+    s.view.production_price = 60;
     me.production = {{.builder = 40, .type = 2, .total_frames = 100, .frames_left = 25},
-                     {.builder = 41, .type = 3, .total_frames = 10, .frames_left = 10},
+                     {.builder = 41, .type = 3, .total_frames = 10, .frames_left = 10, .queue = 1},
                      {.builder = 40, .type = 5}};
     hf = s.frame();
     std::vector<ui::HudQueueEntry> q;
@@ -398,7 +656,7 @@ void fleet_groups_and_queue() {
     CHECK(q.size() == 3);
     if (q.size() == 3)
         CHECK(q[0].location == 40 && q[0].index == 0 && std::fabs(q[0].progress - 0.75f) < 1e-6f && q[1].index == 0 && q[2].index == 1 &&
-              q[2].type_index == 5 && q[2].progress == 0.0f);
+              q[2].type_index == 5 && q[2].progress == 0.0f && q[0].queue == 0 && q[1].queue == 1 && q[0].cost == 60);
 }
 
 // #1483 (the reinforcement list fill 0x316260 [H]): one pad entry per reserve type with the count of its reserves, so a
@@ -438,27 +696,16 @@ void reinforcement_pad_by_type() {
     hf = s.frame();
     if (hf.providers.reinforcements) hf.providers.reinforcements(pad);
     CHECK(pad.size() == 3 && pad[2].count == 9 && pad[2].unit == 702);
-    // #1603: Eiattu shows ground transports beside the CR90s even after both corvettes deploy.
+    // #1603, #2147: ground companies wait in the space tray as their transports, one entry beside the corvette's.
     me.reserves.clear();
     me.reserves.push_back({.galactic_id = 800, .type = 5});
+    for (const int unit : {801, 802}) me.reserves.push_back({.galactic_id = unit, .type = 7});
     s.v.space = true;
     s.v.standalone = false;
-    s.v.orbit_cargo_types = {7, 7};
-    s.v.fleet_groups_option = true;
-    s.view.groups_on = true;
     ht[7].icon_name = "transport.tga";
     hf = s.frame();
     hf.providers.reinforcements(pad);
-    CHECK(pad.size() == 2 && pad[0].available && pad[1].icon == "transport.tga" && pad[1].count == 2);
-    me.reserves.clear();
-    hf = s.frame();
-    hf.providers.reinforcements(pad);
-    CHECK(pad.size() == 1 && !pad[0].available && pad[0].unit == 0);
-    CHECK(!hf.command_buttons.reinforce_enabled);
-    // When all twenty slots are needed, cargo cannot crowd a deployable reserve off the tray.
-    for (uint32_t i = 0; i < 20; ++i) me.reserves.push_back({.galactic_id = id++, .type = i + 10});
-    const auto full = game::reinforcement_pad(s.view, s.v, ht);
-    CHECK(full.size() >= 20 && full[0].available && full[19].available);
+    CHECK(pad.size() == 2 && pad[0].available && pad[1].icon == "transport.tga" && pad[1].count == 2 && pad[1].unit == 801);
 }
 
 class MemoryProvider final : public alamo::FileProvider {
@@ -499,8 +746,6 @@ void copied_hud() {
         s.view.unit(404).queued = {{.kind = sim::BattleReadView::QueuedOrder::Kind::Move}};
         CHECK(copy.capture(9, s.view, nullptr, s.v, s.units));
         CHECK(copy.allocated_bytes() > 0);
-        const auto live = s.frame();
-        CHECK(reader.matches(copy, s.units, live, s.consts));
         s.view.enemies.clear();
         s.view.unit(10).queued.clear();
         CHECK(!copy.capture(9, s.view, nullptr, s.v, s.units));  // paused
@@ -519,8 +764,7 @@ void copied_hud() {
 void copied_hud_ticks() {
     Scene s;
     game::TacticalHudState hud;
-    game::HudCopySample sample;
-    sample.verify = true;
+    game::TacticalHudCopy sample;
     s.v.space = false;
     s.v.unit_name = [](uint32_t) { return U"Long name for a selected unit"; };
     auto& status = s.view.unit(10).hud;
@@ -528,29 +772,25 @@ void copied_hud_ticks() {
     status.surface_icon_keep = false;
     status.surface_icon = "first surface modifier";
     auto draw = [&](uint64_t tick, bool selected) {
-        sample.tick = tick;
         hud.units.assign(1, ui::HudUnit{});
         hud.units[0].id = 10;
         hud.units[0].owner = kMe;
         hud.units[0].selected = selected;
         ui::TacticalHudFrame frame;
-        hud.step(&s.view, nullptr, nullptr, s.v, frame, {}, {}, &sample);
-        CHECK(sample.matched);
+        const bool changed = sample.capture(tick, s.view, nullptr, s.v, hud.units);
+        hud.assemble(sample, s.consts, {}, frame);
+        return changed;
     };
-    draw(1, true);
-    CHECK(sample.bytes > 0);
-    draw(1, true);
-    CHECK(sample.bytes == 0 && sample.ms == 0);
+    CHECK(draw(1, true) && sample.allocated_bytes() > 0);
+    CHECK(!draw(1, true) && sample.allocated_bytes() == 0);
     s.v.control_group = [](uint32_t) -> int8_t { return 3; };
-    draw(1, true);
+    CHECK(draw(1, true) && hud.units[0].control_group == 3);
     s.v.unit_name = [](uint32_t) { return U"Renamed while paused"; };
-    draw(1, true);
-    draw(1, true);
-    CHECK(sample.bytes == 0 && sample.ms == 0);
-    draw(1, false);  // a selection change while paused must refresh the copied UI
-    draw(1, true);
-    draw(2, true);
-    CHECK(sample.bytes == 0);
+    CHECK(draw(1, true) && hud.units[0].name == U"Renamed while paused");
+    CHECK(!draw(1, true) && sample.allocated_bytes() == 0);
+    CHECK(draw(1, false) && hud.units[0].name.empty());
+    CHECK(draw(1, true));
+    CHECK(draw(2, true) && sample.allocated_bytes() == 0);
     status.surface = 2;
     status.surface_icon_keep = true;
     draw(3, false);
@@ -565,7 +805,7 @@ void copied_hud_ticks() {
 // #1081: a member carries its TEAM container's id, type and position from the store (the container has no model,
 // so no snapshot record; WorldHud draws the squad's blob from it).
 // #1905 (03): a published immutable TacticalHudCopy survives subsequent producer ticks, source mutation and source
-// destruction unchanged, matches the inline reference for its captured tick, and reuses storage while paused.
+// destruction unchanged, and reuses storage while paused.
 void published_hud_pair_immutability() {
     auto s = std::make_unique<Scene>();
     s->v.space = true;
@@ -575,6 +815,7 @@ void published_hud_pair_immutability() {
     s->v.control_group = [](uint32_t id) -> int8_t { return id == 10 ? 1 : -1; };
     s->v.unit_name = [](uint32_t id) -> std::u32string { return id == 10 ? U"Victory I" : U""; };
     s->view.unit(10).hud.surface = 1;
+    s->view.unit(10).hud.surface_icon_keep = false;
     s->view.unit(10).hud.surface_icon = "nebula_01";
 
     std::vector<ui::HudUnit> drawn1(2);
@@ -589,21 +830,6 @@ void published_hud_pair_immutability() {
     drawn1[1].owner = kMe + 1;
     drawn1[1].health = 0.8f;
     drawn1[1].position = {90.0f, 40.0f, 0.0f};
-
-    // Inline reference at tick 1.
-    ui::HudConstants constants;
-    game::TacticalHudFeed inline_feed;
-    std::vector<ui::HudUnit> live1 = drawn1;
-    ui::TacticalHudFrame ref1;
-    inline_feed.fill(&s->view, nullptr, nullptr, s->v, live1, ref1);
-    // Snapshot ref1's hostility predicate before destroying `s`, because TacticalHudFeed borrows `&s->view`.
-    std::array<bool, 33> ref1_hostile{};
-    if (ref1.world.hostile) {
-        for (int32_t o = -1; o < 32; ++o) ref1_hostile[static_cast<size_t>(o + 1)] = ref1.world.hostile(o);
-        ref1.world.hostile = [ref1_hostile](int32_t o) {
-            return o >= -1 && o < 32 && ref1_hostile[static_cast<size_t>(o + 1)];
-        };
-    }
 
     // Producer captures tick 1 and publishes an immutable snapshot.
     game::TacticalHudCopy producer;
@@ -632,9 +858,21 @@ void published_hud_pair_immutability() {
     CHECK(producer.capture(3, s->view, nullptr, s->v, drawn2));
     s.reset();  // Destroy source battle view completely.
 
-    // Held tick-1 publication still matches tick-1's inline reference byte-for-byte.
     game::TacticalHudReader reader;
-    CHECK(reader.matches(*pub1, live1, ref1, constants));
+    ui::TacticalHudFrame frame;
+    reader.fill(*pub1, {}, frame);
+    CHECK(frame.world.hostile && frame.world.hostile(kEnemy) && !frame.world.hostile(kMe));
+    CHECK(reader.units.size() == 2);
+    if (reader.units.size() != 2) return;
+    const auto& first = reader.units[0];
+    CHECK(first.id == 10 && first.selected && first.health == 1.0f && first.position.x == 10.0f);
+    CHECK(first.control_group == 1);
+    CHECK(first.name == U"Victory I");
+    CHECK(first.surface_icon == "nebula_01");
+    CHECK(reader.units[1].id == 11 && !reader.units[1].selected && reader.units[1].health == 0.8f);
+    ui::TacticalHudFrame empty;
+    reader.fill(game::TacticalHudCopy{}, {}, empty);
+    CHECK(reader.units.empty() && !empty.command_buttons.present);
 }
 
 // #2069 / #2071: the per-tick copy the battle cam and the smoke probes read holds the battle's values and no props.
@@ -684,6 +922,12 @@ void battle_scene_facts() {
     view.action_clashes.push_back({.objects = {mine, enemy}});
     view.player(kMe).run_in_progress = true;
     view.player(kMe).camera = sim::presentation::BombingRunCamera{.bomber = mine, .marker = enemy};
+
+    game::BattleSceneFacts named;  // #2254
+    CHECK(named.ship_name(mine).empty());
+    named.ship_names = std::make_shared<const std::map<objects::ObjectId, std::string>>(
+        std::map<objects::ObjectId, std::string>{{mine, "\"Tumblebasker\""}, {enemy, ""}});
+    CHECK(named.ship_name(mine) == "\"Tumblebasker\"" && named.ship_name(enemy).empty() && named.ship_name(rock).empty());
 
     game::BattleSceneCapture capture;
     const game::BattleSceneFacts f = capture.capture(view, store, types, kMe, 3);
@@ -736,7 +980,7 @@ void team_containers() {
     s.units[2].id = 20;
     s.units[2].selected = true;
     ui::TacticalHudFrame hf;
-    s.feed.fill(&s.view, nullptr, &store, s.v, s.units, hf);
+    hf = s.frame(true, &store);
     CHECK(s.units[0].team == static_cast<uint32_t>(team) && s.units[0].team_type == static_cast<uint32_t>(sp.type) &&
           s.units[0].team_position.x == 40.0f && s.units[0].team_position.y == 60.0f && s.units[0].team_position.z == 2.0f);
     // #1057: an unselected member has its team too; a unit with no container has none.
@@ -749,20 +993,18 @@ void team_containers() {
         if (id == 11 || id == 20) return 7;
         return -1;
     };
-    s.feed.fill(&s.view, nullptr, &store, s.v, s.units, hf);
+    hf = s.frame(true, &store);
     CHECK(s.units[0].control_group == 4 && s.units[1].control_group == 4 && s.units[2].control_group == 7);
     game::TacticalHudCopy copy;
     CHECK(copy.capture(1, s.view, &store, s.v, s.units));
     game::TacticalHudReader reader;
-    CHECK(reader.matches(copy, s.units, hf, s.consts));
     s.v.control_group = [](uint32_t id) -> int8_t { return id == 11 ? int8_t{2} : int8_t{-1}; };
-    s.feed.fill(&s.view, nullptr, &store, s.v, s.units, hf);
+    hf = s.frame(true, &store);
     CHECK(s.units[0].control_group == -1 && s.units[1].control_group == 2 && s.units[2].control_group == -1);
     ui::TacticalHudFrame previous;
     reader.fill(copy, s.consts, previous);
     CHECK(reader.units[0].control_group == 4);
     CHECK(copy.capture(1, s.view, &store, s.v, s.units));
-    CHECK(reader.matches(copy, s.units, hf, s.consts));
     s.v.control_group = {};
     {  // #1121 (0x2ddac0 / 0x3976f0 [H]): a selected or hovered unit with shields gets its shield fraction; one without
        // shields, or not shown, keeps no shield bar.
@@ -775,7 +1017,7 @@ void team_containers() {
         s.view.unit(11).combat = true;
         s.view.unit(11).desc_index = 1;  // shielded but not selected or hovered
         for (ui::HudUnit& u : s.units) u.shield = -1.0f;
-        s.feed.fill(&s.view, nullptr, &store, s.v, s.units, hf);
+        hf = s.frame(true, &store);
         CHECK(s.units[0].shield == 0.4f && s.units[1].shield < 0.0f && s.units[2].shield < 0.0f);
         s.view.unit(10).combat = false;
         s.view.unit(20).combat = false;
@@ -783,7 +1025,7 @@ void team_containers() {
     }
     s.units[0].team = 0;
     s.view.unit(10).container = team + 100;  // not in the store
-    s.feed.fill(&s.view, nullptr, &store, s.v, s.units, hf);
+    hf = s.frame(true, &store);
     CHECK(s.units[0].team == 0);
     reader.fill(copy, s.consts, hf);
     CHECK(reader.units[0].team == static_cast<uint32_t>(team) && reader.units[1].control_group == 2);
@@ -856,9 +1098,6 @@ void land_copied_hud_roundtrip_1934() {
         CHECK(frozen->autofire().size() == 2 && frozen->autofire()[0].abilities.size() == 2);
     }
 
-    ui::TacticalHudFrame direct_hf;
-    s.feed.fill(&s.view, nullptr, nullptr, s.v, s.units, direct_hf);
-
     ui::TacticalHudFrame pub_hf;
     std::vector<ui::HudUnit> pub_units = s.units;
     game::TacticalHudStaticInfo sinfo;
@@ -866,15 +1105,20 @@ void land_copied_hud_roundtrip_1934() {
     game::TacticalHudReader reader;
     reader.fill_full(copy, s.consts, sinfo, pub_units, pub_hf);
 
-    CHECK(pub_hf.order_buttons.can_attack == direct_hf.order_buttons.can_attack);
-    CHECK(pub_hf.order_buttons.can_move == direct_hf.order_buttons.can_move);
-    CHECK(pub_hf.bombing_run.disabled == direct_hf.bombing_run.disabled && !pub_hf.bombing_run.disabled);
-    CHECK(pub_hf.bombard.shown == direct_hf.bombard.shown && pub_hf.bombard.shown);
-    CHECK(pub_hf.bombard.ready == direct_hf.bombard.ready && pub_hf.bombard.ready);
-    CHECK(pub_hf.command_buttons.reinforce_enabled == direct_hf.command_buttons.reinforce_enabled &&
-          pub_hf.command_buttons.reinforce_enabled);
+    CHECK(pub_hf.order_buttons.can_attack && pub_hf.order_buttons.can_move);
+    CHECK(!pub_hf.bombing_run.disabled && pub_hf.bombard.shown && pub_hf.bombard.ready);
+    CHECK(pub_hf.command_buttons.reinforce_enabled);
     CHECK(pub_hf.objectives.size() == 1 && pub_hf.objectives[0].text == U"Take the landing zone");
-    CHECK(pub_hf.waypoints.size() == direct_hf.waypoints.size() && !pub_hf.waypoints.empty());
+    CHECK(pub_hf.command_buttons.story_enabled);  // #2180
+    CHECK(pub_hf.waypoints.size() == 1);
+
+    // The path option is local input. Changing it while paused must invalidate this same tick.
+    s.v.show_path_lines = false;
+    CHECK(copy.capture(5, s.view, nullptr, s.v, s.units, &extra));
+    ui::TacticalHudFrame hidden;
+    reader.fill_full(copy, s.consts, sinfo, pub_units, hidden);
+    CHECK(hidden.waypoints.empty());
+    CHECK(!copy.capture(5, s.view, nullptr, s.v, s.units, &extra));
 
     // BattleObservers::fill_published sell & palette from PublishedPickView (zero live BattleReadView reads).
     game::PublishedPickView pv;
@@ -895,9 +1139,11 @@ void land_copied_hud_roundtrip_1934() {
     cp.eye = {0.0f, -100.0f, 100.0f};
     cp.target = {0.0f, 0.0f, 0.0f};
     pub_hf.world.view = ui::make_view(cp, 800, 600);
-    obs.fill_published(&pv, kMe, [](alamo::objects::TypeIndex) { return U"Turret Pad"; }, pub_hf);
+    obs.bounty(4, {0.0f, 0.0f, 0.0f}, 75);
+    obs.fill_published(&pv, 5, kMe, [](alamo::objects::TypeIndex) { return U"Turret Pad"; }, pub_hf);
     CHECK(pub_hf.sell.object == 55 && pub_hf.sell.refund == 225 && pub_hf.sell.name == U"Turret Pad");
     CHECK(pub_hf.palette.unit == 55 && pub_hf.palette.click_px.x == 10.0f);
+    CHECK(pub_hf.fly_texts.size() == 1 && pub_hf.fly_texts.front().text == U"+75");
 }
 
 }  // namespace
@@ -961,11 +1207,27 @@ void radar_lifetime() {
     CHECK(radar.take_update(true, 1));
     display.paint(radar, {}, {}, 0, 0, true);
     CHECK(!radar.take_update(true, 1));
-    CHECK(display.picture(radar) && display.picture(radar)->width() == 128);
+    CHECK(display.pictures(radar).map && display.pictures(radar).map->width() == 128);
+    // #2247: the field layer is as large as the radar on screen, and painted again when that changes.
+    display.paint_fields(radar, {}, 300);
+    CHECK(!display.pictures(radar).fields);
+    radar.fields = {{0.0f, 0.0f, 100.0f}};
+    display.paint_fields(radar, {}, 0);
+    CHECK(!display.pictures(radar).fields);  // the radar has not been laid out yet
+    display.paint_fields(radar, {}, 300);
+    const ui::RadarImage* fields = display.pictures(radar).fields;
+    CHECK(fields != nullptr);
+    if (!fields) return;
+    CHECK(fields->width() == 300);
+    const uint64_t painted = fields->generation();
+    display.paint_fields(radar, {}, 300);
+    CHECK(display.pictures(radar).fields == fields && fields->generation() == painted);
+    display.paint_fields(radar, {}, 200);
+    CHECK(display.pictures(radar).fields == fields && fields->width() == 200);
     radar.terrain = {1, 2, 3, 4};
     radar.terrain_built = true;
     session.end_battle();
-    CHECK(!display.picture(radar) && radar.terrain.empty() && !radar.terrain_built);
+    CHECK(!display.pictures(radar).map && !display.pictures(radar).fields && radar.terrain.empty() && !radar.terrain_built);
     CHECK(radar.take_update(true, 1));
 }
 
@@ -988,13 +1250,155 @@ void hud_frame_in_overview() {
     CHECK(hud.screen_hidden());
 }
 
-int main() {
+// #1841: the selected builder's options reach the HUD the same way with the simulation on this thread and on its own. A
+// station fills the command bar row, wherever the camera looks; a build pad has its ring, and only in front of the camera.
+void selected_builder() {
+    namespace objects = alamo::objects;
+    MemoryProvider files;
+    files.add("Data\\XML\\GameObjectFiles.xml", "<L><File>T.xml</File></L>");
+    files.add("Data\\XML\\T.xml", R"(<?xml version="1.0"?>
+<C><SpecialStructure Name="Pad"><Behavior>TACTICAL_BUILD_OBJECTS</Behavior></SpecialStructure><SpecialStructure Name="Station"/></C>
+)");
+    objects::ObjectTypeDatabase raw;
+    CHECK(raw.load(files));
+    objects::GameObjectTypes types;
+    CHECK(types.build(raw));
+    objects::ObjectStore store(objects::ModeKind::Space, objects::StoreKind::Primary, types);
+    const auto create = [&](const char* type) {
+        objects::SpawnParams p;
+        p.type = types.resolve_name(type);
+        p.owner = kMe;
+        return store.id(store.create(p));
+    };
+    const objects::ObjectId pad = create("Pad"), station = create("Station");
+    Scene s;
+    s.view.production_on = true;
+    s.view.unit(pad).build_options = {{.type = 0, .cost = 5}};
+    s.view.unit(station).build_options.assign(24, {.type = 1, .cost = 7});
+    struct Shown {
+        uint32_t builder;
+        size_t options;
+        bool pad, hidden;
+        bool operator==(const Shown&) const = default;
+    };
+    const auto shown = [&](const std::vector<uint32_t>& selection, bool in_front) {
+        s.v.selection = selection;
+        ui::CameraParams camera;
+        camera.eye = {0.0f, -0.001f, 1000.0f};
+        camera.target = {0.0f, 0.0f, in_front ? 0.0f : 2000.0f};
+        camera.fov_x = 0.9599311f;
+        camera.znear = 10.0f;
+        camera.zfar = 7000.0f;
+        const ui::View view = ui::make_view(camera, 1024, 768);
+        ui::TacticalHudFrame own_frame;
+        own_frame.world.view = view;
+        game::TacticalHudCopy copy;
+        game::TacticalHudExtra extra;
+        CHECK(copy.capture(1, s.view, &store, s.v, s.units, &extra));
+        game::TacticalHudReader reader;
+        reader.fill_full(copy, s.consts, {}, {}, own_frame);
+        const Shown result{own_frame.builder, own_frame.build_options.size(), own_frame.has_build_anchor, reader.buy_bar_behind_camera()};
+        // The builder deselected on the screen, before the simulation published it.
+        ui::HudUnit deselected;
+        deselected.id = own_frame.builder;
+        reader.fill_full(copy, s.consts, {}, std::span(&deselected, 1), own_frame);
+        CHECK(own_frame.builder == commands::kNoObject && own_frame.build_options.empty());
+        return result;
+    };
+    const auto p = static_cast<uint32_t>(pad), q = static_cast<uint32_t>(station);
+    CHECK((shown({10, q}, true) == Shown{q, 24, false, false}));
+    CHECK((shown({10, q}, false) == Shown{q, 24, false, false}));
+    CHECK((shown({p, q}, true) == Shown{q, 24, false, false}));
+    CHECK((shown({p}, true) == Shown{p, 1, true, false}));
+    CHECK((shown({p}, false) == Shown{commands::kNoObject, 0, false, true}));
+    CHECK((shown({10}, true) == Shown{commands::kNoObject, 0, false, false}));
+}
+
+// #2282: both hero bars of a battle, the same in both thread modes.
+void hero_bars() {
+    namespace objects = alamo::objects;
+    namespace galactic = alamo::galactic;
+    MemoryProvider files;
+    files.add("Data\\XML\\GameObjectFiles.xml", "<L><File>T.xml</File></L>");
+    files.add("Data\\XML\\T.xml", R"(<?xml version="1.0"?>
+<C><SpaceUnit Name="Cruiser"/>
+<UniqueUnit Name="Flagship"><Is_Named_Hero>Yes</Is_Named_Hero><Icon_Name>flag.tga</Icon_Name>
+ <Abilities SubObjectList="Yes"><Combat_Bonus_Ability Name="A"><Activation_Style>Space_Automatic</Activation_Style></Combat_Bonus_Ability></Abilities></UniqueUnit>
+<UniqueUnit Name="Off"><Is_Named_Hero>Yes</Is_Named_Hero>
+ <Abilities SubObjectList="Yes"><Combat_Bonus_Ability Name="B"><Activation_Style>Combat_Automatic</Activation_Style><Initially_Enabled>No</Initially_Enabled></Combat_Bonus_Ability></Abilities></UniqueUnit>
+<SpaceUnit Name="Yacht"/><HeroUnit Name="Smuggler"><Is_Named_Hero>Yes</Is_Named_Hero></HeroUnit><HeroCompany Name="Smuggler_Team"/>
+<SpaceUnit Name="Command"><Show_Hero_Head>Yes</Show_Hero_Head></SpaceUnit></C>
+)");
+    objects::ObjectTypeDatabase raw;
+    CHECK(raw.load(files));
+    objects::GameObjectTypes types;
+    CHECK(types.build(raw));
+    const auto type = [&](const char* name) { return static_cast<uint32_t>(types.resolve_name(name)); };
+    const std::vector<ui::HudTypeInfo> hud = ui::build_hud_type_table(types);
+    CHECK(hud[type("Flagship")].space_glow && !hud[type("Flagship")].land_glow);
+    CHECK(!hud[type("Off")].space_glow && !hud[type("Off")].land_glow && !hud[type("Smuggler")].space_glow);
+
+    objects::ObjectStore store(objects::ModeKind::Space, objects::StoreKind::Primary, types);
+    Scene s;
+    const auto create = [&](const char* name, int32_t owner, float health) {
+        objects::SpawnParams p;
+        p.type = types.resolve_name(name);
+        p.owner = owner;
+        const objects::ObjectId id = store.id(store.create(p));
+        auto& u = s.view.unit(id);
+        u.combat = true;
+        u.owner = owner;
+        u.health = health;
+        u.max_health = 100.0f;
+        return static_cast<uint32_t>(id);
+    };
+    create("Cruiser", kMe, 100.0f);
+    const uint32_t yacht = create("Yacht", kMe, 50.0f), mine = create("Flagship", kMe, 25.0f), ally = create("Command", kAlly, 100.0f);
+    const uint32_t enemy = create("Off", kEnemy, 100.0f);
+    create("Flagship", kEnemy, 0.0f);  // destroyed
+    std::vector<galactic::TypeInfo> rules(types.size());
+    rules[type("Smuggler_Team")].company_transport = type("Yacht");
+    rules[type("Smuggler_Team")].company_units = {type("Smuggler")};
+    const auto heroes = game::tactical_heroes(s.view, store, kMe, hud, rules,
+                                              [&](uint32_t id) { return id == yacht ? type("Smuggler_Team") : galactic::kNoIndex; });
+    CHECK(heroes.size() == 4);
+    if (heroes.size() != 4) return;
+    CHECK(heroes[0].object == yacht && heroes[0].type == type("Smuggler") && heroes[0].health == 1.0f);
+    CHECK(heroes[1].object == mine && heroes[1].health == 0.25f && heroes[2].object == ally && heroes[3].object == enemy);
+
+    const std::vector<uint32_t> selection{mine};
+    const auto own = game::battle_hero_entries(heroes, true, true, hud, selection, {});
+    CHECK(own.size() == 3 && own[1].object == mine && own[1].selected && own[1].glow && own[1].icon == "flag.tga" && !own[0].glow);
+    const auto land = game::battle_hero_entries(heroes, true, false, hud, selection, {});
+    CHECK(land.size() == 3 && !land[1].glow);
+    const auto other = game::battle_hero_entries(heroes, false, true, hud, selection, {});
+    CHECK(other.size() == 1 && other[0].object == enemy);
+
+    // The owner thread's copy has the same list, also of heroes that are not drawn.
+    s.v.hud_types = hud;
+    game::TacticalHudCopy copy;
+    game::TacticalHudExtra extra;
+    CHECK(copy.capture(1, s.view, &store, s.v, s.units, &extra));
+    CHECK(copy.heroes().size() == 3);  // no campaign: the yacht carries nobody
+    CHECK(copy.clone_immutable()->heroes().size() == 3);
+    game::TacticalHudState inline_hud;
+    ui::TacticalHudFrame frame;
+    inline_hud.assemble(copy, s.consts, {}, frame);
+    CHECK(std::ranges::equal(inline_hud.heroes, copy.heroes(), {}, &game::HudHero::object, &game::HudHero::object));
+}
+
+ALAMO_TEST_MAIN("alamo_game_tactical_hud_feed_tests") {
+    hero_bars();
+    selected_builder();
     encyclopedia_lifetime();
     camera_lifetime();
     radar_lifetime();
     battle_hud();
     hud_group_digits();
     hud_hover();
+    published_hud_hover();
+    published_attack_cursor();
+    published_hud_abilities();
     hud_frame_in_overview();
     battle_observers();
     battle_view_queries();
@@ -1004,6 +1408,7 @@ int main() {
     order_buttons();
     command_buttons();
     queues_and_path_lines();
+    one_queue_per_squadron();
     special_weapons();
     fleet_groups_and_queue();
     reinforcement_pad_by_type();

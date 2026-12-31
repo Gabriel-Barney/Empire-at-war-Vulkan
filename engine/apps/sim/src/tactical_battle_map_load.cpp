@@ -1,3 +1,4 @@
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "tactical_battle_host_internal.hpp"
 
 namespace alamo::sim {
@@ -52,14 +53,6 @@ int32_t team_marker_slot(std::string_view name) {
     return (name[5] - '0') * 10 + (name[6] - '0');
 }
 
-// Facing of a map placement: its yaw rotates the model as authored, whose nose is model -Y (ALO convention), so the
-// facing is Rz(yaw) x (0, -1, 0) (render::object_transform of it equals the placement transform).
-Vec3 yaw_facing(float yaw_deg) {
-    float s = 0.0f, c = 1.0f;
-    dmath::sincos(yaw_deg * (dmath::kPiF / 180.0f), s, c);
-    return {s, -c, 0.0f};
-}
-
 // Map_Load_Spawn_Table: {type, weight} pairs -> {type, cumulative weight} (24-byte entries, type +0x20b0). Unresolved
 // names are skipped [M].
 std::vector<std::pair<objects::TypeIndex, float>> spawn_table(const objects::GameObjectTypes& types, objects::TypeIndex t) {
@@ -85,15 +78,6 @@ std::vector<std::pair<bool, Vec3>> TacticalBattle::bt_start_markers() const {
     return out;
 }
 
-std::optional<TacticalBattle::MapUnitAiStamps> TacticalBattle::take_unit_ai_stamps(objects::ObjectId id) {
-    const auto it = std::lower_bound(map_state_.map_unit_ai_stamps.begin(), map_state_.map_unit_ai_stamps.end(), id,
-                                     [](const MapUnitAiStamps& e, objects::ObjectId v) { return e.id < v; });
-    if (it == map_state_.map_unit_ai_stamps.end() || it->id != id) return std::nullopt;
-    const MapUnitAiStamps out = *it;
-    map_state_.map_unit_ai_stamps.erase(it);
-    return out;
-}
-
 bool TacticalBattle::bt_owner_valid(int32_t owner) const {
     return owner >= 0 && static_cast<size_t>(owner) < galaxy_->players().size() && static_cast<uint32_t>(owner) < bt_.players;
 }
@@ -105,6 +89,17 @@ bool TacticalBattle::bt_owner_neutral(int32_t owner) const {
 }
 
 int32_t TacticalBattle::bt_relation(int32_t p, int32_t q) const {
+    const int32_t r = combat_->relation(p, q);
+    return r >= 0 ? r : p == q ? 0 : 1;
+}
+
+void TacticalBattle::set_relation(int32_t p, int32_t q, galactic::Relation r) {
+    const uint8_t relation = r == galactic::Relation::Enemy ? 1 : r == galactic::Relation::Neutral ? 2 : 0;
+    combat_->set_relation(p, q, relation);
+    if (fog_state_.enabled) fog_state_.system.set_relation(p, q, relation == 0 ? 0 : 1);
+}
+
+uint8_t TacticalBattle::bt_start_relation(int32_t p, int32_t q) const {
     // S7 t30 (TACTICAL_COMBAT §2.10) [H]. Players without a galactic player: enemies of everyone else (the old default).
     const auto& ps = galaxy_->players();
     if (p < 0 || q < 0 || static_cast<size_t>(p) >= ps.size() || static_cast<size_t>(q) >= ps.size()) return p == q ? 0 : 1;
@@ -138,7 +133,7 @@ int32_t TacticalBattle::bt_relation(int32_t p, int32_t q) const {
     // synthetic test data has such factions; every shipped non-neutral faction lists its Enemies.
     if (fs[fp].allies.empty() && fs[fp].enemies.empty()) return 1;
     const std::string& gname = fs[fq].name;
-    int32_t v = 2;  // the constructor's value ("undefined feelings")
+    uint8_t v = 2;  // the constructor's value ("undefined feelings")
     for (const std::string& n : fs[fp].allies)
         if (ascii_iequals(n, gname)) v = 0;
     for (const std::string& n : fs[fp].enemies)  // Enemies wins over Allies
@@ -254,10 +249,11 @@ void TacticalBattle::bt_map_prepass() {
             ++map_state_.map_stats.base_level_drops;
             continue;
         }
+        const objects::TypeIndex t = index.find(pl.type_crc);
+        const bool known = t != objects::kNone && t < types.size();
         if (skirmish_land() || skirmish_map()) {  // t50: the team marker is replaced by its pad (the marker is not kept: it would block the pad)
-            const objects::TypeIndex mt = index.find(pl.type_crc);
             terrain::ObjectPlacement pad;
-            if (mt != objects::kNone && mt < types.size() && team_pad(pl, mt, pad)) {
+            if (known && team_pad(pl, t, pad)) {
                 const objects::TypeIndex et = index.find(pad.type_crc);
                 if (et != objects::kNone && et < types.size()) {
                     use_type(et);
@@ -268,14 +264,17 @@ void TacticalBattle::bt_map_prepass() {
                 continue;
             }
         }
-        const int32_t o = bt_map_owner(pl.owner);  // [probe 2026-10-29] faction index -> player
+        int32_t o = bt_map_owner(pl.owner);  // [probe 2026-10-29] faction index -> player
+        // Skirmish remap (0x29531f–0x295364): only a non-discardable decoration can outlive its faction's player.
+        if (o < 0 && cfg_.skirmish && pl.owner < galaxy_->rules().factions.size() && known &&
+            types.get(t, objects::tags::Is_Decoration) && !types.get(t, objects::tags::Is_Discardable))
+            o = galaxy_->neutral_player();
         if (!bt_owner_valid(o)) {
             ++map_state_.map_stats.owner_drops;
             continue;
         }
         pl.owner = static_cast<uint32_t>(o);  // map_state_.map owners are player ids from here on (bt_map_load, markers)
-        const objects::TypeIndex t = index.find(pl.type_crc);
-        if (t != objects::kNone && t < types.size()) {
+        if (known) {
             if (def >= 0 && !cfg_.map_battle && types.get(t, objects::tags::Is_Branched_Map_Discardable)) {
                 const bool keep = o == def || ((req_.linked || types.get(t, objects::tags::Loads_When_Faction_Present)) && o == att) ||
                                   !can_control(o) || types.get(t, objects::tags::Is_Marker) ||
@@ -325,15 +324,11 @@ void TacticalBattle::bt_map_load(TacticalMode& mode, SimRng& rng) {
 }
 
 SimAnimation* TacticalBattle::bt_map_models() {
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (anim_) return anim_;
     if (visuals_.clone_models) return visuals_.clone_models;
     if (!catalog_->files()) return nullptr;
     if (!own_clone_models_) own_clone_models_ = std::make_unique<SimAnimation>(catalog_->types(), *catalog_->files());
     return own_clone_models_.get();
-#else
-    return nullptr;
-#endif
 }
 
 std::vector<objects::TypeIndex> TacticalBattle::bt_map_model_types() const {
@@ -373,8 +368,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
     //   * selectable / mobile objects (map units, turrets, base layouts): battle combat units (map participants; a third
     //     party when owned by neither side). #334 t01: an Is_Neutral owner's too [M: the map load's spawn has no owner
     //     test]; the relation table (TACTICAL_COMBAT §2.10 [H]: an Is_Neutral player is 2 towards everyone; every combat
-    //     path reads 1) keeps them out of combat [port: the table is read when the battle is built, so a Make_Enemy made
-    //     before the battle counts, one made during it does not];
+    //     path reads 1) keeps them out of combat until a script's Make_Enemy;
     //   * map1 t03 (company expansion 0x2ab060, after the record loop [H]): a company / squadron type (Company_Units /
     //     Squadron_Units) is not an object of its own: each one, in map order, becomes its members through the company
     //     spawn 0x29e960 (every member created at the placement's position and facing for its owner, then the TEAM helper of
@@ -495,7 +489,6 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
     objects::ObjectStore& map_store = mode.primary();
     if (!team_swaps) {
         map_store.on_model_create = [this, &mode, &rng](objects::ObjectStore& st, objects::ObjectHandle h) {
-#ifdef ALAMO_SIM_HAVE_ANIM
             const objects::TypeIndex mt = st.type(h);
             if (mt == objects::kNone || mt >= catalog_->types().size()) return;
             if (anim_) {
@@ -503,32 +496,15 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
             } else if (SimAnimation* src = bt_map_models()) {
                 src->draw_start_frame_on_load(mode, mt, rng);
             }
-#else
-            (void)st, (void)h;
-#endif
         };
         map_store.on_behavior_attach = [this, &mode, &rng](objects::ObjectStore& st, objects::ObjectHandle h, objects::BehaviorTypeId id) {
             if (id == kUnitAi && kUnitAi != objects::kNoBehavior) {
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
                 const ai::tactical::UnitAiStamps s = ai::tactical::draw_unit_ai_stamps(rng, frame_);
                 const int32_t reproj = s.reprojection_check, second = s.second;
-#else
-                const auto f = static_cast<int32_t>(frame_);
-                const int32_t reproj = f + rng.range_int(0, 300) - 300;
-                const int32_t second = f + rng.range_int(0, 150) - 150;
-#endif
-                const objects::ObjectId oid = st.id(h);
-                const auto it = std::lower_bound(map_state_.map_unit_ai_stamps.begin(), map_state_.map_unit_ai_stamps.end(), oid,
-                                                 [](const MapUnitAiStamps& e, objects::ObjectId v) { return e.id < v; });
-                if (it == map_state_.map_unit_ai_stamps.end() || it->id != oid) map_state_.map_unit_ai_stamps.insert(it, {oid, reproj, second});
+                map_state_.map_unit_ai_stamps.push_back({st.id(h), reproj, second});
             } else if (id == objects::beh::Idle) {
-#ifdef ALAMO_SIM_HAVE_ANIM
                 if (anim_) anim_->attach_idle_on_load(mode, st.id(h), rng, events_.oi_global_frame);
                 else (void)SimAnimation::draw_idle_timer(rng, events_.oi_global_frame);
-#else
-                (void)mode, (void)st, (void)h;
-                (void)rng.range_int(210, 450);
-#endif
             }
         };
         if (!space_) {
@@ -554,7 +530,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
             ++map_state_.map_stats.hangar_off;
         int32_t owner = static_cast<int32_t>(pl.owner);
         const Vec3 pos{pl.position[0], pl.position[1], pl.position[2]};
-        const Vec3 face = yaw_facing(pl.rotation_deg[2]);
+        const Vec3 face = facing_of_yaw(pl.rotation_deg[2]);
         if (t == objects::kNone || t >= types.size()) {
             const uint8_t k = marker_kind(pl.type_crc);
             if (k == kMkDeathStar && !bt_.have_ds) {
@@ -613,18 +589,6 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
         sp.owner = owner;
         sp.position = pos;
         sp.facing = face;
-        // [port] #1605 tier 1: TR's space-demo hint markers use both the model nose
-        // (-Y, Orinda) and the editor arrow (+X, Hapan Assault). Teleport_And_Face
-        // copies the marker's axis. Pick the one facing into the engagement, without
-        // rotating placed models or changing an already inward-facing formation.
-        if (space_demo() && !pl.hint.empty() && kMarker != objects::kNoBehavior &&
-            types.has_behavior(t, objects::BehaviorSet::Union, kMarker)) {
-            const Vec3 arrow{-face.y, face.x, 0.0f};
-            const float inward = -(face.x * pos.x + face.y * pos.y);
-            const float lateral = -(arrow.x * pos.x + arrow.y * pos.y);
-            // Require a clear broadside. A diagonal approach (Orinda's flank) keeps its authored yaw.
-            if (lateral > 2.0f * std::fabs(inward)) sp.facing = arrow;
-        }
         const uint8_t kind = marker_kind(names[t]);
         if (kind == kMkDeathStar && !bt_.have_ds) {  // battle host: super-weapon spawner 0x2a00b0 (TACTICAL_GAPS §4.8)
             bt_.ds_pos = {pos.x, pos.y, space_ ? 0.0f : pos.z};
@@ -649,7 +613,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
             // player's objects are skipped by the target scan, TACTICAL_COMBAT §2.2). [port] a third party: never decides
             // victory nor counts in a side's power (the shipped ones are Victory_Relevant No).
             if (selectable && placed && rules_->type(static_cast<uint32_t>(t)).members.empty()) {
-                const uint32_t pi = bt_adopt_built(mode, placed, owner, pl.health_fraction, &rng, true);
+                const uint32_t pi = adopt_unit(mode, placed, &rng, {ArrivalCause::Map, owner, pl.health_fraction});
                 if (pi < parts_.size()) parts_[pi].third = true;
             }
             note_pose(pl, t, placed);
@@ -662,7 +626,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
             if (!picked) note_hint(pl, h);
             note_stale(pl, h);
             note_decoration(t, h);
-            bt_adopt_built(mode, h, owner, pl.health_fraction, &rng, true);  // #334 t01: any owner
+            adopt_unit(mode, h, &rng, {ArrivalCause::Map, owner, pl.health_fraction});  // #334 t01: any owner
             note_pose(pl, t, h);
             continue;
         }
@@ -680,7 +644,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
             m.kind = kind;
             m.owner = owner;
             m.pos = pos;
-            m.facing = sp.facing;
+            m.facing = face;
             m.map_id = static_cast<int32_t>(pl.object_id);
             for (const std::string_view s : types.get(t, objects::tags::Marker_For_Specific_Object_Type)) {
                 const objects::TypeIndex x = types.resolve_name(ascii_trim(s));
@@ -716,14 +680,15 @@ std::string_view TacticalBattle::map_marker_name(objects::ObjectId id) const {
 }
 
 bool TacticalBattle::start_camera_focus(int32_t player, Vec3& out) const {
-    if (!map_state_.have_focus || player < 0 || player != map_state_.focus_player) return false;
-    out = map_state_.focus;
-    return true;
+    const BattleMapState::StartLook* s = player < 0 ? nullptr : map_state_.start_look(player);
+    if (s) out = s->at;
+    return s != nullptr;
 }
 
 Vec3 TacticalBattle::start_look_at(const TacticalMode& mode, int32_t player) const {
     Vec3 f{};
     if (start_camera_focus(player, f)) return {f.x, f.y, 0.0f};
+    if (const BattleMapState::StartLook* own = map_state_.start_look(-1)) return {own->at.x, own->at.y, 0.0f};
     const objects::ObjectStore& st = mode.primary();
     double sx = 0, sy = 0;
     uint32_t n = 0;
@@ -819,7 +784,7 @@ void TacticalBattle::bt_sky_domes(TacticalMode& mode) {
         sp.type = t;
         sp.owner = owner;
         sp.position = pos;
-        sp.facing = yaw_facing(env.skydome_angle_deg[k][1]);
+        sp.facing = facing_of_yaw(env.skydome_angle_deg[k][1]);
         (void)mode.primary().create(sp);
         ++map_state_.map_stats.sky_domes;
     }
@@ -839,7 +804,7 @@ void TacticalBattle::bt_expand_company(TacticalMode& mode, const terrain::Object
     ++map_state_.map_stats.companies;
     objects::ObjectStore& st = mode.primary();
     const Vec3 pos{pl.position[0], pl.position[1], pl.position[2]};
-    const Vec3 face = yaw_facing(pl.rotation_deg[2]);
+    const Vec3 face = facing_of_yaw(pl.rotation_deg[2]);
     static const objects::BehaviorTypeId kHint = objects::behavior_type_id("HINT");
     // q6 t31 (Q6_T30 §1 / §3 [H]): only a company object with HINT (its type, or the record's 0x4B7 list) has a hint pack
     // for chunk 0x482, so only then do its members inherit.

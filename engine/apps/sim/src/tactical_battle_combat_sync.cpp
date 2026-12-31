@@ -1,5 +1,8 @@
+#include "battle_hooks.hpp"
 #include "tactical_battle_internal.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 
@@ -58,16 +61,13 @@ void TacticalBattle::combat_sync(const objects::ObjectStore& store) {
             // order in progress or speed" (`air` is exactly those three).
             combat_->set_flag(u.id, tc::kUnitMoving, mvv.has_goal || (air && mvv.speed > 0.0f));
             bool attack_clip = false;
-#ifdef ALAMO_SIM_HAVE_ANIM
             if (const anim::AnimWorld* w = hooks_ ? hooks_->world() : nullptr)
                 if (const anim::AnimModel* m = w->contains(u.id) ? w->model(u.id) : nullptr) attack_clip = m->variant_count(anim::kAnimAttack) > 0;
-#endif
             combat_->set_flag(u.id, tc::kUnitAttackClip, attack_clip);
             // S8 t17 (FIGHTER_FLYING §4.10 A / B): a squadron member shares its squadron's team target; a fighter whose
             // formation record exists scans R + Rr (fighter_scan_range).
             if (space_) {
-                const bool member = u.container < teams_.containers.size() && movement_->fighter_squad(teams_.containers[u.container].id);
-                combat_->set_share_group(u.id, member ? teams_.containers[u.container].id : tc::kNoObject);
+                combat_->set_share_group(u.id, share_group_of(u));
                 combat_->set_flag(u.id, tc::kUnitScanQuery,
                                   mvv.locomotor == mv::LocomotorKind::Fighter && fighter_formation(fighter_key(u)) != nullptr);
             }

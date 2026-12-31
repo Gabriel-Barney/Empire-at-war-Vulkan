@@ -1,6 +1,9 @@
 #include <alamo/test/galaxy_setup_builder.hpp>
 #include "test_ai_galactic_common.hpp"
 #include "galactic_ai_records.hpp"  // StatusRec and its field list (#119, #145)
+#ifdef ALAMO_AI_HAVE_VFS
+#include "shared_ai_data.hpp"
+#endif
 
 // #242 (legacy docs/re/BKG1_RE_ANSWERS.md §A.2 [H]): the galactic AI VMs' GetCurrentTime() (0x5428b0) is
 // (double)((float)(int32)mode frame x 0.033333335f), a float multiply: frame 3 -> 0.10000000894069672, frame 150 ->
@@ -859,6 +862,25 @@ void test_mcx8_t07_tokens() {
         };
     };
     bool ok = false;
+    {  // #2521: no plot set is required for the Game leaves.
+        ParityWorld pw(false, {"HeroAttach"});
+        auto token = evaluator(pw);
+        CHECK(GalacticSimTokenResolver::path_registered(Root::Game, "ACTIVESTORYGOALCOUNT"));
+        CHECK(GalacticSimTokenResolver::path_registered(Root::Game, "TIMESINCESTORYPOPUP"));
+        CHECK(token("Game.ActiveStoryGoalCount", 0, -1, ok) == 0.0 && ok);
+        CHECK(token("Game.TimeSinceStoryPopup", 0, -1, ok) == 0.0 && ok);
+        pw.run(90);
+        CHECK(token("Game.TimeSinceStoryPopup", 0, -1, ok) == 90.0f * (1.0f / 30.0f) && ok);
+    }
+    {
+        ParityWorld pw(false, {"HeroAttach"}, {}, {}, {}, {}, [](GalacticAiConfig& c) {
+            c.story_perception = [](uint32_t frame) { return StoryPerception::at(frame, 1, 10); };
+        });
+        pw.run(100);
+        auto token = evaluator(pw);
+        CHECK(token("Game.ActiveStoryGoalCount", 0, -1, ok) == 1.0 && ok);
+        CHECK(token("Game.TimeSinceStoryPopup", 0, -1, ok) == 90.0f * (1.0f / 30.0f) && ok);
+    }
     {  // Target.StoryTrigger (0x65eb10): the flag keyed by (player, name, the planet's object); never cleared.
         ParityWorld pw(false, {"HeroAttach"});
         pw.run(2);
@@ -1133,17 +1155,15 @@ void test_foc_data() {
         std::printf("FoC data: ALAMO_FOC_DATA not set: skipped\n");
         return;
     }
-    vfs::VfsConfig cfg;
-    cfg.foc_root = root;
     std::string err;
-    auto v = vfs::Vfs::create(cfg, &err);
-    if (!v) {
+    const testing::SharedAiFocData* shared = testing::shared_ai_foc_data(root, &err);
+    if (!shared) {
         std::printf("FoC data: VFS failed (%s): skipped\n", err.c_str());
         return;
     }
-    AiDefinitions defs;
-    const AiDataPaths paths = list_ai_data([&v](std::string_view g) { return v->list(g); });
-    CHECK(load_ai_definitions(*v, paths, defs));
+    const vfs::Vfs* v = shared->vfs.get();
+    const AiDefinitions& defs = shared->defs;
+    CHECK(shared->defs_loaded);
     std::printf("FoC AI data: %zu categories, %zu goal types, %zu function sets, %zu player types, %zu templates, %zu diagnostics\n",
                 defs.categories.size(), defs.goals.size(), defs.sets.size(), defs.players.size(), defs.templates.size(),
                 defs.diagnostics.size());
@@ -1153,18 +1173,15 @@ void test_foc_data() {
     CHECK(cq != kAiNone && defs.goals[cq].time_limit == 240.0f && defs.goals[cq].category == defs.find_category("Offensive"));
 
     // Every shipped plan script runs Base_Definitions on the Lua bridge and yields a definition.
-    data::GameDatabase db;
-    objects::ObjectTypeDatabase raw;
-    objects::GameObjectTypes types;
-    gal::GalacticRules rules;
-    std::vector<std::string> diag;
-    if (!db.load(*v, {}, &diag) || !raw.load(*v, &diag) || !types.build(raw, v.get(), &diag) ||
-        !gal::load_galactic_rules(*v, db, types, rules, &diag)) {
+    if (!shared->db_complete || !shared->rules_loaded) {
         std::printf("FoC data: game database incomplete: skipped\n");
         return;
     }
-    EquationSet eqs;
-    load_equation_files(*v, v->list(kPerceptionEquationGlob), eqs);
+    const data::GameDatabase& db = shared->db;
+    const objects::GameObjectTypes& types = shared->types;
+    const gal::GalacticRules& rules = shared->rules;
+    const EquationSet& eqs = shared->equations;
+    std::vector<std::string> diag;
     const gal::GalacticSetup setup = gal::build_campaign_setup(db, rules, "Sandbox_Heart_Of_The_Maw_Underworld", {}, &diag);
     objects::IdCounter ids;
     objects::ObjectStore store(objects::ModeKind::Galactic, objects::StoreKind::Primary, types, &ids);
@@ -1206,10 +1223,10 @@ void test_foc_data() {
             CHECK(foc_tinfo[sb1].spawn_tech[1].empty() && rules.types[sb1].ai_combat_power == 5000.0f);
         }
     }
-    GalacticAiWorld world(sim, store, &types, v.get(), rng, defs, eqs, foc_tinfo,
+    GalacticAiWorld world(sim, store, &types, v, rng, defs, eqs, foc_tinfo,
                           [&sim](uint8_t p, const commands::EventData& ev) { return sim.execute(p, ev); }, gcfg);
     std::vector<std::string> pd;
-    const std::vector<std::string> plan_files = list_plan_files([&v](std::string_view g) { return v->list(g); });
+    const std::vector<std::string> plan_files = list_plan_files([v](std::string_view g) { return v->list(g); });
     CHECK(world.load_plans(plan_files, &pd));
     std::printf("FoC plans: %zu files, %zu definitions loaded, %zu diagnostics\n", plan_files.size(), world.plans().plans.size(), pd.size());
     for (size_t i = 0; i < pd.size() && i < 15; ++i) std::printf("  %s\n", pd[i].c_str());
@@ -1401,34 +1418,30 @@ void test_save_foc() {
         std::printf("N1 save FoC: ALAMO_FOC_DATA not set: skipped\n");
         return;
     }
-    vfs::VfsConfig vcfg;
-    vcfg.foc_root = root;
     std::string err;
-    auto v = vfs::Vfs::create(vcfg, &err);
-    if (!v) {
+    const testing::SharedAiFocData* shared = testing::shared_ai_foc_data(root, &err);
+    if (!shared) {
         std::printf("N1 save FoC: VFS failed (%s): skipped\n", err.c_str());
         return;
     }
-    AiDefinitions defs;
-    CHECK(load_ai_definitions(*v, list_ai_data([&v](std::string_view g) { return v->list(g); }), defs));
-    data::GameDatabase db;
-    objects::ObjectTypeDatabase raw;
-    objects::GameObjectTypes types;
-    gal::GalacticRules rules;
-    std::vector<std::string> diag;
-    if (!db.load(*v, {}, &diag) || !raw.load(*v, &diag) || !types.build(raw, v.get(), &diag) ||
-        !gal::load_galactic_rules(*v, db, types, rules, &diag)) {
+    const vfs::Vfs* v = shared->vfs.get();
+    const AiDefinitions& defs = shared->defs;
+    CHECK(shared->defs_loaded);
+    if (!shared->db_complete || !shared->rules_loaded) {
         std::printf("N1 save FoC: game database incomplete: skipped\n");
         return;
     }
-    EquationSet eqs;
-    load_equation_files(*v, v->list(kPerceptionEquationGlob), eqs);
+    const data::GameDatabase& db = shared->db;
+    const objects::GameObjectTypes& types = shared->types;
+    const gal::GalacticRules& rules = shared->rules;
+    const EquationSet& eqs = shared->equations;
+    std::vector<std::string> diag;
     const gal::GalacticSetup setup = gal::build_campaign_setup(db, rules, "Sandbox_Heart_Of_The_Maw_Underworld", {}, &diag);
     SaveRigInputs in;
     in.rules = &rules;
     in.setup = &setup;
     in.types = &types;
-    in.files = v.get();
+    in.files = v;
     in.defs = &defs;
     in.eqs = &eqs;
     in.tinfo = make_galactic_ai_type_info(types);
@@ -1439,7 +1452,7 @@ void test_save_foc() {
                                       ai_iequal(fac, "Empire") ? "BasicEmpire" : (ai_iequal(fac, "Rebel") ? "BasicRebel" : "AI_Player_Underworld"), 1});
         }
     in.cfg.difficulties = load_ai_difficulties(*v);
-    in.plan_files = list_plan_files([&v](std::string_view g) { return v->list(g); });
+    in.plan_files = list_plan_files([v](std::string_view g) { return v->list(g); });
     in.seed_synced = 99u;
     in.seed_free = 1u;
     // Size guards (N1 save size), about twice the 2026-10-29 sizes: 1.72 MB, 141 KB packed. Before pristine pooled VMs
@@ -1563,4 +1576,82 @@ void test_find_all_objects_empty_types() {
     CHECK(expected > 0 && num("tst2_find_player") == static_cast<double>(expected));
     CHECK(num("tst2_find_name_nil") == 1.0 && num("tst2_find_both_nil") == 1.0);
     pw.world->set_global_values(nullptr);
+}
+
+// #2269: Each EquationSet starts its own param_uid sequence at 1 (no cross-session param_uid growth), and
+// GalacticSimTokenResolver evaluates cleanly across multiple fresh EquationSet instances without param_uid collisions.
+void test_token_resolver_multiple_equation_sets() {
+    const gal::GalacticRules rules = syn_rules();
+    objects::GameObjectTypes types;
+    objects::IdCounter ids;
+    objects::ObjectStore store(objects::ModeKind::Galactic, objects::StoreKind::Primary, types, &ids);
+    SimRng rng(42u);
+    gal::GalacticSim sim(rules, store, rng);
+    std::vector<std::string> diag;
+    CHECK(sim.start(syn_setup(), &diag));
+    sim.update();
+    std::vector<GalacticAiTypeInfo> tinfo(tTypes);
+    tinfo[tFrigate].categories = {"FRIGATE"};
+    tinfo[tCorvette].categories = {"CORVETTE"};
+    tinfo[tInfantry].categories = {"INFANTRY"};
+    tinfo[tSB1].categories = tinfo[tSB2].categories = {"STRUCTURE"};
+    fill_category_masks(tinfo);
+    GalacticSimTokenResolver resolver(sim, tinfo, {});
+    resolver.refresh(1);
+
+    auto first_param_uid = [](const EquationSet& set, uint32_t eq_idx) -> uint32_t {
+        for (const ExprNode& n : set.equation(eq_idx).expr.nodes)
+            if (n.param_count > 0) return n.param_uid;
+        return 0u;
+    };
+
+    std::set<uint64_t> seen_set_ids;
+    EvalContext ctx;
+    ctx.self = 0;
+    ctx.enemy = 1;
+    ctx.human = 1;
+
+    for (uint32_t i = 0; i < 64u; ++i) {
+        EquationSet set;
+        const bool even = (i % 2u) == 0u;
+        const uint32_t q_struct = set.add(
+            "Q_Struct",
+            even ? "Variable_Target.HasStructure {Parameter_Type = \"Barracks\"}"
+                 : "Variable_Target.HasStructure {Parameter_Type = \"SB2\"}");
+        const uint32_t q_force = set.add(
+            "Q_Force",
+            even ? "Variable_Target.FriendlyForce.SpaceTotalUnnormalized {Parameter_Category = GameObjectCategoryType[Frigate]}"
+                 : "Variable_Target.FriendlyForce.SpaceTotalUnnormalized {Parameter_Category = GameObjectCategoryType[Corvette]}");
+        set.link();
+        CHECK(q_struct != kUnresolved && q_force != kUnresolved);
+        // Per-EquationSet param_uid: always starts at 1, never grows across fresh EquationSet instances.
+        CHECK(first_param_uid(set, q_struct) == 1u);
+        CHECK(first_param_uid(set, q_force) == 2u);
+        const uint64_t sid = set.equation(q_struct).expr.param_set_id;
+        CHECK(sid != 0u && seen_set_ids.insert(sid).second);
+
+        ctx.target = 0;  // P0: Empire owns Barracks + SB1 + Frigate (power 1000)
+        const EvalResult rs0 = evaluate(set, q_struct, ctx, resolver);
+        const EvalResult rf0 = evaluate(set, q_force, ctx, resolver);
+        CHECK(rs0.ok && rs0.value == (even ? 1.0 : 0.0));
+        CHECK(rf0.ok && rf0.value == (even ? 1000.0 : 0.0));
+
+        ctx.target = 1;  // P1: no structures
+        const EvalResult rs1 = evaluate(set, q_struct, ctx, resolver);
+        CHECK(rs1.ok && rs1.value == 0.0);
+    }
+
+    // Clearing the resolver cache re-binds cleanly to a new EquationSet.
+    resolver.clear_cache();
+    EquationSet after;
+    const uint32_t q_s = after.add("Q_Struct", "Variable_Target.HasStructure {Parameter_Type = \"Barracks\"}");
+    const uint32_t q_f = after.add(
+        "Q_Force",
+        "Variable_Target.FriendlyForce.SpaceTotalUnnormalized {Parameter_Category = GameObjectCategoryType[Frigate]}");
+    after.link();
+    CHECK(first_param_uid(after, q_s) == 1u && first_param_uid(after, q_f) == 2u);
+    ctx.target = 0;
+    const EvalResult r_s = evaluate(after, q_s, ctx, resolver);
+    const EvalResult r_f = evaluate(after, q_f, ctx, resolver);
+    CHECK(r_s.ok && r_s.value == 1.0 && r_f.ok && r_f.value == 1000.0);
 }

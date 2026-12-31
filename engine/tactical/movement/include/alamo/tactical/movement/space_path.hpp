@@ -10,52 +10,50 @@
 //   last waypoint the ship is stationary there (bit Static). A ship plans only around tracks of
 //   its own layer plus every static entry (§2.2 "Layers").
 //
-// plan_space_path - kinematic time-parameterised A* (§2.1) with the retry policy of §2.4:
+// plan_space_path - kinematic time-parameterised A* (§2.1, 0x59a900) with the retry policy of §2.4 (0x417520):
 //   state lattice (x cell, y cell, heading bucket); cell = floor((p - start) * 1.5 / D), bucket =
 //   floor(heading * (N + 1) / 360), N = MaxRotationsSpace / rotation divisor (24 -> 15 deg turn
 //   steps); D = max(speed, 300 * step scale), max(50, dist / 2) when dist < 2D; turn radius
-//   R = speed * (360 / turn rate) / 2pi. Operators in index order: 0 straight min(dist, D);
-//   1 arc toward the goal when the heading error is in (0.01 deg, one step]; 2 / 3 arc left / right
-//   one step; 4 straight to the goal (after op 1); 7 wait (100 frames at 0.2 x speed); 8 / 9 turn in
-//   place to the escape headings (first expansion only, when the start overlaps an obstacle; 10 deg
-//   probes up to +-180). Cost g += frames * multiplier (op 1 0.99, op 4 0.98, arcs
-//   1 + 0.5 / max(1, dist_to_goal / 400), wait 0.8); h = distance / speed; f = g + w h with
-//   w = 1 / heuristic divisor until the node travelled the weighting distance. Obstacle hits with
-//   bits outside the mask are free; inside the mask a hit rejects the step when it involves bits
-//   other than Moving and lies beyond radius * 1.2 + R from the start (and always for op 4), else the
+//   R = speed * (360 / turn rate) / 2pi. A plan starts at the ship's own speed and ends at rest: each step runs
+//   through 0x599170, which changes speed at the ship's acceleration or deceleration.
+//   Operators in index order (0x596d40): 0 straight min(dist, D); 1 arc onto the tangent through the goal when the
+//   heading error is in (0.01 deg, one step]; 2 / 3 arc left / right one step; 4 straight to the goal after op 1;
+//   5 / 6 speed change to the plan / the wait speed (0.2 x) along the heading; 7 wait (100 frames at the wait speed),
+//   after op 6; 8 / 9 turn in place to the escape headings (0x59d4a0; first expansion only, when the way the ship needs
+//   to get up to speed and turn is blocked; 10 deg probes to each side). A ship more than one step of acceleration from
+//   the plan speed must take op 5 first.
+//   Cost g += frames * multiplier (op 1 0.99, op 4 0.98, arcs 1 + 0.5 / max(1, dist_to_goal / 400), wait 0.8);
+//   h = distance / speed; f = g + w h with w = 1 / heuristic divisor until the node travelled the weighting distance.
+//   Obstacle hits with bits outside the mask are free; inside the mask a hit rejects the step when it involves bits
+//   other than Moving and lies beyond radius * 1.2 + R from the start (and always for ops 4, 15 and 16), else the
 //   step costs x MinObstacleCostSpace / CurrentPathCostCoefficientSpace. Successors outside the
 //   playable box cost x OffMapCostPenalty, or are rejected when start and goal are inside and the
-//   step is far from the start (and always for op 4). Open list = RetailHeap with capacity (a push
+//   step is far from the start. Open list = RetailHeap with capacity (a push
 //   into a full heap is dropped); visited = hash on (cx, cy, bucket), probed only; closed states
-//   re-expand only for ops 1, 4, 7, 8 when the new g is not worse; the budget counts pushes.
-//   Retries (up to SpacePathingTries): from try 2 rotation divisor += 0.5, step scale += 0.5,
-//   budget x 1.7, facing dropped; from try 3 weighting distance = max(prev + 0.25 * dist, best
-//   progress) and heuristic divisor x 0.66; from try 4 the mask becomes Moving | Static; from try 5
-//   the speed is halved. Moves shorter than 40 units skip planning.
-// OI tactical (§2.1 operators): ops 5 / 6 (default mode) and 19 / 20 (facing mode) change the speed to max or
-//   down to the wait speed along the heading: distance |v^2 - v0^2| / (2a), time |dv| / a (a = accel up / decel
-//   down, <= 0 -> the speed: full change in one frame); op 5 needs v0 < max, op 6 v0 > wait speed. Closed states
-//   re-expand only for ops 1, 4, 5, 6, 7, 8, 10, 11, 14, 15, 17-21 (the doc's list). FACING MODE (request
-//   goal_facing set, try 1 only - the retries drop it): ops 10-22 (+ 23 / 24 = the escape turns on the first pop)
-//   replace 0-9; goal test = goal cell AND (goal-facing bucket OR within MatchFacingDeltaSpace); h = (R x angle x
-//   (FinalFacing180Penalty when angle > pi) + distance x SpecialAlignedOperatorBonus) / speed with angle = turn to
-//   the goal direction + turn from it to the facing [port: one radius R]. Op 10 = full step D; 13 / 14 = arcs left /
-//   right (as 2 / 3); 18 = wait (as 7). [port] geometry for the ops the doc only names: the goal-facing circles are
-//   the two slow-turn circles (radius R x the wait-speed coefficient) tangent to the goal pose (left = traversed
-//   counter-clockwise); 11 / 12 = straight tangent from the node onto the left / right circle, at full speed, only
-//   when the node already heads along it (within one turn step), multiplier 0.6; 15 / 16 = the same at the wait
-//   speed from a wait-speed node; 17 = the final arc along that circle from the tangent point onto the goal pose
-//   (after 11 / 12 / 15 / 16), 21 / 22 = the same from any node lying on the left / right circle heading along it;
-//   final arcs run at the wait speed with the wait-speed coefficient as multiplier, are collision-tested per turn
-//   step and densified into turn-step waypoints (§2.4 "arc ops are densified").
+//   re-expand only for the operators of reexpand_op; the budget counts pushes.
+//   Try 1 ends on op 4 only and may wait. From try 2 the goal cell is enough and the waits are off. From try 3 rotation
+//   divisor += 0.5, step scale += 0.5, budget x 1.7 and the facing is dropped; from try 4 weighting distance =
+//   max(prev + 0.25 * dist, the longest way travelled) and heuristic divisor x 0.66; from try 5 the mask is Moving |
+//   Static: fields only cost when the mask was full, and impassable asteroids no longer count (0x417520); from try 6 the
+//   speed is halved. Moves shorter than 40 units skip planning.
+// FACING MODE (request goal_facing set, tries 1 and 2): ops 10-22 (+ 23 / 24 = the escape turns on the first pop)
+//   replace 0-9; goal test = goal cell AND (goal-facing bucket OR within MatchFacingDeltaSpace). Op 10 = full step D;
+//   13 / 14 = arcs (as 2 / 3); 18 = wait (as 7); 19 / 20 = speed changes (as 5 / 6). The goal circles are the two
+//   slow-turn circles (R x the wait-speed coefficient) tangent to the goal pose (left = traversed counter-clockwise,
+//   0x59c640): 11 / 12 = along the tangent onto the left / right circle, up to D, when the tangent is within one turn
+//   step of the heading; 15 / 16 = the rest of that tangent at the wait speed, after 11 / 12; 17 = the arc along the
+//   circle onto the goal pose, after 15 / 16. 21 / 22 = the start arc: a slow turn left / right until the goal lies
+//   straight ahead (0x59c1c0), then only op 19. Ops 11 / 12 / 15 / 16 cost x SpecialAlignedOperatorBonus, 17 / 21 / 22
+//   x the wait-speed coefficient. h = (goal circle x angle x (FinalFacing180Penalty above pi) + tangent x
+//   SpecialAlignedOperatorBonus) / speed for ops 11 / 12 / 15 / 16, else distance x SpecialAlignedOperatorBonus / speed.
 // THREAT MODE (REMAINING_GAPS §4.2; request threat_mode()): D = ThreatExpansionDistance (600) and the operator set is
 //   25-32 only: the compass table 0x140a43b80 (0,1) (1,1) (1,0) (1,-1) (0,-1) (-1,-1) (-1,0) (-1,1), not normalised;
 //   d = min(distance to the goal, D), position += d x (dx, dy) (a diagonal covers d x sqrt 2), time += length / speed,
 //   heading unchanged (planar port: the z := goal z step has no effect). A successor outside the playable box is
 //   rejected; cost multiplier = ThreatCost::factor(successor) x the normal obstacle multiplier. [port]: the waypoint
 //   heading of a compass step is its travel direction (the Hermite playback needs a tangent; the retail path
-//   builder 0x597dc0 is not read for these ops). Arcs are collision-tested by their chord with
-//   the radius inflated by the sagitta. When every try fails (retail outcome not traced), the port
+//   builder 0x597dc0 is not read for these ops). Arcs are collision-tested by their chord.
+// When every try fails (retail outcome not traced), the port
 // flies a rescue route: 8-connected A* over a 100-unit grid of the box around the static entries,
 // string-pulled, straight legs with turn-in-place corners (PORT ADDITION [L]); only without a box
 // or route does it fly the straight line.
@@ -69,6 +67,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <utility>
@@ -145,17 +144,20 @@ public:
     uint32_t query_point(V2 p, float t, float radius, uint32_t layer, ObjectId self, uint32_t now) const {
         return query_segment(p, p, t, t, radius, layer, self, true, now);
     }
-    // Every entry as it stands at frame `now`: query_point(p, now, radius, layer, self, now) != 0 exactly when some circle
-    // with an id other than `self` and a matching `layer` (0 = a static entry, on every layer) has |p - c| < radius + r.
-    struct Circle {
-        V2 c;
+    // What every entry covers from frame `now` on (0x59caa0 and 0x5d0d90 ask for the time from now to 2^32): a static
+    // entry, a parked ship or a leg still to be flown, each the ground within `r` of the line a - b. `layer` 0 = a static
+    // entry, on every layer.
+    struct Covered {
+        V2 a, b;
         float r = 0.0f;
         ObjectId id = 0;
         uint32_t layer = 0;
+        uint32_t bits = 0;  // of a static entry
+        bool within(V2 p, float reach) const;  // the ground comes nearer to `p` than `reach`
     };
     // Returns every one with its edge within `reach` of `p`, and maybe others. The span is good until the next mutation or
     // call. Derived state: never saved or hashed.
-    std::span<const Circle> circles_near(uint32_t now, V2 p, float reach);
+    std::span<const Covered> covered_near(uint32_t now, V2 p, float reach);
     // Static entries only (no time).
     uint32_t query_static(V2 a, V2 b, float radius) const;
     struct StaticObs {
@@ -298,15 +300,15 @@ private:
     IdVec<Static> statics_;
     IdVec<Track> tracks_;
     Index index_;
-    std::vector<Circle> circles_;  // every entry at frame circles_now_ while circles_valid_
-    uint32_t circles_now_ = 0;
-    bool circles_valid_ = false;
+    std::vector<Covered> covered_;  // every entry from frame covered_now_ on while covered_valid_
+    uint32_t covered_now_ = 0;
+    bool covered_valid_ = false;
     // Those within near_reach_ of near_at_: the units of one order ask about neighbouring points, one after the other.
-    std::vector<Circle> near_;
+    std::vector<Covered> near_;
     V2 near_at_;
     float near_reach_ = -1.0f;
-    void build_circles(uint32_t now);
-    void changed() { index_.valid = circles_valid_ = false; }  // every mutation drops the derived state
+    void build_covered(uint32_t now);
+    void changed() { index_.valid = covered_valid_ = false; }  // every mutation drops the derived state
     V2 box_min_, box_max_;
     bool has_box_ = false;
     uint32_t window_ = 45u * 90u;
@@ -322,10 +324,12 @@ struct SpaceRequest {
     uint32_t layer = kLayerFrigate;
     uint32_t mask = kSpaceDefaultMask;
     uint32_t now = 0;            // absolute frame of the path start
-    bool wait_operators = true;
     // OI tactical: speed-change operators and facing mode.
     float accel = 0.0f;          // units / frame^2 (<= 0: = speed)
     float decel = 0.0f;
+    float start_speed = -1.0f;   // at `start` (< 0: = speed)
+    float end_speed = 0.0f;      // at the goal: 0, or SpaceIdleMovementSpeed with ShouldUseSpaceIdleMovement (0x597dc0)
+    bool land = false;           // a land air unit: no waits, far static hits only cost, no braking at the goal
     float goal_facing = 1e18f;   // degrees; 1e18 (kNoFacing) = no final facing required
     // REMAINING_GAPS §4.2: threat mode (+0x121). On when threat_threshold != kThreatOff AND space_layer_type == 0
     // (the raw Space_Layer, None / unset: fighters and the few types tagged None; never corvettes and up).
@@ -347,12 +351,10 @@ struct SpacePath {
 struct SpaceScratch {
     struct Node {
         V2 pos;
-        float heading = 0.0f, g = 0.0f, time = 0.0f, travelled = 0.0f, speed = 0.0f;
+        float heading = 0.0f, g = 0.0f, time = 0.0f, speed = 0.0f;
         int32_t parent = -1;
         uint8_t op = 0;
-        // OI tactical: final arcs (ops 17 / 21 / 22): circle centre, radius (0 = not an arc) and signed sweep (deg).
-        V2 arc_c;
-        float arc_r = 0.0f, arc_sweep = 0.0f;
+        float arc = 0.0f;  // ops 17 / 21 / 22: the signed sweep along the slow circle, degrees
         uint64_t key = 0;  // the visited key of (pos, heading), as push formed it (the pop reads it back)
     };
     std::vector<Node> nodes;
@@ -421,25 +423,24 @@ bool plan_space_path(const SpaceOccupancy& occ, const MovementConstants& k, cons
 // The calling thread's planner scratch, kept between plans (its buffers stay allocated). A plan clears what it reads, so
 // which scratch a plan uses never changes its result. One plan at a time per thread: never hold it across a plan.
 SpaceScratch& thread_space_scratch();
-// SIMP sp2: the same, with the retries run in parallel through `pf` (null: serial). Try 1 runs alone; when it fails,
-// tries 2..N run at once with the parameters the serial chain would give them if no try improved on try 1's best
-// progress, and a try past the lowest success stops early. The tries are then walked in order like the serial loop: a
-// speculative try is used only when its parameters equal the serial chain's (bit for bit), else that try and the ones
-// after it run again in parallel from there. So the result (waypoints, tries, pushes, fallback) is the serial loop's
-// for any worker count and timing.
-bool plan_space_path(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& scratch,
-                     SpacePath& out, const ParallelFor* pf);
-// plan_space_path split for tick_space: each ship's task runs try 1, then, only if that failed, retries 2..N (in
-// parallel waves on `pf` once few ships remain). Output is bit-for-bit identical to plan_space_path.
-struct SpaceTry1State {
-    float best_progress = 0.0f;
-    uint32_t pushes = 0;
-    bool done = false;  // true if finished on try 1 (or skipped/invalid)
+// The same plan one try at a time, so plan_timed_paths can spread a long retry chain over ticks. `chain` holds what the next try
+// needs of the ones before it; true: the plan is finished and `out` is its result. Only a try's cost bound is known before it
+// runs: space_try_budget is the most nodes the next one adds. The rescue route after the last try is a step of its own: it
+// costs about as much as that try.
+struct SpaceTries {
+    uint32_t done = 0;         // tries that failed
+    float weight_dist = 0.0f;  // the weighting distance of the last one
+    float farthest = 0.0f;     // the longest way any of them travelled
 };
-void plan_space_path_try1(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& scratch,
-                          SpacePath& out, SpaceTry1State& state);
-bool plan_space_path_retries(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& scratch,
-                             const SpaceTry1State& state, SpacePath& out, const ParallelFor* pf);
+// What a ship keeps between the ticks that plan its path.
+struct SpacePlan {
+    SpaceTries tries;                    // those that failed so far
+    uint32_t avoid = kSpaceDefaultMask;  // SpaceCollisionType bits, set by the order (block +0x4c)
+    uint32_t since = 0;                  // the frame it began to wait for a path; another order does not begin again
+};
+uint32_t space_try_budget(const MovementConstants& k, const SpaceTries& chain);
+bool plan_space_try(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& scratch,
+                    SpaceTries& chain, SpacePath& out);
 // [port] Space steering mode (--space-steering): plans a 2D static/threat-aware waypoint polyline (fast direct check
 // when clear of static obstacles, else 8-connected 100-unit navgrid with optional ThreatCost weighting).
 bool plan_space_steering_route(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req,
@@ -447,7 +448,8 @@ bool plan_space_steering_route(const SpaceOccupancy& occ, const MovementConstant
 
 // Destination search (§2.4, 0x59caa0): goal if free, else biased rings starting at radius * 1.34,
 // +50 per ring, 40 rings; `reserved` = other group members' destinations (with their radii),
-// walked in list order. Returns the point used (the goal when nothing is free).
+// walked in list order; `group` = ships whose own tracks do not count, `mask` = the SpaceCollisionType
+// bits that block. Returns the point used (the goal when nothing is free).
 struct ReservedSpot {
     V2 pos;
     float radius = 0.0f;
@@ -457,7 +459,40 @@ struct ReservedSpot {
 // < 0 (default): the unit's radius, at least the clearance.
 V2 find_space_destination(SpaceOccupancy& occ, const MovementConstants& k, V2 goal, V2 approach_from, float radius,
                           uint32_t layer, ObjectId self, uint32_t now, std::span<const ReservedSpot> reserved,
-                          float start_radius = -1.0f);
+                          float start_radius = -1.0f, std::span<const ObjectId> group = {},
+                          uint32_t mask = kSpaceDefaultMask);
+// The destinations and start delays of one order's ships of one space layer (0x5d2a60, 0x5d4730). The group keeps its
+// arrangement: the ship nearest the centre goes beside the goal, every other one to the first free spot outward from it on
+// its own side. `taken` = spots already given out, in and out; without `validate` only those keep a ship away.
+struct SpaceGroupShip {
+    ObjectId id = 0;
+    V2 pos;
+    float z = 0.0f;
+    float radius = 0.0f, speed = 0.0f, turn_rate = 0.0f;
+    float footprint = 0.0f;  // 0x3969f0: the radius of its hard extents
+    uint32_t layer = 0;
+    uint32_t mask = kSpaceDefaultMask;
+};
+struct SpaceGroupMove {
+    V2 destination;
+    uint32_t delay = 0;
+};
+std::vector<SpaceGroupMove> place_space_group(SpaceOccupancy& occ, const MovementConstants& k, V2 goal,
+                                              std::span<const SpaceGroupShip> ships, uint32_t now,
+                                              std::vector<ReservedSpot>& taken, bool validate);
+// Where one order's ships of one space layer stop to attack `target` (0x5d2060, 0x5d31e0): side by side on an arc around
+// it, on the side they come from; those that do not fit on it on a smaller one, at last behind the target. `holding` = the
+// order's ships that stay where they are. `taken` as above. No spot: every arc is taken.
+struct SpaceAttackShip {
+    SpaceGroupShip ship;
+    float yaw_deg = 0.0f;
+    float stand_off = 0.0f;  // the distance it attacks from
+    float nearest = 0.0f;    // its minimum attack distance
+};
+std::vector<std::optional<V2>> place_space_attack(SpaceOccupancy& occ, const MovementConstants& k, V2 target,
+                                                  std::span<const SpaceGroupShip> holding,
+                                                  std::span<const SpaceAttackShip> ships, uint32_t now,
+                                                  std::vector<ReservedSpot>& taken);
 
 struct SpacePose {
     V2 pos;

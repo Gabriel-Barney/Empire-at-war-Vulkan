@@ -1,10 +1,18 @@
+#include "alamo/core/run_coverage.hpp"
 #include "combat_system_internal.hpp"
 
 namespace alamo::tactical::combat {
 
+void CombatSystem::add_projectile(const Projectile& p) {
+    projectiles_.push_back(p);
+    if (coverage::Recorder* rec = coverage::recorder())
+        rec->count(coverage::Table::Projectiles, data_->projectiles[p.desc].name);
+}
+
 float CombatSystem::projectile_turn_rate(const ProjectileDesc& pd) const {
     // 0x372560 (rate <= 0 path of Turn_Toward): Max_Rate_Of_Turn x Object_Max_Speed_Multiplier_{Space,Land} x 1.0.
-    // [port] the type flag (+0x790 byte 1 bit 0) that skips the multiplier is not read.
+    // Only generic PROJECTILE (type +0x790 byte 1 bit 0) bypasses the multiplier.
+    if (pd.generic_projectile) return pd.max_rate_of_turn;
     return pd.max_rate_of_turn * (cfg_.mode == GameMode::Space ? cfg_.turn_multiplier_space : cfg_.turn_multiplier_land);
 }
 
@@ -214,7 +222,7 @@ uint32_t CombatSystem::launch_saber(const SaberLaunch& l, uint32_t frame) {
     rk.budget = pd.max_flight_distance;  // pack +0x54 := 250 (read only with Explode_When_Reached_Target_Radius)
     rk.thrower = l.thrower;
     rockets_.push_back(std::move(rk));  // serials only grow: rockets_ stays in serial order
-    projectiles_.push_back(p);
+    add_projectile(p);
     ++stats_.shots;
     return p.serial;
 }

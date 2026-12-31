@@ -1,5 +1,9 @@
 #include "combat_system_internal.hpp"
 
+#include <format>
+
+#include "alamo/core/visual_log.hpp"
+
 namespace alamo::tactical::combat {
 
 namespace combat_detail {
@@ -29,9 +33,9 @@ CombatSystem::CombatSystem(const CombatData& data, CombatConfig config, std::vec
     if (cfg_.fps == 0) cfg_.fps = kDefaultFps;
     if (cfg_.grain == 0) cfg_.grain = 1;
     const auto n = static_cast<uint32_t>(players_.size());
-    enemy_.assign(static_cast<size_t>(n) * n, 0);
+    relation_.assign(static_cast<size_t>(n) * n, 0);
     for (uint32_t a = 0; a < n; ++a)
-        for (uint32_t b = 0; b < n; ++b) enemy_[static_cast<size_t>(a) * n + b] = a != b ? 1 : 0;
+        for (uint32_t b = 0; b < n; ++b) relation_[static_cast<size_t>(a) * n + b] = a != b ? 1 : 0;
     player_mods_.resize(n);
     sw_hp_enabled_.assign(n, 1);  // player tactical data +0x2f0 init (0x526890)
     for (ModifierSet& s : player_mods_) s.reserve(16);
@@ -86,7 +90,6 @@ void apply_game_constants(CombatConfig& c, const data::GameConstants& gc) {
     c.energy_recharge_interval_secs = gc.get_float("EnergyRechargeIntervalInSecs", c.energy_recharge_interval_secs);
     c.energy_to_shield_exchange_rate = gc.get_float("EnergyToShieldExchangeRate", c.energy_to_shield_exchange_rate);
     c.sensor_jamming_time = gc.get_float("Sensor_Jamming_Time", c.sensor_jamming_time);
-    c.max_secs_for_ae_delayed_damage = gc.get_float("Max_Secs_For_AE_Delayed_Damage", c.max_secs_for_ae_delayed_damage);
     c.crouch_move_fire_angle_cutoff = gc.get_float("Crouch_Move_Fire_Angle_Cutoff", c.crouch_move_fire_angle_cutoff);  // mcx4
     if (const auto v = gc.get("Diminishing_Firepower")) {
         std::vector<float> nums;
@@ -104,16 +107,16 @@ void apply_game_constants(CombatConfig& c, const data::GameConstants& gc) {
     }
 }
 
-void CombatSystem::set_enemy(int32_t a, int32_t b, bool enemy) {
+void CombatSystem::set_relation(int32_t a, int32_t b, uint8_t relation) {
     const auto n = static_cast<int32_t>(players_.size());
     if (a < 0 || b < 0 || a >= n || b >= n) return;
-    enemy_[static_cast<size_t>(a) * static_cast<size_t>(n) + static_cast<size_t>(b)] = enemy ? 1 : 0;
+    relation_[static_cast<size_t>(a) * static_cast<size_t>(n) + static_cast<size_t>(b)] = relation;
 }
 
-bool CombatSystem::is_enemy(int32_t a, int32_t b) const {
+int32_t CombatSystem::relation(int32_t a, int32_t b) const {
     const auto n = static_cast<int32_t>(players_.size());
-    if (a < 0 || b < 0 || a >= n || b >= n) return false;
-    return enemy_[static_cast<size_t>(a) * static_cast<size_t>(n) + static_cast<size_t>(b)] != 0;
+    if (a < 0 || b < 0 || a >= n || b >= n) return -1;
+    return relation_[static_cast<size_t>(a) * static_cast<size_t>(n) + static_cast<size_t>(b)];
 }
 
 void CombatSystem::set_player_difficulty(int32_t player, float damage_multiplier, float health_multiplier, float shield_multiplier) {
@@ -385,6 +388,12 @@ void CombatSystem::order_attack(ObjectId attacker, ObjectId target, int32_t hard
     if (const Unit* t = unit(target); t && (t->flags & kUnitHeroClash)) return;
     if (!clash_allows(attacker, target)) return;
     auto order = [&](Unit& w) {
+        ALAMO_VISUAL_LOG(
+            if (const Unit* t = unit(target); t && (w.ordered_target != target || w.ordered_hp != hardpoint)) {
+                const auto cause = &w == u ? "Attack order" : std::format("Squad attack order from #{}", attacker);
+                visual_log::line(w.id, "target", {w.pos.x, w.pos.y, w.pos.z}, {t->pos.x, t->pos.y, t->pos.z},
+                                 std::format("{} on #{}{}", cause, target, hardpoint < 0 ? "" : std::format(" hardpoint {}", hardpoint)));
+            });
         w.ordered_target = target;
         w.ordered_hp = hardpoint;
         w.locked = 0;
@@ -433,7 +442,11 @@ void CombatSystem::share_target(const Unit& u, ObjectId t, float score) {
     for (Unit& w : units_) {
         if (&w == &u || w.share_group != u.share_group || (w.flags & kUnitDead)) continue;
         if (w.ordered_target != kNoObject && live(unit(w.ordered_target))) continue;
-        if (w.auto_target != t) w.auto_hp = choose_target_hardpoint(w, *tu);
+        if (w.auto_target != t) {
+            ALAMO_VISUAL_LOG(visual_log::line(w.id, "target", {w.pos.x, w.pos.y, w.pos.z}, {tu->pos.x, tu->pos.y, tu->pos.z},
+                                             std::format("Squad member #{} acquired #{} with score {}", u.id, t, score)));
+            w.auto_hp = choose_target_hardpoint(w, *tu);
+        }
         w.auto_target = t;
         w.target_score = score;
         w.aim_target = kNoObject;
@@ -503,8 +516,8 @@ float CombatSystem::hardpoint_reach(const Unit& a, const Unit& t, bool from_hard
     const auto& sd = desc_of(a);
     const auto& td = desc_of(t);
     if (sd.weapon_projectile >= 0 || !sd.weapon_projectiles.empty()) return 0.0f;
-    // With a live targetable point, fire_hardpoint checks XY and adds the
-    // target radius. Otherwise pick_aim_point tests a 3D distance without it.
+    // With a live targetable point, fire_hardpoint checks XY and adds the target radius. Otherwise pick_aim_point tests
+    // 3D distances: to the target's bones and hard points without the radius, to its position with it (0x383f70).
     float offset = 0.0f;
     bool targetable = false, bare = td.target_bones.empty();
     for (uint32_t i = 0; i < t.hp_count; ++i) {
@@ -523,15 +536,13 @@ float CombatSystem::hardpoint_reach(const Unit& a, const Unit& t, bool from_hard
         const auto& hd = data_->hardpoints[h.desc];
         if (hd.projectile < 0 || hp_dead(h) || (hd.fire_category_restrictions & td.category_mask)) continue;
         const Vec3 ref = hd.has_bone_b ? (hd.bone_a + hd.bone_b) * 0.5f : hd.bone_a;
-        float range = fire_range(hd.fire_range, mod_r(a, ModList::FireRange));
-        if (targetable) {
-            range += td.radius;
-        } else if (bare) {
+        const float range = fire_range(hd.fire_range, mod_r(a, ModList::FireRange)), wide = range + td.radius;
+        float reach = targetable ? wide + offset : bare ? 0.0f : range + offset;
+        if (!targetable && !from_hardpoint) {
             const float dz = lob_target_point(t).z - (a.pos.z + ref.z);
-            if (range <= abs_f(dz)) continue;
-            range = dmath::sqrt(range * range - dz * dz);
+            if (wide > abs_f(dz)) reach = std::max(reach, dmath::sqrt(wide * wide - dz * dz));
         }
-        longest = std::max(longest, range + distance_xy({}, ref) + offset);
+        if (reach > 0.0f) longest = std::max(longest, reach + distance_xy({}, ref));
     }
     return longest;
 }

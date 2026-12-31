@@ -30,15 +30,12 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/parallel.hpp"
 #include "alamo/galactic/bounty.hpp"
-#include "alamo/tactical/abilities/ability_data.hpp"
-#include "alamo/tactical/abilities/ability_system.hpp"
-#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/combat/combat_data.hpp"
 #include "alamo/tactical/fog/fog_of_war.hpp"  // fog of war constants (owner: fog agent)
 #include "alamo/tactical/movement/constants.hpp"  // mcx4 t11
 
 namespace alamo::data {
 struct GameConstants;
-class XmlNode;
 }  // namespace alamo::data
 namespace alamo::objects {
 class GameObjectTypes;
@@ -46,39 +43,21 @@ class GameObjectTypes;
 namespace alamo::tactical::movement {
 struct AvoidModel;
 }
+namespace alamo::tactical::abilities {
+struct AbilityConfig;
+struct AbilityObjectDesc;
+}
 
 namespace alamo::sim {
 
 class TypeCrcIndex;
 
-// Per-battle tables (S10-int). Index spaces: units / abilities.objects = the build order of the unit types,
-// projectiles / hardpoints = CombatData's.
-struct BattleTables {
-    tactical::combat::CombatData combat;
-    tactical::abilities::AbilityData abilities;  // objects[i] describes the same type as combat.units[i]
-    struct UnitVisuals {
-        std::vector<int32_t> hit, shield_hit;  // Damage_Hit_Particles / Shield_Hit_Particles (TypeIndex, -1 unknown)
-        std::vector<int32_t> death_explosions; // Death_Explosions
-        std::string smoke;                     // Damaged_Smoke_Asset_Name (render attachment, not an object)
-        int32_t particle_lifetime = 0;         // not used for units
-    };
-    std::vector<UnitVisuals> units;
-    struct ProjectileVisuals {
-        int32_t detonation = -1, armor_reduced = -1, absorbed = -1, lifetime = -1;  // Projectile_*_Particle types
-        int32_t ground = -1;  // Projectile_Ground_Detonation_Particle (land ground / water hits)
-        float flinch_intensity = 1.0f;  // #362: Induced_Flinch_Intensity (+0x20e4), a direct hit's flinch weight
-    };
-    std::vector<ProjectileVisuals> projectiles;
-    struct HardpointEffects {
-        std::array<std::string, 2> fire_bones;
-        std::string fire_sfx;
-    };
-    std::vector<HardpointEffects> hardpoint_effects;  // same indices as combat.hardpoints
-    std::vector<std::string> diagnostics;                // ability XML parse notes
-    // mcx4 tac2 (MCX4_T10_RE_ANSWERS §15 [H]): per abilities.specials entry, Battlefield_Modifier
-    // Disable_Reinforcement_Vulnerability (+0x194, default false): while applied, the covered players' transport unload steps
-    // skip Elevated_Vulnerability (TacticalBattle::reinforcement_vulnerability_disabled).
-    std::vector<uint8_t> special_disable_reinforcement_vulnerability;
+struct BattleTables;  // battle_tables.hpp
+
+struct ProjectileVisuals {
+    int32_t detonation = -1, armor_reduced = -1, absorbed = -1, lifetime = -1;  // Projectile_*_Particle types
+    int32_t ground = -1;  // Projectile_Ground_Detonation_Particle (land ground / water hits)
+    float flinch_intensity = 1.0f;  // #362: Induced_Flinch_Intensity (+0x20e4), a direct hit's flinch weight
 };
 
 class BattleCatalog {
@@ -185,7 +164,9 @@ public:
     // SPACE_AVOIDANCE §3.2 / §5: the collision data of the type's model for the mode (Space_ / Land_Model_Name, no
     // fallback) for the fighter avoidance test: collision bound, COLLISIONBOX, collision-enabled mesh triangles in model
     // space (bind pose). Null without model data. Cached per (type, mode) behind the model mutex.
-    const tactical::movement::AvoidModel* avoid_model(uint32_t type, bool space) const;
+    const tactical::movement::AvoidModel* avoid_model(uint32_t type, bool space) const { return shared_avoid_model(type, space).get(); }
+    // The same, for a reader that may outlive the catalog (the published pick, on another thread).
+    std::shared_ptr<const tactical::movement::AvoidModel> shared_avoid_model(uint32_t type, bool space) const;
     // S7 t07 (MOVEMENT §2.2 model-extent fallback, SpaceObstacleHooks): half x / y of avoid_model(type, space = true)'s
     // collision bound (1 / 1 when the model has no collision mesh); false without model data.
     bool space_model_half_extents(uint32_t type, float& half_x, float& half_y) const;
@@ -279,7 +260,7 @@ public:
     // projectiles, land strikes). `full`: the battle tables' fields (S9 category, rockets, detonation effects); false is
     // the plain build() view. Default desc for an out-of-range type.
     tactical::combat::ProjectileDesc projectile_desc(uint32_t t, bool full = true) const;
-    BattleTables::ProjectileVisuals projectile_visuals(uint32_t t) const;
+    ProjectileVisuals projectile_visuals(uint32_t t) const;
 
 private:
     using Tags = std::vector<std::pair<std::string, std::string>>;  // (upper-cased tag, trimmed text)
@@ -315,8 +296,6 @@ private:
                      BuildState& s, const ParallelFor& pf = serial_for) const;
     void s9_unit_fields(uint32_t t, tactical::combat::UnitDesc& u, BuildState& s) const;
     tactical::abilities::AbilityObjectDesc ability_desc(uint32_t t, BuildState& s) const;
-    // The XML element of raw-store field `f` (through the source document), null node if not found.
-    bool field_node(uint32_t f, data::XmlNode& out) const;
     int32_t type_or_none(std::string_view name) const;
     std::string avoid_path(uint32_t type, bool space) const;  // the model file an entry reads, "" none
     std::string info_path(uint32_t type, bool space, bool fallback) const;

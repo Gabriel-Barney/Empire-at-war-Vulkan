@@ -1,0 +1,13 @@
+{
+  "schema": "alamo.ab-script",
+  "version": 1,
+  "scenario": "kuat",
+  "steps": [
+    {"action": "menu_wait"},
+    {"action": "shot", "label": "menu"},
+    {"action": "start_skirmish", "map": "_MP_SPACE_KUAT", "human": "Empire", "ai": "Rebel", "difficulty": 1, "credits": 10000, "env": 0},
+    {"action": "console", "command": "env"},
+    {"action": "wait_ticks", "ticks": 5},
+    {"action": "shot", "label": "battle"}
+  ]
+}

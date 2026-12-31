@@ -134,29 +134,32 @@ void RenderTarget::shutdown() {
     extent_ = {0, 0};
 }
 
+namespace {
+VkImageMemoryBarrier2 take(const Image& image, ImageState& state, bool& discard, ImageState to) {
+    VkImageMemoryBarrier2 b = transition(image.handle, state, to, image.range());
+    if (discard) b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    discard = false;
+    state = to;
+    return b;
+}
+}  // namespace
+
+VkImageMemoryBarrier2 RenderTarget::color_barrier(ImageState to) { return take(color_, color_state_, discard_color_, to); }
+VkImageMemoryBarrier2 RenderTarget::depth_barrier(ImageState to) { return take(depth_, depth_state_, discard_depth_, to); }
+
 void RenderTarget::transition_color(const DeviceFns& fn, VkCommandBuffer cmd, ImageState to) {
-    if (!has_color() || color_state_ == to) return;
-    cmd_barrier(fn, cmd, transition(color_.handle, color_state_, to, color_.range()));
-    color_state_ = to;
+    if (has_color() && color_state_ != to) cmd_barrier(fn, cmd, color_barrier(to));
 }
 
 void RenderTarget::transition_depth(const DeviceFns& fn, VkCommandBuffer cmd, ImageState to) {
-    if (!has_depth() || depth_state_ == to) return;
-    cmd_barrier(fn, cmd, transition(depth_.handle, depth_state_, to, depth_.range()));
-    depth_state_ = to;
+    if (has_depth() && depth_state_ != to) cmd_barrier(fn, cmd, depth_barrier(to));
 }
 
 uint32_t RenderTarget::attachment_barriers(VkImageMemoryBarrier2* out, bool color, bool depth) {
     uint32_t n = 0;
     // transition() from an attachment state to itself is the write -> read + write same-layout barrier.
-    if (color && has_color()) {
-        out[n++] = transition(color_.handle, color_state_, ImageState::ColorAttachment, color_.range());
-        color_state_ = ImageState::ColorAttachment;
-    }
-    if (depth && has_depth()) {
-        out[n++] = transition(depth_.handle, depth_state_, ImageState::DepthAttachment, depth_.range());
-        depth_state_ = ImageState::DepthAttachment;
-    }
+    if (color && has_color()) out[n++] = color_barrier(ImageState::ColorAttachment);
+    if (depth && has_depth()) out[n++] = depth_barrier(ImageState::DepthAttachment);
     return n;
 }
 
@@ -279,7 +282,7 @@ void RenderTarget::copy_from(const DeviceFns& fn, VkCommandBuffer cmd, const Cop
     dst.before = color_state_;  // tracked state: also orders after earlier reads (WAR)
     dst.after = after;
     cmd_stretch_rect(fn, cmd, src, dst, filter);
-    color_state_ = after;
+    set_color_state(after);
 }
 
 }  // namespace alamo::rhi

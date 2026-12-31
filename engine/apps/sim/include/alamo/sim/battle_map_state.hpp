@@ -45,12 +45,29 @@ struct BattleMapState {
     MapLoadStats map_stats;
     galactic::GalacticSim* slot_memory = nullptr;  // map1 t06
     bool slot_memory_write = false;
-    bool have_focus = false;  // start_camera_focus
-    Vec3 focus{};
-    int32_t focus_player = -1;
-    std::vector<MapUnitAiStamps> map_unit_ai_stamps;       // #414 transient: drawn in bt_map_load, consumed by BattleAi::fill
+    // Where the players' cameras look at the battle start (0x2a1eb0 / 0x2a4fc0 -> 0x2b3e00 [H]); player -1 = the map's own
+    // look-at, for a player without a marker. Presentation only.
+    struct StartLook {
+        int32_t player = -1;
+        Vec3 at{};
+    };
+    std::vector<StartLook> start_looks;
+    std::vector<MapUnitAiStamps> map_unit_ai_stamps;       // #414 transient: drawn in bt_map_load, handed to BattleAi at construction
     std::vector<PreplacedPad> map_preplaced;
 
+    void set_start_look(int32_t player, Vec3 at) {
+        for (StartLook& s : start_looks)
+            if (s.player == player) {
+                s.at = at;
+                return;
+            }
+        start_looks.push_back({player, at});
+    }
+    const StartLook* start_look(int32_t player) const {
+        for (const StartLook& s : start_looks)
+            if (s.player == player) return &s;
+        return nullptr;
+    }
     void set_structure_memory(galactic::GalacticSim* galaxy, bool write) {
         slot_memory = galaxy;
         slot_memory_write = write;

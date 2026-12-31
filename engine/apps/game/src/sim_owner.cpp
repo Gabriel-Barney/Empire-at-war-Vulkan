@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdio>
 
+#include "alamo/core/heartbeat.hpp"
 #include "alamo/core/profile.hpp"
 #include "alamo/sim/pacing.hpp"
 #include "alamo/sim/sim_host.hpp"
@@ -231,6 +232,7 @@ void SimOwner::drain_pending_ops(GameSession& session) {
             item = std::move(pending_ops_.front());
             pending_ops_.pop_front();
         }
+        diagnostics::Work busy;
         if (item.op) item.op(session);
     }
 }
@@ -449,6 +451,7 @@ bool SimOwner::publish_locked_or_wait(std::shared_ptr<SimOwnerPublication> pub, 
                 hooks_.on_publish_blocked(pub->timing.tick);
             }
             std::unique_lock<std::mutex> lk(mu_);
+            diagnostics::Work idle(false);
             cv_.wait(lk, [this] {
                 return stop_requested_.load(std::memory_order_acquire) || queue_.size() < cfg_.queue_capacity;
             });
@@ -467,6 +470,7 @@ bool SimOwner::publish_locked_or_wait(std::shared_ptr<SimOwnerPublication> pub, 
 }
 
 void SimOwner::thread_main() {
+    diagnostics::WatchThread watch(diagnostics::ThreadRole::Simulation);
     const profile::WorkloadScope sim_workload(profile::Workload::Simulation);
     {
         std::lock_guard<std::mutex> lk(mu_);
@@ -645,7 +649,14 @@ void SimOwner::thread_main() {
     uint64_t seq = 0;
     bool have_rt_tick = false;
     uint32_t last_rt_ms = 0;
+    uint32_t fast_clock_ms = 0;
+    size_t fast_poll_budget = 0;
+    uint64_t fast_poll_frame_id = 0;
     int64_t next_scheduled_ns = 0;
+    const auto next_fast_clock_ms = [&]() -> uint32_t {
+        fast_clock_ms += std::max<uint32_t>(34u, session->host().pacing().period_ms());
+        return fast_clock_ms;
+    };
     const auto stop_pred = [this]() { return stop_requested_.load(std::memory_order_acquire); };
     const auto sync_mode_transition = [&]() {
         const bool now_in_battle = session->in_battle();
@@ -654,6 +665,7 @@ void SimOwner::thread_main() {
         prev_in_battle = now_in_battle;
         active_mode = now_mode;
         have_rt_tick = false;
+        fast_poll_budget = 0;
         pending_mode_discontinuity = true;
         if (cfg_.campaign_poll) {
             cfg_.campaign_poll->set_active_epoch(cfg_.session_generation, static_cast<uint32_t>(now_mode));
@@ -682,6 +694,7 @@ void SimOwner::thread_main() {
         if (stop_requested_.load(std::memory_order_acquire)) break;
         if (service_park_if_requested(*session, have_rt_tick)) {
             sync_mode_transition();
+            fast_poll_budget = 0;
             if (cfg_.campaign_poll) cfg_.campaign_poll->reset_schedule();
         }
         if (stop_requested_.load(std::memory_order_acquire)) break;
@@ -741,6 +754,7 @@ void SimOwner::thread_main() {
             }
             if (entered_hold) {
                 holding_tick_.store(false, std::memory_order_release);
+                fast_poll_budget = 0;
             }
             if (stop_requested_.load(std::memory_order_acquire)) break;
         }
@@ -778,6 +792,7 @@ void SimOwner::thread_main() {
                     }
                 }
                 holding_tick_.store(false, std::memory_order_release);
+                fast_poll_budget = 0;
                 if (mode_changed_in_gate) continue;
                 if (gate_cancelled || stop_requested_.load(std::memory_order_acquire)) break;
             }
@@ -798,7 +813,26 @@ void SimOwner::thread_main() {
         PollDecision poll_decision{};
         if (use_campaign_poll) {
             bool fired_pacing_hook = false;
-            while (!stop_requested_.load(std::memory_order_acquire)) {
+            bool fast_burst_tick = false;
+            if (cfg_.fast_clock && fast_poll_budget > 0) {
+                if (cfg_.campaign_poll->has_pending_reset() || session->paused() ||
+                    session->stopped()) {
+                    fast_poll_budget = 0;
+                } else {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    if (queue_.size() < cfg_.queue_capacity && !held_locked() && !park_requested_ &&
+                        pending_ops_.empty()) {
+                        --fast_poll_budget;
+                        fast_burst_tick = true;
+                        poll_decision = PollDecision{true, 0, fast_poll_frame_id};
+                        now_ms = next_fast_clock_ms();
+                        scheduled_ns = profile::now_ns();
+                    } else {
+                        fast_poll_budget = 0;
+                    }
+                }
+            }
+            while (!fast_burst_tick && !stop_requested_.load(std::memory_order_acquire)) {
                 drain_pending_ops(*session);
                 sync_mode_transition();
                 if (stop_requested_.load(std::memory_order_acquire)) break;
@@ -821,7 +855,13 @@ void SimOwner::thread_main() {
                 }
                 poll_decision = cfg_.campaign_poll->drain_next_decision();
                 if (poll_decision.should_tick) {
-                    now_ms = poll_decision.tick_now_ms;
+                    if (cfg_.fast_clock) {
+                        now_ms = next_fast_clock_ms();
+                        fast_poll_budget = cfg_.queue_capacity > 1 ? cfg_.queue_capacity - 1 : 0;
+                        fast_poll_frame_id = poll_decision.frame_id;
+                    } else {
+                        now_ms = poll_decision.tick_now_ms;
+                    }
                     scheduled_ns = profile::now_ns();
                     break;
                 }
@@ -840,84 +880,134 @@ void SimOwner::thread_main() {
             if (use_campaign_poll && !poll_decision.should_tick) continue;
         }
         if (!use_campaign_poll && cfg_.realtime_pacing) {
-            int64_t t0 = 0;
-            {
-                std::lock_guard<std::mutex> lk(mu_);
-                t0 = t0_ns_;
-            }
-            if (have_rt_tick) {
-                scheduled_ns = next_scheduled_ns;
+            if (cfg_.fast_clock) {
                 bool fired_pacing_hook = false;
+                bool aborted_for_hold = false;
                 while (!stop_requested_.load(std::memory_order_acquire)) {
                     drain_pending_ops(*session);
+                    sync_mode_transition();
                     if (stop_requested_.load(std::memory_order_acquire)) break;
                     if (service_park_if_requested(*session, have_rt_tick)) {
+                        sync_mode_transition();
+                        if (cfg_.campaign_poll) cfg_.campaign_poll->reset_schedule();
                         if (stop_requested_.load(std::memory_order_acquire)) break;
-                        const int64_t resume_ns = profile::now_ns();
-                        now_ms = static_cast<uint32_t>(std::max<int64_t>(0, (resume_ns - t0) / 1'000'000));
-                        scheduled_ns = resume_ns;
+                    }
+                    if (cfg_.campaign_poll != nullptr && !session->in_battle()) {
+                        aborted_for_hold = true;
                         break;
                     }
-                    const uint32_t period = session->host().pacing().period_ms();
-                    const int64_t cur_ns = profile::now_ns();
-                    const uint32_t cur_ms = static_cast<uint32_t>(std::max<int64_t>(0, (cur_ns - t0) / 1'000'000));
-                    const uint32_t elapsed = cur_ms - last_rt_ms;
-                    if (elapsed >= period) {
-                        now_ms = cur_ms;
+                    if (cfg_.media_gate &&
+                        cfg_.media_gate->has_active_gate(cfg_.session_generation, session->active_mode_instance())) {
+                        aborted_for_hold = true;
                         break;
                     }
-                    if (!fired_pacing_hook && hooks_.on_pacing_wait) {
-                        fired_pacing_hook = true;
-                        hooks_.on_pacing_wait(next_tick);
-                    }
-                    const int64_t target_ns = t0 + static_cast<int64_t>(last_rt_ms + period) * 1'000'000;
-                    const int64_t rem_ns = target_ns - cur_ns;
-#ifdef _WIN32
-                    if (pacing_timer && stop_event_ && rem_ns > 500'000) {
-                        LARGE_INTEGER due{};
-                        due.QuadPart = -((rem_ns - 250'000) / 100);  // relative 100 ns units
-                        if (SetWaitableTimer(pacing_timer.get(), &due, 0, nullptr, nullptr, FALSE)) {
-                            HANDLE handles[3];
-                            DWORD count = 0;
-                            handles[count++] = stop_event_.get();
-                            if (wake_event_) handles[count++] = wake_event_.get();
-                            handles[count++] = pacing_timer.get();
-                            WaitForMultipleObjects(count, handles, FALSE, INFINITE);
+                    {
+                        std::unique_lock<std::mutex> lk(mu_);
+                        if (held_locked()) {
+                            aborted_for_hold = true;
+                            break;
+                        }
+                        if (queue_.size() < cfg_.queue_capacity) break;
+                        if (!fired_pacing_hook && hooks_.on_pacing_wait) {
+                            lk.unlock();
+                            fired_pacing_hook = true;
+                            hooks_.on_pacing_wait(next_tick);
                             continue;
                         }
+                        diagnostics::Work idle(false);
+                        cv_.wait(lk, [this] {
+                            return stop_requested_.load(std::memory_order_acquire) ||
+                                   queue_.size() < cfg_.queue_capacity || !pending_ops_.empty() ||
+                                   park_requested_ || held_locked();
+                        });
                     }
-                    if (rem_ns > 0 && rem_ns <= 500'000) {
-                        std::this_thread::yield();
-                        continue;
-                    }
-                    if (stop_event_ && wake_event_) {
-                        const DWORD wait_ms = static_cast<DWORD>(period - elapsed);
-                        HANDLE handles[2] = {stop_event_.get(), wake_event_.get()};
-                        WaitForMultipleObjects(2, handles, FALSE, wait_ms);
-                        continue;
-                    }
-#endif
-                    const uint32_t wait_ms = period - elapsed;
-                    std::unique_lock<std::mutex> lk(mu_);
-                    cv_.wait_for(lk, std::chrono::milliseconds(wait_ms), [this] {
-                        return stop_requested_.load(std::memory_order_acquire) || !pending_ops_.empty() ||
-                               park_requested_;
-                    });
                 }
                 if (stop_requested_.load(std::memory_order_acquire)) break;
+                if (aborted_for_hold) continue;
+                now_ms = next_fast_clock_ms();
+                scheduled_ns = profile::now_ns();
             } else {
-                const int64_t cur_ns = profile::now_ns();
-                now_ms = static_cast<uint32_t>(std::max<int64_t>(0, (cur_ns - t0) / 1'000'000));
-                scheduled_ns = cur_ns;
+                int64_t t0 = 0;
+                {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    t0 = t0_ns_;
+                }
+                if (have_rt_tick) {
+                    scheduled_ns = next_scheduled_ns;
+                    bool fired_pacing_hook = false;
+                    while (!stop_requested_.load(std::memory_order_acquire)) {
+                        drain_pending_ops(*session);
+                        if (stop_requested_.load(std::memory_order_acquire)) break;
+                        if (service_park_if_requested(*session, have_rt_tick)) {
+                            if (stop_requested_.load(std::memory_order_acquire)) break;
+                            const int64_t resume_ns = profile::now_ns();
+                            now_ms = static_cast<uint32_t>(std::max<int64_t>(0, (resume_ns - t0) / 1'000'000));
+                            scheduled_ns = resume_ns;
+                            break;
+                        }
+                        const uint32_t period = session->host().pacing().period_ms();
+                        const int64_t cur_ns = profile::now_ns();
+                        const uint32_t cur_ms = static_cast<uint32_t>(std::max<int64_t>(0, (cur_ns - t0) / 1'000'000));
+                        const uint32_t elapsed = cur_ms - last_rt_ms;
+                        if (elapsed >= period) {
+                            now_ms = cur_ms;
+                            break;
+                        }
+                        if (!fired_pacing_hook && hooks_.on_pacing_wait) {
+                            fired_pacing_hook = true;
+                            hooks_.on_pacing_wait(next_tick);
+                        }
+                        const int64_t target_ns = t0 + static_cast<int64_t>(last_rt_ms + period) * 1'000'000;
+                        const int64_t rem_ns = target_ns - cur_ns;
+#ifdef _WIN32
+                        if (pacing_timer && stop_event_ && rem_ns > 500'000) {
+                            LARGE_INTEGER due{};
+                            due.QuadPart = -((rem_ns - 250'000) / 100);  // relative 100 ns units
+                            if (SetWaitableTimer(pacing_timer.get(), &due, 0, nullptr, nullptr, FALSE)) {
+                                HANDLE handles[3];
+                                DWORD count = 0;
+                                handles[count++] = stop_event_.get();
+                                if (wake_event_) handles[count++] = wake_event_.get();
+                                handles[count++] = pacing_timer.get();
+                                WaitForMultipleObjects(count, handles, FALSE, INFINITE);
+                                continue;
+                            }
+                        }
+                        if (rem_ns > 0 && rem_ns <= 500'000) {
+                            std::this_thread::yield();
+                            continue;
+                        }
+                        if (stop_event_ && wake_event_) {
+                            const DWORD wait_ms = static_cast<DWORD>(period - elapsed);
+                            HANDLE handles[2] = {stop_event_.get(), wake_event_.get()};
+                            WaitForMultipleObjects(2, handles, FALSE, wait_ms);
+                            continue;
+                        }
+#endif
+                        const uint32_t wait_ms = period - elapsed;
+                        std::unique_lock<std::mutex> lk(mu_);
+                        cv_.wait_for(lk, std::chrono::milliseconds(wait_ms), [this] {
+                            return stop_requested_.load(std::memory_order_acquire) || !pending_ops_.empty() ||
+                                   park_requested_;
+                        });
+                    }
+                    if (stop_requested_.load(std::memory_order_acquire)) break;
+                } else {
+                    const int64_t cur_ns = profile::now_ns();
+                    now_ms = static_cast<uint32_t>(std::max<int64_t>(0, (cur_ns - t0) / 1'000'000));
+                    scheduled_ns = cur_ns;
+                }
             }
         }
 
+        diagnostics::Work busy;
         const int64_t t_start = profile::now_ns();
         const bool ticked = (use_campaign_poll || cfg_.realtime_pacing) ? session->loop_iteration(now_ms) : session->tick();
         if (use_campaign_poll && cfg_.campaign_poll) {
             cfg_.campaign_poll->record_tick_outcome(poll_decision.frame_id, ticked);
         }
         if (!ticked) {
+            fast_poll_budget = 0;
             sync_mode_transition();
             if (use_campaign_poll) continue;
             if (cfg_.realtime_pacing) {
@@ -926,6 +1016,7 @@ void SimOwner::thread_main() {
                 idle_passes_.fetch_add(1, std::memory_order_relaxed);
                 const auto wait = std::chrono::milliseconds(session->stopped() ? 250 : 1);
                 std::unique_lock<std::mutex> lk(mu_);
+                diagnostics::Work idle(false);
                 cv_.wait_for(lk, wait, [this] {
                     return stop_requested_.load(std::memory_order_acquire) || !pending_ops_.empty() ||
                            park_requested_ || held_locked();
@@ -944,7 +1035,7 @@ void SimOwner::thread_main() {
         sync_mode_transition();
         ++ticks;
         ++seq;
-        if (!use_campaign_poll && cfg_.realtime_pacing) {
+        if (!use_campaign_poll && cfg_.realtime_pacing && !cfg_.fast_clock) {
             have_rt_tick = true;
             last_rt_ms = now_ms;
             int64_t t0 = 0;

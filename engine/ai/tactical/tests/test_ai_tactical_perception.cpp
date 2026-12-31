@@ -38,6 +38,7 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/objects/enums.hpp"  // A2k t06
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 #if defined(ALAMO_AI_TACTICAL_HAVE_VFS)
@@ -74,7 +75,9 @@ static TacticalPerceptionConfig test_config() {
 }
 
 // ---------------------------------------------------------------------------------- world builders
+namespace {
 enum : int32_t { kTank = 0, kTrooper = 1, kPad = 2, kBarracks = 3, kHero = 4, kStarDestroyer = 5, kXWing = 6, kTurret = 7 };
+}  // namespace
 
 static void add_types(PerceptionWorld& w) {
     auto t = [&](const char* name, uint64_t cat, float power, bool hero = false) {
@@ -424,6 +427,8 @@ static void test_grid_projection() {
     CHECK(h.category_union() != 0 && h.cell_force(w, tcell, any) > 0.0f);
 }
 
+namespace {
+
 // ---------------------------------------------------------------------------------- tokens
 struct Fixture {
     PerceptionWorld w = land_world(kLandOff);
@@ -504,11 +509,21 @@ struct Fixture {
     }
 };
 
+}  // namespace
+
 static void test_tokens() {
     Fixture f;
     // ---- Game ----
     CHECK(f.val("Game.Age") == static_cast<double>(30.0f * (1.0f / 30.0f)));
     CHECK(f.val("Game.IsCampaignGame") == 0.0);
+    CHECK(f.val("Game.ActiveStoryGoalCount") == 0.0);
+    CHECK(f.val("Game.TimeSinceStoryPopup") == 0.0);
+    {
+        Fixture t;
+        t.w.story = alamo::ai::StoryPerception::at(110, 1, 20);
+        CHECK(t.val("Game.ActiveStoryGoalCount") == 1.0);
+        CHECK(t.val("Game.TimeSinceStoryPopup") == 90.0f * (1.0f / 30.0f));
+    }
     {  // #243: Game.Timeline (0x6e2140) = mode +0x9C, the highest tech level among the players (the era).
         Fixture t;
         for (size_t i = 0; i < t.w.players.size(); ++i) t.w.players[i].tech_level = static_cast<float>(i == 2 ? 4 : 1 + i % 2);
@@ -1486,7 +1501,7 @@ static void test_category_mask_from_enums() {
     CHECK(p.config().category_mask("Mod_Walker") == 0x8000000000ull);
 }
 
-void test_zone_locator_and_parallel_init() {
+static void test_zone_locator_and_parallel_init() {
     auto pack = [](uint32_t x, uint32_t y) -> uint32_t { return x | (y << 16); };
     // Dense ZoneLocator grid: first zone wins on overlap, outside returns -1.
     std::vector<HintZone> zones;
@@ -1537,30 +1552,34 @@ void test_zone_locator_and_parallel_init() {
     }
 }
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_ai_tactical_perception_tests") {
     const char* golden = nullptr;
     const char* write_golden = nullptr;
     for (int i = 1; i + 1 < argc; ++i) {
         if (std::strcmp(argv[i], "--golden") == 0) golden = argv[++i];
         else if (std::strcmp(argv[i], "--write-golden") == 0) write_golden = argv[++i];
     }
-    test_cache_rules();
-    test_grid_geometry();
-    test_grid_projection();
-    test_tokens();
-    test_duplicate_zone_names();
-    test_open_pad_types();
-    test_script_hook();
-    test_zone_threat();
-    test_lua_functions();
-    test_a1g_readings();
-    test_category_mask_from_enums();  // A2k t06
-    test_zone_locator_and_parallel_init();
-    test_scenario(golden, write_golden);
-    test_scenario_save();
+    if (::alamo::test::run_synthetic_part()) {
+        test_cache_rules();
+        test_grid_geometry();
+        test_grid_projection();
+        test_tokens();
+        test_duplicate_zone_names();
+        test_open_pad_types();
+        test_script_hook();
+        test_zone_threat();
+        test_lua_functions();
+        test_a1g_readings();
+        test_category_mask_from_enums();  // A2k t06
+        test_zone_locator_and_parallel_init();
+        test_scenario(golden, write_golden);
+        test_scenario_save();
+    }
+    if (::alamo::test::run_retail_part()) {
 #if defined(ALAMO_AI_TACTICAL_HAVE_VFS)
-    test_real_data();
+        test_real_data();
 #endif
+    }
     if (g_fail) {
         std::printf("alamo_ai_tactical_perception_tests: %d failure(s)\n", g_fail);
         return 1;

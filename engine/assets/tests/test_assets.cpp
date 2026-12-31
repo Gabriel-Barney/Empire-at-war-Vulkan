@@ -743,6 +743,214 @@ void test_png() {
     bad[bad.size() - 30] ^= 0xFF;  // inside the stored block header / data
     (void)decode_texture(bad, t, &err);  // must not crash; result either way
     CHECK(!decode_texture(png_file(70000, 70000, 8, 6, 0, {}), t, &err));
+
+    // decode_png_no_mips: mip_levels == 1, exact pixel match to mip 0 of decode_png (which builds the full chain).
+    {
+        Bytes raw;
+        for (std::uint32_t y = 0; y < 12; ++y) {
+            raw.push_back(static_cast<std::uint8_t>(y % 5));  // exercise all 5 PNG filters (None, Sub, Up, Avg, Paeth)
+            for (std::uint32_t x = 0; x < 16 * 3; ++x) raw.push_back(static_cast<std::uint8_t>((y * 31u + x * 7u) & 0xFFu));
+        }
+        Bytes p = png_file(16, 12, 8, 2, 0, raw);
+        TextureAsset full, nomip;
+        CHECK(decode_png(p, full, &err));
+        CHECK(decode_png_no_mips(p, nomip, &err));
+        CHECK(full.mip_levels == 5 && nomip.mip_levels == 1 && nomip.levels.size() == 1);
+        CHECK(nomip.width == 16 && nomip.height == 12 && nomip.format == TextureFormat::BGRA8);
+        CHECK(nomip.data.size() == 16u * 12u * 4u);
+        CHECK(full.level(0, 0) && full.level_bytes(*full.level(0, 0)).size() == nomip.data.size());
+        CHECK(std::memcmp(full.data.data(), nomip.data.data(), nomip.data.size()) == 0);
+    }
+
+    // Huffman LUT & RFC 1951 edge cases: fixed + multi-block align, dynamic long (>10-bit) codes,
+    // exact-EOF EOB without trailing bytes, truncated mid-symbol, over-subscribed, incomplete trees.
+    {
+        auto png_with_zlib = [](std::uint32_t w, std::uint32_t h, std::uint8_t ctype, const Bytes& z) {
+            auto be = [](Bytes& b, std::uint32_t v) {
+                for (int i = 3; i >= 0; --i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+            };
+            Bytes out{137, 80, 78, 71, 13, 10, 26, 10};
+            auto ch = [&](const char* type, const Bytes& d) {
+                be(out, static_cast<std::uint32_t>(d.size()));
+                out.insert(out.end(), type, type + 4);
+                out.insert(out.end(), d.begin(), d.end());
+                be(out, 0);
+            };
+            Bytes ihdr;
+            be(ihdr, w);
+            be(ihdr, h);
+            ihdr.insert(ihdr.end(), {8, ctype, 0, 0, 0});
+            ch("IHDR", ihdr);
+            ch("IDAT", z);
+            ch("IEND", {});
+            return out;
+        };
+        struct BitPack {
+            Bytes b{0x78, 0x01};
+            std::uint64_t cur = 0;
+            int cnt = 0;
+            void put(std::uint32_t v, int n) {
+                cur |= std::uint64_t(v) << cnt;
+                cnt += n;
+                while (cnt >= 8) {
+                    b.push_back(static_cast<std::uint8_t>(cur & 0xFFu));
+                    cur >>= 8;
+                    cnt -= 8;
+                }
+            }
+            void put_huff(std::uint32_t code, int n) {
+                std::uint32_t rev = 0;
+                for (int i = 0; i < n; ++i) rev = (rev << 1) | ((code >> i) & 1u);
+                put(rev, n);
+            }
+            void flush_align() {
+                if (cnt > 0) {
+                    b.push_back(static_cast<std::uint8_t>(cur & 0xFFu));
+                    cur = 0;
+                    cnt = 0;
+                }
+            }
+        };
+
+        // 1) Fixed Huffman block (with d == 1 RLE copy, d == 3 overlapping copy, and d == 9 non-overlapping copy)
+        //    followed by a stored block to verify Bits::align() rewinds prefetched bytes, with ZERO trailing bytes.
+        {
+            BitPack bp;
+            bp.put(0, 1);  // BFINAL = 0
+            bp.put(1, 2);  // BTYPE = 01 (fixed)
+            // Row 0 of 5x2 RGB (filter=0 + 15 bytes): [0, 10, 10, 10, 10, 20, 30, 10, 20, 30, 10, 20, 30, 10, 20, 30]
+            auto put_flit = [&](std::uint8_t lit) {
+                if (lit < 144) bp.put_huff(0x30u + lit, 8);
+                else bp.put_huff(0x190u + (lit - 144u), 9);
+            };
+            put_flit(0);
+            put_flit(10);
+            bp.put_huff(257 - 256, 7);  // len 3 (d == 1 -> three more 10s)
+            bp.put_huff(0, 5);          // dist 1
+            put_flit(20);
+            put_flit(30);
+            bp.put_huff(260 - 256, 7);  // len 6 (d == 3 < len -> [10,20,30,10,20,30])
+            bp.put_huff(2, 5);          // dist 3
+            bp.put_huff(257 - 256, 7);  // len 3 (d == 9 >= len -> [10,20,30] from offset 4)
+            bp.put_huff(6, 5);          // dist code 6 = base 9, 2 extra bits
+            bp.put(0, 2);               // extra 0 -> dist 9
+            bp.put_huff(0, 7);          // EOB (256)
+            // Second block: stored (BFINAL = 1, BTYPE = 00) for row 1: [0, 1..15]
+            bp.put(1, 1);
+            bp.put(0, 2);
+            bp.flush_align();
+            const Bytes row1 = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+            const std::uint16_t n = static_cast<std::uint16_t>(row1.size());
+            const std::uint16_t nn = static_cast<std::uint16_t>(~n);
+            bp.b.push_back(static_cast<std::uint8_t>(n & 0xFFu));
+            bp.b.push_back(static_cast<std::uint8_t>(n >> 8));
+            bp.b.push_back(static_cast<std::uint8_t>(nn & 0xFFu));
+            bp.b.push_back(static_cast<std::uint8_t>(nn >> 8));
+            bp.b.insert(bp.b.end(), row1.begin(), row1.end());
+            TextureAsset tx;
+            CHECK(decode_png_no_mips(png_with_zlib(5, 2, 2, bp.b), tx, &err));
+            CHECK(tx.width == 5 && tx.height == 2 && tx.data.size() == 40);
+            if (tx.data.size() == 40) {
+                CHECK(tx.data[2] == 10 && tx.data[1] == 10 && tx.data[0] == 10);   // (0,0) RGB=(10,10,10)
+                CHECK(tx.data[6] == 10 && tx.data[5] == 20 && tx.data[4] == 30);   // (1,0) RGB=(10,20,30)
+                CHECK(tx.data[10] == 10 && tx.data[9] == 20 && tx.data[8] == 30);  // (2,0) RGB=(10,20,30)
+                CHECK(tx.data[18] == 10 && tx.data[17] == 20 && tx.data[16] == 30);// (4,0) RGB=(10,20,30) via d=9
+                CHECK(tx.data[22] == 1 && tx.data[21] == 2 && tx.data[20] == 3);   // (0,1) RGB=(1,2,3)
+            }
+        }
+
+        // 2) Dynamic Huffman block with a 12-bit code (> 10-bit LUT) and exact-EOF EOB (no trailing adler bytes).
+        //    Tree: 11 dummy symbols at lengths 1..11 (one each) + symbol 0 (len 12), symbol 42 (len 13), symbol 256 (len 13).
+        //    Kraft sum: 1/2 + 1/4 + ... + 1/2048 + 1/4096 + 2/8192 = 1.0 (complete tree!).
+        {
+            std::uint8_t lit_lens[257] = {};
+            for (int l = 1; l <= 11; ++l) lit_lens[l] = static_cast<std::uint8_t>(l);  // symbols 1..11 have lengths 1..11
+            lit_lens[0] = 12;    // code 0xFFE (12 bits)
+            lit_lens[42] = 13;   // code 0x1FFE (13 bits)
+            lit_lens[256] = 13;  // code 0x1FFF (13 bits) -> EOB is 13 bits at the very end of the stream!
+
+            BitPack bp;
+            bp.put(1, 1);         // BFINAL = 1
+            bp.put(2, 2);         // BTYPE = 10 (dynamic)
+            bp.put(257 - 257, 5); // HLIT = 0 (257 lit/len codes)
+            bp.put(1 - 1, 5);     // HDIST = 0 (1 dist code, length 0)
+            bp.put(19 - 4, 4);    // HCLEN = 15 (all 19 code-length codes)
+            // Code-length alphabet: give symbols 0..15 length 4 (complete 16-symbol tree), 16..18 length 0.
+            static constexpr std::uint8_t kOrder[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
+            for (int i = 0; i < 19; ++i) bp.put(kOrder[i] < 16 ? 4u : 0u, 3);
+            // Emit 257 lit lengths + 1 dist length (0) using the 4-bit canonical codes (code = symbol for 0..15).
+            for (int i = 0; i < 257; ++i) bp.put_huff(lit_lens[i], 4);
+            bp.put_huff(0, 4);
+            // Encode 1x1 RGB raw scanline: [0, 42, 42, 42] followed by EOB (256), with NO trailing bytes!
+            bp.put_huff(0xFFEu, 12);   // filter byte 0
+            bp.put_huff(0x1FFEu, 13);  // R = 42
+            bp.put_huff(0x1FFEu, 13);  // G = 42
+            bp.put_huff(0x1FFEu, 13);  // B = 42
+            bp.put_huff(0x1FFFu, 13);  // EOB (256)
+            bp.flush_align();
+
+            TextureAsset tx;
+            CHECK(decode_png_no_mips(png_with_zlib(1, 1, 2, bp.b), tx, &err));
+            CHECK(tx.width == 1 && tx.height == 1 && tx.data.size() == 4);
+            if (tx.data.size() == 4) CHECK(tx.data[0] == 42 && tx.data[1] == 42 && tx.data[2] == 42 && tx.data[3] == 255);
+
+            // Truncating the last byte cuts EOB short -> must fail cleanly.
+            Bytes trunc_eob = bp.b;
+            trunc_eob.pop_back();
+            CHECK(!decode_png_no_mips(png_with_zlib(1, 1, 2, trunc_eob), tx, &err));
+        }
+
+        // 3) Truncated mid-LUT-symbol near EOF: fixed block with only 4 bits left (0000), which zero-pads to 7-bit EOB 0000000.
+        //    Must fail because len (7) > b.cnt (4).
+        {
+            // Byte 0x03 = bits [1 (BFINAL), 1, 0 (BTYPE=01), 0, 0, 0, 0, 0] -> only 5 zero bits after header, < 7 bits for EOB!
+            const Bytes short_fixed = {0x78, 0x01, 0x03};
+            TextureAsset tx;
+            CHECK(!decode_png_no_mips(png_with_zlib(1, 1, 2, short_fixed), tx, &err));
+        }
+
+        // 4) Over-subscribed dynamic tree (three 1-bit codes) -> rejected cleanly.
+        {
+            BitPack bp;
+            bp.put(1, 1);
+            bp.put(2, 2);
+            bp.put(0, 5);
+            bp.put(0, 5);
+            bp.put(15, 4);
+            // Give three code-length symbols length 1 -> over-subscribed.
+            for (int i = 0; i < 19; ++i) bp.put(i < 3 ? 1u : 0u, 3);
+            bp.flush_align();
+            TextureAsset tx;
+            CHECK(!decode_png_no_mips(png_with_zlib(1, 1, 2, bp.b), tx, &err));
+        }
+
+        // 5) Incomplete dynamic tree where the stream feeds an unassigned code (1-symbol tree: code 0 assigned, stream has 1).
+        {
+            BitPack bp;
+            bp.put(1, 1);
+            bp.put(2, 2);
+            bp.put(0, 5);
+            bp.put(0, 5);
+            bp.put(15, 4);
+            static constexpr std::uint8_t kOrder[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
+            for (int i = 0; i < 19; ++i) bp.put(kOrder[i] < 16 ? 4u : 0u, 3);
+            // Only symbol 256 has length 1 (code 0); code 1 is unassigned.
+            for (int i = 0; i < 256; ++i) bp.put_huff(0, 4);
+            bp.put_huff(1, 4);  // sym 256 -> len 1
+            bp.put_huff(0, 4);  // dist 0 -> len 0
+            bp.put(1, 1);       // unassigned code 1!
+            bp.flush_align();
+            TextureAsset tx;
+            CHECK(!decode_png_no_mips(png_with_zlib(1, 1, 2, bp.b), tx, &err));
+        }
+
+        // 6) Tiny corrupt IDAT claiming 4096x4096 (bounded reserve, fails cleanly) + invalid PNG filter type 5.
+        {
+            TextureAsset tx;
+            CHECK(!decode_png_no_mips(png_with_zlib(4096, 4096, 2, {0x78, 0x01, 0xFF, 0xFF}), tx, &err));
+            CHECK(!decode_png_no_mips(png_file(2, 1, 8, 2, 0, {5, 1, 2, 3, 4, 5, 6}), tx, &err));
+        }
+    }
 }
 
 void test_dds_mod_formats() {
@@ -2131,29 +2339,33 @@ void test_sim_model() {
 }  // namespace
 
 int main() {
-    test_static_model();
-    test_sim_model();
-    test_skinned_model();
-    test_legacy_model();
-    test_vertex_type_override();
-    test_tangents();
-    test_animation_zero_frames();
-    test_animation();
-    test_dds();
-    test_dds_mod_formats();
-    test_png();
-    test_tga();
-    test_bmp();
-    test_mips();
-    test_file_format_mips();
-    test_bmp_named_tga();
-    test_cache();
-    test_lookup_steps();
+    if (::alamo::test::run_synthetic_part()) {
+        test_static_model();
+        test_sim_model();
+        test_skinned_model();
+        test_legacy_model();
+        test_vertex_type_override();
+        test_tangents();
+        test_animation_zero_frames();
+        test_animation();
+        test_dds();
+        test_dds_mod_formats();
+        test_png();
+        test_tga();
+        test_bmp();
+        test_mips();
+        test_file_format_mips();
+        test_bmp_named_tga();
+        test_cache();
+        test_lookup_steps();
+    }
+    if (::alamo::test::run_retail_part()) {
 #if defined(ALAMO_ASSETS_HAVE_VFS)
-    test_real_data();
+        test_real_data();
 #else
-    std::printf("real data: built without alamo_vfs, skipped\n");
+        std::printf("real data: built without alamo_vfs, skipped\n");
 #endif
+    }
     if (g_fail) {
         std::printf("alamo_assets_tests: %d failure(s)\n", g_fail);
         return 1;

@@ -1,5 +1,9 @@
 #include "tactical_ai_impl.hpp"
 
+#include <format>
+
+#include "alamo/core/visual_log.hpp"
+
 namespace alamo::ai::tactical {
 
 void PlayerAi::recompute_paths() {
@@ -46,6 +50,11 @@ void PlayerAi::on_removed(int32_t id) {
     for (Slot& s : slots)
         if (s.alive && s.t.is_unit() && s.t.object_id == id) {
             s.alive = false;
+            // FoC 0x5f7b00, signal 0x10: notify once, before goal service can retire the plan.
+            // Slots are append-only. A later object gets its own slot even if it reuses this id.
+            const auto slot = static_cast<int32_t>(&s - slots.data());
+            for (const auto& [plan, pi] : w->plans)
+                if (pi.player == player && pi.slot == slot) w->plan_event(plan, "Original_Target_Destroyed");
             break;
         }
 }
@@ -152,6 +161,12 @@ bool PlayerAi::plan_candidates(const Goal& g, std::vector<double>& ratio) {
 
 bool PlayerAi::accept_result(Goal& g, uint32_t plan, TacticalPpResult& pp) {
     const std::string& gname = w->defs.goals[g.type].name;
+    ALAMO_VISUAL_LOG(
+        const auto* target = g.target >= 0 ? &slots[static_cast<size_t>(g.target)].t : nullptr;
+        visual_log::note(target && target->is_unit() ? target->object_id : 0, "goal",
+                         std::format("Player {} {} @{} desire {} plan {} {}", player, gname, target ? target->name : "global",
+                                     g.desire, w->library.plans[plan].name, pp.ok ? "accepted" : "vetoed " + pp.last_veto),
+                         static_cast<uint64_t>(w->now)));
     if (!pp.ok) {
         w->stat([&] { return gname + " no potential plan (" + w->library.plans[plan].name + ", failed " + pp.last_veto + ")"; });
         return false;

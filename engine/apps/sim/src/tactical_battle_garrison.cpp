@@ -21,6 +21,8 @@
 #include "tactical_battle_common.hpp"
 #include "alamo/core/frames.hpp"
 #include "alamo/core/sim_crc.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"  // #128
 
 #include "alamo/core/dmath.hpp"
@@ -32,10 +34,10 @@
 #include "alamo/tactical/movement/unit_params.hpp"
 #include "alamo/core/ascii.hpp"
 #include <charconv>
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/anim/anim_types.hpp"
 #include "alamo/sim/sim_anim.hpp"
-#endif
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 
@@ -56,8 +58,7 @@ void TacticalBattle::s4_init() {
     if (capture_.points) return;
     capture_.used = true;
     const int32_t neutral = galaxy_->neutral_player();
-    auto allied = [this](int32_t a, int32_t b) { return a == b || (combat_ && !combat_->is_enemy(a, b)); };
-    garrison_.set_allied(allied);
+    garrison_.set_world(&engagement_);
     garrison_.set_neutral_player(neutral);
     // s78n t18 (FIGHTER_FLYING §7.4): a land squad garrisons as one object, its team container
     garrison_.set_group_fn([this](tg::ObjectId id, tg::GarrisonGroup& g) { return s4_group(id, g); });
@@ -66,12 +67,11 @@ void TacticalBattle::s4_init() {
     const float secs = skirmish_map() ? 0.0f : gc_secs >= 0.0f ? gc_secs : space_ ? cfg_.space_capture_countdown : cfg_.land_capture_countdown;
     capture_.points = std::make_unique<tg::CapturePointSystem>(neutral, 4u, secs > 0.0f ? static_cast<uint32_t>(frames_trunc(30.0f * secs + 0.5f)) : 0u);
     capture_.cash = std::make_unique<tg::CashPointSystem>(30u);  // mcx4 t05
-    capture_.cash->set_neutral_faction([this](int32_t o) { return bt_owner_neutral(o); });  // faction +0x108 Is_Neutral: no payout
-    capture_.points->set_allied(allied);
-    capture_.points->set_neutral_owner([this](int32_t o) { return bt_owner_neutral(o); });  // REMAINING_GAPS §3.3
+    capture_.cash->set_world(&engagement_);
+    capture_.points->set_world(&engagement_);
     // q6 t19 rule (a) (AI_GALACTIC_TOKENS §9.11): a pad holding a UC or a child is never captured (keeps its owner).
     capture_.points->set_suspended([this](tg::ObjectId id) { return !story_state_.script_ctls.empty() && script_unit_control(id).capture_disabled; });  // STY1 t01
-    capture_.points->set_pad_occupied([this](tg::ObjectId id) { return pad_contents(id) != objects::kNoObjectId; });
+    capture_.points->set_pad_has_contents([this](tg::ObjectId id) { return pad_contents(id) != objects::kNoObjectId; });
     capture_.points->set_occupant_owner([this](tg::ObjectId id) {  // rule (b): the first occupant's owner
         return capture_.occupant_owner(garrison_.occupants(id));
     });
@@ -303,21 +303,7 @@ void TacticalBattle::s4_leave(TacticalMode& mode, objects::ObjectId unit, Vec3 a
         combat_->set_position(unit, to_tv(at));
         if (tc::ModifierSet* ms = combat_->unit_modifiers(unit)) ms->remove_source_in_list(tc::ModList::FireRange, kS4RangeSource, kS4RangeCrc);
     }
-    if (u->movable && !movement_->has_unit(unit)) {
-        mv::UnitDesc md = mv::unit_desc_from_type(catalog_->types(), u->type);
-        md.locomotor = mv::locomotor_kind_from_type(catalog_->types(), u->type, space_ ? mv::MoveMode::Space : mv::MoveMode::Land);
-        md.id = unit;
-        md.pos = {at.x, at.y};
-        md.z = at.z;
-        md.yaw_deg = 0.0f;
-        mv_type_extents(md, u->type);  // s78n t20
-        movement_->add_unit(md);
-        (void)movement_->restore_deploy(unit, frame_);  // s78n t26.1 review: deployed on entry -> deployed on exit
-        s4_rejoin_squad(mode, *u, at);
-        // s78n t18 (MOVEMENT §5.3 "Garrison host id"): the host id lasts until the unit's next order - standing beside its
-        // former host it forms no collision object with it (a squad: its container, s4_apply)
-        if (holder != objects::kNoObjectId) (void)movement_->set_garrison_exit(unit, holder);
-    }
+    if (u->movable && !movement_->has_unit(unit)) restore_garrison_mover(mode, *u, at, holder);
     // cu8j t02 (MOVEMENT §4.7.2): the garrison leave 0x37a060 adopts the unit (0x39bcb0, return 0x37a369): one ctor draw
     // when it qualifies (never a team member). [M: its place among the leave's other draws] cu8l t02 (CU8K_T02_T06_RE §3
     // rows 0x3abdf8 / 0x37a369, rule 7): the exit's reposition 0x3abb80 and the leave both adopt; [L] one draw is kept (the
@@ -384,8 +370,8 @@ Vec3 TacticalBattle::s4_squad_leave(TacticalMode& mode, const tg::GarrisonEvent&
         so.to = e.position;
         so.walk = e.kind == tg::GarrisonEventKind::Exited;
         (void)teleport(mode, c.id, so.at, so.walk ? store.facing(ch) : hf);
-        // s78n t18 (exit 0x444dd0 -> 0x37a8d0): the container is unhidden with its squad, at once (the per-tick feed of
-        // apply_speed_factors comes later; a hidden container would refuse the walk-out order)
+        // s78n t18 (exit 0x444dd0 -> 0x37a8d0): the container is unhidden with its squad, at once (the gates of
+        // FactMoment::GarrisonChange come later; a hidden container would refuse the walk-out order)
         (void)movement_->set_pair_gate(c.id, static_cast<mv::ObjectId>(e.holder), false);
         outs.push_back(so);
         if (so.walk) {  // the squad's other members inside the same host leave with it
@@ -603,7 +589,7 @@ void TacticalBattle::s4_apply(TacticalMode& mode) {
     }
     // s78n t18 review: who is inside / walking in changed - the movement pair gates and "hidden" follow at once (a
     // command right after this batch, or a save and load, meets the same gates)
-    if (!events.empty()) feed_pair_gates();
+    if (!events.empty()) refresh_unit_facts(FactMoment::GarrisonChange);
 }
 
 void TacticalBattle::s4_tick(TacticalMode& mode, SimRng& rng) {
@@ -697,7 +683,6 @@ void TacticalBattle::bt_capture_anims(SimRng& rng, uint64_t gframe) {
     // r3h t05 (ABILITIES_HARDPOINTS §4.15, 0x501980): Idle / Transition_Ownership, looped, blend 0, speed 1, index = the
     // faction's Faction_Anim_Subindex pair (0x371070; an unlisted faction or player draws, 0xFFFF). The transition picks
     // the controller's faction, the owner's when the controller's faction is neutral.
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (!capture_.points || capture_.points->anims().empty()) return;
     anim::AnimWorld* w = anim_world_now();
     const GameMode* gm = anim_mode_now();
@@ -741,9 +726,6 @@ void TacticalBattle::bt_capture_anims(SimRng& rng, uint64_t gframe) {
                                static_cast<uint64_t>(static_cast<uint32_t>(a.point)), rng, own);
         if (w->play(a.point, r, &prng, gframe) == anim::PlayResult::Played) ++stats_.anim_plays;
     }
-#else
-    (void)rng, (void)gframe;
-#endif
 }
 
 cmd::RejectReason TacticalBattle::s4_command(TacticalMode& mode, uint8_t player, const cmd::EventData& ev, SimRng& rng) {
@@ -830,8 +812,7 @@ cmd::RejectReason TacticalBattle::order_garrison(TacticalMode& mode, uint8_t pla
         ids.push_back(id);
     }
     if (ids.empty()) return refused_host ? R::InvalidTarget : R::InvalidUnit;  // InvalidTarget: hostile host
-    fleet_state_.clear_queues(ids);
-    raise_order_replaced(ids);  // garrison enter (A1_READINGS §33.3 [M: raised at the order])
+    end_for_order(NewOrder::EnterGarrison, ids);  // A1_READINGS §33.3 [M: raised at the order]
     const uint32_t n = s4_approach(mode, ids, holder, rng, false);
     // s78n t18 / t20 batch 2 (MOVEMENT §5.3 "Hover in full", GARRISON_HOVER vf +0xe0 0x635ee0): a hover transport whose
     // slot a unit reserves is stopped (0x3a9880: s4_approach's reservation hold), lowers and deploys.
@@ -937,7 +918,7 @@ cmd::RejectReason TacticalBattle::order_leave_garrison(TacticalMode& mode, uint8
         const Vec3 f = store.exists(hh) ? store.facing(hh) : Vec3{1.0f, 0.0f, 0.0f};
         if (garrison_.order_exit(id, p, f, frame_)) {
             ++n;
-            raise_order_replaced(id);  // garrison exit (A1_READINGS §33.3)
+            end_for_order(NewOrder::LeaveGarrison, std::span<const objects::ObjectId>(&id, 1));  // A1_READINGS §33.3
             // s78n t18 / t20 batch 2 (GARRISON_HOVER vf +0xe8 0x635fc0, MOVEMENT §5.3 "Hover in full"): a hover
             // transport asked to eject is stopped (0x3a9880), lowers and deploys.
             if (const tg::HolderDesc* hd = garrison_.holder_desc(holder); movement_ && hd && hd->kind == tg::HolderKind::Hover) {

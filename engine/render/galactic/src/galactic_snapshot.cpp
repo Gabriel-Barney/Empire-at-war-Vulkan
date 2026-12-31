@@ -138,31 +138,57 @@ std::optional<materials::float4> simplified_faction_color(bool local_faction, bo
     return std::nullopt;                             // faction <Color> (+0xa8) [H]
 }
 
-std::vector<std::optional<materials::float4>> simplified_owner_colors(const galactic::GalacticSim& sim, int32_t local_player,
-                                                                      const SimplifiedColors& s) {
-    std::vector<std::optional<materials::float4>> out(sim.players().size());
-    if (!s.on || local_player < 0 || static_cast<size_t>(local_player) >= sim.players().size()) return out;  // no local player
-    const galactic::GalacticRules& rules = sim.rules();
-    const uint32_t mine = sim.players()[static_cast<size_t>(local_player)].faction;
+namespace {
+std::vector<std::optional<materials::float4>> simplified_colors_of(const galactic::GalacticRules& rules, std::span<const uint32_t> player_factions,
+                                                                   int32_t local_player, const SimplifiedColors& s) {
+    std::vector<std::optional<materials::float4>> out(player_factions.size());
+    if (!s.on || local_player < 0 || static_cast<size_t>(local_player) >= out.size()) return out;  // no local player
+    const uint32_t mine = player_factions[static_cast<size_t>(local_player)];
     for (size_t p = 0; p < out.size(); ++p) {
-        const uint32_t fi = sim.players()[p].faction;
+        const uint32_t fi = player_factions[p];
         if (fi < rules.factions.size())
             out[p] = simplified_faction_color(fi == mine, rules.factions[fi].is_playable, rules.factions[fi].is_neutral, s);
     }
     return out;
 }
+}  // namespace
 
-std::vector<std::optional<materials::float4>> battle_owner_display_colors(const galactic::GalacticSim& sim,
+std::vector<std::optional<materials::float4>> simplified_owner_colors(const galactic::GalacticSim& sim, int32_t local_player,
+                                                                      const SimplifiedColors& s) {
+    std::vector<uint32_t> factions;
+    factions.reserve(sim.players().size());
+    for (const auto& p : sim.players()) factions.push_back(p.faction);
+    return simplified_colors_of(sim.rules(), factions, local_player, s);
+}
+
+std::vector<std::optional<materials::float4>> battle_owner_display_colors(const galactic::GalacticRules& rules,
+                                                                          std::span<const uint32_t> player_factions,
                                                                           std::span<const FactionColor> factions,
                                                                           int32_t local_player, const SimplifiedColors& simplified) {
-    std::vector<std::optional<materials::float4>> out = simplified_owner_colors(sim, local_player, simplified);
-    const galactic::GalacticRules& rules = sim.rules();
+    std::vector<std::optional<materials::float4>> out = simplified_colors_of(rules, player_factions, local_player, simplified);
     for (size_t p = 0; p < out.size(); ++p) {
         if (out[p]) continue;
-        const uint32_t fi = sim.players()[p].faction;
+        const uint32_t fi = player_factions[p];
         if (fi >= rules.factions.size() || rules.factions[fi].is_neutral) continue;
         materials::float4 c;
         if (faction_map_color(factions, rules.factions[fi].name, c)) out[p] = c;
+    }
+    return out;
+}
+
+std::vector<std::optional<materials::float4>> skirmish_rules_owner_colors(const galactic::GalacticRules& rules,
+                                                                          std::span<const uint32_t> player_factions) {
+    // Factions 0..5 take the bright yellow, green, cyan, blue, purple and gray; the next ones the MP order, then the bright ones.
+    static constexpr std::array<uint32_t, 22> kRgb{0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0xff00ff, 0x808080, 0xdf0000, 0x0000df,
+                                                   0x00df00, 0xdf6f00, 0x00dfdf, 0xdf00df, 0xdfdf00, 0x606060, 0xff0000, 0xff7f00,
+                                                   0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0xff00ff, 0x808080};
+    std::vector<std::optional<materials::float4>> out(player_factions.size());
+    for (size_t p = 0; p < out.size(); ++p) {
+        const uint32_t fi = player_factions[p];
+        if (fi >= rules.factions.size() || fi >= kRgb.size() || rules.factions[fi].is_neutral) continue;
+        const uint32_t c = kRgb[fi];
+        out[p] = materials::float4{static_cast<float>(c >> 16) / 255.0f, static_cast<float>(c >> 8 & 0xff) / 255.0f,
+                                   static_cast<float>(c & 0xff) / 255.0f, 1.0f};
     }
     return out;
 }
@@ -195,6 +221,18 @@ GalacticPalette make_galactic_palette(const galactic::GalacticSim& sim, std::spa
 const GalacticFleetSnap* GalacticSnapshot::find_fleet(ObjectId id) const {
     const auto it = std::lower_bound(fleets.begin(), fleets.end(), id, [](const GalacticFleetSnap& f, ObjectId v) { return f.id < v; });
     return it != fleets.end() && it->id == id ? &*it : nullptr;
+}
+
+std::optional<Vec3> GalacticSnapshot::unit_container_position(uint32_t type) const {
+    if (!panels || type == galactic::kNoIndex) return std::nullopt;
+    // FLASH_FLEET_WITH_UNIT uses simulation order (panels), not the map's object id order.
+    const auto matches = [type](const auto& unit) { return unit.type == type; };
+    for (const auto& group : panels->fleets.fleets)
+        if (std::ranges::any_of(group.members, matches))
+            if (const auto* fleet = find_fleet(static_cast<ObjectId>(group.id))) return fleet->position;
+    for (const auto& planet : panels->planets.planets)
+        if (std::ranges::any_of(planet.surface, matches)) return planet.position;
+    return std::nullopt;
 }
 
 uint64_t GalacticSnapshot::digest() const {

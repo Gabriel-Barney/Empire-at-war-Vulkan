@@ -1,11 +1,13 @@
+#include "battle_hooks.hpp"
 #include "tactical_battle_internal.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 
 void TacticalBattle::set_animation(SimAnimation* anim) {
     anim_ = anim;
-#ifdef ALAMO_SIM_HAVE_ANIM
     // mcx4 t11 (MCX4_T11_T12_RE_ANSWERS §B4 "Blend times"): the GameConstants locomotor blends; the idle behaviour's
     // global (idle_blend_seconds) stays the service's own.
     if (!anim_ || !catalog_) return;
@@ -18,12 +20,10 @@ void TacticalBattle::set_animation(SimAnimation* anim) {
     t.team_crouch_move_blend_seconds = b.team_crouch_move;
     t.infantry_turn_blend_seconds = b.infantry_turn;
     anim_->set_tunables(t);
-#endif
 }
 
 void TacticalBattle::play_turn_clip_events(SimRng& rng, uint64_t gframe) {
     std::vector<mv::MovementSystem::TurnClipEvent> ev = movement_->take_turn_clip_events();
-#ifdef ALAMO_SIM_HAVE_ANIM
     // s78l t02 (MOVEMENT §3.5.1 "Arrival turn, details"), in the movement's order (ascending id): a clip event plays
     // `anim` with index 0xFFFF (synced variant draw only when the clip has >= 2 variants), loop 0, at ev.speed, blend
     // ev.blend when >= 0 (the locomotor caps it with GC InfantryTurnBlendTime 0x140b16d28), else the clip's global ([port] the move blend tunable: the
@@ -55,53 +55,32 @@ void TacticalBattle::play_turn_clip_events(SimRng& rng, uint64_t gframe) {
         if (m && m->variant_count(e.anim) < 2) r.index = 0;  // one variant: no draw (0x1ffb40 returns at once)
         if (w->play(e.id, r, &rng, gframe) == anim::PlayResult::Played) ++stats_.anim_plays;
     }
-#else
-    (void)rng, (void)gframe;
-#endif
 }
 
 anim::AnimWorld* TacticalBattle::anim_world_now() const {
-#ifdef ALAMO_SIM_HAVE_ANIM
     return hooks_ ? hooks_->world() : nullptr;
-#else
-    return nullptr;
-#endif
 }
 
 int32_t TacticalBattle::world_clip_type(objects::ObjectId id) const {
-#ifdef ALAMO_SIM_HAVE_ANIM
     const anim::AnimWorld* w = anim_world_now();
     if (w && w->contains(static_cast<anim::ObjectId>(id))) return w->current_type(static_cast<anim::ObjectId>(id));
-#else
-    (void)id;
-#endif
     return -1;
 }
 
 const GameMode* TacticalBattle::anim_mode_now() const {
-#ifdef ALAMO_SIM_HAVE_ANIM
     return hooks_ ? hooks_->anim_mode() : nullptr;
-#else
-    return nullptr;
-#endif
 }
 
 bool TacticalBattle::anim_engaged_clip(objects::ObjectId id) const {
     // cu8g t01 (legacy docs/re/CU8F_T01_T02_T07_RE.md §2.3): HOLSTER_WEAPON's "engaged" clip test - the current animation type is ATTACK
     // (5) or SPINMOVE (0x68). Without the animation service: false.
-#ifdef ALAMO_SIM_HAVE_ANIM
     const anim::AnimWorld* w = hooks_ ? hooks_->world() : nullptr;
     if (!w || !w->contains(id)) return false;
     const int32_t t = w->current_type(id);
     return t == static_cast<int32_t>(anim::kAnimAttack) || t == static_cast<int32_t>(anim::kAnimSpinMove);
-#else
-    (void)id;
-    return false;
-#endif
 }
 
 void TacticalBattle::drive_animation(objects::ObjectStore& store, SimRng& rng, uint64_t gframe) {
-#ifdef ALAMO_SIM_HAVE_ANIM
     // R3 anim: WalkLocomotor (0x61f840, A.7 walk / move / turn rows) and the idle behaviour (0x62e570) for battle
     // units, through SimAnimation::service_locomotor (rules in anim_behaviors.hpp); Berserker state first.
     oi_ability_anims(gframe);  // ability clips made between ticks (Lua, commands after the last tick)
@@ -244,9 +223,6 @@ void TacticalBattle::drive_animation(objects::ObjectStore& store, SimRng& rng, u
         stats_.anim_plays += anim_->service_locomotor(*gm, u.id, in, catalog_->walk_animation_cutoff(), cfg_.min_move_anim_ratio, rng,
                                                       gframe, &presence);
     }
-#else
-    (void)store, (void)rng, (void)gframe;
-#endif
 }
 
 }  // namespace alamo::sim

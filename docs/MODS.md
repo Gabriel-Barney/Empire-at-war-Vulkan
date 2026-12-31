@@ -10,32 +10,149 @@ Retail reverse-engineering notes and other documents that are not in this reposi
 
 ## Comparing retail and the port
 
-Run one game at a time on Windows. Use the same monitor for both runs. From the checkout,
-start retail and capture the visible game window once the scene is ready.
+Run one game at a time with the same installed data. For a previously captured scenario, start with
+`dev.cmd ab verify menu --both-threads --build`. Pass multiple scenario IDs or recipe paths
+(`dev.cmd ab verify menu kuat --both-threads`), or `--all` to verify every promoted retail reference that has a
+matching recipe, to run a multi-scenario suite in one unified HTML and Markdown report. Scenarios sharing the same
+mod stack and resolution share one `alamo_game` boot per simulation thread mode; differing mod stacks or resolutions
+automatically run in separate boots.
+Omit `--build` if the game is current. This runs the development port hidden with audio off and a fixed
+seed (default 1). It compares the retail reference to each simulation mode and the modes to one another
+in a single HTML and Markdown report. With no thread option it runs inline only. Select dedicated only
+with `--sim-thread dedicated`. Use the same ROI, probe and failure thresholds as `compare` below.
+
+For a new reference, use the Windows desktop with Steam. Choose a monitor with `dev.cmd ab list-monitors`.
+Record the scenario, faction, difficulty and inputs so you can match the same event in the port.
 
 ```powershell
-dev.cmd retail-tr -Monitor 1
-dev.cmd retail-tr -Snap -SnapLabel menu
-dev.cmd retail-tr -Stop
+dev.cmd ab start retail --mod tr --monitor 1
+dev.cmd ab snap --label menu --bring-to-front
+dev.cmd ab stop
+dev.cmd ab refs promote <checked-retail-session-dir> menu
+dev.cmd ab verify menu --both-threads --build
 ```
 
-After retail exits, repeat the sequence in the port.
+Live launches default to Thrawn's Revenge. Use `--mod vanilla` for base FoC, a corpus alias (`tr`, `fotr`, `remake`, `aol`),
+a Workshop ID or a folder. Repeat in load order, submod first, for example `--mod MODPATH=Mods/Patch --mod tr`.
+Build the catalog with `dev.cmd build alamo_mod_check` for mod versions and reference promotion.
+Use `--build` for a missing or stale port and `--preset fast|package|debug` to choose the tree. Pass
+`--seed N` to repeat a port run or find its generated seed in `session.json`. The port skips
+intros unless you add `--with-intro`. Its isolated borderless video profile uses 100% UI and render scales,
+neutral gamma (slider 50), and disables upscaling, antialiasing and ambient occlusion. Check warnings against
+the retail registry settings. Use `--inherit-video-options` to start from your personal settings.
+
+`dev.cmd ab status` shows running games and the local session directory. The desktop slot stays with that
+checkout until the game exits. Use `start retail --attach` or `start port --attach` to place an existing game.
+Save progress before `stop` or `start ... --restart`. Only a game launched here can be closed.
+`stop --force` can discard unsaved progress if the game ignores the close request.
+
+Keep the game unobstructed. Use `snap --every 1 --count 5 --dedup` to keep changed frames and `--keep-cursor`
+for hover states. Inspect the PNGs under `build\ab\<session>\shots` alongside `snaps.jsonl`, `session.json`
+and, for the port, `port.log`. After checking an owned retail capture set, run
+`dev.cmd ab refs promote <session-dir> <scenario-id>`. Use `dev.cmd ab refs list` or
+`dev.cmd ab refs show <scenario-id>` in any worktree to find it. The store defaults to
+`%LOCALAPPDATA%\alamo-dev\ab-refs` and accepts an `ALAMO_AB_REF_DIR` override. Keep all captures local.
+
+`dev.cmd retail-tr` and `dev.cmd port-tr` still accept `-Monitor`, `-ModId`, `-List`, `-Status`, `-Attach`,
+`-Snap -SnapLabel menu`, `-Stop` and the other legacy flags. Use `dev.cmd ab start --help` for details.
+
+### Compare stills and motion
+
+Build the native capture and comparison helper with `dev.cmd build ab_tool`. Bursts use it when available.
+For a ten-frame burst at 10 Hz, watch a rectangle in game-window pixels and record the frames whose
+mean absolute RGB change from the preceding sample exceeds 3.
 
 ```powershell
-dev.cmd port-tr -Monitor 1 -UiScale 100
-dev.cmd port-tr -Snap -SnapLabel menu
-dev.cmd port-tr -Stop
+dev.cmd ab snap --label arrival --count 10 --every 0.1 --preview-width 1280 --watch-roi 100,200,64,32 --change-threshold 3
+dev.cmd ab compare <retail-dir-or-scenario-id> <port-dir> --roi radar:100,200,64,32 --probe center:0.5,0.5
 ```
 
-Both launchers default to Thrawn's Revenge. Use `-ModId` to choose another workshop item,
-`-List` for monitor numbers, `-Status` for running windows, or `-Attach` to place an existing window.
-`-Stop` and `-Restart` can close only a game started by that launcher. Save progress first.
-The port launcher uses Python to start the game without a console window. It writes output
-to `build\ab\port-<timestamp>.log`, uses a copy of video settings and accepts `-PortAudio off`.
-Use `-UiScale 100` for the retail HUD scale or omit it to keep the saved scale. The override
-only affects the copy under `build\ab`.
-Keep the game visible and unobstructed during capture. Add `-SnapEvery 1 -SnapCount 5` to
-sample five frames a second apart. Find the PNGs and `snaps.jsonl` in `build\ab\shots`.
+The native path tries DXGI desktop duplication, then PrintWindow and GDI. `--native` requests it for
+a single shot. Check `snaps.jsonl` for acquisition timestamps, the selected backend, preview paths,
+`roi_mae` and `roi_changed`. Use `--dedup` to omit consecutive identical frames.
+
+For recordings set the anchor independently on each side to the same event. Pass the same labels
+and offsets in seconds. For example, take three frames starting 12.4 seconds into a retail video.
+
+```powershell
+dev.cmd ab extract-video retail.mp4 --side retail --mod fotr --anchor 12.4 --offsets 0,31,46 --labels t0,wide,close --width 2560
+```
+
+Use the printed session directory with `compare` or `refs promote`. Check that the installed mod stack
+still matches the recording before promotion. Extraction records the current content fingerprint, source
+dimensions, output dimensions, requested times and decoded frame times. Settings from a recording are unknown.
+
+`compare` pairs labels in occurrence order and lists unmatched frames and settings differences.
+Integer probe coordinates are pixels. Use decimals for normalized positions from 0.0 to 1.0.
+Open `report.html` under `build\ab\reports\<stamp>` for the top-level summary matrix, interactive
+wipe/flicker/1:1 zoom comparator, contact sheets, heatmaps and native crops. `report.md` summarizes the
+results for issues, and `report.json` (`alamo.ab_report` v1) records machine-readable per-shot metrics and
+warnings. Pass `--compare-report <prev/report.json>` to `compare` or `verify` to compute per-shot
+regression deltas against a previous run. `--fail-mae N` limits mean absolute error in RGB byte values.
+`--fail-ssim S` sets a minimum structural similarity on 8×8 luma windows. Both apply per full frame.
+
+### Hidden recipes and live GPU capture
+
+`verify` accepts one or more JSON paths or scenario IDs (looking for `<id>.json` in `build/ab/recipes/`, then
+`tools/ab_recipes/`), or `--all` to discover every promoted retail reference with a matching recipe.
+Use [menu](../tools/ab_recipes/menu.json) or the [base FoC skirmish](../tools/ab_recipes/kuat.json) as a template.
+The optional `scenario` defaults to the filename stem. Reference selection checks the installed content
+fingerprint, reuses the recorded mod order and sets the parity profile to the reference dimensions. If
+several references match, pass `--mod` and/or `--resolution 3840x2160`. Multi-scenario runs group scenarios
+with the same mod stack and resolution into one composite `alamo.ab-script` (`composite_recipe.json`) per
+simulation mode, inserting `return_to_menu` between scenarios and scaling `--timeout-sec` per scenario.
+
+```json
+{
+  "schema": "alamo.ab-script",
+  "version": 1,
+  "scenario": "menu",
+  "steps": [
+    {"action": "menu_wait"},
+    {"action": "shot", "label": "menu"}
+  ]
+}
+```
+
+Run a recipe directly without a reference using
+`build\bin\alamo_game.exe --developer --hidden --no-intro --audio off --ab-script tools/ab_recipes/menu.json --png-dir build/ab/trial`.
+Omit `--hidden` to watch. Use trusted recipes as they can send input and developer commands.
+Scripts and loopback sessions keep saves under `<png-dir>/saves` unless you supply `--saves-dir`.
+Dedicated loads require a supported campaign save. Use inline for skirmish saves. The runner reports
+an unsupported dedicated load at its step so an inline fallback cannot pass as a dedicated capture.
+Each step accepts a wall-clock `timeout_seconds` (default 120). Errors identify the step, screen and dialog.
+
+| Action | Fields |
+|---|---|
+| `menu_wait` | Wait for the menu dialog |
+| `return_to_menu` | End any active session or dialog and return to the main menu dialog |
+| `start_skirmish` | `map` and optional `human`, `ai`, `difficulty` (0–2), `credits`, `env` (name or zero-based index) |
+| `start_campaign` | `campaign` or `set`, optional `faction` and `difficulty` (0–2) |
+| `load_save` | `path` |
+| `click_control`, `select_row` | `dialog`, `control`, plus zero-based `row` for selection |
+| `click_hud`, `hover_hud` | `component` |
+| `key`, `console` | Windows virtual key code `vk` or console `command`, respectively |
+| `set_camera` | `x`, `y`, optional `z`, `fov` and tactical `yaw`, `pitch`, `distance`. Input angles in degrees |
+| `focus_unit`, `focus_planet` | `id` or `type` |
+| `wait_screen` | `screen` from `menu`, `movie`, `session-load`, `galactic`, `battle-load`, `battle` |
+| `wait_ticks`, `wait_seconds` | Positive `ticks` or wall-clock `seconds` |
+| `shot` | Unique `label` matching retail (1–100 ASCII letters, digits, hyphens or underscores). Include at least one shot |
+
+For a live port run, use `dev.cmd ab start port --mod vanilla --audio off --ab-control-port 0`.
+This enables `--developer` and prints a free loopback port. `dev.cmd ab snap --label menu` now reads
+the next Vulkan frame directly. The listener on 127.0.0.1 accepts one line such as `snap menu.png` and
+replies with `ok menu.meta.json` or an error. Use a new filename in the configured PNG directory
+(`build/ab/live` if invoking `alamo_game --developer --ab-control-port 0` directly without `--png-dir`).
+Sessions without a listener use desktop capture. `--native`, preview and ROI options also select desktop capture.
+
+Check the render channel in `%LOCALAPPDATA%\alamo\logs\engine-*.log` for the map's environment count,
+selection, lighting and weather. Pin one with
+`--env <name-or-index>` on `start port` or `verify`. A skirmish step's `env` takes precedence for that session.
+In a developer battle, console `env` lists choices and
+`env <name-or-index>` switches live as a cheat, which can change weather. Packaged builds reject the A/B hooks.
+Each developer-build GPU shot has a sibling `.meta.json`. Recipes write `<label>_port.png`. Compare the
+simulation tick, scene, environment, fog, camera (angles in radians), dialogs, selection, draw counts, build,
+mods and video options before treating a visual mismatch as a rendering bug.
 
 ## The agnostic-loading rule
 
@@ -388,15 +505,21 @@ C++ tools; each starts with `schema` and `version`, and the versioning rule abov
 
 | Schema | Version | Written by | Read by |
 |---|---|---|---|
+| `alamo.ab_capture` | 1 | `ab_tool capture` (one record per saved frame) | `dev.cmd ab snap` |
+| `alamo.ab_diff` | 1 | `ab_tool diff` | `dev.cmd ab compare` |
+| `alamo.ab_report` | 1 | `dev.cmd ab compare` and `verify` (`report.json`) | `dev.cmd ab compare` / `verify --compare-report`, scripts |
+| `alamo.ab_shot` | 1 | Development `alamo_game` GPU readback | `dev.cmd ab compare` and `verify` |
 | `alamo.mod_report` | 5 | `alamo_mod_check [--resolve] --json` | corpus runner, Command Center (`stack.rs`) |
 | `alamo.mod_list` | 1 | `alamo_mod_check --list-mods` | corpus runner (discovery) |
 | `alamo.mod_catalog` | 1 | `alamo_mod_check --list [--mod-dir DIR] [--no-hash]` | Command Center (`catalog.rs`) |
 | `alamo.mod_conflicts` | 1 | `alamo_mod_check --conflicts <mod args>`: the winner of each file two mods share, by `Vfs::resolve`; findings `list_ignored`, `submod_order`, `no_effect`, `no_data` | Command Center (`conflicts.rs`) |
 | `alamo.game_flags` | 1 | `alamo_game --list-flags --json` (`print_flag_list` over `kGameFlags`, then the benchmark parsers' `benchmark_flags()` and `bench_new_flags()`): `flags` [{`flag`, `value`, `one_of`, `positive`}] | Command Center (`launch.rs`) |
+| `alamo.video_options` | 1 | `alamo_game --list-video-options --json` lists each profile key, group, kind, default and levels in file order, then the quality presets. Defaults and level values are profile strings. A detail level's `from` is its inclusive threshold. A preset writes its value to every detail row. | Command Center (`video.rs`), with the recorded document for older games |
 | `alamo.effect_audit` | 1 | `alamo_effect_audit --json` | tools |
 | `alamo.mod_audit` | 1 | `tools/modaudit/run_audit.py` ("Audit") | a reader; `audit.md` beside it is its summary |
 | `alamo.run_coverage` | 1 | `alamo_headless --skirmish-ai ... --audit-out FILE`, `--economy --galactic-ai ... --audit-out FILE` or `--sweep ... --audit-out FILE` (`alamo/core/run_coverage.hpp`, its own writer; "Run coverage") | tools |
-| `alamo.sweep` | 4 | `alamo_headless --sweep space\|land\|synthetic\|story\|story-synthetic [--sweep-scripts] --sweep-out FILE` (`headless/sweep_run.cpp`, its own writer; "Directed sweep") | the audit's `sweep` family |
+| `alamo.skirmish` | 1 | `alamo_headless --skirmish-ai ... --skirmish-result FILE` writes counters, Lua diagnostics and fielded units. `battle` is null until settlement and `battle.winner` is null without a winner. `--expect-battle-end` adds `ended`. | `tools/skirmish_result.py` for outcome sweeps and the mod corpus |
+| `alamo.sweep` | 4 | `alamo_headless --sweep space\|land\|synthetic\|story\|story-synthetic\|galactic\|perception [--sweep-scripts] --sweep-out FILE` (`headless/sweep_run.cpp`, its own writer; "Directed sweep") | the audit's `sweep` family |
 
 ### The mod picker
 
@@ -497,7 +620,7 @@ flags, so a mod's factions are reported under the names the scenario gives them 
 ### Reference set
 
 The mods that must reach G4: Thrawn's Revenge (1125571106: largest, heavy Lua framework), Fall of the Republic
-(1976399102: same framework, other content), EAW-Remake (1770851727: total conversion replacing base MEGs, own
+(1976399102: same framework, other content), EAW-Remake 5.0 (3689306867: total conversion replacing base MEGs, own
 effects), and Star Wars: Age of Legends (1463042552: mostly loose XML, own root tags, planet variants). A submod is
 checked with its parent; a second copy of a mod is not a separate entry. The fixture mod keeps the agnostic route
 covered in ctest without game data; it does not replace the set.
@@ -611,16 +734,20 @@ parameters" over a test `count < 8`). Retail's return count is each entry's `ret
 values the implementing function's fullest path pushes into its result table, read from the decompile by
 `engine/lua/tools/gen_retail_returns.py --export DIR` (its docstring states the rules; `--selftest` runs in the
 synthetic suite), or `null` with `returns_note` saying why it is not recovered (no implementing function, or a returned
-value the reading does not follow). `gen_bindings.py` refuses an entry with neither, so the table and the binding
+value the reading does not follow). A verified override can raise the count. For `Withdraw_Units`, `returns_note`
+records why tactical task forces return one boolean even though the base method returns nothing.
+`gen_bindings.py` refuses an entry with neither, so the table and the binding
 ledger stay in step (`BindingInfo::retail_returns`, 127 = unknown). `alamo_lua_binding_arity_tests` (synthetic suite)
 asserts that every implemented binding with a retail count has the same range in the port or an entry in an
-allowed-difference list that may only shrink (empty since #1710 gave the port retail's count checks). `tools/lint/check_tag_ledger.py` keeps the table in step with the
-code.
+allowed-difference list that may only shrink (empty since #1710 gave the port retail's count checks). It also checks
+that traced bindings return no values when retail returns none. `tools/lint/check_tag_ledger.py` keeps the table
+in step with the code.
 
 ### Story ledger
 
-Story event and reward types have the same kind of table (`engine/apps/sim/include/alamo/sim/story_rewards.hpp`:
-`retail_story_rewards()`, `story_event_table()`), including a row for every name of retail's reward enum. A reward
+Story event and reward types have the same kind of table (`retail_story_rewards()` in
+`engine/apps/sim/include/alamo/sim/story_rewards.hpp`, `story_event_types()` in
+`engine/lua/include/alamo/lua/story_events.hpp`), including a row for every name of retail's reward enum. A reward
 name not in retail's enum is skipped and reported retail-equivalent (retail ignores it too); a retail reward the port
 lacks is `reward_missing`; an event type dispatched with a documented gap is listed in `story.events_partial`.
 
@@ -702,17 +829,32 @@ reader, ranked; they are never errors or warnings and never part of a grade.
 `--name`, the setup's corpus name or the first mounted mod's. A family whose input is missing has `measured: false`,
 never an empty list that reads as "nothing found". `--report FILE` audits an existing load report.
 
+**Correlated leads.** The top of `audit.md` and `correlated_leads` in `audit.json` show subjects shared by
+at least two sources. Names and paths are case-insensitive. Sources include ranked findings, runtime telemetry when available, honour gaps,
+unconsumed bindings, missing rewards, partial events and missing AI tokens. The strongest finding per source
+contributes its weight. Live counts add one point per doubling, starting with the first hit. For a tag the
+count uses creations of its census example types as a proxy. Check file matches manually when a file defines several types.
+
+**Compare audits.** Add `--diff previous/audit.json` to an audit, or `--diff previous/corpus.json` to `--all`.
+For saved reports use `run_audit.py --report current/corpus.json --diff previous/corpus.json --out build/delta`
+(the same works for two audit files). `diff.json` (`alamo.mod_audit_diff` version 1) and `diff.md` list new and
+resolved family/kind/subject signatures, changes in reached and total counts per kind, measured sweep shifts
+including passing values, and newly stale ledger entries. Only paired successful setups and common measurements
+are compared. When both documents include `sweep_scope`, the comparison skips resolutions for omitted cases
+and requires a full rerun to confirm that a grouped sweep error disappeared. Old corpus files carry signatures only. The Markdown view shows up to 40 entries per section.
+
 | Family | Source | Finding |
 |---|---|---|
 | `quirk_comments` | The load report's `audit.quirk_comments` (`mod_check_quirks.cpp`) | A comment in the mod's own XML or Lua (loose, or in a MEG the mod mounts; only the copy the game reads) that describes engine behaviour the mod relies on |
-| `value_census` | The load report's `audit.value_census` (`mod_check_values.cpp`) | A (class, tag) of retail's descriptor tables whose values in the mod's object types leave what the base game sets |
-| `reader_sites` | The load report's `audit.tags_set`, `docs/re/field_reader_sites.tsv`, the port's consumer files | A tag the mod sets whose retail readers and the port's disagree |
-| `call_shapes` | The load report's `audit.call_shapes` (`mod_check_call_shapes.cpp`) | A call of an engine binding in the mod's own Lua whose argument count, `.` / `:` or use of the value the port treats differently from retail's argument contract |
+| `value_census` | The load report's `audit.value_census` (`mod_check_values.cpp`) | A field in the mod's object types or other XML databases with values or tokens outside base-game usage |
+| `reader_sites` | The load report's `audit.tags_set`, `docs/re/field_reader_sites.tsv`, the port's consumer sites | A tag the mod sets whose retail readers and the port's disagree |
+| `call_shapes` | The load report's `audit.call_shapes` (`mod_check_call_shapes.cpp`) | A call of an engine binding in the mod's own Lua whose argument count, literal type, `.` / `:` or use of the value conflicts with the port or retail contract |
 | `run_coverage` | The load report's `audit.run_inventory` (`mod_check_inventory.cpp`), the `alamo.run_coverage` documents of the corpus runs and the directed sweeps | The mod's own content no run reached: a script never loaded, a function or a run of code lines never executed, a binding the scripts call never called, a unit type never fielded, a projectile never spawned, an ability never used (switched on, a targeted one issued or applied, or its effect on), a hardpoint never fired, a story event never fired |
+| `runtime_telemetry` | Coverage documents and standalone sweeps | Live compatibility issues and rejected operations, ranked by severity and number of occurrences |
 | `sweep` | The `alamo.sweep` documents of a directed sweep (`--sweep FILE\|DIR`; `--setup`: `*.sweep.json` in the setup's newest corpus folder that has one) | A unit type that failed an invariant of the sweep; an object-script error the scripted-object sweep raised, once per distinct text with the scripts and types that raised it; a story sweep's Lua and reward errors, campaigns whose story did not start and the events it could not drive ("Directed sweep") |
 
 **Order and grouping** (#1860). `audit.json` and `audit.md` list the families in the order of the table above, read
-bottom up: the families that run the mod first, the directed sweep (`sweep`) then `run_coverage`, then the static ones,
+bottom up: the families that run the mod first, the directed sweep (`sweep`), `runtime_telemetry` and `run_coverage`, then the static ones,
 `call_shapes`, `value_census`, `reader_sites` and `quirk_comments`, by how often their findings have been the port's
 bug (on Thrawn's Revenge, 2026-12-17, the one port bug came from the sweep, and no static finding was one). Within a
 family findings are ranked by `weight`, 1 to 5, set per kind in the family's paragraph below. Within the sweep the
@@ -768,31 +910,32 @@ it contains on word boundaries, so `hack` does not match `shack`. The table list
 audit ranks them in the same order: `engine` ("engine bug", "in the engine", "vanilla bug"), `workaround`,
 `hardcoded`, `failure` (crash, desync, "does not work", "buggy"), `constraint` ("must be", "do not change", "or the
 game ..."). Phrases that match most comments in real mods are left out ("bug", "the engine", "must have"). An XML comment whose text starts with `<` is
-commented-out markup and is skipped, and so is a comment the base game's copy of the same file already has (a mod
-that replaces a base file keeps the original's comments). `line` is the line of the matched phrase. API documentation
+commented-out markup and is skipped. A comment found anywhere in the base game's XML or Lua is skipped even if the
+mod renamed the file. `line` is the line of the phrase. `context` gives the enclosing XML tag, an adjacent engine
+binding or the enclosing Lua function when identifiable. Within a kind, comments with context rank first. API documentation
 is skipped: a Lua comment with an EmmyLua annotation (`@param`, `@return`, `@public`, `@class`, `@field`, `@type`, ...,
 and the `@since` of the base game's own doc comments) is a description of a function for an editor, doc text around the
 annotations included. So are definition stubs: a Lua file outside every script root (the game never loads it, like the
 `eaw-*-emmyluadoc.lua` files some mods ship in `Data\Scripts`), and one the mod adds whose code only declares empty
 functions (`function A.b(x) end`), empty tables (`A = {}`) and at most a final `return A` (a base script the mod empties
 this way is still the game's, and its notes are scanned). `run_audit.py` ranks a comment in a script nothing loads below
-every comment in a loaded file (`loaded: false`, a tenth of its kind's weight): a script of the load report's
-`lua.unused_scripts` (its main chunk fails on a `require` no layer has, and no data names it) that no run coverage
-document lists. An orphan script whose main chunk runs cleanly is not told apart yet.
+every comment in a loaded file (`loaded: false`, a tenth of its weight). This includes the load report's
+`lua.unused_scripts` and orphan scripts from the inventory graph, unless runtime coverage shows the script ran.
 
-**Value census.** The census compares the values of the object types the mod's own files define (the copy the game
-reads comes from a mod, loose or in a MEG it mounts) with every value the base game's object types set for the same
-(class, tag), from a second load of the base game alone, so a mod that replaces a whole base file is still compared with
-that file's base copy. The class is the descriptor segment owner of `docs/re/xml_field_tables.md` (`GameObjectType`, or
-a sub-object such as `Unit_Ability`). A value is the text of a leaf element with a descriptor row; a tag the tag ledger
-settles as `retail_unused`, `out_of_scope` or `misfiled` is skipped. A tag the base game never sets is reported only for
-a value other than the class default (a type without the tag has the default). One finding per (class, tag), under the heaviest kind any of its values has, with the
-mod value that shows it most (the largest factor, magnitude or longest list), its type, file and line; `values` counts the mod's
-values that leave the base game's. The kinds, heaviest first:
+**Value census.** Compare object types and all 17 other databases in `xml_databases()` with the same fields in a
+separate base-game mount. Even when a mod replaces a whole file, the comparison uses the original base copy.
+The census visits leaf values from the mod's winning files (loose or in a MEG), plus the child names of
+`Abilities`. The class is the descriptor owner in `docs/re/xml_field_tables.md`, such as `GameObjectType`,
+`GameConstants`, `HardPoint` or `Unit_Ability`. Fields with named readers outside the tables, including
+`Unit_Ability.Type` and the `SpeechEvent` fields, are compared as text. The census skips ledger states
+`retail_unused`, `out_of_scope` and `misfiled` and ignores defaults for tags absent from the base game.
+Each (class, tag, kind) has its own `values` count, example, entry name, file and line. A token lead can accompany
+a list length or shape lead for the same value.
 
 | Kind | The mod's value |
 |---|---|
 | `base_unused` | sets a tag the base game never sets |
+| `base_unused_token` | uses a recognised behaviour, ability, enum, flag or base damage/armour token absent from that field in base FoC. Each value counts once and the example names its first new token |
 | `overflow` | a number outside what retail's converter for the type code holds (`int8`, `int32`, the 0..100 clamp, `float`, the 0..1 clamp: `objects::Conv`) and outside the base range |
 | `shape` | a value shape the base game never writes for the tag: number, numbers, name, names or text (a list where the base has one name, text where it has a number); one number or name where the base writes lists is a list of one |
 | `sign` | a negative number where the base game has none, or a positive one where it has none |
@@ -800,18 +943,20 @@ values that leave the base game's. The kinds, heaviest first:
 | `list_length` | more list tokens than any base value (`factor` = mod / base) |
 | `range` | a number outside the base range, on the same side of zero; `factor` (> 1) = the larger magnitude of the value and the bound it passes over the smaller (3000 over a 100..300 range: 10; 10 under it: 10) |
 
-Only `base_unused` and `overflow` are reported for a tag the base game sets once: one value is no range, shape or
-length. A boolean tag is only checked for `base_unused`. The object types are the census's whole input; the other XML
-databases (`xml_databases()`) are not compared yet. `run_audit.py` ranks a `base_unused` tag the port consumes (ledger
-`consumed` or `verified`: port code that has never run on data) first, then `overflow`, `shape` and `sign`, then the
+Shape and length comparisons need two base values. Numeric ranges also need two, except for singleton
+`GameConstants` fields, where the one value is the baseline. A boolean tag is only checked for `base_unused`.
+`alamo_mod_check --corpus-cache DIR` reuses the base summary across runs. Its key covers the field schema, XML
+lists and resolved file bytes. A missing or damaged summary triggers a fresh scan. `run_audit.py --all` shares
+this cache in the output root's `.cache` folder. `run_audit.py` ranks a `base_unused` tag the port consumes (ledger
+`consumed` or `verified`) first, then `overflow` and `base_unused_token`, then `shape` and `sign`, then the
 other kinds by `factor`, and a `base_unused` tag the port does not consume last.
 
 **Reader sites.** `audit.tags_set` lists every ledger tag the mod's own files set to a value other than the class
 default (`class`, `tag`, ledger `state`, `uses`, `entries`, `first_file`: the same walk as the honour gaps).
 `docs/re/field_reader_sites.tsv` lists, per descriptor row, the retail functions that read the field, found by its
 member offset in the Ghidra disassembly; `engine/objects/tools/gen_reader_sites.py` generates it where the export is
-(`--export DIR`) and defines its columns and confidence (`H`: the function also touches other large offsets only that
-class has, more of them than of any other class; `M`: an offset of 0x1000 or more alone; `L`). `readers` counts only the
+(`--export DIR`) and defines its columns and confidence (`H`: a direct GameConstants global or
+another unique offset of at least 0x400 for that class through the same register in that function, ahead of other classes; `M`: an offset of 0x1000 or more alone; `L`). `readers` counts only the
 `H` functions, the ones that act on the field; `M` and `L` are listed, not counted. Parser, constructor and copy
 functions (touching very many offsets, or most of a small class's) and vtable calls are left out, and so are two more
 kinds, listed at the table's end as `# excluded <rva> <reason>` so the exclusions can be reviewed: a **wide** function,
@@ -819,28 +964,32 @@ which touches 6 or more attributable offsets of 2 or more classes (one function 
 fields; offsets of several classes at that breadth are displacements of a larger unrelated structure that happen to
 match: UI, dump and tooltip functions, such as the galactic tooltip builder 0x2e0c20), and a **UI** function, whose RVA
 the port's sources cite in more UI files (`engine/ui`, `engine/apps/game/app`, and the game's HUD, panel, presentation,
-tooltip and menu files) than other engine files. Only offsets no other class shares are attributable (about 1200 of
-2984 rows), and a reader through an absolute address or a helper given the field's address is not seen, so the
-`absence` column says whether "no reader" counts for the row (a scalar of a class the scan sees well). The port's
-consumer files are the tag ledger's source scan. Kinds, heaviest first: `re_conflict` (settled retail-unused, yet
+tooltip and menu files) than other engine files. Stack and frame spills, incompatible widths and scalar floating-point
+operations on references are excluded. A shared offset or one below 0x100 needs high-confidence evidence.
+The scan matches GameConstants at resolved addresses relative to 0x140b15800. Helpers given a field address
+can hide reads. The table marks when absence counts (a scalar of a class the scan sees well). Port sites are
+distinct source lines from the tag ledger scan, counting inferred concatenations once per file. Kinds, heaviest first: `re_conflict` (settled retail-unused, yet
 H readers: recheck the docs/re answer), `retail_reads_more` (consumed or verified in the port, and at least 3 retail `H` readers
-and twice the port's consumer files: an effect the port may be missing), `port_reads_unread` (consumed or verified in
+and twice the port's consumer sites: an effect the port may be missing), `port_reads_unread` (consumed or verified in
 the port; no retail reader of any confidence or address taken, where absence counts: an effect retail may not
 have), `gap_retail_unread` (an honour gap with no retail reader by the same test). A stored or unread tag that retail
 reads is the honour gaps' business, not repeated here. A finding names the mod's first setting file, with no line. The
 table's header counts the attributable rows; `gen_reader_sites.py --check` (synthetic suite) fails when the table no
 longer matches the descriptor rows or `Ignore_For_Reoptimization` (0x22d8, retail-unused in `docs/re/unused_fields.md`)
 gains a reader. The fixture runs against the hand-made `tools/modaudit/testdata/reader_sites_fixture.tsv` with pinned
-port consumer files, never the retail table.
+port consumer sites, never the retail table.
 
 **Call shapes.** `audit.call_shapes` (`mod_check_call_shapes.cpp`) reads every call the mod's own scripts (the copy
 the game reads, under a script root, so an EmmyLua stub in `Data\Scripts` itself does not count) make of an implemented
 engine binding, from the Lua static scan: the arguments written (the string and table call forms pass one; a last
-argument that is a call or `...` makes the count variable and no count finding is made), `.` or `:` (a `:` call passes
+argument that is a call or `...` contributes zero to the minimum count), `.` or `:` (a `:` call passes
 the receiver as argument 1, in retail and in the port alike: retail's methods take dot calls) and whether the value is
-dropped, used or indexed / called. A method is matched by name on every class that has it (the scan does not know the
-receiver), and a finding needs all of them to agree; a name a loadable script defines as a global function or a field
-is the script's own and is skipped. Against the binding table's call shapes ("Binding effect ledger"), `kind` is
+dropped, used or indexed / called. A variable count is flagged only if the fixed part exceeds a known maximum.
+Definitions suppress checks in the defining script and scripts that transitively require it by literal name.
+The scan infers receivers from simple assignments and direct calls to `Find_Player`, `Find_First_Object` and
+`Find_Object_Type`, plus `Object` in GameObject scripts. With an unknown receiver all candidate classes must agree.
+`literal_type` flags a string, number, nil, table or boolean literal incompatible with a numbered parameter in
+`lua_api.json`'s `arg_contract` messages. Nonliteral expressions remain unknown. The other kinds are
 `rejected` (the port rejects the count; `retail` says whether retail's count `accepts` or `rejects` it, or is
 `unknown`), `retail_rejects` (the port runs a count retail's test rejects: retail stops the script), `ignored` (the port
 reads fewer arguments than passed where retail's count admits them), `no_result` (the value is used, the port binding
@@ -854,13 +1003,22 @@ retail returns and an indexed `extra_result`, then `rejected` with no retail cou
 retail count, then `rejected` that retail rejects too and a used `extra_result`, then a used `no_result` with no retail
 count (`use`: `dropped`, `used` or `indexed`) and `range_differs`.
 
-**Run coverage in the audit.** `audit.run_inventory` lists what a run of the mod can reach, from the mod's own files
+**Run coverage in the audit.** The inventory and quirk scans both skip editor stubs and Lua outside the script roots.
+Scripts named by XML, in enumerated AI, Evaluators and Interventions directories, or present in the base game are
+roots. A literal `require` follows the game's search order transitively. Both scans mark scripts outside this graph
+with `reachable: false`. The audit lists them in `orphan_scripts` and omits them from totals unless a run recorded
+them. Only statically reachable scripts contribute binding sites. Qualified methods match the same class, with a
+name-only method match for unresolved receivers. Unit classification uses the resolved galactic kind and behaviors.
+Ability coverage compares each type's `Unit_Abilities_Data` and `Abilities` entries with that type's recorded events.
+
+`audit.run_inventory` lists what a run of the mod can reach, from the mod's own files
 (loose, or in a MEG the mod mounts; only the copy the game reads): each Lua script with its functions (the line of the
 `function` keyword, the name the source gives it, the lines it has code on from the compiled chunk's line info: the
 lines a line hook reports), the engine bindings its scripts call (call sites, first file and line), its unit types
 (with their abilities and hardpoints), projectile types and hardpoints that fire a projectile (each with `refs`, the
 values of the mod's types naming it), and its story events. The family merges the setup's coverage documents (`--setup`:
-the newest `<corpus root>/<date>/<setup>/` folder; `--coverage FILE|DIR`: those) and gives a reached / total figure per
+the newest corpus runs and newest directed sweeps, even on different dates under `<corpus root>/<date>/<setup>/`,
+skipping check-only folders; `--coverage FILE|DIR`: those) and gives a reached / total figure per
 kind (`figures`, and the summary). Unreached items are listed heaviest first, then by how much of the mod depends on
 them (code lines, call sites, references, the unit types that have the ability or hardpoint): a script never loaded and
 a unit type never fielded weigh 5, a function 4, an ability 4, a binding or a projectile or hardpoint 3, a run of code
@@ -871,6 +1029,54 @@ Without an inventory, or with no coverage document (a setup swept without the `r
 is "not measured", never a figure of zero. The fixture's coverage comes from the canned
 `tools/modaudit/testdata/fixture.coverage.json` (the fixture has no skirmish map or AI, so no run reaches anything).
 
+### Shared audit tracking
+
+[Tracker #2509](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/issues/2509) follows the
+[1,052 shared signatures](../tools/modaudit/shared.csv) from 2026-12-31 at 1200c3bd1.
+The baseline used five runs per setup (space and land with 0 and 4 workers, one campaign) and seven sweeps
+(space, land, both scripted modes, story, galactic and perception). The content hashes were
+`7353becbae5f26dc` (TR 1125571106), `3dd8a5a779511798` (FotR 1976399102) and
+`89657d38d49ff920` (AoL 1463042552). The population is the intersection of the three ranked signature sets.
+Its IDs are permanent. Keep new findings separate. A single defect can explain many rows.
+
+Run from the checkout root. The first command prints Markdown offline. The second adds live GitHub states
+and flags issue closures with work outstanding. Neither command posts to GitHub.
+
+```powershell
+python -I tools/modaudit/track_shared.py
+python -I tools/modaudit/track_shared.py --github
+python -I tools/modaudit/track_shared.py --corpus build/modaudit/corpus.json > build/shared-observations.csv
+```
+
+The last command takes the version 1 corpus from an audit with `--all`. It reports each ID separately for
+each mod. `present` means ranked, `unseen` means absent from a measured family and `unmeasured` includes
+missing or failed setups. A verified fix that appears again gets `recheck`. Inspect scope, stale inputs and
+the individual audit diffs before acting. A narrower sweep, a changed mod or a settled verdict can hide a
+finding. The command never closes rows. Reopen a confirmed regression under its original ID.
+
+**Record a decision** in a reviewed change to the CSV. Preserve the ID, family, kind and normalized subject.
+`issue` names the GitHub issue responsible for the next action. On handoff, move it to the defect and
+retain the investigation in `related`. That column also holds previous work worth checking. A closed issue,
+a name match or an identical count alone cannot establish a verdict.
+
+- `open` needs investigation. `confirmed` needs evidence of the defect. `merged` needs the PR (e.g. `PR #123` or a pull request URL in `evidence`) and stays
+  outstanding until verification.
+- `verified` requires the fix PR in evidence, a post-merge reference in `run` and `pass` in each
+  mod column. Record the tested scenario and build with the run. Keep a partial result open.
+- `matches_retail`, `mod_side` and `expected` require the reason and results for all three mods.
+  These decisions apply to this baseline. They do not suppress future findings in the general audit.
+  Use the settled ledger above only for verdicts that satisfy its wider evidence rules.
+
+**Initial reconciliation.** Two Lua return defects remain on #1881. Eight `port_reads_unread`
+claims are contradicted by the retail readers and corresponding port uses cited in the register. Those
+decisions cover the existence of a reader only. #2023 concerned eleven different fields. Earlier
+implementations with outstanding questions about other consumers or unusual inputs remain open.
+The twenty `invariant_skip` decisions were checked against the class rules in “Directed sweep” in all
+three setups. For example, skipping destruction of an untargetable type says nothing about its firing
+test. The ten non-English speech packs were base-layer warnings in all 15 ordinary runs. Only English
+speech was installed in both base data folders. This exception covers those files on that installation
+and leaves missing active-language assets visible.
+
 ### Run coverage
 
 `alamo_headless --audit-out FILE` (with `--skirmish-ai`, `--economy --galactic-ai` or `--sweep`) writes what the run
@@ -879,9 +1085,15 @@ invocation: with `--check-workers` the counts are the sums of the worker counts'
 worker count per run). The sources the audit merges are the corpus runs (`run_corpus.py`, `<run>.coverage.json` beside
 each run's log) and the directed sweeps (#1865): `sweep.py` gives every run of a sweep `--audit-out`, so
 `<kind>[.scripts].sweep.coverage.json` lies beside the sweep document (a run resumed after an early end writes
-`.resume<N>.coverage.json`; a run that ended early writes none, so what it ran before the end is not counted). A sweep
+`.resume<N>.coverage.json`). Each completed group or story event checkpoints that process's coverage by atomic replace.
+If the process ends early, its checkpoint and the resumed runs' documents together cover the completed groups. A sweep
 fields every unit type and uses every ability, so "reached" then counts what the sweep exercised (`run` is
 `"sweep <kind> [scripts ]<map>"`).
+
+Sweep and coverage documents carry the load report's `build_id` (committed Git tree, empty when unavailable) and
+`mods` (mounted `key` and `content_hash` in search order). Uncommitted edits do not change the tree ID. When either
+differs from the report the audit lists the run and the mismatched fields in `stale_inputs` and the Markdown
+**Stale inputs** section. It still includes the measurements. Older inputs without these fields remain usable.
 
 | Key | Contents |
 |---|---|
@@ -894,6 +1106,19 @@ fields every unit type and uses every ability, so "reached" then counts what the
 | `projectiles` | [{`type`, `count`}]: projectiles spawned per projectile type |
 | `story_events` | [{`plot`, `event`, `event_type`, `count`}]: story events fired |
 | `story_rewards` | [{`type`, `count`}]: story rewards applied per reward type |
+| `compat_issues` | Load findings from the VFS and session loaders and live Lua errors (including runaways), in the load report's `issues` format |
+| `binding_gaps` | [{`name`, `effect`, `count`}]: calls to partial, noop-gap and unconsumed recorded bindings |
+| `binding_rejections` | [{`name`, `reason`, `count`}]: binding script errors and argument rejections reported as warnings |
+| `perception_failures` | [{`name`, `reason`, `count`}]: `EvaluatePerception` by equation and result (`nil` or `error`) |
+| `command_rejections` | [{`name`, `reason`, `ability`, `count`}]: refused commands by event, rejection reason and ability ID when applicable |
+| `invariant_skips` | [{`name`, `reason`, `count`}]: sweep types and the checks their classes deliberately skip |
+
+The last six tables also appear in a standalone `--sweep-out` document. With both switches only the coverage document
+holds the tables, so an audit reading both counts each observation once. The audit ranks script failures and errors
+first, then binding gaps and rejections, perception failures and other warnings, command refusals, and finally
+informational and retail-equivalent findings. Within each weight the most frequent observations (`hits`) come first.
+A rejected command can be an expected probe of an ability. These are leads, and change no grade. Older documents
+without telemetry leave this family unmeasured.
 
 Every list is sorted by its key fields, so equal runs give equal files. The counters are observational
 (docs/SIMULATION.md "Determinism rules"): not hashed, not saved, never read by sim logic, and off without the switch
@@ -901,18 +1126,40 @@ Every list is sorted by its key fields, so equal runs give equal files. The coun
 count, with or without the AI lane. Line coverage shares the one Lua hook of the runaway budget
 ("Fault containment and the no-abort rule"): with coverage on, the hook takes line events as well as the budget's
 count, which still stops a script that never yields at the same instruction. A coroutine a script makes with
-`coroutine.create` runs without the hook (Lua 5.0 gives a new thread none), so its lines are not listed. Each line
-event reserves Lua stack, so a Lua stack can grow sooner with the switch than without; `alamo_headless_audit_out`
-checks that the synthetic skirmish's CRCs do not move, but a run of a mod with the switch is not proof of its CRCs
-without it.
+`coroutine.create` or `coroutine.wrap` takes line events during each resume and keeps its existing lack of a budget.
+The line hook reserves no Lua stack, preserving allocation and collection timing. `alamo_headless_audit_out` checks
+the synthetic skirmish's CRCs with and without recording.
 
 ### Directed sweep
 
+`alamo_headless --sweep galactic` probes each production candidate in a fresh three-planet galaxy.
+The harness supplies tech, credits, capacity, prerequisite forces and an eligible planet. A captured base can
+supply a missing faction-specific base level. It checks the build gate, queue price, population reservation,
+completion time, population after completion and any build limit reached. When a planet restricts the type's
+category the probe also attempts a forbidden order there. It compares fleet movement with jump capability and
+checks sell offers against explicit eligibility before attempting a sale. Inspect `build_gate:N` against
+step N of `GalacticSim::build_check`. An unmet prerequisite can reflect the probe setup.
+The probe adds temporary units to reach the current limit and repeats production to reach the lifetime
+limit. `current_limit_checked` and `lifetime_limit_checked` indicate which thresholds it could exercise.
+The probe stops after 128 copies or 108,000 galactic updates per type. The `limit_hit` array lists exhausted budgets separately from failed production checks.
+
+`--sweep perception` evaluates each loaded AI equation against a live galaxy and live space and land battle
+snapshots. Each equation appears under `types` once per context with its source, value or error. Parse failures,
+missing tokens, unresolved references, evaluator errors and non-finite values are leads. Equations designed for
+one mode or a particular target may legitimately fail in another context. The tactical probes use the first
+unit they can place in each battle and have no campaign-specific target or script environment.
+
+Use `python -I tools/modaudit/sweep.py --kind galactic --setup KEY` (or `--kind perception`) and read the
+results with `run_audit.py --setup KEY` or `--sweep FILE`. Both modes write one complete document at the end,
+without a resume journal. `--limit N` bounds types or equations per context. `galactic-synthetic` and
+`perception-synthetic` include planted failures and require no game data.
+
 `alamo_headless --sweep space|land` fields every unit type of the data for one battle kind, a group at a time, in a
 map battle held open (a victory hold, no time limit) with no tactical AI and no stand-in orders. The battle moves its
-ships as live play does (`space_steering`, never the menu demo's movement) and player 0 is human; the sweep gives every
+ships as live play does (planned paths, steered only from `kLiveSteeringShips` ships on) and player 0 is human; the sweep gives every
 order through the battle's own script spawn, order, command and damage paths (`alamo/sim/battle_sweep.hpp`). Space
-sweeps the galactic `SpaceUnit` and `Squadron` types, land the `GroundUnit` types; a company or squadron is one group,
+sweeps the galactic `SpaceUnit`, `Squadron`, `StarBase` and orbital structure types. Land takes `GroundUnit` and ground
+structures. This includes `SpecialStructure` through the ground or orbital structure behaviour. A company or squadron is one group,
 any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod arguments, `--map` (default `_MP_SPACE_KUAT` /
 `_MP_LAND_UTAPAU`), the first two playable factions or `--factions A,B`; `--sweep-types NAME,PREFIX*,*SUFFIX,*INFIX*`
 (case-insensitive; a pattern that names no type of the sweep is an error, exit 2) and `--sweep-limit N` narrow it. A battle fields `--sweep-batch N` groups (default 25), then the next group starts a new one
@@ -922,18 +1169,19 @@ any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod argument
    orders a short move: to the first of the four sides whose order sends a member at least half the way off (a large
    walker's order can resolve to the spot it stands on);
 2. spawns a group of the same type for player 1 in front of it at 0.7 of its range, orders an attack on it, and uses
-   every unit ability the group's types have (switched on, or used on the target when it cannot be switched on), for up
+   every unit ability the group's types have on separate ticks (switched on, or used on the target when it cannot be switched on), for up
    to 900 frames: less once every weapon fired and dealt damage and every ability was used, 300 once only abilities
    are missing;
 3. while a weapon has not fired (a hardpoint whose fire cone faces another way), moves the target group behind the
    group, then to its left and right, with a new target group when the last one is dead;
 4. when a weapon still has not fired or the group dealt no damage, fields the group anew (the fight before may have cost
    it members, and locked S-foils hold their fire) and attacks a plain target on its left instead, so that it has to turn
-   or aim: the toughest type of the kind that every shot can hit and hurt (`Collidable_By_Projectile_Living`,
-   `Is_Valid_Target`, not `Immune_To_Damage`) and that is no hero and has no ability, one that does not fly and then one
-   that does (shots pass through a group whose own type is not collidable, some types ward them off, and a bomb does not
-   fire at fighters); while that does not help, the target stands on the group's right and then ahead of it, within the
-   shortest range of the hard points that have not fired. A type that passes only here is listed in the audit's
+   or aim. The sweep keeps the toughest candidate per `CategoryMask` with `Collidable_By_Projectile_Living`,
+   `Is_Valid_Target`, no damage immunity, no hero and no ability. Each silent weapon tries the toughest target
+   its unit and hardpoint category exclusions allow. The sweep places it between `Fire_Min_Range_Distance` and
+   `Fire_Range_Distance`, trying the other side and two far forward positions (one offset) for nose guns.
+   Forward retries also exercise weapon modes such as `DEPLOY` and `ROCKET_ATTACK`.
+   A type that passes only here is listed in the audit's
    `plain_target` figure: its pass says less;
 5. waits (up to 1800 frames) for an ability that lets a member take no damage to run out, deals every member and target
    damage it cannot survive (a survivor with `Redirect_Damage_To_Teammates`, which passed that hit on, once more), then removes
@@ -944,10 +1192,10 @@ any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod argument
 | `created` | the spawn made no battle unit |
 | `moved` | a member the order sent off did not leave its spot within 1800 frames, or no order sent one off (a member the order left where it stood is not judged) |
 | `stuck` | a member kept its move goal for 150 frames without changing place or turning (a walker turns on the spot before it walks: one full turn counts) |
-| `speed` | the group moved faster than its fastest member's data allows (below) |
+| `speed` | the group moved too fast, or cruised too slowly over a long straight run (below) |
 | `fired:<type>/<weapon>` | a weapon of a member never fired (the hardpoint, or `<unit weapon>`, as `alamo.run_coverage` names it) |
 | `shot_damage:<type>/<weapon>` | a hit of the weapon's projectile was above what its data and multipliers allow, or none reached half the least (below) |
-| `fire_rate:<type>/<weapon>` | the weapon fired twice closer together than its recharge allows (below) |
+| `fire_rate:<type>/<weapon>` | shots came too close together, or a weapon with a clear shot recharged too slowly (below) |
 | `range:<type>/<weapon>` | the weapon fired beyond its range (below) |
 | `damage` | the group has weapons and dealt no damage to an enemy, a plain target included |
 | `destroyed` | a member survived the kill step |
@@ -966,7 +1214,7 @@ in several classes; one in none is an ordinary unit and gets every check.
 | Class | The members' data | Skipped |
 |---|---|---|
 | `self_destruct` | no weapon, and SELF_DESTRUCT is the only unit ability (dummies and spawners such as Thrawn's Revenge's GroundWar formations) | `moved`, `stuck` |
-| `immobile` | a locomotor and a max speed of 0 (markers and layer dummies) | `moved`, `stuck` |
+| `immobile` | a structure without a locomotor, or a locomotor with zero max speed | `moved`, `stuck` |
 | `unarmed` | no weapon | `fired`, `damage` |
 | `untargetable` | every member has `Is_Valid_Target` No or is immune to damage | `destroyed` |
 | `galactic` | no behaviour for the battle's kind (`SpaceBehavior` / `LandBehavior`) and not `SELECTABLE`: a build or hero assignment entry, which no battle fields. Retail refuses its abilities too (`0x39b480`: DEFEND needs the SHIELDED behaviour, TRACTOR_BEAM a live tractor hard point) | `ability` |
@@ -979,12 +1227,16 @@ lower a hit), so a lead is a value the data cannot produce.
 
 | Measure | Measured | Expected from the data | Fails when |
 |---|---|---|---|
-| `speed` | the best 15-frame average speed of the movers' centre while every one has its move goal, a squadron counted by its leader (a lagging wingman has no speed limit, `0x5ca4c0`) (the members' pushes on each other cancel; a group still slowing from its hyperspace arrival is measured from its first frame at or under the expected speed) | the fastest member's `Max_Speed` from the type database x the mode's `Object_Max_Speed_Multiplier_Land` / `_Space` x its speed factor at that frame (an aura can change it on the move), or a land team member's team speed (its team's slowest raw `Max_Speed` x the multiplier x the container's factor), the largest over the move | measured > expected x 1.05 (no lower bound: a slow-accelerating capital ship does not reach its speed on a 600-unit move) |
+| `speed` | best 15-frame average of the movers' centre while all still have move goals, counting a squadron by its leader and excluding hyperspace deceleration | the fastest member's `Max_Speed` x the mode's speed multiplier x its current speed factor, or a land team member's team speed, the largest over the move | measured > expected x 1.05, or < expected x 0.65 on a sustained cruise |
 | `shot_damage` | each hit (Take_Damage `after_multipliers`, before shields and armour) of a projectile the weapon fires; the hit that came closest to (or furthest over) the most | most: the weapon's `Projectile_Damage` override (else the projectile's) or its blast damage, whichever is larger, x the shooter's `CAUSE_DAMAGE` and the victim's `TAKE_DAMAGE` multipliers x `damage_multiplier` of their damage and defense lists, as they stood before or after the tick of the hit, x the largest diminishing-firepower factor the spline gives; least: the direct damage at the first-hit factor, none for a projectile with a blast (a blast hit falls off and is split over the victim's hard points) | measured > most x 1.02, or measured < least x 0.5 |
 | `fire_rate` (`interval`) | in frames, the gap between two shots of one hard point instance | the least recharge the formulas give at the earlier shot's W and F (the smaller of those before and after its tick): `hp_full_recharge` at `Fire_Min_Recharge_Seconds`, or `hp_pulse_recharge` inside a burst | measured < expected - 1 |
+| `fire_rate` (`sustained_interval`) | gap or ongoing wait with the same live target continuously in range, on an enabled fixed gun with unrestricted arc | larger of pulse delay and full recharge at `Fire_Max_Recharge_Seconds`, using the earlier shot's factors | measured > expected x 1.5 + 1 |
 | `range` | the XY distance from where the shot's projectile set off to the target's centre | `fire_range` (`Fire_Range_Distance` x (1 + list 8)) + 2 x the target's radius (the range test's term and an aim point on the hull) + one frame of the projectile's flight | measured > expected x 1.02 |
 
-A special weapon (`HARD_POINT_WEAPON_SPECIAL`) fires only charged, at its Blast ability's `Damage_Multiplier`, and a
+Cruise requires same-type movers outside teams and squadrons, enough distance for acceleration and 45 frames at
+top speed, and three consecutive 15-frame windows within 5% of each other's speed along a straight path.
+
+A charged special weapon (`HARD_POINT_WEAPON_SPECIAL`) uses its Blast ability's `Damage_Multiplier`, and a
 group with `LUCKY_SHOT` lands hits at that ability's `CAUSE_DAMAGE` multiplier, so neither has `shot_damage`; a unit weapon has no range test at fire time (LOB_SOLVER section 8 item 22) and a random recharge, so
 it has no `range` or `interval`; a hard point a type lists more than once has no `interval`. On Forces of Corruption
 (2026-12-17, `_MP_SPACE_KUAT` and `_MP_LAND_UTAPAU`, 330 types) no measured value fails.
@@ -999,7 +1251,12 @@ reading of `Unit_Abilities_Data`) through the port's ability code:
 | `duration` | frames from going on to going off when its countdown ran to the end | `Countdown::start_active` of `Expiration_Seconds` (frames = int(FPS x seconds)) | more than one frame off |
 | `recharge` | frames from running out to its countdown back at 0 | `Countdown::start_recharge` of `Recharge_Seconds` x (1 + list 9 of its own modifier set); a squadron member may instead have the recharge of an end one tick early (`0x42f460`, `0x42f320`) | more than one frame off |
 
-A stat is measured only when no other ability of the member switched that tick, and only for the type's first two
+The sweep also checks two `<Abilities>` effects against their XML. It compares a `Combat_Bonus_Ability` damage
+modifier on a recipient in the group with `Damage_Bonus_Percentage`, matching source object and ability name.
+For a distinct charged BLAST projectile it divides launch damage by the base projectile or hardpoint damage
+and compares that ratio with `Damage_Multiplier`. Both use the same 0.1% tolerance.
+
+A `Mod_Multiplier` stat is measured only when no other ability of the member switched that tick, and only for the type's first two
 `Unit_Abilities_Data` entries: the game reads `Mod_Multiplier` from those alone (`AbilitySystem::sync_combat`), so a bonus
 on a later entry has no effect by design, and `LUCKY_SHOT`'s bonus applies to one hit, not the multiplier. An ability
 switched off early (stealth broken, the kill step) has no duration or recharge, and one whose type has no
@@ -1008,19 +1265,30 @@ its 900 frames. Modifier-list bonuses (from specials and upgrades) are not unit 
 here. On Forces of Corruption (2026-12-17, the same maps) no ability measurement fails.
 
 `--sweep-out FILE` writes the `alamo.sweep` document: `schema`, `version`, `run`, `kind`, `map`, `types`
-[{`type`, `classes`, `skipped` (the invariants its classes skip, in table order), `fielded`, `moved` (`null`: nothing can move), `stuck`, `speed`, `weapons` [{`type`, `weapon`, `shots`, `shot_damage`, `interval`, `range`}],
-`abilities` [{`ability`, `used`, `duration`, `recharge`, `stats` [{`stat`, `change`}]}], `damage`, `plain_target` (the last plain target that took some, or that a weapon silent until then fired at; else empty), `survivors`, `non_finite`, `lua_errors`, `lua_texts` (the first three distinct error texts, object ids stripped), `error`, `failed`}], in type
-order. A measured value is `null` when it was not measured, else {`measured`, `expected`} and, for `shot_damage`,
+[{`type`, `classes`, `skipped` (the invariants its classes skip, in table order), `fielded`, `moved` (`null`: nothing can move), `stuck`, `speed`, `weapons` [{`type`, `weapon`, `shots`, `silence_reason`, `shot_damage`, `interval`, `sustained_interval`, `range`}],
+`abilities` [{`ability`, `used`, `reject_reason` (the last command rejection, empty when used), `duration`, `recharge`, `stats` [{`stat`, `change`}]}], `damage`, `plain_target` (the last plain target that took some, or that a weapon silent until then fired at; else empty), `survivors`, `non_finite`, `lua_errors`, `lua_texts` (all distinct error texts, object ids stripped), `error`, `failed`}], in type
+order. A measured value is `null` when it was not measured, else {`measured`, `expected`} and, for `shot_damage` and `speed`,
 `least` when the data gives one. It holds no timing or worker count, and the sweep is the only thing in its battle, so every worker count writes
 the same bytes. `FILE.progress` records each group before it is fielded and its result after; `--sweep-resume` keeps
 the finished types, records a type begun and never finished as failed `crash`, and goes on after it.
+For silent weapons, `silence_reason` records an observed obstacle such as `no_target_in_category`,
+`below_min_range`, `hardpoint_destroyed` or `disabled_or_undeployed`. Range and arc checks approximate aim
+from the target centre. `no_shot_observed` means those checks could not explain the silence.
+
+`--sweep land --flat-arena` (or `sweep.py --kind land --flat-arena`) uses an open level field without loading a
+skirmish map. Compare it with a normal land sweep to separate terrain traps from locomotor failures.
+The default setup output is `land.flat.sweep.json` so both runs can be audited together.
+
 `python -I tools/modaudit/sweep.py --kind space|land --out FILE <mod args>` runs the sweep and resumes it after each
 early end (a crash, or no progress for `--stall` seconds, 900 by default: the run is killed). `--setup KEY` (a corpus
 setup) takes the setup's stack as `alamo_mod_check --resolve` resolves it, its map (the corpus entry's `space_map` /
 `land_map` when the stack mounts it, else the first skirmish map of the kind as the corpus runner picks one: the Official
 tab first, the mod's own maps first) and, without `--out`, writes `space.sweep.json` / `land.sweep.json`
 (`space.scripts.sweep.json` with `--scripts`) to the setup's newest corpus folder (`<corpus root>/<date>/<setup>/`,
-today's when there is none), where `run_audit.py --setup` reads it. `--sweep synthetic` sweeps fifteen types on a box map:
+today's when there is none), where `run_audit.py --setup` reads it. `--sweep synthetic` sweeps 22 types on a box map.
+`SWP_Artillery` requires a bomber beyond minimum range. `SWP_Dual_Frigate` measures both TURBO and POWER_TO_WEAPONS, and
+`SWP_Lua_Corvette` records four distinct script errors. `SWP_Slow_Frigate` tests both lower bounds with twice the
+expected speed and half the expected recharge time. `SWP_Station` carries the passive damage bonus and BLAST.
 `SWP_Dud_Frigate` has a weapon that can never reach a target, `SWP_Stalled_Frigate` is too slow to leave its spot,
 `SWP_Spawner_Dummy`, as slow, is a `self_destruct` dummy and the sweep reads `SWP_Misread_Corvette`'s `Max_Speed` at half
 (a test-only misread, as a port that misread the tag would), so it fails `speed`; `SWP_Turbo_Corvette`'s `TURBO` (x1.5
@@ -1037,22 +1305,29 @@ groups (#1858, `alamo/sim/battle_script_sweep.hpp`). The load report runs each s
 session, so a script that depends on the order in which the game's own loader runs it looks fine there; this sweep runs
 every script through the session's object-script host, in a session set up as the game sets one up (the
 `Game_Scoring_Script_Name` script has run, so its GlobalValues are set). Each type with a `Lua_Script` is one step:
-land takes the galactic `GroundUnit` and `GroundStructure` types and a type with a `LandBehavior` and no
-`SpaceBehavior`; space the `SpaceUnit`, `Squadron` and `StarBase` types and a type with a `SpaceBehavior` and no
+land takes land units and ground structures and a type with a `LandBehavior` and no
+`SpaceBehavior`. Space takes space units, starbases and orbital structures and a type with a `SpaceBehavior` and no
 `LandBehavior`; a type that is neither (a marker, a prop, an upgrade) is swept in both. The step spawns one object of
 the type for player 0 in the middle of the playable box through the battle's script spawn (a company type as a company),
 so its script attaches as a spawn's does (top level, `Base_Definitions`, the `main` thread), runs 30 frames (the first
-service resumes the script), then removes it and every live unit of both sides and runs one more frame (the release's
+service resumes the script), adds a nearby unscripted opponent when available, orders an attack and applies nonlethal
+damage. After 30 more frames the sweep applies lethal damage to survivors. On a kill, including one during combat,
+it directly probes a declared `On_Death`
+on the attached script before release. This probe is specific to the sweep. Live gameplay is unchanged.
+It ticks 30 more frames, removes the survivors and runs one more frame (the release's
 `Flush_G` and `Base_Definitions`). Every object-script error raised meanwhile is the type's, under the name of the
 script that raised it (the scripts of what the object spawned included). The invariants are `created` (the spawn made
 no object), `lua` (an object-script error), `exception` and `crash`. The document's `scripts` lists the steps
-[{`type`, `script`, `created`, `attached` (the object holds its script), `errors` (each distinct error text as
+[{`type`, `script`, `created`, `attached` (the object holds its script), `combat` (attack ordered), `damaged`,
+`killed`, `on_death` (handler probed), `errors` (each distinct error text as
 `<script>: <stage>: <text>`, object ids stripped, in text order), `error`, `failed`}]; a unit sweep's `scripts` and a
 scripted-object sweep's `types` are empty. The audit makes one finding per distinct error text, whichever script, stage
 or sweep raised it, with its file and line, the scripts and the types (`count`): a script that does not load or whose
 `Base_Definitions` fails weighs 4, a thread error or a `SCRIPT ERROR` message 3, an error of the release only 2; a type
-that crashed the process or threw is one finding of its own. `--sweep synthetic --sweep-scripts` sweeps five scripted
-markers: `SWP_Scoring_Reader`, whose top level reads a GlobalValue the synthetic scoring script sets (#1855), two types
+that crashed the process or threw is one finding of its own. Nil player-variable errors retain their weight and
+get the `possible_missing_player` context tag as a clue about absent factions.
+`--sweep synthetic --sweep-scripts` sweeps `SWP_Lua_Corvette`, `SWP_Scripted` (an error in `On_Death`)
+and five markers: `SWP_Scoring_Reader`, whose top level reads a GlobalValue the synthetic scoring script sets (#1855), two types
 sharing a script whose `Base_Definitions` fails, one whose `main` fails at its first resume, and a clean one
 (`alamo_headless_sweep`, `alamo_modaudit_sweep_tests`). A script that expects a player, a map
 object or a story its battle does not have fails here without a fault: on Thrawn's Revenge (2026-12-17) the main-menu

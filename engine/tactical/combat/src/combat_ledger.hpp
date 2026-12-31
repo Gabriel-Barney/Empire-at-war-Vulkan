@@ -14,7 +14,7 @@
     CHECKED(data_, "the host's type tables; write() stores their counts, read() refuses others") \
     REBUILT(cfg_, "set by the battle at construction") \
     SAVED(players_, unhashed) \
-    SAVED(enemy_, unhashed) \
+    SAVED(relation_, unhashed) \
     SAVED(sw_hp_enabled_, hashed) \
     SAVED(player_mods_, hashed) \
     SAVED(units_, hashed) \
@@ -53,7 +53,6 @@
     REBUILT(obstacle_cell_, "host callback") \
     REBUILT(eng_, "host engagement queries (set_engagement), set again by the battle") \
     REBUILT(precise_hit_, "host callback") \
-    REBUILT(garrison_host_, "host callback") \
     REBUILT(credits_get_, "host callback") \
     REBUILT(credits_add_, "host callback") \
     DERIVED(effect_scratch_, "scratch inside one call") \

@@ -6,11 +6,12 @@
 #include <cstdio>
 #include <vector>
 
-#include "alamo/test/engagement_fns.hpp"
+#include "alamo/test/fake_world.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/tactical/movement/land_path.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
 
@@ -278,8 +279,8 @@ void test_engagement_recruit() {
         land_system(sys, 60);
         for (const ObjectId id : {ObjectId{1}, ObjectId{2}, ObjectId{3}})
             CHECK(sys.add_unit(vehicle(id, {200.0f + 30.0f * static_cast<float>(id - 1), 400.0f})));
-        alamo::test::engagement_of(sys).attack_range_fn = ([](ObjectId id) { return id == 2 ? 200.0f : 500.0f; });
-        if (query) alamo::test::engagement_of(sys).min_attack_distance_fn = ([](ObjectId id) { return id == 1 ? 220.0f : 0.0f; });
+        alamo::test::fake_world(sys).attack_range_fn = ([](ObjectId id) { return id == 2 ? 200.0f : 500.0f; });
+        if (query) alamo::test::fake_world(sys).min_attack_distance_fn = ([](ObjectId id) { return id == 1 ? 220.0f : 0.0f; });
         SimRng rng(3);
         MoveOrder o;
         o.units = {1, 2, 3};
@@ -307,7 +308,7 @@ void test_member_stop() {
     land_system(sys, 60);
     const V2 start[4] = {cell_center(10, 19), cell_center(10, 21), cell_center(8, 19), cell_center(8, 21)};
     for (ObjectId id = 1; id <= 4; ++id) CHECK(sys.add_unit(vehicle(id, start[id - 1])));
-    alamo::test::engagement_of(sys).attack_range_fn = ([](ObjectId id) { return id <= 2 ? 100.0f : 300.0f; });  // two ranks: two rows
+    alamo::test::fake_world(sys).attack_range_fn = ([](ObjectId id) { return id <= 2 ? 100.0f : 300.0f; });  // two ranks: two rows
     SimRng rng(5);
     MoveOrder o;
     o.units = {1, 2, 3, 4};
@@ -623,8 +624,6 @@ void test_mov3_recruit_rules() {
     std::printf("mov3 t02 recruit rules: K(S) <= E(C), guard K 0, solo skip, scan restart ok\n");
 }
 
-}  // namespace
-
 // #715 (MOVEMENT §3.2.1 item 2, the plan 0x41c1a0 [H gate]): GameConstants ShouldSkipLandFormup. Two vehicles one behind
 // the other at cells (9, 20) / (11, 20) ordered to (40, 20) as one land formation (the formation path 0x417520), whose
 // layout puts them side by side.
@@ -713,7 +712,9 @@ void test_skip_land_formup() {
                 static_cast<unsigned long long>(draws), static_cast<double>(qwalk), static_cast<unsigned long long>(solo));
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_tactical_movement_bkm_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // unbuffered: a crash keeps the log
     test_shield_class();  // bkm1 t03
     test_attack_plan_class_goal();  // cmb2 t05

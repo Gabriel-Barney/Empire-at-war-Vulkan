@@ -1,6 +1,9 @@
 // MovementSystem member declarations. Included inside the class in movement_system.hpp.
     // N1: every field below (and of UnitDesc, SpecialMotion, FighterState, ...) is saved field by field by
     // src/movement_save.cpp; a new mutable field must be added there (write_unit / read_unit) too.
+    // How a ship flies its route (fighters have their own flight). Planned: retail's timed path, played back. Steered: [port]
+    // MovementConfig::space_steering, from waypoint to waypoint.
+    enum class Flight : uint8_t { Planned, Steered };
     struct Unit {
         UnitDesc d;
         LocomotorParams lp;
@@ -9,6 +12,7 @@
         WalkTransition wt;  // s78n t26 closing review: Walk_Transition clip data (walk_transition_fill; not saved)
         float z = 0.0f;
         float conform_pitch = 0.0f, conform_roll = 0.0f;  // the land conform's attitude, degrees (saved, v33)
+        SpacePlan space_plan;  // need_path in space
         bool has_goal = false, need_path = false, arrived = false, failed = false;
         // #714 (ShouldUseSpaceIdleMovement): the frame the idle drift is due (-1: no wait running), and whether the
         // current move is a drift (its speed floored at SpaceIdleMovementSpeed). Saved (v40).
@@ -117,10 +121,20 @@
         std::vector<SpaceWaypoint> wps;
         uint32_t path_start = 0;
         bool following = false;
+        // How `wps` is flown while following. A steered ship makes for waypoint m.next, which is past the first. While it makes
+        // for the first (a route of one waypoint, or none from the steering planner) it counts as planned, so the next steered
+        // tick plans it again. Not saved or hashed: m.next holds it, 0 for a planned ship. In space only make_for sets either.
+        Flight flight = Flight::Planned;
+        void make_for(uint32_t waypoint) {
+            m.next = waypoint;
+            flight = waypoint != 0 ? Flight::Steered : Flight::Planned;
+        }
         bool turning = false;
-        bool fallback = false;
-        float turn_from = 0.0f, turn_to = 0.0f;
-        uint32_t turn_start = 0, turn_frames = 0;
+        float turn_to = 0.0f;
+        struct {
+            float from = 0.0f;
+            uint32_t start = 0, frames = 0;
+        } space_turn;  // the turn in place in space (start_space_turn)
         float speed_factor = 1.0f;  // S10-int (set_speed_factor)
         float speed_override = -1.0f;  // OI abilities: locomotor +0x2a0 when >= 0 (flag +0x29c)
         // s78k t03 / s78l t01; s78n review: saved (version 14) - the host sets the first three every tick (set_team), but

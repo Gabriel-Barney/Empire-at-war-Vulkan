@@ -15,43 +15,16 @@
 #include <vector>
 
 #include "alamo/galactic/economy.hpp"
+#include "alamo/galactic/galactic_ids.hpp"
+#include "alamo/objects/activation_style.hpp"
 
 namespace alamo::galactic {
 
 // CRC-32 (IEEE) over the bytes as written, no case folding (P4 1.1). Ability / item name CRCs, income source tags.
 uint32_t special_name_crc(std::string_view name);
 
-// Activation_Style enum (ABILITIES_HARDPOINTS 3.1) [H]: 0 = unset.
-enum class ActivationStyle : uint8_t {
-    None = 0, GlobalAutomatic = 1, CombatAutomatic = 2, GalacticAutomatic = 3, SpaceAutomatic = 4, GroundAutomatic = 5,
-    GroundActivated = 6, HeroDetected = 7, CombatImminent = 8, SpecialAttack = 9, TakeDamage = 10, UserInput = 11,
-    SkirmishAutomatic = 12
-};
-ActivationStyle parse_activation_style(std::string_view text);  // case-insensitive, None if unknown
-
-enum class SpecialAbilityClass : uint8_t {
-    Other = 0,          // any other <Abilities> entry (kept for list order, never applied by the galactic sim)
-    BlackMarket = 1,    // Black_Market_Ability (P4 1.2)
-    Sabotage = 2,       // Galactic_Sabotage_Ability (P4 2.1)
-    Hack = 3,           // Hack_Super_Weapon_Ability (P4 3.2)
-    Corruption = 4,     // Corruption_Ability (P4 5.1)
-    IncomeBonus = 5,    // Planet_Income_Bonus_Ability (P4 4.1)
-    IncomeGambling = 6, // Planet_Income_Gambling_Ability (P4 4.2)
-    Slicer = 7,         // Slicer_Ability (REMAINING_GAPS 1.1: R2D2_Slicer)
-    SystemSpy = 8,      // System_Spy_Ability (GRC 2.3 / 2.3.1: planet visibility modifiers)
-    ReducePrice = 9,    // Reduce_Production_Price_Ability (A2K_T01_BUILD_COST_RE 1.3)
-    ReduceTime = 10,    // Reduce_Production_Time_Ability (same class family, the time tables)
-    // galab (legacy docs/re/GALAB_ABILITIES_RE.md)
-    RemoveCorruption = 11,     // Remove_Corruption_Ability (heroes; §1)
-    PlanetDestruction = 12,    // Planet_Destruction_Ability (Death Star / Death Star II; §2)
-    SiphonCredits = 13,        // Siphon_Credits_Ability (Han Solo, smugglers; §3)
-    GalaxyWideUpgrade = 14,    // Galaxy_Wide_Upgrade_Ability (planet bonuses, PLANETS.XML; §4)
-    ReduceTechPrice = 15,      // Reduce_Technology_Price_Ability (The Maw; §5)
-    PoliticalTransition = 16,  // Political_Transition_Bonus_Ability (Tarkin; §6)
-    NeutralizeHero = 17,       // Neutralize_Hero_Ability (bounty hunters; §7)
-    HeroProtection = 18,       // Hero_Protection_Ability (Neutralization_Cost_Multiplier; §7)
-    PoliticalProtection = 19,  // Political_Control_Protection_Ability (Tarkin; §6.1)
-};
+using objects::ActivationStyle;
+using objects::parse_activation_style;
 
 struct SpecialAbilityDef {
     SpecialAbilityClass cls = SpecialAbilityClass::Other;
@@ -163,7 +136,7 @@ struct BlackMarketItemDef {
 // Corruption mission [inferred until legacy docs/re/L1_S4_REMAINING.md section C]: a choice whose Tactical_Game_Mode is Land /
 // Space and whose Tactical_Map_Name is set starts a tactical battle at the planet on that map (attacker = the corrupting
 // player, defender = the planet's owner) with Tactical_Script_Name as the tactical story (apps/sim
-// CampaignBattles::start_corruption); a choice without one corrupts the planet directly. Credits and the unit
+// CampaignMissions::start_corruption); a choice without one corrupts the planet directly. Credits and the unit
 // requirement are charged / checked by GalacticSim::corruption_charge.
 struct CorruptionChoiceDef {
     uint32_t slot = 0;
@@ -191,19 +164,6 @@ struct CorruptionChoiceDef {
     // #724: Corruption_N_Mission_Briefing (planet type +0x2598 / +0x2738 / +0x28d8, getter 0x371410 [H]), trimmed text id;
     // the corruption choice button's tooltip body (0x52c570 -> choice +0x48 -> 0x2e0c20 [H]). "" = none.
     std::string mission_briefing;
-};
-
-// a2m r2: Bounty_On_Faction_Ability. In tactical (A2M_R2_RE_B §2.4; #574: apps/sim tactical_battle_bounty.cpp) the
-// holder's player gains Bounty_Percentage_Amount x the bounty (bounty.hpp) of each destroyed object owned by a
-// Target_Faction_Names faction (max per Stacking_Category, summed over categories). The galactic bounty does not read it (§2.3, ConflictManager).
-// Vanilla FoC: Underworld_Racketeering_Salvage_Effect (1.0, on the Underworld's Racketeering corruption upgrade),
-// Underworld_Planetary_Corruption_Bounty (1.2, a tactical upgrade) and NalHutta_Bounty (0.15, Nal Hutta's planet bonus).
-struct BountyAbilityDef {
-    std::string name;                     // Name attribute
-    float percentage = 0.0f;              // Bounty_Percentage_Amount
-    int32_t stacking_category = 0;        // Stacking_Category
-    std::vector<uint32_t> target_factions;  // Target_Faction_Names (GalacticRules::factions indices; unknown names dropped)
-    bool apply_to_all_allies = false;     // Apply_To_All_Allies (parsed; the galactic bounty does not read it)
 };
 
 inline constexpr uint32_t kGalabRef = 0x80000000u;  // TypeSpecial::trigger_order: the entry is a `galab` index
@@ -253,9 +213,6 @@ struct TypeSpecial {
     // SpecialRules::production indices of this type's Initially_Enabled Reduce_Production_Price / _Time abilities (list
     // order; a team without its own uses its first member's). Kept out of `abilities` so those indices stay unchanged.
     std::vector<uint32_t> production;
-    // a2m r2: SpecialRules::bounty indices of this type's Bounty_On_Faction_Ability entries (list order). Kept out of
-    // `abilities` so those indices stay unchanged.
-    std::vector<uint32_t> bounty;
     // galab: SpecialRules::galab indices of this type's GALAB abilities (Remove_Corruption, Planet_Destruction,
     // Siphon_Credits, Galaxy_Wide_Upgrade, Reduce_Technology_Price, Political_Transition_Bonus, Neutralize_Hero,
     // Hero_Protection; list order; a team without its own uses its first member's). Kept out of `abilities` so those
@@ -275,23 +232,12 @@ struct TypeSpecial {
     bool prevents_minor_siphons = false;   // Prevents_Minor_Credit_Siphons (T +0x63; no FoC type sets it)
 };
 
-// mcx4 t09 (legacy docs/re/MCX4_T09_RE_ANSWERS.md Q6): the galaxy-map ability button kind of a type. The kinds are tested in
-// the order 6, 1, 9, 2, 3, 4, 5, 7, 8, 10; the first whose Activated_*_Ability_Names list names one of the type's
-// <Abilities> entries (TypeSpecial::ability_entry_names, case-insensitive) wins: 1 Slice, 2 Sabotage, 3 System_Spy,
-// 4 Neutralize_Hero, 5 Siphon_Credits, 6 Destroy_Planet, 7 Corrupt_Planet, 8 Remove_Corruption, 9 Black_Market,
-// 10 Hack_Super_Weapon. kind -1 = no button; `label` = the text key, one for every kind (#437, docs/re/GALACTIC_ABILITY_ROWS.md:
-// 0x3d2020's labels; "" only for kind -1). Presentation only: no rule or AI reads it. [port] "applies to the planet" (0x2e6fe0 -> 0x37c430) is the name match alone.
-struct ActivatedAbilitySlot {
-    int32_t kind = -1;
-    const char* label = "";
-};
 struct SpecialRules;
 ActivatedAbilitySlot activated_ability_slot_of(const SpecialRules& rules, uint32_t type);
 
 struct SpecialRules {
     std::vector<SpecialAbilityDef> abilities;  // every galactic-relevant <Abilities> entry, type order then list order
     std::vector<SpecialAbilityDef> production; // Reduce_Production_Price / _Time entries (ReducePrice / ReduceTime)
-    std::vector<BountyAbilityDef> bounty;      // a2m r2: Bounty_On_Faction_Ability entries, type order then list order
     std::vector<SpecialAbilityDef> galab;      // galab: GALAB ability entries (TypeSpecial::galab), type order then list order
     std::vector<BlackMarketItemDef> items;     // BlackMarketItems.xml, file order
     std::vector<TypeSpecial> types;            // index = TypeIndex (empty in hand-built rules: every lookup defaults)

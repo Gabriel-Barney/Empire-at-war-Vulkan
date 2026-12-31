@@ -238,11 +238,11 @@ inline constexpr uint32_t kLightningNeverEnds = 0xFFFFFFFFu;
 uint32_t lightning_block_frames(int32_t bolts, float interval_min, float interval_max, float fade_max, bool replace_faded);
 
 // OI lua (L1 -> R4 hand-off): GameObjectWrapper.Attach_Particle_Effect(type [, bone]) resolved for a host. Recorded
-// next to its ObjectAttachParticleEffect event (same frame / seq); the render host maps it to a particle system on
+// next to its ObjectAttachParticleEffect event (same seq); the render host maps it to a particle system on
 // the object (the type's particle model) at the bone (ProxyAttachments::sync_effect). Derived from the event, so not
 // hashed separately by digest().
 struct ParticleEffectRequest {
-    uint32_t frame = 0;      // sim frame of the call
+    uint32_t frame = 0;      // sim frame of the call; a PARTICLE type on the galactic map: the galactic frame (#2266)
     uint32_t seq = 0;        // seq of the ObjectAttachParticleEffect event
     int32_t object = 0;      // object id of the receiver
     int32_t type = -1;       // type index; -1 = the name is not in the VM's type database (or no database)
@@ -253,11 +253,17 @@ struct ParticleEffectRequest {
 
 class PresentationLog {
 public:
+    // limit: dynamic presentation event log window
+    static constexpr size_t kMaxEvents = 2048;
+    // limit: dynamic presentation particle request window
+    static constexpr size_t kMaxParticleEffects = 4096;
+
     PresentationConfig& config() { return config_; }
     const std::vector<PresentationEvent>& events() const { return events_; }
     // OI lua: Attach_Particle_Effect requests since the last clear_events(), in call order.
     const std::vector<ParticleEffectRequest>& particle_effects() const { return particle_effects_; }
     ParticleEffectRequest& record_particle_effect(ParticleEffectRequest r) { return particle_effects_.emplace_back(std::move(r)); }
+    uint32_t next_seq() const { return next_seq_; }
     const PresentationState& state() const { return state_; }
     PresentationState& mutable_state() { return state_; }
 
@@ -269,6 +275,15 @@ public:
         events_.clear();
         particle_effects_.clear();  // OI lua
     }
+    // #2401: bounds events_, expires aged particle_effects_ (protecting r.seq >= protect_particles_from_seq),
+    // and removes finished blocks_ not referenced by movie_block or retained events.
+    // particle_frame defaults to current_frame; galactic callers pass sim->frame() since galactic PARTICLE requests
+    // stamp the galactic mode frame rather than the host frame.
+    void prune(uint32_t current_frame, uint32_t protect_particles_from_seq,
+               const std::function<int32_t(std::string_view)>& particle_lifetime_frames,
+               uint32_t particle_frame = UINT32_MAX);
+    // Clears tactical particle requests from an ended battle (r.seq >= from_seq).
+    void erase_particles_from_seq(uint32_t from_seq);
     void set_fast_forward(bool on) { state_.fast_forward = on; }
 
     // Appends an event (bindings).

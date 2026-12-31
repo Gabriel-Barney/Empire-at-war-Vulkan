@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "alamo/core/galaxy.hpp"
@@ -137,7 +138,8 @@ struct LandFormationRecord {
     // the auto attack block on top (n >= 2, the push class), none
     objects::ObjectId pushed() const { return blocks.size() > 1 && blocks.back().pushed ? blocks.back().object : kNoObjectId; }
     // #489: the blocks up to the running one (the top below any auto block): blocks[running_end() - 1] runs; 0 none
-    size_t running_end() const {
+    size_t running_end() const { return running_end(blocks); }
+    static size_t running_end(std::span<const tactical::movement::FighterBlock> blocks) {
         size_t n = blocks.size();
         while (n > 0 && blocks[n - 1].pushed) --n;
         return n;

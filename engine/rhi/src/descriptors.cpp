@@ -181,8 +181,10 @@ DescriptorAllocator::~DescriptorAllocator() { shutdown(); }
 DescriptorAllocator::DescriptorAllocator(DescriptorAllocator&& o) noexcept
     : ctx_(o.ctx_),
       ratios_(o.ratios_),
+      name_(o.name_),
       pools_(std::move(o.pools_)),
       pool_sets_(std::move(o.pool_sets_)),
+      named_(std::move(o.named_)),
       current_(o.current_),
       failures_(o.failures_),
       logged_never_fit_(o.logged_never_fit_),
@@ -199,8 +201,10 @@ DescriptorAllocator& DescriptorAllocator::operator=(DescriptorAllocator&& o) noe
         shutdown();
         ctx_ = o.ctx_;
         ratios_ = o.ratios_;
+        name_ = o.name_;
         pools_ = std::move(o.pools_);
         pool_sets_ = std::move(o.pool_sets_);
+        named_ = std::move(o.named_);
         current_ = o.current_;
         failures_ = o.failures_;
         logged_never_fit_ = o.logged_never_fit_;
@@ -214,10 +218,11 @@ DescriptorAllocator& DescriptorAllocator::operator=(DescriptorAllocator&& o) noe
     return *this;
 }
 
-bool DescriptorAllocator::init(Context& ctx, const DescriptorPoolRatios& ratios) {
+bool DescriptorAllocator::init(Context& ctx, const DescriptorPoolRatios& ratios, const char* name) {
     shutdown();
     ctx_ = &ctx;
     ratios_ = ratios;
+    name_ = name;
     return new_pool() != VK_NULL_HANDLE;
 }
 
@@ -226,6 +231,7 @@ void DescriptorAllocator::shutdown() {
         for (VkDescriptorPool p : pools_) ctx_->vkd().vkDestroyDescriptorPool(ctx_->device(), p, nullptr);
     pools_.clear();
     pool_sets_.clear();
+    named_.clear();
     current_ = 0;
     failures_ = 0;
     logged_never_fit_ = logged_exhausted_ = false;
@@ -273,6 +279,10 @@ VkDescriptorSet DescriptorAllocator::allocate(VkDescriptorSetLayout layout) {
         const VkResult r = fn.vkAllocateDescriptorSets(ctx_->device(), &ai, &set);
         if (r == VK_SUCCESS) {
             ++pool_sets_[current_];
+            if (name_) {
+                ctx_->set_name(VK_OBJECT_TYPE_DESCRIPTOR_SET, reinterpret_cast<uint64_t>(set), name_);
+                if (ctx_->validation_enabled()) named_.push_back(set);
+            }
             return set;
         }
         if (r != VK_ERROR_OUT_OF_POOL_MEMORY && r != VK_ERROR_FRAGMENTED_POOL) {
@@ -315,6 +325,8 @@ VkDescriptorSet DescriptorAllocator::allocate(VkDescriptorSetLayout layout) {
 
 void DescriptorAllocator::reset() {
     if (!ctx_) return;
+    for (VkDescriptorSet s : named_) ctx_->set_name(VK_OBJECT_TYPE_DESCRIPTOR_SET, reinterpret_cast<uint64_t>(s), nullptr);
+    named_.clear();
     for (VkDescriptorPool p : pools_) ctx_->vkd().vkResetDescriptorPool(ctx_->device(), p, 0);
     for (uint32_t& n : pool_sets_) n = 0;
     current_ = 0;

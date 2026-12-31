@@ -12,31 +12,38 @@ add_library(alamo_objects STATIC
   src/object_store.cpp
   # tag ledger (generated/tag_ledger.inc from tools/gen_tag_ledger.py; read by the load report).
   src/tag_ledger.cpp
+  src/ability_element.cpp
 )
 add_library(alamo::objects ALIAS alamo_objects)
 target_include_directories(alamo_objects PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(alamo_objects PUBLIC alamo_data alamo_core alamo_engine_flags)
 
-add_executable(alamo_objects_tests tests/test_objects.cpp)
-target_link_libraries(alamo_objects_tests PRIVATE alamo_objects Threads::Threads alamo_test_support)
+add_executable(alamo_objects_unit_tests
+  tests/test_objects.cpp
+  tests/test_type_facts.cpp
+  tests/test_tag_ledger.cpp
+)
+target_link_libraries(alamo_objects_unit_tests PRIVATE alamo_objects Threads::Threads alamo_test_runner)
 # Coverage reports for real data go to the entry's artifact folder (alamo::test::artifact_dir(); the test prints the path).
 # Real installs keep their XML in MEGs: mount them through the VFS, as alamo_headless does.
 if(TARGET alamo_vfs)
-  target_link_libraries(alamo_objects_tests PRIVATE alamo_vfs)
-  target_compile_definitions(alamo_objects_tests PRIVATE ALAMO_OBJECTS_HAVE_VFS=1)
+  target_link_libraries(alamo_objects_unit_tests PRIVATE alamo_vfs)
+  target_compile_definitions(alamo_objects_unit_tests PRIVATE ALAMO_OBJECTS_HAVE_VFS=1)
 endif()
 # The ModelAnimType converter is injected (GameObjectTypes::build's AnimTypeLookup): alamo_anim links
 # alamo_objects, so only the TEST links alamo_anim, to check the real table. alamo_anim is configured
 # after this folder, hence the generator expressions.
-target_link_libraries(alamo_objects_tests PRIVATE $<TARGET_NAME_IF_EXISTS:alamo_anim>)
-target_compile_definitions(alamo_objects_tests PRIVATE $<$<TARGET_EXISTS:alamo_anim>:ALAMO_OBJECTS_HAVE_ANIM=1>)
-add_test(NAME alamo_objects_tests COMMAND alamo_objects_tests)
+target_link_libraries(alamo_objects_unit_tests PRIVATE $<TARGET_NAME_IF_EXISTS:alamo_anim>)
+target_compile_definitions(alamo_objects_unit_tests PRIVATE $<$<TARGET_EXISTS:alamo_anim>:ALAMO_OBJECTS_HAVE_ANIM=1>)
+alamo_add_test_case(alamo_objects_unit_tests alamo_objects_tests)
+
+# The questions about a type that several systems ask (game_object_types.hpp), over synthetic types.
+alamo_add_test_case(alamo_objects_unit_tests alamo_objects_type_facts_tests)
+set_tests_properties(alamo_objects_type_facts_tests PROPERTIES TIMEOUT 60)
 
 # the tag ledger's lookup, and the ledger lint (tools/lint/check_tag_ledger.py: tag_ledger.inc and the
 # Lua binding table's effect column match the code); it runs as the ctest entry alamo_objects_tag_ledger_lint.
-add_executable(alamo_objects_tag_ledger_tests tests/test_tag_ledger.cpp)
-target_link_libraries(alamo_objects_tag_ledger_tests PRIVATE alamo_objects alamo_test_support)
-add_test(NAME alamo_objects_tag_ledger_tests COMMAND alamo_objects_tag_ledger_tests)
+alamo_add_test_case(alamo_objects_unit_tests alamo_objects_tag_ledger_tests)
 set_tests_properties(alamo_objects_tag_ledger_tests PROPERTIES TIMEOUT 60)
 find_program(ALAMO_LINT_PYTHON NAMES python PATHS ${PROJECT_SOURCE_DIR}/toolchain/venv/Scripts NO_DEFAULT_PATH)
 find_program(ALAMO_LINT_PYTHON NAMES python python3)

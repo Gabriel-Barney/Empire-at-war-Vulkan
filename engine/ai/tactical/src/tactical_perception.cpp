@@ -1095,9 +1095,8 @@ struct Eval {
                 out = static_cast<double>(era);
                 return true;
             }
-            case Leaf::TimeSinceStoryPopup: case Leaf::ActiveStoryGoalCount:
-                out = 0.0;  // [L] story / galactic
-                return true;
+            case Leaf::TimeSinceStoryPopup: out = w.story.seconds_since_popup; return true;
+            case Leaf::ActiveStoryGoalCount: out = w.story.goal_count; return true;
             default: return false;
         }
     }

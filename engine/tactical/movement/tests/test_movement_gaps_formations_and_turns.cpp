@@ -1,5 +1,7 @@
 #include "test_movement_gaps_common.hpp"
-#include "alamo/test/engagement_fns.hpp"
+#include "alamo/test/fake_world.hpp"
+
+namespace test_movement_gaps_t {
 
 void test_forced_path() {
     // A wall across x = 15 (the whole height): a normal move stops at the nearest reachable spot on the near side; a
@@ -1244,7 +1246,7 @@ void test_turret() {
     });
     bool aim = false;
     const V2 p1 = sys.view(1).pos;
-    alamo::test::engagement_of(sys).turret_aim_fn = [&](int32_t id, alamo::tactical::Vec3& at) {
+    alamo::test::fake_world(sys).turret_aim_fn = [&](int32_t id, alamo::tactical::Vec3& at) {
         if (id != 1 || !aim) return false;
         at.x = p1.x;
         at.y = p1.y + 100.0f;  // 90 degrees left of the body (yaw 0)
@@ -2553,3 +2555,5 @@ void test_land_squad_repulsion() {
         }
     }
 }
+
+}  // namespace test_movement_gaps_t

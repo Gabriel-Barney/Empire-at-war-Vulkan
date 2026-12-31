@@ -22,6 +22,9 @@ document (docs/LEGACY_DOCS.md, "Reference convention"):
                                   `>`), starts with the quoted heading(s);
                         before    `"Heading" in docs/MODS.md` (also with the path in backticks): one quoted heading,
                                   the word `in`, then the path, on one line.
+  docs/DECISIONS.md   the index of docs/decisions/*.md: a heading of any of those files counts as one of its own. Every
+                      `## ` section there needs its line in the index, `- [Title](decisions/<topic>.md#<anchor>)`, and
+                      every such line its section. A title is used once across the files.
 
 A line that carries the marker `doc-ref-ok` is not checked (for literal fixtures that look like citations).
 Exit 1 on any finding, 0 otherwise.
@@ -34,7 +37,10 @@ import tempfile
 
 BS = chr(92)
 LEGACY_INDEX = 'docs/LEGACY_DOCS.md'
-AUTHORITATIVE = ('docs/MODS.md', 'docs/SIMULATION.md', 'docs/DECISIONS.md', 'docs/DEVELOPMENT.md')
+DECISIONS = 'docs/DECISIONS.md'
+AUTHORITATIVE = ('docs/MODS.md', 'docs/SIMULATION.md', DECISIONS, 'docs/DEVELOPMENT.md', 'docs/CI.md')
+DECISION_FILE = re.compile(r'docs/(decisions/[^/]+\.md)')
+DECISION_LINE = re.compile(r'- \[.+\]\(decisions/.*\)')
 # workflow/skills/upstream is third-party text copied verbatim; .claude/skills and .agents/skills are generated from it
 # (tools/skills.py). Their "legacy CONTEXT.md" is upstream's wording, not this repo's legacy convention; the project's
 # own additions live in workflow/skills/manifest.json, which is scanned.
@@ -85,17 +91,41 @@ def list_files(root):
     return sorted(files)
 
 
-def headings(path):
+def headings(path, level='#{1,6}'):
     out = set()
     try:
         with open(path, encoding='utf-8') as f:
             for line in f:
-                m = re.match(r'#{1,6}\s+(.*?)\s*#*\s*$', line)
+                m = re.match(level + r'\s+(.*?)\s*#*\s*$', line)
                 if m:
                     out.add(m.group(1))
     except OSError:
         pass
     return out
+
+
+def check_decisions(root, files):
+    """The sections of docs/decisions/*.md as {path: titles}, and a finding for each difference from the index's lines."""
+    sections = {f: headings(os.path.join(root, f), '##') for f in files if DECISION_FILE.fullmatch(f)}
+    if not sections:
+        return sections, []
+    findings, want, owner = [], set(), {}
+    for f, titles in sections.items():
+        for title in sorted(titles):
+            if title in owner:
+                findings.append(f'{f}: "{title}" is also a section of {owner[title]}: a decision has one title')
+                continue
+            owner[title] = f
+            anchor = re.sub(r'[^\w\- ]', '', title.lower()).replace(' ', '-')
+            want.add(f'- [{title}]({DECISION_FILE.fullmatch(f).group(1)}#{anchor})')
+    try:
+        with open(os.path.join(root, DECISIONS), encoding='utf-8') as fh:
+            have = {line.rstrip() for line in fh if DECISION_LINE.match(line)}
+    except OSError:
+        have = set()
+    findings += [f'{DECISIONS}: add the missing line: {x}' for x in sorted(want - have)]
+    findings += [f'{DECISIONS}: no such section: {x}' for x in sorted(have - want)]
+    return sections, findings
 
 
 def check(root, excludes=(), quiet=False):
@@ -111,9 +141,10 @@ def check(root, excludes=(), quiet=False):
     legacy_by_name = {}
     for p in legacy:
         legacy_by_name.setdefault(os.path.basename(p), []).append(p)
-    heads = {d: headings(os.path.join(root, d)) for d in AUTHORITATIVE}
+    decisions, findings = check_decisions(root, files)
+    heads = {d: headings(os.path.join(root, d)) for d in AUTHORITATIVE} | decisions
+    heads[DECISIONS] = heads[DECISIONS].union(*decisions.values())
     excl = [e.replace(BS, '/').strip('/') for e in excludes]
-    findings = []
     scanned = 0
     for f in files:
         if f.startswith(SKIP_DIRS) or f in SKIP_FILES or f == LEGACY_INDEX:
@@ -210,6 +241,13 @@ def selftest():
         'docs/LEGACY_DOCS.md': '| [docs/re/OLD.md](https://github.com/o/r/blob/' + '0' * 40 + '/docs/re/OLD.md) |\n',
         'docs/MODS.md': '# Mods\n\n## File resolution order\n',
         'docs/re/HERE.md': '# Here\n',
+        'docs/DECISIONS.md': ('# Decisions\n\n- [No CRT (sin/cos)](decisions/build.md#no-crt-sincos)\n'
+                              '- [Gone](decisions/sim.md#gone)\n'),            # finding: no such section
+        'docs/decisions/build.md': '# Build\n\n## No CRT (sin/cos)\n',
+        'docs/decisions/sim.md': '# Sim\n\n## No CRT (sin/cos)\n\n## Unlisted\n',  # findings: title used twice, missing line
+        'engine/decisions.cpp': ('// docs/DECISIONS.md "No CRT (sin/cos)", docs/decisions/sim.md "Unlisted"\n'
+                                 '// docs/DECISIONS.md "Nowhere"\n'            # 2: in no decisions file
+                                 '// docs/decisions/build.md "Unlisted"\n'),  # 3: another file's section
         'engine/ok.cpp': ('// legacy docs/re/OLD.md §3, docs/re/HERE.md, HERE.md, docs/MODS.md "File resolution order"\n'
                           '// `docs/MODS.md` "File resolution order", vendor/docs/license.md, build/x.md, <CATALOG.md>\n'
                           '// legacy `docs/re/OLD.md` 2.1; README.md; docs/MODS.md, then docs/re/OLD.md doc-ref-ok\n'
@@ -231,7 +269,10 @@ def selftest():
         'README.md': 'x\n',
     }
     want = {'engine/bad.cpp:1', 'engine/bad.cpp:2', 'engine/bad.cpp:3', 'engine/bad.cpp:4', 'engine/bad.cpp:5',
-            'engine/bad.cpp:6', 'engine/bad.cpp:7', 'engine/bad.cpp:8-9', 'engine/bad.cpp:10', 'engine/bad.cpp:11'}
+            'engine/bad.cpp:6', 'engine/bad.cpp:7', 'engine/bad.cpp:8-9', 'engine/bad.cpp:10', 'engine/bad.cpp:11',
+            'engine/decisions.cpp:2', 'engine/decisions.cpp:3',
+            'docs/decisions/sim.md: "No CRT (sin/cos)" is also a section of docs/decisions/build.md',
+            'docs/DECISIONS.md: no such section', 'docs/DECISIONS.md: add the missing line'}
     with tempfile.TemporaryDirectory() as d:
         for rel, text in cases.items():
             p = os.path.join(d, *rel.split('/'))

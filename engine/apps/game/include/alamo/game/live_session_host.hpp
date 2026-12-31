@@ -12,7 +12,6 @@
 #include <vector>
 
 #include "alamo/core/sim_crc.hpp"
-#include "alamo/galactic/conflicts.hpp"
 #include "alamo/game/campaign_poll.hpp"
 #include "alamo/game/battle_summary.hpp"
 #include "alamo/game/command_admission.hpp"
@@ -23,16 +22,14 @@
 #include "alamo/game/session_spec.hpp"
 #include "alamo/game/session_swap.hpp"
 #include "alamo/game/sim_owner.hpp"
-#include "alamo/game/story_feedback.hpp"
-#include "alamo/game/story_script.hpp"
+#include "alamo/game/story_capture.hpp"
 #include "alamo/render/galactic/galactic_panel_snapshot.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/presentation.hpp"
-#endif
 
 namespace alamo::game {
 
 class GameSession;
+class HudFocusChannel;
 
 struct LiveBattleEnterSnapshot {
     bool active = false;
@@ -47,8 +44,8 @@ struct LiveBattleEnterSnapshot {
     PlanetIndex planet = kInvalidPlanet;
     std::string map;
     std::string battle_plots;
-    bool autosave_written = false;
-    std::string autosave_path;
+    // #2292: the battle-entry [AutoSave] still to be written, by write_battle_autosave. Null: none, or already written.
+    std::shared_ptr<SaveCheckpointResult> autosave;
     std::shared_ptr<const void> start_info;
 };
 
@@ -67,40 +64,9 @@ struct LiveBattleEndSnapshot {
     BattleEndFacts facts;  // #2044: the battle-end screen's summary
 };
 
-// #2044: the battle-end facts of the session's last ended battle for `local_player` (owner or inline host thread).
+// #2044: the battle-end facts of the session's last ended battle for `local_player` (owner or inline host thread). A
+// skirmish that still runs is one the player quits: lost.
 BattleEndFacts capture_battle_end_facts(const GameSession& session, int32_t local_player);
-
-// Immutable story/presentation state snapshot captured strictly on the simulation owner thread.
-struct LiveStoryState {
-    bool story_running = false;
-    bool has_tactical_story = false;
-    bool esc_goes_to_story = false;
-    bool zoom_gate_allowed = true;
-    bool controls_locked = false;
-    bool cinematic_mode = false;
-    bool cinematic_camera = false;
-    // #2068: the local player's story planet highlights (Add_Planet_Highlight) and unnamed radar blips, object ids
-    std::vector<int32_t> story_highlights;
-    bool session_paused = false;
-    bool pause_requested = false;  // #2034: GameSession::pause_requested (the HUD pause state, toggle_pause)
-    bool fast_forward = false;     // #2034: GameSession::fast_forward (the requested fast mode)
-    bool galaxy_paused = false;    // #2061: GalacticSim::paused (the battle banner's Vote, the player's or a story's pause), 0x2be640
-    uint64_t host_frame = 0;
-    uint64_t battle_frame = 0;
-    uint64_t galactic_day = 0;
-    // #2068: the HUD fields inline play reads from the session (App::build_countdown_column, battle_place).
-    struct BuildTimer {
-        int32_t type = -1;  // the queue head's type (Build_Countdown_Timer)
-        float remaining = 0.0f;
-    };
-    std::vector<BuildTimer> build_timers;  // planet order, each planet's ground queue first
-    int32_t retreat_player = -1;           // TacticalBattle::retreating_player
-    float retreat_seconds = -1.0f;
-    bool retreat_land = false;
-    std::string retreat_faction_label;  // the faction's Land_ / Space_Retreat_Countdown_Text_ID
-    std::string retreat_faction_rgba;   // ... _Color_RGBA
-    std::string skirmish_map_planet;    // GameSession::skirmish_map_planet
-};
 
 // #2061: the pause and fast-forward the player asked for, shown over the owner's published LiveStoryState until the
 // owner reports that state or refuses the request. Without it the next drain_live_story put the old state back in the
@@ -138,62 +104,6 @@ private:
         bool want = false;
     };
     std::optional<Pending> pause_, fast_;
-};
-
-// Pure-value delta batch of story rewards, Lua presentation events, dialog loads/entries, and particle requests
-// captured strictly on the simulation owner thread and drained by App on the main thread.
-// #2067: a Lua cinematic sound the owner resolved on its battle (App::script_cinematic_event's, inline): a
-// Cinematic_Hyperspace_In arrival due this tick (GameAudioHost::cinematic_arrival) or a Play_Cinematic_Engine_Flyby
-// (cinematic_engine_flyby).
-struct CinematicSoundFact {
-    bool flyby = false;
-    uint64_t object = 0;
-    int32_t owner = -1;  // arrival: the object's owner
-    int32_t type = -1;   // flyby: the object's type
-    Vec3 position{};
-};
-
-struct LiveStoryBatch {
-    bool stop_advisor = false;
-    std::vector<CopiedStoryReward> rewards;
-    GalacticFeedbackBatch galactic_feedback;  // #2041: App::galactic_feedback's facts, every owner tick
-#ifdef ALAMO_SIM_HAVE_STORY
-    std::vector<lua::PresentationEvent> lua_events;
-    std::vector<lua::ParticleEffectRequest> particle_effects;
-    std::vector<std::string> dialog_loads;
-    std::vector<CopiedStoryDialogEntry> dialog_entries;
-    std::vector<std::string> lua_messages;  // #2036: StorySession::lua_messages() since the last batch ([story lua])
-    std::vector<CinematicSoundFact> cinematic_sounds;  // #2067
-#endif
-
-    bool empty() const noexcept {
-        bool e = !stop_advisor && rewards.empty() && galactic_feedback.empty();
-#ifdef ALAMO_SIM_HAVE_STORY
-        e = e && lua_events.empty() && particle_effects.empty() && dialog_loads.empty() && dialog_entries.empty() &&
-            lua_messages.empty() && cinematic_sounds.empty();
-#endif
-        return e;
-    }
-
-    void append(LiveStoryBatch&& other) {
-        if (other.stop_advisor) stop_advisor = true;
-        auto move_into = [](auto& dst, auto& src) {
-            if (src.empty()) return;
-            dst.reserve(dst.size() + src.size());
-            for (auto& item : src) dst.push_back(std::move(item));
-            src.clear();
-        };
-        move_into(rewards, other.rewards);
-        galactic_feedback.append(std::move(other.galactic_feedback));
-#ifdef ALAMO_SIM_HAVE_STORY
-        move_into(lua_events, other.lua_events);
-        move_into(particle_effects, other.particle_effects);
-        move_into(dialog_loads, other.dialog_loads);
-        move_into(dialog_entries, other.dialog_entries);
-        move_into(lua_messages, other.lua_messages);
-        move_into(cinematic_sounds, other.cinematic_sounds);
-#endif
-    }
 };
 
 // #1938 (19b.1): Immutable campaign-end / LOAD_CAMPAIGN snapshot captured strictly on the simulation owner thread.
@@ -234,6 +144,7 @@ struct LiveSessionConfig {
     uint32_t fast_run_max_ticks = 200;
     uint64_t session_generation = 1;
     bool realtime_pacing = true;
+    bool fast_clock = false;
     bool enable_campaign_poll = false;
     uint32_t campaign_poll_fps_cap = sim::kDefaultFpsCap;
     size_t campaign_poll_capacity = CampaignPollChannel::kDefaultCapacity;
@@ -253,7 +164,7 @@ struct LiveSessionConfig {
     const commands::CommandRecording* replay = nullptr;
     // Runs on the owner thread right after hidden-galaxy fast-run / campaign setup and battle-entry [AutoSave].
     std::function<bool(GameSession&, std::string&)> on_battle_ready;
-    // Runs on the owner thread on every campaign Galaxy -> Battle transition (after battle-entry [AutoSave]).
+    // Runs on the owner thread on every campaign Galaxy -> Battle transition (after battle-entry [AutoSave]'s capture).
     std::function<bool(GameSession&, std::shared_ptr<const void>& out_start_info, std::string& out_err)> on_battle_enter;
     // Runs on the owner thread on every campaign Battle -> Galaxy transition to drain final outgoing battle streams.
     std::function<void(const GameSession&)> on_battle_exit;
@@ -261,10 +172,13 @@ struct LiveSessionConfig {
     std::function<bool(const GameSession&, jobs::JobSystem&, uint64_t seq, std::shared_ptr<const void>& out_payload,
                        size_t& out_bytes, std::string& out_err)>
         capture_fn;
-    // Optional galactic capture hook (invoked when !session.in_battle(); defaults to GalacticPanelSnapshot capture).
-    std::function<bool(const GameSession&, jobs::JobSystem&, uint64_t seq, std::shared_ptr<const void>& out_payload,
-                       size_t& out_bytes, std::string& out_err)>
+    // A full galaxy capture supplies its own panels. Without this hook the host publishes just the panels.
+    std::function<bool(const GameSession&, jobs::JobSystem&, std::shared_ptr<const render::GalacticPanelSnapshot>& out_panels,
+                       std::shared_ptr<const void>& out_payload, size_t& out_bytes, std::string& out_err)>
         galactic_capture_fn;
+    // What the player selected and hovers in a battle, and the owner's hook that copies the HUD for it between ticks.
+    std::shared_ptr<HudFocusChannel> hud_focus;
+    std::function<void(const GameSession&)> refresh_hud_fn;
 };
 
 class LiveSessionHost {
@@ -302,6 +216,9 @@ public:
     bool request_save(SaveCheckpointRequest req);
     std::optional<SaveCheckpointResult> poll_save_checkpoint();
     bool commit_saved_crc(CrcRecord rec, uint64_t session_generation = 0);
+    // #2292: writes the battle-entry [AutoSave] the owner captured, with the host's display as it is now (the owner has none
+    // of its own, only what the game was loaded with). Main thread; the result is autosave_written / _path / _error.
+    bool write_battle_autosave(SaveCheckpointResult& checkpoint, const GamePresentationSaveData& pres);
 
     // #1930 (14c): Park active owner, restore candidate save on a fresh SimOwner beside it; on failure/cancel
     // destroy candidate on its owner and resume parked owner intact; on success join outgoing owner before
@@ -325,12 +242,16 @@ public:
     // #2070: captures and publishes the session as it stands when it is paused, since no tick will: a battle save taken
     // while paused has no picture otherwise. The publication comes through take_step_publication.
     void publish_if_paused();
+    const std::shared_ptr<HudFocusChannel>& hud_focus() const { return cfg_.hud_focus; }
+    void refresh_hud();  // after a change of the focus
     // #2063: the App's sim gate hold (inline sim_tick_plan's pause menu, dialogs, pause movies, ...) for the owner's
     // battle ticks; sent to the owner when it changes (a promoted save-load owner starts unheld and gets it again).
     void set_gate_hold(bool held);
     std::optional<LiveCampaignEndSnapshot> campaign_end() const;
     std::shared_ptr<const render::GalacticPanelSnapshot> latest_galactic_panels() const;
     bool resume_galaxy_after_battle_end();
+    // The player quits the running skirmish: the owner stops ticking and battle_end() gives its results.
+    bool quit_skirmish();
     bool in_battle() const;
 
     // Pops any snapshot captured during a paused SingleStep executed via wake_controls().
@@ -376,10 +297,6 @@ private:
                              std::shared_ptr<std::string> staged_autosave_err,
                              bool run_skirmish_fast_run);
 
-    static void capture_story_delta_on_owner(const GameSession& session, const StoryTextLookup& text_lookup,
-                                             bool loaded_presentation_present, OwnerStoryCursors& cursors,
-                                             LiveStoryState& out_state, LiveStoryBatch& out_batch,
-                                             std::vector<HolocronRecord>& out_holocron, bool& out_holocron_valid);
     bool handle_post_tick_on_owner(GameSession& session, uint64_t my_gen, bool was_in_battle, uint64_t prev_mode,
                                    const LiveSessionConfig& cfg, OwnerStoryCursors& cursors, std::string& err);
     void hold_for_battle_enter();
@@ -399,9 +316,5 @@ private:
     uint64_t high_water_gen_ = 0;
     std::shared_ptr<void> host_context_;
 };
-
-inline LiveSessionHost* live_session_host_ptr(const std::shared_ptr<void>& p) {
-    return static_cast<LiveSessionHost*>(p.get());
-}
 
 }  // namespace alamo::game

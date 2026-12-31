@@ -360,19 +360,13 @@ AutoResolveResult auto_resolve(const AutoResolveInput& in, const ContrastTable& 
         int32_t m = round_half_away((1.0 - static_cast<double>(k.transport_losses)) * static_cast<double>(kk));
         if (kk == 1 || !loser_info.playable) m = 0;
         bool any = false;
-        for (size_t i = 0; i < in.cargo.size(); ++i) {
-            if (in.cargo[i].owner != r.loser) continue;
-            if (in.cargo[i].hero) {
-                any = true;
-                continue;
-            }
-            if (m > 0) {
+        for (const bool hero : {true, false})  // heroes take the places first; the transports left over die, heroes too
+            for (size_t i = 0; i < in.cargo.size(); ++i) {
+                if (in.cargo[i].owner != r.loser || in.cargo[i].hero != hero) continue;
+                r.cargo_survives[i] = m > 0 ? 1 : 0;
+                any = any || m > 0;
                 --m;
-                any = true;
-            } else {
-                r.cargo_survives[i] = 0;
             }
-        }
         if (any && retreating < 0) retreating = r.loser;
     }
 
@@ -451,7 +445,9 @@ AutoResolveResult auto_resolve(const AutoResolveInput& in, const ContrastTable& 
             if (!survive && !c.planet) ++r.losses[s];  // #558: the killed planet is no loss record (0x60a140 [H])
             any = any || survive;
         }
-        if (!loser && !any && weakest[s] >= 0) {  // the winner keeps its weakest combatant
+        // The winner keeps its weakest combatant. From the map a base is its planet, which stays, but the level the budget
+        // could not afford is gone (0x3fe750 [H], #2164); inside a battle it is a unit like the others.
+        if (!loser && !any && weakest[s] >= 0 && (in.from_tactical || in.combatants[static_cast<size_t>(weakest[s])].starbase.empty())) {
             const uint32_t wi = static_cast<uint32_t>(weakest[s]);
             r.survives[wi] = 1;
             --r.losses[s];

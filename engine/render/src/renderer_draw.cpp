@@ -22,7 +22,6 @@
 #include "alamo/render/world.hpp"
 #include "render_internal.hpp"
 #include "fx2_reader.hpp"
-#include "gamma.hpp"  // [port] output gamma
 #include "smaa.hpp"  // [port] SMAA
 #include "taa.hpp"  // [port] TAA
 #include "renderer_shared.hpp"
@@ -330,10 +329,7 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
                     (opts.coverage_alpha ? 16 : 0) | (!external_ && render_pass_ != rp_scene_ ? 32 : 0);  // [port] MSAA class
     BuildCache::MemoSet& ms = bc.sets[cfg];
     if (ms.render_pass != render_pass_) {  // colour format changed: every key differs
-        ms.index.clear();
-        ms.memos.clear();
-        ms.last_models.clear();
-        ms.ranks_valid = false;
+        ms.clear();
         ms.render_pass = render_pass_;
     }
     ms.models.clear();
@@ -343,8 +339,12 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
         const GpuModel* m = instances[i].model;
         if (!m || !m->buffers_ready || !m->asset) continue;
         bool inserted = false;
-        const uint32_t slot = ms.index.find_or_insert(m, static_cast<uint32_t>(ms.memos.size()), inserted);
-        if (inserted) ms.memos.emplace_back();
+        const uint32_t fresh = ms.free_slots.empty() ? static_cast<uint32_t>(ms.memos.size()) : ms.free_slots.back();
+        const uint32_t slot = ms.index.find_or_insert(m, fresh, inserted);
+        if (inserted) {
+            if (!ms.free_slots.empty()) ms.free_slots.pop_back();
+            else ms.memos.emplace_back();
+        }
         bc.inst_model[i] = slot;
         ModelMemo& mm = ms.memos[slot];
         if (mm.stamp == stamp) continue;
@@ -555,10 +555,15 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
     // ShadowVolume.hlsl pushes vertices away from the sun. Expand each plane towards
     // the sun by the projected reach so a caster can leave the view before its shadow.
     const bool can_cast_shadows = main_list && !external_ && mode == DrawMode::Lit && shadows_enabled(opts);
-    Frustum shadow_frustum = view_frustum;
     const auto& sun = fcb.light0_vector;
-    for (auto& p : shadow_frustum.p)
-        p[3] += fcb.shadow_params.x * std::max(0.0f, -(p[0] * sun.x + p[1] * sun.y + p[2] * sun.z));
+    const auto casts_into_view = [&](const Instance& in, const assets::Aabb& box) {
+        const auto& m = in.transform.m;
+        const float scale = std::sqrt(m[0][0] * m[0][0] + m[1][0] * m[1][0] + m[2][0] * m[2][0]);
+        const float reach = fcb.shadow_params.x * std::max(1.0f, scale);  // a skinned volume reaches the plain distance
+        Frustum f = view_frustum;
+        for (auto& p : f.p) p[3] += reach * std::max(0.0f, -(p[0] * sun.x + p[1] * sun.y + p[2] * sun.z));
+        return aabb_visible(f, box);
+    };
     for_range(desc_.js, par, n_inst, 32, [&](uint32_t b, uint32_t e) {
         for (uint32_t ii = b; ii < e; ++ii) {
             if (inst_model[ii] == UINT32_MAX) continue;
@@ -569,7 +574,7 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
             const assets::Aabb& local = in.has_user_bounds ? in.user_bounds : gm.bounds;  // #1237
             const assets::Aabb box = local.valid() ? assets::transform_aabb(in.transform, local) : assets::Aabb{};
             const bool shadow_only = opts.frustum_cull && box.valid() && !aabb_visible(view_frustum, box);
-            if (shadow_only && (!can_cast_shadows || in.no_shadow || !aabb_visible(shadow_frustum, box))) {
+            if (shadow_only && (!can_cast_shadows || in.no_shadow || !casts_into_view(in, box))) {
                 ++o.st.culled;
                 continue;
             }
@@ -1337,7 +1342,7 @@ bool RendererCore::draw(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatric
     DrawStats st;
     Built& b = built(kBuiltDraw);
     external_ = true;
-    render_pass_ = rp_external_;
+    render_pass_ = render_pass_id(desc_.color_format, desc_.depth_format);
     const bool ok = build(frame, view, instances, mode, opts, b, st);
     external_ = false;
     render_pass_ = rp_main_;

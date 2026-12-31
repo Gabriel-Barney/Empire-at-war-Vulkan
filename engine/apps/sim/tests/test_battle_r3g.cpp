@@ -18,6 +18,7 @@
 #include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"
+#include "alamo/test/runner.hpp"
 
 namespace {
 
@@ -85,7 +86,6 @@ void land_battle(Data& d, SimAnimation* animation, uint32_t max_frames, F per_ti
 
 // ---- t01 ----
 void test_landing_clips() {
-#ifdef ALAMO_SIM_HAVE_ANIM
     g_temp_prefix = "alamo_sim_r3g_tests";
     auto d = make_data({.landing = true});
     const objects::TypeIndex landing_t = d->types.resolve_name("S10_Lander_Landing");
@@ -134,9 +134,6 @@ void test_landing_clips() {
     // clips: +61 / +121 / +181 (test_landing_drop).
     std::printf("  r3g landing clips: team 0 +%d, team 1 +%d, finish +%d, removed +%d\n", team0, team1, finish, removed);
     CHECK(team0 == 190 && team1 == 250 && finish == 310 && removed == 439);
-#else
-    std::printf("  r3g landing clips: skipped (no engine/anim)\n");
-#endif
 }
 
 // #128 t01: the landing service on counter-based streams (bit StreamId::Landing): a landing's unload steps (their deploy
@@ -350,7 +347,6 @@ std::string spread_patch(std::string t) {
 }
 
 void test_crouch() {
-#ifdef ALAMO_SIM_HAVE_ANIM
     g_temp_prefix = "alamo_sim_r3g_tests_crouch";
     auto d = make_data({}, {.types = spread_patch});
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper");
@@ -414,9 +410,6 @@ void test_crouch() {
     // collision resolution right when SPREAD_OUT goes off - then no IDLE service runs (it counts as moving) and the plain
     // clip is MOVE once the walk starts (measured +12); standing still, the plain idle comes at the next IDLE service
     CHECK(!other && crouched >= 0 && crouched <= 2 && standing >= 0 && (standing <= 2 || standing_type == anim::kAnimMove));
-#else
-    std::printf("  r3g crouch: skipped (no engine/anim)\n");
-#endif
 }
 
 // ---- mcx4 tac2: reinforcement arrival rules ----
@@ -713,12 +706,10 @@ void test_death_explosions_end() {
     // The battle's end drops the clone without a spawn [port].
     const EndBoomRun dropped = run_end_boom("S10_End_Boom_A", false, true);
     CHECK(dropped.gone == -2 && dropped.booms == 0);
-#ifdef ALAMO_SIM_HAVE_ANIM
     // With the animation service: the same removal frame, explosion and draws (the battle plans the clone's death).
     const EndBoomRun animated = run_end_boom("S10_End_Boom_A, S10_End_Boom_B", true);
     CHECK(animated.gone == two.gone && animated.booms == 1 && animated.boom_at.x == two.boom_at.x && animated.boom_at.y == two.boom_at.y);
     CHECK(animated.draws_after - animated.draws_before == two.draws_after - two.draws_before);
-#endif
 }
 
 // #1169 (TACTICAL_GAPS Â§4.2, SpaceMode vf80 0x4d6fd0 [H]): a human space Reinforce runs the AI's drop test, fog off: refused
@@ -1350,7 +1341,6 @@ void r3j_troopers_models(const fs::path& root) {
 // deployed at once), Deploy Troopers from the spawn and Lift Rope from the release; each trooper shows Rope Slide looping
 // from its spawn and Rope Land (one-shot) after the release, once its slide has ended.
 void test_deploy_troopers_battle() {
-#ifdef ALAMO_SIM_HAVE_ANIM
     g_temp_prefix = "alamo_sim_r3g_tests_r3j_troopers";
     auto d = make_data({}, {.types = r3j_troopers_patch, .data_extra = r3j_troopers_models});
     using TA = alamo::sim::TacticalBattleTestAccess;
@@ -1463,9 +1453,6 @@ void test_deploy_troopers_battle() {
         for (const Seen& x : seen) CHECK(x.immobile == 1 && x.hold_spawn == 0 && x.hold_hung == 1);
         CHECK(done - seen[0].released == 29);
     }
-#else
-    std::printf("  #44 t01 deploy troopers: skipped (no engine/anim)\n");
-#endif
 }
 
 // #44 t01 (R3G_ANIM_TIMED_RE Â§4, CableAttackAbility 0x6f2d50): a cable trip through the battle host. The defender's
@@ -1690,8 +1677,6 @@ void test_flyer_strafe_battle() {
     CHECK(type2 >= 1);
 }
 
-}  // namespace
-
 // #734 (GOM tree set-up 0x2af4f0 [H]): the mode's spatial trees take their large threshold from GameConstants: a land
 // battle Land_Collidable_Grid_Cull_Size on every tree ("64.0f" as FoC writes it), the space avoidance tree keeping the
 // default 500; a space battle Space_Collidable_Grid_Cull_Size, with Space_Large_Ship_Grid_Cull_Size on the avoidance tree.
@@ -1743,7 +1728,9 @@ void test_tree_thresholds() {
     CHECK(th[0] == 450.0f && th[1] == 450.0f && th[2] == 450.0f && th[3] == 700.0f);
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_sim_r3g_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("r3g t01: landing Land / Takeoff clip timing\n");
     test_landing_clips();

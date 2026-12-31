@@ -2,8 +2,6 @@
 #include "alamo/core/profile.hpp"
 
 #include <algorithm>
-#include <array>
-#include <atomic>
 #include <bit>
 #include <cmath>
 #include <limits>
@@ -125,7 +123,10 @@ struct TryParams {
     float weight_dist = 0.0f;
     uint32_t mask = kSpaceDefaultMask;
     float speed = 0.0f;
-    bool facing = false;  // OI tactical: final facing still required (try 1)
+    bool facing = false;       // the final facing is still required (tries 1 and 2)
+    bool strict_goal = false;  // try 1: without a facing only op 4 ends the search
+    bool waits = false;        // try 1 in space: ops 6, 7 and 18
+    bool soft_static = false;  // from try 5: asteroids, ion storms and nebulae left the mask, but still cost
 };
 
 uint64_t vkey(int32_t cx, int32_t cy, int32_t b) {
@@ -134,18 +135,25 @@ uint64_t vkey(int32_t cx, int32_t cy, int32_t b) {
            static_cast<uint64_t>(static_cast<uint32_t>(b) & 0xFFFFu);
 }
 
-// §2.1: a closed state is re-expanded only by ops 1, 4, 5, 6, 7, 8, 10, 11, 14, 15 and 17-21 (OI tactical: the doc's
-// list; the S7 port also listed 9).
-bool reexpand_op(uint8_t op) {
-    return op == 1 || op == 4 || op == 5 || op == 6 || op == 7 || op == 8 || op == 10 || op == 11 || op == 14 || op == 15 ||
-           (op >= 17 && op <= 21);
+constexpr uint8_t kStartOp = 0xFF;  // the start node's operator (-1)
+
+// 0x59e6b0: the operators that end at the wait speed; the others end at the plan speed.
+bool wait_speed_op(uint8_t op) {
+    return op == 6 || op == 7 || (op >= 15 && op <= 18) || (op >= 20 && op <= 22);
 }
-bool rejects_on_hit(uint8_t op) { return op == 4 || op == 15 || op == 16; }  // "they also reject ops 4, 15 and 16"
+// 0x59a900: the operators whose successor may enter a state again: a closed one, or one with a better cost.
+bool reexpand_op(uint8_t op) {
+    return op == 1 || (op >= 5 && op <= 9) || op == 11 || op == 12 || op == 15 || op == 16 || (op >= 18 && op <= 22);
+}
+bool rejects_on_hit(uint8_t op) { return op == 4 || op == 15 || op == 16; }  // 0x599380
 constexpr float kPi = 3.14159265358979323846f;
 // REMAINING_GAPS §4.2: compass table 0x140a43b80 (ops 25-32), not normalised.
 constexpr float kCompass[8][2] = {{0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 0.0f}, {1.0f, -1.0f},
                                   {0.0f, -1.0f}, {-1.0f, -1.0f}, {-1.0f, 0.0f}, {-1.0f, 1.0f}};
 bool compass_op(uint8_t op) { return op >= 25 && op <= 32; }
+bool turn_in_place_op(uint8_t op) { return op == 8 || op == 9 || op == 23 || op == 24; }
+// Ops 17, 21 and 22 follow a slow turning circle.
+bool circle_op(uint8_t op) { return op == 17 || op == 21 || op == 22; }
 
 struct Search {
     const SpaceOccupancy& occ;
@@ -158,140 +166,80 @@ struct Search {
     float step_deg = 15.0f;
     float cos_far = -2.0f;  // cos(step_deg + 2 degrees), set by run()
     float D = 300.0f;
-    float R = 0.0f;
+    float R = 0.0f;   // turning circle at the plan speed
+    float rs = 0.0f;  // and at the wait speed
     float wait_speed = 0.0f;
-    float sagitta = 0.0f;
-    float far_from_start = 0.0f;
+    float accel = 0.0f, decel = 0.0f;
     float far_from_start_sq = 0.0f;
     float far_out_sq = 0.0f;
     bool endpoints_inside = true;
     int32_t gcx = 0, gcy = 0;
-    float dist0 = 0.0f;
-    float best_progress = 0.0f;
+    float farthest = 0.0f;  // the longest way a pushed node had travelled
     uint32_t pushes = 0;
-    float min_obs_factor = 0.0f;  // strict lower bound on motion_factor_r() for early visited-cell pruning
-    // OI tactical: speed change and facing mode
-    float accel = 0.0f, decel = 0.0f;
+    float min_obs_factor = 0.0f;  // strict lower bound on motion_factor() for early visited-cell pruning
     bool facing = false;
     float goal_facing = 0.0f;
     int32_t goal_bucket = 0;
-    float rs = 0.0f;          // slow-turn radius (goal-facing circles)
-    float sagitta_s = 0.0f;   // sagitta of one turn step on the slow circles
-    V2 circ_c[2] = {};        // 0 = left (counter-clockwise), 1 = right (clockwise)
+    V2 circ_c[2] = {};        // the slow circles through the goal pose: 0 = left (counter-clockwise), 1 = right
+    float escape[2] = {};     // ops 8 / 9 (23 / 24): the signed turn to the first clear heading, 0 = none
     bool threat = false;      // REMAINING_GAPS §4.2: threat mode (ops 25-32 only)
     ThreatCost tcost{};
-    // SIMP sp2: a speculative try (try number `self`) stops early once a lower try succeeded (*stop < self); its result
-    // is then never used. Scheduling only: a try that runs to its end is unaffected.
-    const std::atomic<uint32_t>* stop = nullptr;
-    const std::atomic<uint8_t>* stale = nullptr;  // set: this speculative try's parameters are known wrong (stop early)
-    uint32_t self = 0;
-    bool aborted = false;
 
     int32_t cell(float v, float s) const { return static_cast<int32_t>(std::floor((v - s) * 1.5f / D)); }
     int32_t bucket(float h) const {
         return static_cast<int32_t>(std::floor(norm_deg(h) * static_cast<float>(buckets + 1) / 360.0f));
     }
-    float weight(float travelled) const { return travelled < tp.weight_dist ? 1.0f / tp.heuristic_div : 1.0f; }
 
-    // Validates a motion and returns its cost multiplier (<= 0: rejected).
-    float motion_factor(V2 a, V2 b, float t0, float t1, uint8_t op) const { return motion_factor_r(a, b, t0, t1, op, sagitta); }
-    float motion_factor_r(V2 a, V2 b, float t0, float t1, uint8_t op, float inflate) const {
+    // 0x599380 / 0x59a630: tests a motion and returns its obstacle cost multiplier (<= 0: rejected).
+    float motion_factor(V2 a, V2 b, float t0, float t1, uint8_t op) const {
         float f = 1.0f;
         const bool outside = !occ.inside_box(b);
         const float dist_start_sq = length_sq(b - req.start);
         if (outside) {
-            if (rejects_on_hit(op)) return -1.0f;
-            if (endpoints_inside && dist_start_sq > far_out_sq) return -1.0f;
+            if (endpoints_inside && (rejects_on_hit(op) || dist_start_sq > far_out_sq)) return -1.0f;
+            f = k.off_map_cost_penalty;
         }
-        const bool use_static = (tp.mask & 0x3Eu) != 0;
-        const bool far = dist_start_sq > far_from_start_sq;
-        // mcx4 t11 (MOVEMENT §2.2 obstacle test item 1): the static test is offset by SpaceStaticObstacleAvoidanceBonusDistance
+        const bool strict = rejects_on_hit(op) || (!req.land && dist_start_sq > far_from_start_sq);
+        // Only what decides the result is looked for: a strict motion is rejected by a hit that is not a moving ship, any
+        // other hit costs the same however many there are.
+        const float obstacle = k.min_obstacle_cost_space / k.current_path_cost_coefficient_space;
         uint32_t bits = 0;
-        if (use_static) {
-            // only whether a masked bit hits, and whether a non-moving one does, matter below: the first non-moving hit
-            // settles both
-            bits = occ.query_statics_only(a, b, req.radius + inflate + k.space_static_obstacle_avoidance_bonus_distance, req.self,
-                                          tp.mask, tp.mask & ~kSpaceMoving) & tp.mask;
-            if (bits != 0 && (rejects_on_hit(op) || ((bits & ~kSpaceMoving) != 0 && far))) return -1.0f;
+        const uint32_t soft = tp.soft_static ? (kSpaceAsteroid | kSpaceIonStorm | kSpaceNebula) & ~tp.mask : 0u;
+        if (((tp.mask | soft) & 0x3Eu) != 0) {
+            const uint32_t want = tp.mask | soft;
+            // mcx4 t11: the static test is offset by SpaceStaticObstacleAvoidanceBonusDistance
+            bits = occ.query_statics_only(a, b, req.radius + k.space_static_obstacle_avoidance_bonus_distance, req.self, want,
+                                          strict ? tp.mask & ~kSpaceMoving : want) & want;
+            if (strict && (bits & tp.mask & ~kSpaceMoving) != 0) return -1.0f;
         }
-        // Only what decides the result is looked for: with a reject-on-hit op, or near the start, any hit settles it (and
-        // with a static hit already in, near the start, the tracks change nothing); far from the start a non-moving hit
-        // rejects, while a moving one only needs finding when nothing has hit yet.
-        uint32_t want = tp.mask & (kSpaceStatic | kSpaceMoving), settle = want;
-        if (!rejects_on_hit(op) && far) {
-            settle = kSpaceStatic;
-            if (bits != 0) want &= kSpaceStatic;
-        } else if (bits != 0) {
-            want = 0;
-        }
+        uint32_t want = tp.mask & (kSpaceStatic | kSpaceMoving);
+        if (bits != 0) want = strict ? want & kSpaceStatic : 0u;
         if (want != 0)
-            bits |= occ.query_tracks_only(a, b, static_cast<float>(req.now) + t0, static_cast<float>(req.now) + t1,
-                                          req.radius + inflate, req.layer, req.self, req.now, want, settle) & tp.mask;
-        if (bits != 0) {
-            if (rejects_on_hit(op) || ((bits & ~kSpaceMoving) != 0 && far)) return -1.0f;
-            f *= k.min_obstacle_cost_space / k.current_path_cost_coefficient_space;
-        }
-        if (outside) f *= k.off_map_cost_penalty;
-        return f;
+            bits |= occ.query_tracks_only(a, b, static_cast<float>(req.now) + t0, static_cast<float>(req.now) + t1, req.radius,
+                                          req.layer, req.self, req.now, want, strict ? want & kSpaceStatic : want) & tp.mask;
+        if (strict && (bits & tp.mask & ~kSpaceMoving) != 0) return -1.0f;
+        return bits != 0 ? f * obstacle : f;
     }
 
-    // Heuristic (frames): distance / speed; facing mode: (R x turn angle (x 1.5 beyond pi) + distance x 0.6) / speed.
-    float hval(V2 pos, float heading) const {
-        const float dg = distance(pos, req.goal);
-        if (!facing) return dg / tp.speed;
-        const float to = dg > 0.0f ? heading_deg(req.goal - pos) : heading;
-        const float a = (std::fabs(wrap_deg(to - heading)) + std::fabs(wrap_deg(goal_facing - to))) * kDegToRad;
-        float arc_len = R * a;
-        if (a > kPi) arc_len *= k.final_facing_180_penalty;
-        return (arc_len + dg * k.special_aligned_operator_bonus) / tp.speed;
-    }
-
-    // `mult_of()` gives the cost multiplier (<= 0: rejected); it is called only after the budget and closed-state
-    // tests, because a successor those reject is dropped whatever its cost (motion_factor is a pure occupancy query, so
-    // skipping it changes nothing but time).
-    template <class M>
-    void push(const SpaceScratch::Node& parent, int32_t parent_index, V2 pos, float heading, float dt, float dist, M&& mult_of,
-              uint8_t op, float node_speed, float min_mult_factor = 0.0f, const SpaceScratch::Node* arc = nullptr) {
-        if (pushes >= tp.budget) return;
-        const float wh = wrap_deg(heading);
-        const uint64_t key = vkey(cell(pos.x, req.start.x), cell(pos.y, req.start.y), bucket(wh));
-        const SpaceScratch::VisitTable::Probe pr = sc.visited.probe(key);
-        SpaceScratch::Visit* const it = pr.visit;
-        if (it && it->closed && !reexpand_op(op)) return;
-        if (it && min_mult_factor > 0.0f && parent.g + dt * min_mult_factor > it->g) return;
-        const float mult = mult_of();
-        if (mult <= 0.0f) return;
-        SpaceScratch::Node n;
-        if (arc) {
-            n.arc_c = arc->arc_c;
-            n.arc_r = arc->arc_r;
-            n.arc_sweep = arc->arc_sweep;
+    // 0x599170: covers `dist` from speed v0 toward the operator's speed. Adds the time and gives the speed at the end.
+    // A leg too short for the whole change ends at v0 +- sqrt(2 a dist), as retail computes it.
+    void travel(float dist, uint8_t op, float v0, float& dt, float& v) const {
+        const float v1 = wait_speed_op(op) ? wait_speed : tp.speed;
+        if (v0 == v1) {
+            dt = dist / v0;
+            v = v0;
+            return;
         }
-        n.pos = pos;
-        n.heading = wh;
-        n.time = parent.time + dt;
-        n.g = parent.g + dt * mult;
-        n.travelled = parent.travelled + dist;
-        n.parent = parent_index;
-        n.op = op;
-        n.speed = node_speed;
-        n.key = key;
-        if (it) {
-            if (it->closed) {
-                if (n.g > it->g) return;  // (a non-re-expanding op returned above)
-                it->closed = false;
-                it->g = n.g;
-            } else {
-                if (!(n.g < it->g)) return;
-                it->g = n.g;
-            }
+        const float a = v1 < v0 ? decel : accel;
+        const float change = std::fabs(v0 * v0 - v1 * v1) / (a * 2.0f);
+        if (dist <= change) {
+            const float dv = std::sqrt(a * 2.0f * dist);
+            v = v1 <= v0 ? v0 - dv : v0 + dv;
+            dt = dv / a;
         } else {
-            sc.visited.insert_at(pr.slot, key, SpaceScratch::Visit{n.g, false});
+            v = v1;
+            dt = std::fabs(v1 - v0) / a + (dist - change) / std::max(v0, v1);
         }
-        const float h = hval(pos, n.heading);
-        sc.nodes.push_back(n);
-        ++pushes;
-        sc.heap.push(n.g + weight(n.travelled) * h, static_cast<int32_t>(sc.nodes.size() - 1));
     }
 
     // dir_from_deg(deg) through the scratch's memo (bit-identical: the same call on a miss)
@@ -306,174 +254,303 @@ struct Search {
         return m.d;
     }
 
-    // Arc of `ang` degrees (positive = left) from (p, h).
-    void arc(V2 p, float h, float ang, V2& np, float& nh) const {
-        const V2 left = perp_left(dir(h));
-        nh = h + ang;
-        const V2 nleft = perp_left(dir(nh));
-        if (ang >= 0.0f) {
-            const V2 c = p + left * R;
-            np = c - nleft * R;
-        } else {
-            const V2 c = p - left * R;
-            np = c + nleft * R;
-        }
+    // 0x59c640: the tangent from p onto goal circle `side` (p itself inside the circle) and the arc from there to the
+    // goal in the circle's direction, in radians.
+    void goal_tangent(V2 p, int side, V2& t, float& angle) const {
+        const V2 to = circ_c[side] - p;
+        const float l = std::max(length(to), rs);
+        const float tangent = std::sqrt(l * l - rs * rs);
+        const float turn = dmath::acos(std::min(1.0f, tangent / l));
+        t = p + rotated(unit(to), side == 0 ? -turn : turn) * tangent;
+        const V2 from = unit(t - circ_c[side]), goal = unit(req.goal - circ_c[side]);
+        angle = arc_angle(from, goal, side);
     }
 
-    // OI tactical: ops 5 / 6 / 19 / 20 - speed change along the heading (§2.1).
-    void speed_change(const SpaceScratch::Node& n, int32_t ni, float v1, uint8_t op) {
-        const float v0 = n.speed;
-        const float a = v1 > v0 ? accel : decel;
-        if (!(a > 0.0f)) return;
-        const float dist = std::fabs(v1 * v1 - v0 * v0) / (2.0f * a);
-        const float dt = std::fabs(v1 - v0) / a;
-        const V2 np = n.pos + dir(n.heading) * dist;
-        push(n, ni, np, n.heading, dt, dist, [&] { return motion_factor(n.pos, np, n.time, n.time + dt, op); }, op, v1,
-             min_obs_factor);
+    // 0x59c1c0: the arc along the slow circle on `side` of (p, heading) until the goal lies straight ahead: where it ends,
+    // and its angle in radians. False when the goal is inside that circle.
+    bool start_arc(V2 p, V2 fwd, int side, V2& out, float& angle) const {
+        const V2 c = p + perp_left(fwd) * (side == 0 ? rs : -rs);
+        const V2 from_goal = c - req.goal;
+        const float l = length(from_goal);
+        if (!(l >= rs) || !(l > 0.0f)) return false;
+        const float tangent = std::sqrt(l * l - rs * rs);
+        const float turn = dmath::acos(std::min(1.0f, tangent / l));
+        out = req.goal + rotated(unit(from_goal), side == 0 ? turn : -turn) * tangent;
+        const V2 ahead = req.goal - out;
+        angle = arc_angle(fwd, length_sq(ahead) > 0.0f ? unit(ahead) : fwd, side);
+        return true;
     }
 
-    // Tangent point from p onto goal circle `side` such that p -> T joins the circle in its direction of travel.
-    bool tangent_point(V2 p, int side, V2& t) const {
-        const V2 cc = circ_c[side];
-        const V2 d = p - cc;
-        const float l2 = length_sq(d);
-        if (!(l2 > rs * rs)) return false;
-        const float l = std::sqrt(l2);
-        const V2 u = d * (1.0f / l);
-        const V2 v = perp_left(u);
-        const float cr = rs / l;
-        const float sr = std::sqrt(std::max(0.0f, 1.0f - cr * cr));
-        for (const float sg : {1.0f, -1.0f}) {
-            const V2 tp_ = cc + (u * cr + v * (sg * sr)) * rs;
-            const V2 radial = tp_ - cc;
-            const V2 vel = side == 0 ? perp_left(radial) : perp_left(radial) * -1.0f;
-            if (dot(tp_ - p, vel) > 0.0f) {
-                t = tp_;
-                return true;
-            }
-        }
-        return false;
+    static V2 unit(V2 v) {
+        const float l = length(v);
+        return l > 0.0f ? v * (1.0f / l) : v;
+    }
+    static V2 rotated(V2 v, float rad) {
+        float s = 0.0f, c = 1.0f;
+        dmath::sincos(rad, s, c);
+        return {v.x * c - v.y * s, v.x * s + v.y * c};
+    }
+    // The angle from unit vector a to b, turning left (side 0) or right.
+    static float arc_angle(V2 a, V2 b, int side) {
+        const float ang = dmath::acos(std::clamp(dot(a, b), -1.0f, 1.0f));
+        return cross(a, b) * (side == 0 ? 1.0f : -1.0f) < 0.0f ? kTwoPi - ang : ang;
     }
 
-    // Ops 11 / 12 (full speed) and 15 / 16 (wait speed): straight tangent onto a goal circle.
-    void tangent_op(const SpaceScratch::Node& n, int32_t ni, int side, uint8_t op, float v) {
+    // Heuristic (frames). In facing mode ops 11, 12, 15 and 16 count the way over their goal circle, every other one the
+    // distance x SpecialAlignedOperatorBonus.
+    float hval(V2 pos, uint8_t op) const {
+        if (!facing) return distance(pos, req.goal) / tp.speed;
+        const bool left = op == 11 || op == 15;
+        if (!left && op != 12 && op != 16) return distance(pos, req.goal) * k.special_aligned_operator_bonus / tp.speed;
         V2 t;
-        if (!tangent_point(n.pos, side, t)) return;
-        const float L = distance(n.pos, t);
-        if (!(L > 0.0f)) return;
-        const float hd = heading_deg(t - n.pos);
-        if (std::fabs(wrap_deg(hd - n.heading)) > step_deg) return;  // must already head along it [port]
-        const float dt = L / v;
-        push(n, ni, t, hd, dt, L, [&] { return k.special_aligned_operator_bonus * motion_factor(n.pos, t, n.time, n.time + dt, op); },
-             op, v, k.special_aligned_operator_bonus * min_obs_factor);
+        float angle = 0.0f;
+        goal_tangent(pos, left ? 0 : 1, t, angle);
+        const float arc_len = angle * rs * (angle > kPi ? k.final_facing_180_penalty : 1.0f);
+        return (arc_len + distance(pos, t) * k.special_aligned_operator_bonus) / tp.speed;
     }
 
-    // Ops 17 / 21 / 22: final arc along goal circle `side` from n.pos onto the goal pose, at the wait speed.
-    void final_arc(const SpaceScratch::Node& n, int32_t ni, int side, uint8_t op) {
-        if (!(wait_speed > 0.0f)) return;
-        const V2 cc = circ_c[side];
-        const float o = side == 0 ? 1.0f : -1.0f;
-        const float a0 = heading_deg(n.pos - cc);
-        const float sweep = norm_deg(o * (heading_deg(req.goal - cc) - a0));  // [0, 360) in the travel direction
-        const float L = rs * sweep * kDegToRad;
-        const float dt = L / wait_speed;
-        const uint32_t steps = std::max<uint32_t>(1u, static_cast<uint32_t>(std::ceil(sweep / step_deg)));
-        const auto mult = [&] {  // evaluated by push() only when the state can take it
-            float f = 0.0f;
-            V2 prev = n.pos;
-            for (uint32_t j = 1; j <= steps; ++j) {
-                const V2 pj = j == steps ? req.goal : cc + dir_from_deg(a0 + o * sweep * static_cast<float>(j) / static_cast<float>(steps)) * rs;
-                const float t0 = n.time + dt * static_cast<float>(j - 1) / static_cast<float>(steps);
-                const float t1 = n.time + dt * static_cast<float>(j) / static_cast<float>(steps);
-                const float m = motion_factor_r(prev, pj, t0, t1, op, sagitta_s);
-                if (m <= 0.0f) return -1.0f;  // a blocked step: no push
-                f = std::max(f, m);
-                prev = pj;
+    // 0x596d40: which operator may follow the one that made node `n`. A node whose speed is more than one step of
+    // acceleration from the plan speed first changes speed; the same holds for the wait speed.
+    bool allowed(const SpaceScratch::Node& n, uint8_t op) const {
+        if (!tp.waits && (op == 6 || op == 7 || op == 18)) return false;
+        if (wait_speed_op(op) && !(wait_speed > 0.0f)) return false;
+        if (turn_in_place_op(op)) return true;
+        // [port] Retail's gate below lets a ship whose acceleration is its full speed (no OverrideAcceleration) wait without
+        // slowing down first. That wait is cheaper than flying on, so its whole way would be waits with a brake in each.
+        if ((op == 7 || op == 18) && n.speed != wait_speed) return false;
+        const bool off_plan = accel <= std::fabs(n.speed - tp.speed);
+        const bool off_wait = accel <= std::fabs(n.speed - wait_speed);
+        if (wait_speed_op(op)) {
+            if (off_wait && op != 6 && op != 15 && op != 16 && op != 20) return false;
+        } else if (off_plan && op != 5 && op != 19) {
+            return false;
+        }
+        switch (n.op) {
+            case 6: return op == 7;
+            case 7: return op == 5 || op == 7;
+            case 11: return op == 15;
+            case 12: return op == 16;
+            case 15: case 16: return op == 17;
+            case 21: case 22: return op == 19;
+            case kStartOp: return !(off_plan && off_wait) || op == (facing ? 19 : 5) || op == (facing ? 20 : 6);
+            default: return true;
+        }
+    }
+
+    // A successor before its cost: where it is, and the time and way from its parent.
+    struct Step {
+        V2 pos;
+        float heading = 0.0f, dt = 0.0f, speed = 0.0f;
+        float cost = 1.0f;  // the operator's multiplier (0x599380)
+        float arc = 0.0f;   // ops 17, 21, 22: signed sweep in degrees
+    };
+
+    // Pushes a successor. The obstacle test runs only when the state can take it: a successor the visited table refuses
+    // is dropped whatever its cost, so skipping the test changes nothing but time.
+    void push(const SpaceScratch::Node& parent, int32_t parent_index, const Step& s, uint8_t op) {
+        const float wh = wrap_deg(s.heading);
+        const int32_t cx = cell(s.pos.x, req.start.x), cy = cell(s.pos.y, req.start.y);
+        const uint64_t key = vkey(cx, cy, bucket(wh));
+        const SpaceScratch::VisitTable::Probe pr = sc.visited.probe(key);
+        SpaceScratch::Visit* const it = pr.visit;
+        if (it && !reexpand_op(op) && (it->closed || parent.g + s.dt * s.cost * min_obs_factor > it->g)) return;
+        float mult = motion_factor(parent.pos, s.pos, parent.time, parent.time + s.dt, op);
+        if (mult <= 0.0f) return;
+        mult *= s.cost;
+        if (compass_op(op)) mult *= tcost.factor(s.pos);
+        const float g = parent.g + s.dt * mult;
+        if (it && it->g <= g && !reexpand_op(op)) return;
+        // While only op 4 may end the search, the goal cell is not a state: every way into it stays open.
+        if (facing || threat || !tp.strict_goal || cx != gcx || cy != gcy) {
+            if (it) it->g = g;
+            else sc.visited.insert_at(pr.slot, key, SpaceScratch::Visit{g, false});
+        }
+        SpaceScratch::Node n;
+        n.pos = s.pos;
+        n.heading = wh;
+        n.time = parent.time + s.dt;
+        n.g = g;
+        n.speed = s.speed;
+        n.parent = parent_index;
+        n.op = op;
+        n.arc = s.arc;
+        n.key = key;
+        const float travelled = n.time * tp.speed;
+        farthest = std::max(farthest, travelled);
+        const float w = travelled < tp.weight_dist ? 1.0f / tp.heuristic_div : 1.0f;
+        sc.nodes.push_back(n);
+        ++pushes;
+        sc.heap.push(g + w * hval(s.pos, op), static_cast<int32_t>(sc.nodes.size() - 1));
+    }
+
+    // 0x5997a0: the arc from (p, fwd) onto the tangent through the goal. False when the goal is inside the circle.
+    bool arc_to_goal(V2 p, V2 fwd, V2& np, float& nh) const {
+        const V2 to = req.goal - p;
+        const bool left = cross(fwd, to) >= 0.0f;
+        const V2 c = p + perp_left(fwd) * (left ? R : -R);
+        const V2 from_goal = c - req.goal;
+        const float l = length(from_goal);
+        if (!(l > R)) return false;
+        const float s = R / l, cs = std::sqrt(std::max(0.0f, 1.0f - s * s));
+        const V2 u = from_goal * (1.0f / l);
+        const V2 t = left ? V2{u.x * cs - u.y * s, u.x * s + u.y * cs} : V2{u.x * cs + u.y * s, u.y * cs - u.x * s};
+        np = req.goal + t * std::sqrt(l * l - R * R);
+        nh = heading_deg(t * -1.0f);
+        return true;
+    }
+
+    // Straight on along the node's heading.
+    void straight(const SpaceScratch::Node& n, int32_t ni, V2 fwd, float dist, uint8_t op, float cost = 1.0f) {
+        Step s;
+        s.pos = n.pos + fwd * dist;
+        s.heading = n.heading;
+        s.cost = cost;
+        travel(dist, op, n.speed, s.dt, s.speed);
+        push(n, ni, s, op);
+    }
+
+    // Ops 17, 21 and 22: a slow circle over `angle` radians. [port] It takes the time of the wait speed whatever speed the
+    // ship enters it with, as its turn steps do (chain_to_waypoints). Retail times it by the faster of the two speeds, so
+    // a ship that need not slow down first would be through before its own steps.
+    void circle(float angle, int side, Step& s) const {
+        s.arc = angle * (360.0f / kTwoPi) * (side == 0 ? 1.0f : -1.0f);
+        s.dt = angle * rs / wait_speed;
+        s.speed = wait_speed;
+    }
+
+    // 0x596d40: operator `op` from node `n`.
+    void expand(const SpaceScratch::Node& n, int32_t ni, V2 fwd, float dg, uint8_t op) {
+        Step s;
+        switch (op) {
+            case 0: return straight(n, ni, fwd, std::min(dg, D), op);
+            case 10: return straight(n, ni, fwd, D, op);
+            case 7: case 18:
+                return straight(n, ni, fwd, k.wait_operator_base_frame_time * wait_speed, op, k.wait_operator_cost_coefficient);
+            case 1: {
+                // A node whose heading is clearly more than step_deg (+ 2 degrees) off the goal cannot turn onto it in one
+                // step: the dot product settles that without the atan2.
+                const V2 to = req.goal - n.pos;
+                if (dg > 1.0e-3f && dot(fwd, to) < cos_far * dg) return;
+                const float err = std::fabs(wrap_deg(heading_deg(to) - n.heading));
+                if (err < 0.01f || err > step_deg || !arc_to_goal(n.pos, fwd, s.pos, s.heading)) return;
+                s.cost = 0.99f;
+                travel(R * std::fabs(wrap_deg(s.heading - n.heading)) * kDegToRad, op, n.speed, s.dt, s.speed);
+                break;
             }
-            return k.wait_operator_speed_coefficient * f;
-        };
-        SpaceScratch::Node arc;
-        arc.arc_c = cc;
-        arc.arc_r = rs;
-        arc.arc_sweep = o * sweep;
-        push(n, ni, req.goal, goal_facing, dt, L, mult, op, wait_speed, k.wait_operator_speed_coefficient * min_obs_factor, &arc);
-    }
-
-    bool on_circle(const SpaceScratch::Node& n, int side) const {
-        const V2 cc = circ_c[side];
-        const float d = distance(n.pos, cc);
-        if (std::fabs(d - rs) > 0.05f * rs + 1.0f) return false;
-        const V2 radial = n.pos - cc;
-        const V2 vel = side == 0 ? perp_left(radial) : perp_left(radial) * -1.0f;
-        return length_sq(vel) > 0.0f && std::fabs(wrap_deg(heading_deg(vel) - n.heading)) <= step_deg;
-    }
-
-    // OI tactical: facing-mode expansion, ops 10-22 in index order (+ 23 / 24 on the first pop), §2.1.
-    void expand_facing(const SpaceScratch::Node& n, int32_t ni, V2 fwd, float dg, bool first, const bool* have_escape,
-                       const float* escape) {
-        const float speed = tp.speed;
-        {  // op 10: full step D
-            const V2 np = n.pos + fwd * D;
-            const float dt = D / speed;
-            push(n, ni, np, n.heading, dt, D, [&] { return motion_factor(n.pos, np, n.time, n.time + dt, 10); }, 10, speed,
-                 min_obs_factor);
-        }
-        for (int side = 0; side < 2; ++side) tangent_op(n, ni, side, static_cast<uint8_t>(11 + side), speed);  // ops 11 / 12
-        for (int side = 0; side < 2; ++side) {  // ops 13 / 14: arcs left / right one turn step
-            V2 np;
-            float nh;
-            arc(n.pos, n.heading, side == 0 ? step_deg : -step_deg, np, nh);
-            const float L = R * step_deg * kDegToRad;
-            const float dt = L / speed;
-            const float m = 1.0f + 0.5f / std::max(1.0f, dg / 400.0f);
-            const auto op = static_cast<uint8_t>(13 + side);
-            push(n, ni, np, nh, dt, L, [&] { return m * motion_factor(n.pos, np, n.time, n.time + dt, op); }, op, speed,
-                 m * min_obs_factor);
-        }
-        if (wait_speed > 0.0f && n.speed <= wait_speed)  // ops 15 / 16: tangents at the wait speed
-            for (int side = 0; side < 2; ++side) tangent_op(n, ni, side, static_cast<uint8_t>(15 + side), wait_speed);
-        const bool after_tangent = n.op == 11 || n.op == 12 || n.op == 15 || n.op == 16;
-        const int tangent_side = (n.op == 11 || n.op == 15) ? 0 : 1;
-        if (after_tangent) final_arc(n, ni, tangent_side, 17);  // op 17
-        // op 18: wait. [port] the step is clamped to the goal distance, so at the goal (dg 0) it would be a pure
-        // delay with the pose unchanged (retail always travels WaitOperatorBaseFrameTime at the wait speed); such a step is
-        // not generated (a jetpack's playback would see two identical poses and drop to 0x16 in the air, §3.1.1).
-        if (req.wait_operators && wait_speed > 0.0f && dg > 0.0f) {
-            const float dt = k.wait_operator_base_frame_time;
-            const float L = std::min(wait_speed * dt, dg);
-            const V2 np = n.pos + fwd * L;
-            push(n, ni, np, n.heading, dt, L,
-                 [&] { return k.wait_operator_cost_coefficient * motion_factor(n.pos, np, n.time, n.time + dt, 18); }, 18, wait_speed,
-                 k.wait_operator_cost_coefficient * min_obs_factor);
-        }
-        if (n.speed < speed) speed_change(n, ni, speed, 19);                                  // op 19
-        if (n.speed > wait_speed && wait_speed > 0.0f) speed_change(n, ni, wait_speed, 20);  // op 20
-        for (int side = 0; side < 2; ++side)  // ops 21 / 22
-            if (!(after_tangent && side == tangent_side) && on_circle(n, side)) final_arc(n, ni, side, static_cast<uint8_t>(21 + side));
-        if (first) {  // ops 23 / 24: turn in place to the escape headings
-            for (int side = 0; side < 2; ++side) {
-                if (!have_escape[side]) continue;
-                const float ang = std::fabs(wrap_deg(escape[side] - n.heading));
-                const float dt = req.turn_rate > 0.0f ? ang / req.turn_rate : 0.0f;
-                push(n, ni, n.pos, escape[side], dt, 0.0f, [] { return 1.0f; }, static_cast<uint8_t>(23 + side), 0.0f);
+            case 2: case 3: case 13: case 14: {
+                const float turn = op == 2 || op == 13 ? step_deg : -step_deg;
+                const float side = turn > 0.0f ? R : -R;
+                s.heading = n.heading + turn;
+                s.pos = n.pos + (perp_left(fwd) - perp_left(dir(s.heading))) * side;
+                s.cost = 1.0f + 0.5f / std::max(1.0f, distance(s.pos, req.goal) / 400.0f);
+                travel(R * step_deg * kDegToRad, op, n.speed, s.dt, s.speed);
+                break;
+            }
+            case 4:
+                // [port] Retail takes it from op 1 only, which wants the goal at least 0.01 degrees aside, so its try 1 never
+                // ends on a goal dead ahead and its try 2 finds this same line.
+                if (const V2 to = req.goal - n.pos;
+                    n.op != 1 && !(dot(fwd, to) > 0.0f && std::fabs(cross(fwd, to)) < 0.01f * kDegToRad * dg)) return;
+                s.pos = req.goal;
+                s.heading = n.heading;
+                s.cost = 0.98f;
+                travel(dg, op, n.speed, s.dt, s.speed);
+                break;
+            case 5: case 6: case 19: case 20: {
+                s.speed = wait_speed_op(op) ? wait_speed : tp.speed;
+                if (s.speed == n.speed) return;
+                const float a = s.speed <= n.speed ? decel : accel;
+                s.pos = n.pos + fwd * (std::fabs(n.speed * n.speed - s.speed * s.speed) / (a * 2.0f));
+                s.heading = n.heading;
+                s.dt = std::fabs(s.speed - n.speed) / a;
+                break;
+            }
+            case 8: case 9: case 23: case 24: {
+                const float turn = escape[op == 8 || op == 23 ? 0 : 1];
+                if (turn == 0.0f || !(req.turn_rate > 0.0f)) return;
+                s.pos = n.pos;
+                s.heading = n.heading + turn;
+                s.dt = std::fabs(turn) / req.turn_rate;
+                break;
+            }
+            case 11: case 12: {
+                V2 t;
+                float angle = 0.0f;
+                goal_tangent(n.pos, op - 11, t, angle);
+                const V2 to = t - n.pos;
+                const float hd = heading_deg(to), err = std::fabs(wrap_deg(hd - n.heading));
+                if (err < 0.01f || err > step_deg) return;
+                const float l = length(to), dist = std::min(l, D);
+                s.pos = n.pos + to * (dist / l);
+                s.heading = hd;
+                s.cost = k.special_aligned_operator_bonus;
+                travel(dist, op, n.speed, s.dt, s.speed);
+                break;
+            }
+            case 15: case 16: {
+                if (n.op != op - 4) return;
+                float angle = 0.0f;
+                goal_tangent(n.pos, op - 15, s.pos, angle);
+                s.heading = n.heading;
+                s.cost = k.special_aligned_operator_bonus;
+                travel(distance(n.pos, s.pos), op, n.speed, s.dt, s.speed);
+                break;
+            }
+            case 17: {
+                if (n.op != 15 && n.op != 16) return;
+                V2 t;
+                float angle = 0.0f;
+                const int side = n.op - 15;
+                goal_tangent(n.pos, side, t, angle);
+                s.pos = req.goal;
+                s.heading = goal_facing;
+                s.cost = k.wait_operator_speed_coefficient;
+                circle(angle, side, s);
+                break;
+            }
+            case 21: case 22: {
+                if (n.op != kStartOp && (n.parent < 0 || sc.nodes[static_cast<size_t>(n.parent)].op != kStartOp)) return;
+                float angle = 0.0f;
+                const int side = op - 21;
+                if (!start_arc(n.pos, fwd, side, s.pos, angle)) return;
+                s.heading = heading_deg(req.goal - s.pos);
+                s.cost = k.wait_operator_speed_coefficient;
+                circle(angle, side, s);
+                break;
+            }
+            default: {  // 25-32: eight compass moves by min(distance, D)
+                const float d = std::min(dg, D);
+                const V2 move = V2{kCompass[op - 25][0], kCompass[op - 25][1]} * d;
+                s.pos = n.pos + move;
+                if (!occ.inside_box(s.pos)) return;
+                s.heading = n.heading;
+                s.dt = length(move) / tp.speed;
+                s.speed = n.speed;
+                break;
             }
         }
+        push(n, ni, s, op);
     }
 
-    // REMAINING_GAPS §4.2 (0x596d40 cases 0x19-0x20, cost 0x599380): eight compass moves by min(distance, D).
-    void expand_compass(const SpaceScratch::Node& n, int32_t ni, float dg) {
-        const float d = std::min(dg, D);
-        for (uint8_t c = 0; c < 8; ++c) {
-            const V2 step{kCompass[c][0] * d, kCompass[c][1] * d};
-            const V2 np = n.pos + step;
-            if (!occ.inside_box(np)) continue;  // reject a successor outside the playable box
-            const float L = length(step);
-            const float dt = L / tp.speed;
-            const auto op = static_cast<uint8_t>(25 + c);
-            push(n, ni, np, n.heading, dt, L, [&] {
-                const float m = motion_factor(n.pos, np, n.time, n.time + dt, op);
-                return m <= 0.0f ? -1.0f : tcost.factor(np) * m;  // a rejected move is not pushed
-            }, op, tp.speed, min_obs_factor);
+    // 0x59d4a0: ops 8 / 9 (23 / 24) turn in place to the first heading, in 10 degree steps to each side, on which the way
+    // the ship needs to get up to speed and turn is clear. No turn when the way ahead is.
+    void find_escapes(float v0) {
+        const float reach = std::fabs(tp.speed * tp.speed - v0 * v0) / (accel * 2.0f) + R;
+        for (int side = 0; side < 2; ++side) {
+            for (float a = 0.0f; a < 180.0f; a += 10.0f) {
+                const float turn = side == 0 ? a : -a;
+                const float t0 = static_cast<float>(req.now) + (req.turn_rate > 0.0f ? a / req.turn_rate : 0.0f);
+                const V2 e = req.start + dir_from_deg(req.start_heading + turn) * reach;
+                uint32_t bits = occ.query_tracks_only(req.start, e, t0, t0 + reach / tp.speed, req.radius, req.layer, req.self,
+                                                      req.now, tp.mask, tp.mask);
+                if ((tp.mask & 0x3Eu) != 0)
+                    bits |= occ.query_statics_only(req.start, e, req.radius + k.space_static_obstacle_avoidance_bonus_distance,
+                                                   req.self, tp.mask, tp.mask);
+                if ((bits & tp.mask) != 0) continue;
+                if (a == 0.0f) return;
+                escape[side] = turn;
+                break;
+            }
         }
     }
 
@@ -491,9 +568,9 @@ struct Search {
         }
         buckets = std::max<int32_t>(1, static_cast<int32_t>(std::floor(static_cast<float>(k.max_rotations_space) / tp.rot_div)));
         step_deg = 360.0f / static_cast<float>(buckets);
-        // cos(step_deg + 2 degrees): see the op 1 test (no skip when that reaches 180)
+        // cos(step_deg + 2 degrees): see op 1 (no skip when that reaches 180)
         cos_far = step_deg + 2.0f < 180.0f ? dmath::cos((step_deg + 2.0f) * kDegToRad) : -2.0f;
-        dist0 = distance(req.start, req.goal);
+        const float dist0 = distance(req.start, req.goal);
         D = std::max(speed, k.xy_expansion_distance_space * tp.step_scale);
         if (dist0 < 2.0f * D) D = std::max(50.0f, dist0 * 0.5f);
         threat = req.threat_mode();
@@ -501,28 +578,45 @@ struct Search {
             D = k.threat_expansion_distance;  // §4.2
             tcost = ThreatCost::make(req.threat, req.threat_threshold);
         }
+        const float v0 = req.start_speed < 0.0f || threat ? speed : req.start_speed;  // [port] a compass move has no speed change
+        accel = req.accel > 0.0f ? req.accel : speed;  // §2.1: default = speed
+        decel = req.decel > 0.0f ? req.decel : speed;
         const float frames_per_turn = req.turn_rate > 0.0f ? 360.0f / req.turn_rate : 1.0e6f;
         R = speed * frames_per_turn / kTwoPi;
+        rs = R * k.wait_operator_speed_coefficient;
         wait_speed = speed * k.wait_operator_speed_coefficient;
-        sagitta = R * (1.0f - dmath::cos(step_deg * 0.5f * kDegToRad));
-        far_from_start = req.radius * k.occupation_radius_coefficient_space + R;
+        const float far_from_start = req.radius * k.occupation_radius_coefficient_space + R;
+        const float far_out = far_from_start + (speed - v0) * (speed - v0) / (accel * 2.0f) + 100.0f;
         far_from_start_sq = far_from_start * far_from_start;
-        far_out_sq = (far_from_start + 100.0f) * (far_from_start + 100.0f);
+        far_out_sq = far_out * far_out;
         endpoints_inside = occ.inside_box(req.start) && occ.inside_box(req.goal);
         gcx = cell(req.goal.x, req.start.x);
         gcy = cell(req.goal.y, req.start.y);
-        accel = req.accel > 0.0f ? req.accel : speed;  // §2.1: default = speed
-        decel = req.decel > 0.0f ? req.decel : speed;
         // [port]: threat mode replaces the facing operators (its set is 25-32 only), so the facing goal test is off too.
-        facing = tp.facing && req.goal_facing != kNoFacing && !req.threat_mode();
+        facing = tp.facing && req.goal_facing != kNoFacing && !threat;
         if (facing) {
             goal_facing = wrap_deg(req.goal_facing);
             goal_bucket = bucket(goal_facing);
-            rs = R * k.wait_operator_speed_coefficient;  // slow-turn radius
-            sagitta_s = rs * (1.0f - dmath::cos(step_deg * 0.5f * kDegToRad));
             const V2 gl = perp_left(dir_from_deg(goal_facing));
             circ_c[0] = req.goal + gl * rs;
             circ_c[1] = req.goal - gl * rs;
+        }
+
+        chain.clear();
+        SpaceScratch::Node s;
+        s.pos = req.start;
+        s.heading = wrap_deg(req.start_heading);
+        s.speed = v0;
+        s.op = kStartOp;
+        s.key = vkey(0, 0, bucket(s.heading));
+        const auto at_goal = [&](const SpaceScratch::Node& n) {
+            return cell(n.pos.x, req.start.x) == gcx && cell(n.pos.y, req.start.y) == gcy &&
+                   (!facing || bucket(n.heading) == goal_bucket ||
+                    std::fabs(wrap_deg(n.heading - goal_facing)) < k.match_facing_delta_space);
+        };
+        if (at_goal(s)) {
+            chain.push_back(s);
+            return true;
         }
 
         if (sc.dirs.empty()) sc.dirs.resize(4096);
@@ -530,192 +624,39 @@ struct Search {
         sc.heap.clear();
         sc.heap.set_capacity(std::max<uint32_t>(tp.budget, 16u));
         sc.visited.clear(tp.budget);
-        SpaceScratch::Node s;
-        s.pos = req.start;
-        s.heading = wrap_deg(req.start_heading);
-        s.speed = speed;
-        s.key = vkey(cell(s.pos.x, req.start.x), cell(s.pos.y, req.start.y), bucket(s.heading));
         sc.nodes.push_back(s);
         sc.visited.emplace(s.key, SpaceScratch::Visit{0.0f, false});
-        sc.heap.push(hval(s.pos, s.heading), 0);
-        pushes = 1;
+        sc.heap.push(0.0f, 0);
+        if (!threat) find_escapes(v0);
 
-        // Escape headings when the start overlaps an obstacle (§2.1 "Escape headings").
-        bool overlapped = (occ.query_point(req.start, static_cast<float>(req.now), req.radius, req.layer, req.self, req.now) &
-                           tp.mask & ~kSpaceMoving) != 0;
-        float escape[2] = {0.0f, 0.0f};
-        bool have_escape[2] = {false, false};
-        if (overlapped) {
-            for (int side = 0; side < 2; ++side) {
-                for (float a = 10.0f; a <= 180.0f; a += 10.0f) {
-                    const float hh = s.heading + (side == 0 ? a : -a);
-                    const V2 e = req.start + dir_from_deg(hh) * (req.radius * 2.0f + D);
-                    if ((occ.query_static(req.start + dir_from_deg(hh) * req.radius, e, req.radius) & tp.mask) == 0) {
-                        escape[side] = hh;
-                        have_escape[side] = true;
-                        break;
-                    }
-                }
-            }
-        }
-
-        const float arc_L = R * step_deg * kDegToRad;
-        const float arc_dt = arc_L / speed;
         bool first = true;
         int32_t found = -1;
-        uint32_t polls = 0;
-        while (!sc.heap.empty()) {
-            if (stop && (++polls & 127u) == 0 &&
-                (stop->load(std::memory_order_relaxed) < self || (stale && stale->load(std::memory_order_relaxed) != 0))) {
-                aborted = true;
-                return false;
-            }
+        while (pushes < tp.budget && !sc.heap.empty()) {
             const int32_t ni = sc.heap.pop().value;
             const SpaceScratch::Node n = sc.nodes[static_cast<size_t>(ni)];
-            const uint64_t key = n.key;  // push formed it from this pos and heading
-            if (SpaceScratch::Visit* vit = sc.visited.find(key)) {
-                if (vit->closed || n.g > vit->g) continue;
-                vit->closed = true;
-            }
             const float dg = distance(n.pos, req.goal);
-            best_progress = std::max(best_progress, dist0 - dg);  // furthest progress toward the goal
-            if (cell(n.pos.x, req.start.x) == gcx && cell(n.pos.y, req.start.y) == gcy &&
-                (!facing || bucket(n.heading) == goal_bucket ||
-                 std::fabs(wrap_deg(n.heading - goal_facing)) <= k.match_facing_delta_space)) {
+            // [port] threat mode has no op 4, so retail's try 1 always fails there and its try 2 is this one.
+            if (at_goal(n) && (facing || threat || !tp.strict_goal || n.op == 4)) {
                 found = ni;
                 break;
             }
-            if (pushes >= tp.budget) break;
+            if (SpaceScratch::Visit* vit = sc.visited.find(n.key)) vit->closed = true;
             const V2 fwd = dir(n.heading);
             if (threat) {  // §4.2: ops 25-32 only
-                expand_compass(n, ni, dg);
-                first = false;
+                for (uint8_t op = 25; op <= 32; ++op) expand(n, ni, fwd, dg, op);
                 continue;
             }
-            if (facing) {
-                expand_facing(n, ni, fwd, dg, first, have_escape, escape);
-                first = false;
-                continue;
-            }
-            // The heading to the goal decides op 1 (|herr| <= step_deg) and op 4 (after op 1, or at the start). Elsewhere a
-            // node whose forward direction is clearly more than step_deg (+2 degrees) off the goal direction cannot take
-            // op 1: the dot-product test settles that without the atan2, and both are then unused.
-            const V2 gd = req.goal - n.pos;
-            const bool need_h = n.op == 1 || ni == 0 || !(dg > 1.0e-3f && dot(fwd, gd) < cos_far * dg);
-            float hgoal = 0.0f, herr = 1.0e30f;  // unused unless need_h (herr: neither op 1 nor op 4 applies)
-            if (need_h) {
-                hgoal = heading_deg(gd);
-                herr = wrap_deg(hgoal - n.heading);
-            }
-            // op 0: straight ahead by min(distance to goal, D)
-            {
-                const float L = std::min(dg, D);
-                const V2 np = n.pos + fwd * L;
-                const float dt = L / speed;
-                push(n, ni, np, n.heading, dt, L, [&] { return motion_factor(n.pos, np, n.time, n.time + dt, 0); }, 0, speed,
-                     min_obs_factor);
-            }
-            // op 1: arc toward the goal
-            if (std::fabs(herr) > 0.01f && std::fabs(herr) <= step_deg) {
-                V2 np;
-                float nh;
-                arc(n.pos, n.heading, herr, np, nh);
-                const float L = R * std::fabs(herr) * kDegToRad;
-                const float dt = L / speed;
-                push(n, ni, np, nh, dt, L, [&] { return 0.99f * motion_factor(n.pos, np, n.time, n.time + dt, 1); }, 1, speed,
-                     0.99f * min_obs_factor);
-            }
-            // ops 2 / 3: arcs left / right one turn step
-            for (int side = 0; side < 2; ++side) {
-                V2 np;
-                float nh;
-                arc(n.pos, n.heading, side == 0 ? step_deg : -step_deg, np, nh);
-                const float m = 1.0f + 0.5f / std::max(1.0f, dg / 400.0f);
-                push(n, ni, np, nh, arc_dt, arc_L,
-                     [&] { return m * motion_factor(n.pos, np, n.time, n.time + arc_dt, static_cast<uint8_t>(2 + side)); },
-                     static_cast<uint8_t>(2 + side), speed, m * min_obs_factor);
-            }
-            // op 4: straight to the goal, after op 1
-            if (n.op == 1 || (ni == 0 && std::fabs(herr) <= 0.01f)) {
-                const float dt = dg / speed;
-                push(n, ni, req.goal, hgoal, dt, dg,
-                     [&] { return 0.98f * motion_factor(n.pos, req.goal, n.time, n.time + dt, 4); }, 4, speed,
-                     0.98f * min_obs_factor);
-            }
-            // OI tactical: ops 5 / 6 - speed up to max (after a wait / slow-down), slow down to the wait speed.
-            if (n.speed < speed) speed_change(n, ni, speed, 5);
-            if (n.speed > wait_speed && wait_speed > 0.0f) speed_change(n, ni, wait_speed, 6);
-            // op 7: wait (slow straight for WaitOperatorBaseFrameTime frames); not at the goal (see op 18)
-            if (req.wait_operators && wait_speed > 0.0f && dg > 0.0f) {
-                const float dt = k.wait_operator_base_frame_time;
-                const float L = std::min(wait_speed * dt, dg);
-                const V2 np = n.pos + fwd * L;
-                push(n, ni, np, n.heading, dt, L,
-                     [&] { return k.wait_operator_cost_coefficient * motion_factor(n.pos, np, n.time, n.time + dt, 7); }, 7, wait_speed,
-                     k.wait_operator_cost_coefficient * min_obs_factor);
-            }
-            // ops 8 / 9: turn in place to the escape headings (first expansion only)
-            if (first) {
-                for (int side = 0; side < 2; ++side) {
-                    if (!have_escape[side]) continue;
-                    const float ang = std::fabs(wrap_deg(escape[side] - n.heading));
-                    const float dt = req.turn_rate > 0.0f ? ang / req.turn_rate : 0.0f;
-                    push(n, ni, n.pos, escape[side], dt, 0.0f, [] { return 1.0f; }, static_cast<uint8_t>(8 + side), 0.0f);
-                }
-            }
+            const uint8_t lo = facing ? 10 : 0, hi = facing ? (first ? 24 : 22) : (first ? 9 : 7);
+            for (uint8_t op = lo; op <= hi; ++op)
+                if (allowed(n, op)) expand(n, ni, fwd, dg, op);
             first = false;
         }
         if (found < 0) return false;
-        chain.clear();
         for (int32_t i = found; i >= 0; i = sc.nodes[static_cast<size_t>(i)].parent) chain.push_back(sc.nodes[static_cast<size_t>(i)]);
         std::reverse(chain.begin(), chain.end());
         return true;
     }
 };
-
-void chain_to_waypoints(const std::vector<SpaceScratch::Node>& chain, const SpaceRequest& req, float speed, float step_deg,
-                        std::vector<SpaceWaypoint>& out) {
-    out.clear();
-    for (size_t ci = 0; ci < chain.size(); ++ci) {
-        const SpaceScratch::Node& n = chain[ci];
-        if (n.arc_r > 0.0f && ci > 0 && step_deg > 0.0f) {
-            // OI tactical: final arcs are densified into turn-step increments (§2.4).
-            const SpaceScratch::Node& p = chain[ci - 1];
-            const float sweep = std::fabs(n.arc_sweep);
-            const float o = n.arc_sweep < 0.0f ? -1.0f : 1.0f;
-            const uint32_t steps = std::max<uint32_t>(1u, static_cast<uint32_t>(std::ceil(sweep / step_deg)));
-            const float a0 = heading_deg(p.pos - n.arc_c);
-            for (uint32_t j = 1; j < steps; ++j) {
-                const float a = a0 + o * sweep * static_cast<float>(j) / static_cast<float>(steps);
-                SpaceWaypoint w;
-                w.pos = n.arc_c + dir_from_deg(a) * n.arc_r;
-                w.heading = wrap_deg(a + o * 90.0f);
-                w.speed = n.speed;
-                w.time = p.time + (n.time - p.time) * static_cast<float>(j) / static_cast<float>(steps);
-                out.push_back(w);
-            }
-        }
-        SpaceWaypoint w;
-        w.pos = n.pos;
-        w.heading = n.heading;
-        // §4.2 [port]: a compass step keeps the node heading; the waypoint takes its travel direction.
-        if (compass_op(n.op) && ci > 0 && !(n.pos == chain[ci - 1].pos)) w.heading = heading_deg(n.pos - chain[ci - 1].pos);
-        w.speed = n.speed > 0.0f ? n.speed : speed;
-        w.time = n.time;
-        out.push_back(w);
-    }
-    if (out.empty()) return;
-    out.front().speed = speed;
-    if (!(out.back().pos == req.goal)) {
-        const V2 d = req.goal - out.back().pos;
-        SpaceWaypoint w;
-        w.pos = req.goal;
-        w.heading = heading_deg(d);
-        w.speed = speed;
-        w.time = out.back().time + length(d) / speed;
-        out.push_back(w);
-    }
-}
 
 void straight_path(const SpaceRequest& req, float speed, std::vector<SpaceWaypoint>& out) {
     out.clear();
@@ -741,6 +682,67 @@ void straight_path(const SpaceRequest& req, float speed, std::vector<SpaceWaypoi
     t += speed > 0.0f ? length(d) / speed : 0.0f;
     c.time = t;
     out.push_back(c);
+}
+
+// 0x597dc0: the waypoints of a found path. Ops 17, 21 and 22 are cut into turn steps along their circle.
+void chain_to_waypoints(const std::vector<SpaceScratch::Node>& chain, const SpaceRequest& req, float speed, float step_deg,
+                        float wait_coefficient, std::vector<SpaceWaypoint>& out) {
+    if (chain.size() == 1) return straight_path(req, speed, out);  // the start is in the goal cell
+    out.clear();
+    for (size_t ci = 0; ci < chain.size(); ++ci) {
+        const SpaceScratch::Node& n = chain[ci];
+        if (circle_op(n.op) && ci > 0 && req.turn_rate > 0.0f) {
+            SpaceWaypoint w{chain[ci - 1].pos, chain[ci - 1].heading, speed * wait_coefficient, chain[ci - 1].time};
+            const float turn = n.arc < 0.0f ? -step_deg : step_deg;
+            const float r = w.speed / (req.turn_rate * kDegToRad) * (n.arc < 0.0f ? -1.0f : 1.0f);
+            for (float left = std::fabs(n.arc); left > step_deg * 2.0f; left -= step_deg) {
+                const V2 side = perp_left(dir_from_deg(w.heading));
+                w.heading = wrap_deg(w.heading + turn);
+                w.pos = w.pos + (side - perp_left(dir_from_deg(w.heading))) * r;
+                w.time += step_deg / req.turn_rate;
+                out.push_back(w);
+            }
+        }
+        SpaceWaypoint w{n.pos, n.heading, n.speed, n.time};
+        // §4.2 [port]: a compass step keeps the node heading; the waypoint takes its travel direction.
+        if (compass_op(n.op) && ci > 0 && !(n.pos == chain[ci - 1].pos)) w.heading = heading_deg(n.pos - chain[ci - 1].pos);
+        if (turn_in_place_op(n.op) && !out.empty()) out.back().speed = 0.0f;
+        out.push_back(w);
+    }
+    const float accel = req.accel > 0.0f ? req.accel : speed, decel = req.decel > 0.0f ? req.decel : speed;
+    if (req.threat_mode() && !(out.back().pos == req.goal)) {  // [port] a compass path ends in the goal cell, not at the goal
+        const V2 d = req.goal - out.back().pos;
+        out.push_back({req.goal, heading_deg(d), speed, out.back().time + length(d) / speed});
+    }
+    // The last leg brakes to the end speed, as far as it is long enough.
+    const float end = req.land || req.threat_mode() ? speed : req.end_speed;
+    if (out.size() > 1 && out.back().speed != end && out.back().speed > 0.0f) {
+        SpaceWaypoint& w = out.back();
+        const float v = w.speed;
+        const float left = v * v - decel * 2.0f * distance(w.pos, out[out.size() - 2].pos);
+        w.speed = left > 0.0f ? std::min(v, std::sqrt(left)) : std::min(v, end);
+        w.time += std::max(0.0f, (v - w.speed) / decel - (v * v - w.speed * w.speed) / (decel * 2.0f) / v);
+    }
+    // 0x59e080: a leg that changes speed and hardly turns is split where the change ends (or starts, when it slows), so
+    // the playback keeps the rate instead of stretching the change over the whole leg.
+    const float cos_step = dmath::cos(step_deg * kDegToRad);
+    for (size_t i = 0; i + 1 < out.size(); ++i) {
+        const SpaceWaypoint a = out[i], b = out[i + 1];
+        if (std::fabs(a.speed - b.speed) < 0.0001f || dot(dir_from_deg(a.heading), dir_from_deg(b.heading)) < cos_step) continue;
+        const bool slows = b.speed < a.speed;
+        const float change = std::fabs(b.speed * b.speed - a.speed * a.speed) / ((slows ? decel : accel) * 2.0f);
+        const float l = distance(a.pos, b.pos);
+        if (!(change + accel < l)) continue;
+        const V2 d = (b.pos - a.pos) * (1.0f / l);
+        SpaceWaypoint w;
+        w.pos = slows ? b.pos - d * change : a.pos + d * change;
+        w.heading = a.heading;
+        w.speed = std::max(a.speed, b.speed);
+        // [port] kept inside the leg: one that speeds up onto a goal the ship stops at would end before its split
+        w.time = std::clamp(slows ? a.time + (l - change) / a.speed : b.time - (l - change) / b.speed, a.time, b.time);
+        out.insert(out.begin() + static_cast<std::ptrdiff_t>(i) + 1, w);
+        ++i;
+    }
 }
 
 // Rescue route when every lattice try failed (PORT ADDITION [L]; the retail outcome after the
@@ -868,64 +870,39 @@ bool static_route(const SpaceOccupancy& occ, const SpaceRequest& req, float spee
     return true;
 }
 
-}  // namespace
-
-namespace {
-
-// §2.4 retry chain: try t's parameters from try t-1's and the best progress of tries 1..t-1.
-void next_try(TryParams& tp, float& budget_f, uint32_t t, float dist, float best_progress, const MovementConstants& k,
-              const SpaceRequest& req) {
-    if (t >= 2) {
+// 0x417520's retry chain: the parameters of the try after `chain`'s.
+TryParams next_try(const MovementConstants& k, const SpaceRequest& req, const SpaceTries& chain) {
+    const uint32_t t = chain.done + 1;
+    TryParams tp;
+    for (uint32_t i = 3; i <= t; ++i) {
         tp.rot_div += k.space_failure_rotation_increment;
         tp.step_scale += k.space_failure_forward_increment;
-        budget_f *= k.space_failure_max_expansions_coefficient;
-        // sp2 review: clamped before the cast (a mod's large SpacePathingTries grows it past 2^32: undefined conversion).
-        tp.budget = budget_f >= 4.0e9f ? 4000000000u : static_cast<uint32_t>(budget_f);
+        // Retail divides by it from try 4 on, but 0x59a900 reads it (0x14059a979) before it takes over the try's own value
+        // (0x14059aa13): every try searches with the divisor of the one before.
+        if (i >= 5) tp.heuristic_div *= k.current_path_cost_coefficient_space;
     }
-    if (t >= 3) {
-        tp.weight_dist = std::max(tp.weight_dist + k.space_failure_distance_cutoff_coefficient * dist, best_progress);
-        tp.heuristic_div *= k.current_path_cost_coefficient_space;
+    tp.budget = space_try_budget(k, chain);
+    if (t >= 4) {
+        const float further = k.space_failure_distance_cutoff_coefficient * distance(req.start, req.goal);
+        tp.weight_dist = std::max(chain.weight_dist + further, chain.farthest);
     }
-    if (t >= 4) tp.mask = kSpaceMoving | kSpaceStatic;
-    if (t >= 5) tp.speed = req.speed * 0.5f;
-    tp.facing = t == 1;  // OI tactical: from try 2 the facing requirement is dropped
-}
-
-bool same_params(const TryParams& a, const TryParams& b) {
-    const auto f = [](float x, float y) { return std::bit_cast<uint32_t>(x) == std::bit_cast<uint32_t>(y); };
-    return f(a.rot_div, b.rot_div) && f(a.step_scale, b.step_scale) && a.budget == b.budget && f(a.heuristic_div, b.heuristic_div) &&
-           f(a.weight_dist, b.weight_dist) && a.mask == b.mask && f(a.speed, b.speed) && a.facing == b.facing;
-}
-
-// One try's outcome (sp2: a speculative try keeps its own until the in-order walk takes or rejects it).
-struct TryResult {
-    TryParams tp;
-    bool done = false;  // ran to its end (not stopped early)
-    bool ok = false;
-    uint32_t pushes = 0;
-    float best_progress = 0.0f;
-    float step_deg = 0.0f;
-    std::vector<SpaceScratch::Node> chain;
-};
-
-void run_try(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& sc, TryResult& r,
-             const std::atomic<uint32_t>* stop, uint32_t self, const std::atomic<uint8_t>* stale = nullptr) {
-    Search s{occ, k, req, r.tp, sc};
-    s.stop = stop;
-    s.stale = stale;
-    s.self = self;
-    r.ok = s.run(r.chain);
-    r.done = !s.aborted;
-    r.pushes = s.pushes;
-    r.best_progress = s.best_progress;
-    r.step_deg = s.step_deg;
+    tp.mask = t >= 5 ? kSpaceMoving | kSpaceStatic : req.mask;
+    tp.soft_static = t >= 5 && req.mask == kSpaceDefaultMask;
+    tp.speed = req.speed;
+    for (uint32_t i = 6; i <= t; ++i) tp.speed *= 0.5f;
+    tp.facing = t <= 2;
+    tp.strict_goal = t == 1;
+    tp.waits = t == 1 && !req.land;
+    return tp;
 }
 
 }  // namespace
 
-bool plan_space_path(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& sc,
-                     SpacePath& out) {
-    return plan_space_path(occ, k, req, sc, out, nullptr);
+uint32_t space_try_budget(const MovementConstants& k, const SpaceTries& chain) {
+    float budget = static_cast<float>(k.space_pathfind_max_expansions);
+    for (uint32_t t = 3; t <= chain.done + 1; ++t) budget *= k.space_failure_max_expansions_coefficient;
+    // a mod's large SpacePathingTries grows it past 2^32: undefined conversion
+    return budget >= 4.0e9f ? 4000000000u : static_cast<uint32_t>(budget);
 }
 
 SpaceScratch& thread_space_scratch() {
@@ -933,137 +910,45 @@ SpaceScratch& thread_space_scratch() {
     return sc;
 }
 
-void plan_space_path_try1(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& sc,
-                          SpacePath& out, SpaceTry1State& state) {
-    out = SpacePath{};
-    state = SpaceTry1State{};
-    const float dist = distance(req.start, req.goal);
-    if (!(req.speed > 0.0f)) {
-        state.done = true;
-        return;
-    }
-    if (dist < 40.0f) {
-        straight_path(req, req.speed, out.wps);
-        out.ok = true;
-        out.skipped = true;
-        state.done = true;
-        return;
-    }
-    TryParams tp;
-    tp.budget = k.space_pathfind_max_expansions;
-    tp.mask = req.mask;
-    tp.speed = req.speed;
-    float budget_f = static_cast<float>(tp.budget);
-    next_try(tp, budget_f, 1, dist, 0.0f, k, req);
-    TryResult cur;
-    cur.tp = tp;
-    {
-        ALAMO_PROFILE_SCOPE("space.try1");
-        run_try(occ, k, req, sc, cur, nullptr, 0);
-    }
-    out.tries = 1;
-    out.pushes = cur.pushes;
-    state.pushes = cur.pushes;
-    state.best_progress = std::max(0.0f, cur.best_progress);
-    if (cur.ok) {
-        chain_to_waypoints(cur.chain, req, cur.tp.speed, cur.step_deg, out.wps);
-        out.ok = true;
-        state.done = true;
-    }
-}
-
-bool plan_space_path_retries(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& sc,
-                             const SpaceTry1State& state, SpacePath& out, const ParallelFor* pf) {
-    if (state.done) return out.ok;
-    const float dist = distance(req.start, req.goal);
-    TryParams tp;
-    tp.budget = k.space_pathfind_max_expansions;
-    tp.mask = req.mask;
-    tp.speed = req.speed;
-    float budget_f = static_cast<float>(tp.budget);
-    next_try(tp, budget_f, 1, dist, 0.0f, k, req);
-    float best_progress = state.best_progress;
-    out.tries = 1;
-    out.pushes = state.pushes;
-    const uint32_t tries = std::max<uint32_t>(1, k.space_pathing_tries);
-    std::vector<TryResult> spec;
-    if (pf && tries >= 2) spec.resize(tries - 1);
-    constexpr uint32_t kWaveTries = 8;
-    const auto wave = [&](uint32_t from) {
-        const uint32_t last = std::min(tries, from + kWaveTries - 1);
-        TryParams stp = tp;
-        float sbf = budget_f;
-        for (uint32_t u = from; u <= last; ++u) {
-            if (u > from) next_try(stp, sbf, u, dist, best_progress, k, req);
-            spec[u - 2] = TryResult{};
-            spec[u - 2].tp = stp;
-        }
-        std::atomic<uint32_t> lowest_ok{std::numeric_limits<uint32_t>::max()};
-        // stale[u - from]: try u's speculative parameters are certainly not the chain's. Try `from`'s (failed) best progress
-        // above u's speculative weight_dist (the only parameter progress feeds: max(..., best progress so far)) makes
-        // the chain's weight_dist for u at least that progress, so u's speculative one is wrong and its result would be
-        // dropped (same_params): it stops early instead. Scheduling only: a try that runs to its end is unaffected.
-        std::array<std::atomic<uint8_t>, kWaveTries> stale{};
-        (*pf)(last - from + 1, 1, [&](uint32_t b, uint32_t e) {
-            SpaceScratch& s2 = thread_space_scratch();
-            for (uint32_t i = b; i < e; ++i) {
-                const uint32_t self = from + i;
-                if (lowest_ok.load(std::memory_order_relaxed) < self || stale[i].load(std::memory_order_relaxed) != 0) continue;
-                TryResult& r = spec[self - 2];
-                run_try(occ, k, req, s2, r, &lowest_ok, self, &stale[i]);
-                if (r.done && r.ok) {
-                    uint32_t lo = lowest_ok.load(std::memory_order_relaxed);
-                    while (self < lo && !lowest_ok.compare_exchange_weak(lo, self, std::memory_order_relaxed)) {
-                    }
-                } else if (r.done && self == from) {  // only try `from` runs the chain's own parameters
-                    for (uint32_t u = self + 1; u <= last; ++u)
-                        if (r.best_progress > spec[u - 2].tp.weight_dist) stale[u - from].store(1, std::memory_order_relaxed);
-                }
-            }
-        });
-    };
-    TryResult cur;
-    for (uint32_t t = 2; t <= tries; ++t) {
-        next_try(tp, budget_f, t, dist, best_progress, k, req);
-        TryResult* r = nullptr;
-        if (!spec.empty()) {
-            TryResult& sp = spec[t - 2];
-            if (!(sp.done && same_params(sp.tp, tp)) && t < tries) {
-                ALAMO_PROFILE_SCOPE("space.wave");
-                wave(t);
-            }
-            if (sp.done && same_params(sp.tp, tp)) r = &sp;
-        }
-        if (!r) {
-            ALAMO_PROFILE_SCOPE("space.retry");
-            cur.tp = tp;
-            run_try(occ, k, req, sc, cur, nullptr, 0);
-            r = &cur;
-        }
-        out.tries = t;
-        out.pushes += r->pushes;
-        best_progress = std::max(best_progress, r->best_progress);
-        if (r->ok) {
-            chain_to_waypoints(r->chain, req, r->tp.speed, r->step_deg, out.wps);
-            out.ok = true;
-            return true;
-        }
-    }
-    out.ok = true;
-    out.fallback = true;
-    {
+bool plan_space_try(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& sc,
+                    SpaceTries& chain, SpacePath& out) {
+    if (!(req.speed > 0.0f)) return true;
+    if (chain.done > 0 && chain.done >= k.space_pathing_tries) {
         ALAMO_PROFILE_SCOPE("space.static_route");
         if (!static_route(occ, req, req.speed, sc.sroute, out.wps)) straight_path(req, req.speed, out.wps);
+        out.ok = out.fallback = true;
+        return true;
     }
-    return true;
+    if (distance(req.start, req.goal) < 40.0f) {
+        straight_path(req, req.speed, out.wps);
+        out.ok = out.skipped = true;
+        return true;
+    }
+    const TryParams tp = next_try(k, req, chain);
+    Search search{occ, k, req, tp, sc};
+    std::vector<SpaceScratch::Node> nodes;
+    {
+        ALAMO_PROFILE_SCOPE("space.try");
+        out.ok = search.run(nodes);
+    }
+    out.tries = ++chain.done;
+    out.pushes += search.pushes;
+    chain.weight_dist = tp.weight_dist;
+    chain.farthest = std::max(chain.farthest, search.farthest);
+    if (out.ok) {
+        chain_to_waypoints(nodes, req, tp.speed, search.step_deg, k.wait_operator_speed_coefficient, out.wps);
+        return true;
+    }
+    return false;
 }
 
 bool plan_space_path(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& sc,
-                     SpacePath& out, const ParallelFor* pf) {
-    SpaceTry1State st;
-    plan_space_path_try1(occ, k, req, sc, out, st);
-    if (st.done) return out.ok;
-    return plan_space_path_retries(occ, k, req, sc, st, out, pf);
+                     SpacePath& out) {
+    out = SpacePath{};
+    SpaceTries chain;
+    while (!plan_space_try(occ, k, req, sc, chain, out)) {
+    }
+    return out.ok;
 }
 
 bool plan_space_steering_route(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req,
@@ -1188,81 +1073,6 @@ bool plan_space_steering_route(const SpaceOccupancy& occ, const MovementConstant
     out.ok = true;
     out.tries = 1;
     return true;
-}
-
-V2 find_space_destination(SpaceOccupancy& occ, const MovementConstants& k, V2 goal, V2 approach_from, float radius,
-                          uint32_t layer, ObjectId self, uint32_t now, std::span<const ReservedSpot> reserved,
-                          float start_radius) {
-    const float clear = std::max(radius * k.occupation_radius_coefficient_space, 1.0f);
-    float r = (start_radius >= 0.0f ? start_radius : radius) * 1.34f;
-    if (start_radius < 0.0f && r < clear) r = clear;
-    constexpr int kRings = 40;
-    const float reach = std::max(std::fabs(r), std::fabs(r + static_cast<float>(kRings) * k.destination_search_radius_increment_space));
-    // More than the rounding of any position or distance below.
-    const float slack = 1.0f + 1e-5f * (std::fabs(goal.x) + std::fabs(goal.y) + reach);
-    // Every candidate is tested at the same frame, so the entries are fixed circles here, as the reserved spots are. A
-    // ring's candidates are at most its radius from the goal, so only the circles that come that near matter: `blockers`
-    // holds those within `covered`, and the few searches that go further out collect again.
-    struct Blocker {
-        V2 c;
-        float rr = 0.0f;  // a point nearer than this to `c` is taken
-    };
-    std::vector<Blocker> blockers;
-    float covered = -1.0f;
-    const auto cover = [&](float ring) {
-        if (ring <= covered) return;
-        covered = 4.0f * (ring + std::fabs(k.destination_search_radius_increment_space));
-        blockers.clear();
-        const auto near_goal = [&](V2 c, float rr) {
-            const float limit = covered + slack + rr;
-            return length_sq(c - goal) <= limit * limit;
-        };
-        for (const ReservedSpot& spot : reserved)
-            if (near_goal(spot.pos, clear + spot.radius)) blockers.push_back({spot.pos, clear + spot.radius});
-        for (const SpaceOccupancy::Circle& c : occ.circles_near(now, goal, covered + slack + clear))
-            if (near_goal(c.c, clear + c.r) && c.id != self && (c.layer == 0 || (c.layer & layer) != 0))
-                blockers.push_back({c.c, clear + c.r});
-    };
-    cover(std::fabs(r));
-    // Neighbouring candidates mostly hit the same entry, so the last one hit is tried first.
-    const auto blocked = [&](V2 p, float inset) {
-        for (size_t i = 0; i < blockers.size(); ++i) {
-            const float rr = blockers[i].rr - inset;
-            if (rr > 0.0f && length_sq(p - blockers[i].c) < rr * rr) {
-                std::swap(blockers[0], blockers[i]);
-                return true;
-            }
-        }
-        return false;
-    };
-    const auto is_free = [&](V2 p) { return occ.inside_box(p) && !blocked(p, 0.0f); };
-    if (is_free(goal)) return goal;
-    const V2 ad = approach_from - goal;
-    const float base = length_sq(ad) > 0.0f ? heading_deg(ad) : 0.0f;
-    // Most candidates lie deep inside the hull at the goal. An estimate of the point (the angle advanced by one rotation per
-    // step instead of the sines below) settles those: it is off by less than `slack`, so what it rejects the point itself
-    // would be rejected for, and every other candidate gets the exact test.
-    const V2 fwd = dir_from_deg(base);
-    for (int ring = 0; ring < kRings; ++ring, r += k.destination_search_radius_increment_space) {
-        const uint32_t count = static_cast<uint32_t>(std::floor(kTwoPi * r / clear)) + 1u;
-        cover(std::fabs(r));
-        const double step = dmath::kTwoPi / static_cast<double>(count);
-        const double step_cos = dmath::cos(step), step_sin = dmath::sin(step);
-        double c = 1.0, s = 0.0;  // of the candidate's angle from `base`
-        for (uint32_t i = 0; i < count; ++i) {
-            const float ec = static_cast<float>(c), es = static_cast<float>(s);
-            const double turned = c * step_cos - s * step_sin;
-            s = s * step_cos + c * step_sin;
-            c = turned;
-            const V2 estimate = goal + V2{fwd.x * ec - fwd.y * es, fwd.y * ec + fwd.x * es} * (r * (0.5f + 0.25f * (1.0f + ec)));
-            if (blocked(estimate, slack)) continue;
-            const float a = 360.0f * static_cast<float>(i) / static_cast<float>(count);
-            const float rad = r * (0.5f + 0.25f * (1.0f + dmath::cos(a * kDegToRad)));
-            const V2 p = goal + dir_from_deg(base + a) * rad;
-            if (is_free(p)) return p;
-        }
-    }
-    return goal;
 }
 
 SpacePose eval_space_path(std::span<const SpaceWaypoint> wps, float t) {

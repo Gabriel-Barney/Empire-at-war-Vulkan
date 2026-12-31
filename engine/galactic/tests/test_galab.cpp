@@ -35,6 +35,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "foc_data.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -620,28 +621,14 @@ void test_neutralize() {
 
 // ---- 8. FoC data ---------------------------------------------------------------------------------------------------------
 
-std::string env_or_empty(const char* name) {
-    const char* v = std::getenv(name);
-    return v ? std::string(v) : std::string();
-}
-
 void test_foc() {
-    const std::string root = env_or_empty("ALAMO_FOC_DATA");
-    std::string how;
-    std::unique_ptr<FileProvider> provider = testing::open_foc_data(root, how);
-    if (!provider) {
-        std::printf("ALAMO_FOC_DATA unset or without Data\\XML: FoC GALAB data checks skipped\n");
+    bool missing = false;
+    const testing::FocGalacticData* d = testing::shared_foc_galactic_data(&missing);
+    if (!d) {
+        if (missing) std::printf("ALAMO_FOC_DATA unset or without Data\\XML: FoC GALAB data checks skipped\n");
         return;
     }
-    std::vector<std::string> diag;
-    data::GameDatabase db;
-    objects::ObjectTypeDatabase raw;
-    objects::GameObjectTypes types;
-    GalacticRules rules;
-    CHECK(db.load(*provider, {}, &diag));
-    CHECK(raw.load(*provider, &diag));
-    CHECK(types.build(raw, provider.get(), &diag));
-    CHECK(load_galactic_rules(*provider, db, types, rules, &diag));
+    const GalacticRules& rules = d->rules;
     const SpecialRules& s = rules.special;
     const auto first = [&](const char* type, SpecialAbilityClass cls) -> const SpecialAbilityDef* {
         const uint32_t t = rules.find_type(type);
@@ -726,15 +713,19 @@ void test_planet_walk() {
 
 }  // namespace
 
-int main() {
-    test_remove_corruption();
-    test_death_star();
-    test_siphon();
-    test_planet_bonuses();
-    test_political_transition();
-    test_neutralize();
-    test_foc();
-    test_planet_walk();
+ALAMO_TEST_MAIN("alamo_galactic_galab_tests") {
+    if (::alamo::test::run_synthetic_part()) {
+        test_remove_corruption();
+        test_death_star();
+        test_siphon();
+        test_planet_bonuses();
+        test_political_transition();
+        test_neutralize();
+        test_planet_walk();
+    }
+    if (::alamo::test::run_retail_part()) {
+        test_foc();
+    }
     if (g_fail) {
         std::printf("%d of %d check(s) failed\n", g_fail, g_checks);
         return 1;

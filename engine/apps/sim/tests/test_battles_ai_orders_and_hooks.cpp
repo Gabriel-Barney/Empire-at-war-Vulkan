@@ -1,10 +1,10 @@
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "test_battles_ai_common.hpp"
 #include "tactical_battle_test_access.hpp"  // ref3 t06
 
 #include <optional>
 
 namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 namespace {
 CrcLog run_campaign_defender(const Data& d, int32_t workers, bool lane) {
     jobs::JobSystem js(jobs::JobSystemConfig{workers});
@@ -74,6 +74,19 @@ CrcLog run_campaign_defender(const Data& d, int32_t workers, bool lane) {
     CHECK(battles.tactical_ai());
     CHECK(ordered);
     CHECK(moved);
+    // #1841: a script's Make_Ally / Make_Enemy during the battle reaches the AI's perception and its scripts' world.
+    BattleAi* ai = battles.tactical_ai();
+    if (!ai) return {};
+    for (const bool ally : {true, false}) {
+        gs->set_relation(0, 1, ally ? galactic::Relation::Ally : galactic::Relation::Enemy);
+        for (int i = 0; i < 3; ++i) host.tick_once();
+        CHECK(battles.tactical_ai() == ai);
+        if (battles.tactical_ai() != ai) return {};
+        ai->lane_sync();
+        CHECK(ai->world().world().rel(0, 1) == (ally ? 0 : 1));
+        CHECK(ai->world().player_world().relation(0, 1) == (ally ? lua::PlayerRelation::Ally : lua::PlayerRelation::Enemy));
+        CHECK(ai->world().world().rel(1, 0) == 1);  // the other direction is the other player's
+    }
     return host.crc_log();
 }
 }  // namespace
@@ -108,6 +121,90 @@ end
         CHECK(!serial.records.empty());
         CHECK(!first_divergence(serial, run_campaign_defender(*d, 2, lane)).diverged);
     }
+}
+
+// #2524: a ship guarding a friendly object. Move the object just before the 30-frame recheck.
+void test_space_guard_follow() {
+    using R = commands::RejectReason;
+    const auto run = [](int cap, float initial, float shift, lua::LuaOrder order, bool moving, bool replan, int range = 2200) {
+        WorldPatches patches;
+        patches.types = [range](std::string xml) {
+            xml.replace(xml.find("<Targeting_Max_Attack_Distance>1400") + std::string("<Targeting_Max_Attack_Distance>").size(),
+                        4, std::to_string(range));
+            return xml;
+        };
+        const auto setting = "<Space_Guard_Range>" + std::to_string(cap) + "</Space_Guard_Range>";
+        patches.constants_extra = setting.c_str();
+        auto d = make_data({}, patches);
+        jobs::JobSystem js(jobs::JobSystemConfig{0});
+        SimConfig cfg;
+        cfg.seed = 2524;
+        cfg.players = 4;
+        SimHost host(d->types, js, cfg);
+        auto* gs = host.start_galactic(d->rules, make_setup(*d, false));
+        CHECK(gs);
+        if (!gs) return;
+        CampaignBattleOptions opt;
+        opt.conflict.human_choice = galactic::BattleChoice::Fight;
+        opt.battle.order_interval = 0;
+        CampaignBattles battles(host, d->crules, *d->catalog, load_space_b, opt);
+        CHECK(battles.attach(nullptr));
+        const auto fleets = gs->fleets_at(2, 1);
+        CHECK(!fleets.empty());
+        if (fleets.empty()) return;
+        CHECK(gs->move_fleet(1, fleets[0], 1) == R::None);
+        for (int i = 0; i < 2000 && (!battles.battle() || battles.battle()->frame() < 3); ++i) host.tick_once();
+        auto* b = battles.battle();
+        auto* tm = host.tactical();
+        CHECK(b && tm);
+        if (!b || !tm) return;
+        auto& st = tm->primary();
+        auto id = objects::kNoObjectId;
+        auto target = objects::kNoObjectId;
+        for (const auto h : st.owned_by(0)) {
+            if (!st.alive(h) || !b->movement().has_unit(st.id(h))) continue;
+            if (st.type(h) == type_of(*d, "S10_Frigate")) id = st.id(h);
+            if (st.type(h) == type_of(*d, "S10_Corvette")) target = st.id(h);
+        }
+        CHECK(id != objects::kNoObjectId && target != objects::kNoObjectId);
+        if (id == objects::kNoObjectId || target == objects::kNoObjectId) return;
+        const auto goal = st.find(target);
+        ai::AiDefinitions defs;
+        ai::EquationSet eqs;
+        TacticalAiSetup setup;
+        setup.defs = &defs;
+        setup.equations = &eqs;
+        setup.files = d->files.get();
+        setup.ai_type = [](int32_t, const galactic::GalacticSim&) { return std::string(); };
+        BattleAi ai(*b, *tm, host, setup);
+        const Vec3 p = st.position(st.find(id));
+        const Vec3 at{p.x + (p.x > 0 ? -initial : initial), p.y, p.z};
+        st.set_position(goal, at);
+        std::vector<uint8_t> payload;
+        for (uint32_t word : {static_cast<uint32_t>(id), static_cast<uint32_t>(target), std::bit_cast<uint32_t>(at.x),
+                              std::bit_cast<uint32_t>(at.y), std::bit_cast<uint32_t>(at.z), 0u})
+            for (int i = 0; i < 4; ++i) payload.push_back(static_cast<uint8_t>(word >> (8 * i)));
+        const auto sub = static_cast<uint16_t>(lua::kLuaOrderSubtype + static_cast<uint16_t>(order));
+        CHECK(ai.execute(0, commands::ev::port_extension(sub, payload)) == R::None);
+        CHECK(b->movement().view(id).has_goal == moving);
+        for (int frame = 1; frame <= 30; ++frame) host.tick_once();
+        const auto before = b->movement().view(id);
+        CHECK(before.has_goal == moving);
+        st.set_position(goal, {at.x, at.y + (at.y > 0 ? -shift : shift), at.z});
+        ai.follow_service();
+        const auto after = b->movement().view(id);
+        const bool issued = after.has_goal && (!before.has_goal || std::abs(before.goal.y - after.goal.y) > 1.0f);
+        CHECK(issued == replan);
+    };
+    constexpr auto guard = lua::LuaOrder::Guard;
+    run(750, 1400, 750, guard, true, false);
+    run(750, 1400, 800, guard, true, true);
+    run(750, 1600, 800, guard, true, true, 2600);
+    run(900, 1400, 800, guard, true, false);
+    run(1500, 1900, 1150, guard, true, true);  // half the weapon range, even with a larger cap
+    run(750, 750, 0, guard, false, false);
+    run(750, 700, 800, guard, false, true);
+    run(750, 1400, 800, lua::LuaOrder::AttackMove, true, false);  // ordinary follow of a friendly object
 }
 
 void test_space_defender_attack_follow(const Data& d) {
@@ -210,7 +307,9 @@ void test_space_defender_attack_follow(const Data& d) {
             const float old_goal_err = std::hypot(ep.x - init_goal.x, ep.y - init_goal.y);
             const float new_goal_err = v.has_goal ? std::hypot(ep.x - v.goal.x, ep.y - v.goal.y) : old_goal_err;
             if (moved_away && !repathed && b->frame() >= 120 && disp > 40.0f && goal_shift > 100.0f && new_goal_err < old_goal_err) {
-                CHECK(new_goal_err > 1000.0f);
+                // #2268: room to fire at the place the enemy flies to, not at the one it is passing now
+                const auto to = b->movement().view(enemy).goal;
+                CHECK(std::hypot(to.x - v.goal.x, to.y - v.goal.y) > 1000.0f);
                 repathed = true;
                 // Intentional hold: AI Stop drops the attack follow and halts the defender.
                 std::vector<uint8_t> stop_payload(lua::kLuaOrderPayloadBytes, 0);
@@ -344,11 +443,6 @@ void test_battle_ai_orders(const Data& d) {
     }
     CHECK(issued && closer);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // no two space units on one exact point (foc-station seeds 1 / 4 stacked the rebel fleet on the station's centre):
 //   * a SPACE_OBSTACLE star base is a static entry of the space occupancy from the battle start (MOVEMENT §2.2) and leaves it
@@ -407,8 +501,8 @@ void test_space_obstacle_orders() {
     objects::ObjectId station = objects::kNoObjectId;
     Vec3 sp{};
     std::vector<objects::ObjectId> attackers;
-    bool issued = false, station_died = false, hp_hit = false, hull_hit = false;
-    float hp_max = 0.0f, hull_max = 0.0f;
+    bool issued = false, station_died = false, hp_hit = false;
+    float hp_max = 0.0f;
     int stacks = 0;
     uint32_t last = 0;
     float closest = 1.0e9f;
@@ -474,7 +568,6 @@ void test_space_obstacle_orders() {
             for (const objects::ObjectId a : attackers)
                 CHECK(b->combat().ordered_target(a) == station && b->combat().ordered_hardpoint(a) == 0);
             hp_max = b->combat().hardpoint_max(station, 0);
-            hull_max = b->combat().health(station);
         }
         if (!issued || station == objects::kNoObjectId) continue;
         last = b->frame();
@@ -483,23 +576,16 @@ void test_space_obstacle_orders() {
             station_died = true;
             std::printf("  station died at frame %u\n", b->frame());
         }
-        if (!station_died) {  // the ordered attack damages the ordered hardpoint and the hull
-            hp_hit = hp_hit || b->combat().hardpoint_health(station, 0) < hp_max;
-            hull_hit = hull_hit || b->combat().health(station) < hull_max;
-        }
+        // the ordered attack damages the ordered hardpoint; the station dies with it, its only one
+        if (!station_died) hp_hit = hp_hit || b->combat().hardpoint_health(station, 0) < hp_max;
         if (station_died) CHECK(!b->movement().space().has_static(station));  // removed with its object (same tick)
         if (station_died || b->frame() >= 4000) break;
     }
-    std::printf("  stacked pairs over frames 3-%u: %d, station died %d, hardpoint hit %d, hull hit %d\n", last, stacks,
-                station_died ? 1 : 0, hp_hit ? 1 : 0, hull_hit ? 1 : 0);
+    std::printf("  stacked pairs over frames 3-%u: %d, station died %d, hardpoint hit %d\n", last, stacks,
+                station_died ? 1 : 0, hp_hit ? 1 : 0);
     CHECK(issued && stacks == 0);
-    CHECK(station_died && hp_hit && hull_hit);
+    CHECK(station_died && hp_hit);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // S7 t29 / t30 (TACTICAL_COMBAT §2.10): the relation table makes the Is_Neutral player relation 2 (not enemy) both ways.
 // The station goes to the Neutral player: a task-force Attack_Move on it is NOT refused - space keeps the object as the
@@ -628,11 +714,6 @@ void test_neutral_attack_move() {
     }
     CHECK(done);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // t41: BattleAi::fill hands the perception the station's DUMMY_STAR_BASE and Base_Level (the inputs of Variable_Self.BaseLevel).
 void test_battle_ai_station_level(bool skirmish) {
@@ -705,11 +786,6 @@ void test_battle_ai_station_level(bool skirmish) {
     }
     CHECK(checked);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // #96 t06: Variable_Target.AdditionalPopulationCapacity is the object's type value (Additional_Population_Capacity, the tag
 // the population cap sums). Squad data whose trooper carries 4: every trooper of the AI view reads 4, every other object 0.
@@ -854,11 +930,6 @@ void test_battle_ai_land_mode(bool skirmish, bool control_points) {
         }
     });
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // Find_All_Objects_Of_Type matches the representative type (legacy docs/re/LUA_API.md "Find_All_Objects_Of_Type and the
 // sibling finders"): in a land battle (team_types) a script's 'S10_Squad' finds the squads' TEAM containers (store type
@@ -1072,11 +1143,6 @@ void test_battle_ai_lifecycle() {
     }
     CHECK(checked);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // q6 t28 (TERRAIN_WATER_POST 1.6): a map placement's .ted hint name (chunk 0x482) goes on the object the map load creates
 // for it, and the battle's Lua finders see it through ObjectBridge::map_hint: Find_Hint(type, hint) (case-insensitive),
@@ -1180,11 +1246,6 @@ void test_battle_map_hints() {
     }
     CHECK(checked);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // q6: an attack ordered on a TEAM container (A1_READINGS §33.2.1 row 1: a TEAM container is a valid target on its own;
 // TACTICAL_COMBAT §2.8 B step 5, LOB_SOLVER §5.1: each shot takes the container's member nearest the shooter). Land battle
@@ -1345,11 +1406,6 @@ void test_battle_attack_team() {
                 retargets, wrong);
     CHECK(ordered && ended && retargets > 0 && wrong == 0);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // s78f t07 (TACTICAL_COMBAT §3.1.1 "Team targeting copies"): land team members join combat with their team (the TEAM
 // container's object id), so the TeamTargeting copy runs in a real battle: a member keeps no target of its own and reads
@@ -1429,11 +1485,6 @@ void test_land_team_targeting() {
     CHECK(registered);
     CHECK(copies >= 5);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // a land team's SPEED and Change_Owner in a battle (sprint_types: TEAM containers whose troopers carry
 // SPRINT, SPEED x 1.5).
@@ -1558,7 +1609,6 @@ void test_team_speed_and_owner() {
         CHECK(battles.change_owner(st.find(team_id), old_owner));
         CHECK(st.owner(st.find(team_id)) == old_owner);
         for (const auto id : members) CHECK(st.owner(st.find(id)) == old_owner && cs.owner(id) == old_owner);
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
         // The AI VMs' Change_Owner (BattleAi object bridge) on another team's lowest-id member.
         if (!others.empty()) {
             ai::AiDefinitions defs;
@@ -1584,16 +1634,10 @@ void test_team_speed_and_owner() {
                 for (const auto id : members) CHECK(st.owner(st.find(id)) == old_owner);
             }
         }
-#endif
         done = true;
     }
     CHECK(done);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // s78n t03 / t09 (TACTICAL_COMBAT §5.4.4 items 1 - 2, MOVEMENT §3.7, FIGHTER_FLYING §7): squad_types - the Team type on
 // LAND_TEAM_CONTAINER_LOCOMOTOR, troopers sized as Squad_Stormtrooper (half-extent 2.0 x 1.5 = 3.0), the container's
@@ -1926,11 +1970,6 @@ void test_land_squad_container() {
     CHECK(along_ref.size() == members.size() && late_along < 4.0f);  // and the members hold the formation
     CHECK(settle_target || settle_err <= 4.0f);  // they recover to their slots only while the team has no target
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // s78n review (TACTICAL_COMBAT §5.4.4 item 2, L1_S4_REMAINING §3.5): a land squad garrisons in a garrison vehicle and
 // leaves it again (squad_types(true): S10_Walker, GARRISON_UNIT troopers). The garrison entry parks each member's team
@@ -2211,11 +2250,6 @@ void test_land_squad_garrison() {
     CHECK(settle_target || settle_err <= 4.0f);  // no recovery while the team has a target
     CHECK(teleported);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // s78k t04 (TACTICAL_COMBAT §3.5 "Convert and its team rule" steps 3-5): a converting blaster (convert_types) turns
 // enemy team members in a land battle. CombatSystem converts the victim's whole team (combat owner, one
@@ -2301,11 +2335,6 @@ void test_team_convert() {
     CHECK(team_converts > 0);
     CHECK(mismatches == 0);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // s78l t04 (TACTICAL_COMBAT §3.5 "Convert and its team rule" step 4, 0x38e5a0; ABILITIES_HARDPOINTS Hack / Tactical_Bribe):
 // Hack and Tactical_Bribe change the target's owner through Change_Owner, which propagates through the team by itself (a
@@ -2452,11 +2481,6 @@ void test_team_hack_bribe(bool bribe) {
     if (bribe) CHECK(credits_at_order > 0.0f && credits_at_change < credits_at_order);
     else CHECK(credits_at_change == credits_at_order);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // s78n t05 (HERO_CLASH §8.1 / §8.2): the Underworld's vehicle thief steals the Empire's speeder. The capture variant is
 // spawned with the speeder's owner, then the boarding changes its owner to the thief's (store, combat, abilities), sets
@@ -2478,13 +2502,12 @@ void test_drop_extents_no_model() {
         CHECK(hx == 0.0f && hy == 0.0f);
         drop_half_extents(d->types, cat, both, hx, hy);
         CHECK(hx == 10.0f && hy == 10.0f);
+        type_half_extents(d->types, cat, one, true, hx, hy);  // the same rule with the space model
+        CHECK(hx == 0.0f && hy == 0.0f);
+        type_half_extents(d->types, cat, both, true, hx, hy);
+        CHECK(hx == 10.0f && hy == 10.0f);
     }
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 // s78n t12 (HERO_CLASH §8.4.3): `variant` 0 = the speeder has a Vehicle_Thief_Inside_Clone (the clone is spawned, the
 // speeder killed in the host pass, the clone boarded); 1 = no clone type (S10_Speeder_Plain: the ORIGINAL is boarded - the
@@ -2623,11 +2646,6 @@ void test_vehicle_thief(int variant) {
                 speeder_name, static_cast<int>(thief), static_cast<int>(speeder), static_cast<int>(stolen), watched, acquired);
     CHECK(stage == 3 && stolen != objects::kNoObjectId && watched > 0 && acquired == 0);
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 uint64_t clash_digest(const TacticalBattle& b) {
     StateHasher hs;
@@ -2636,11 +2654,6 @@ uint64_t clash_digest(const TacticalBattle& b) {
     b.movement().hash_units(hs);
     return hs.digest();
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 bool goal_at(const mv::UnitView& v, const std::vector<Vec3>& points) {
     for (const Vec3& q : points)
@@ -2714,11 +2727,6 @@ void test_battle_ai_credit_notify(const Data& d, bool skirmish) {
         }
     }
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 
 HeroClashRun run_hero_clash_battle(const Data& d, uint32_t workers, bool save_load, bool queue) {
     HeroClashRun out;
@@ -2868,11 +2876,6 @@ HeroClashRun run_hero_clash_battle(const Data& d, uint32_t workers, bool save_lo
     }
     return out;
 }
-#endif
-}  // namespace bo3split
-
-namespace bo3split {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 namespace {
 TacticalAiSetup hook_test_setup(const Data& d, ai::AiDefinitions& defs, ai::EquationSet& eqs) {
     TacticalAiSetup ts;
@@ -3037,6 +3040,318 @@ std::string special_station_types(std::string t) {
 }
 }  // namespace
 
+namespace {
+std::unique_ptr<Data> weapon_data(void (*plan)(const fs::path&)) {
+    WorldPatches patches;
+    patches.types = [](std::string xml) {
+        xml.insert(xml.find("<CategoryMask>Frigate</CategoryMask>"), "<Has_Space_Evaluator>Yes</Has_Space_Evaluator>");
+        xml.insert(xml.find("<CategoryMask>Corvette</CategoryMask>"), R"(
+            <SpaceBehavior>STARSHIP_LOCOMOTOR, SPECIAL_WEAPON</SpaceBehavior>
+            <Projectile_Types>S10_Laser_Proj</Projectile_Types>
+            <Projectile_Fire_Recharge_Seconds>1</Projectile_Fire_Recharge_Seconds>
+            <Is_Special_Weapon_In_Space>Yes</Is_Special_Weapon_In_Space><Special_Weapon_Index>0</Special_Weapon_Index>
+            <Special_Weapon_Valid_Targets>Frigate | Corvette</Special_Weapon_Valid_Targets>)");
+        return xml;
+    };
+    patches.data_extra = plan;
+    return make_data({}, patches);
+}
+
+std::shared_ptr<TacticalAiSetup> weapon_plan(const Data& d, ai::AiDefinitions& defs, ai::EquationSet& eqs) {
+    defs.add_goals(R"(<Goals><Shoot><AIGoalApplicationFlags>Enemy_Unit</AIGoalApplicationFlags>
+        <GameMode>Space</GameMode><Category>Tactical_Targeted</Category><Reachability>Any</Reachability></Shoot></Goals>)", "goals.xml");
+    defs.link();
+    defs.add_function_set("Weapons", "<FunctionSet><A><Goal>Shoot</Goal><Function>One</Function></A></FunctionSet>", "Weapons.xml");
+    defs.add_templates(R"(<AITemplates><Guns><Priority>1</Priority><Trigger>One</Trigger>
+        <Turn_On><Goals><Category>Tactical_Targeted</Category></Goals><Plans><Goal_Category>Tactical_Targeted</Goal_Category></Plans>
+        </Turn_On></Guns></AITemplates>)", "templates.xml");
+    defs.add_players(R"(<AIPlayerType><Name>Gunner</Name><GoalProposalFunctionSets>Weapons</GoalProposalFunctionSets>
+        <Templates><Space>Guns</Space></Templates></AIPlayerType>)", "player.xml");
+    eqs.add("One", "1.0");
+    eqs.link();
+    auto setup = std::make_shared<TacticalAiSetup>();
+    setup->defs = &defs;
+    setup->equations = &eqs;
+    setup->files = d.files.get();
+    setup->space_plans = {"Data\\Scripts\\AI\\SpaceMode\\Fire.lua"};
+    setup->ai_type = [](int32_t p, const auto&) { return p == 0 ? "Gunner" : ""; };
+    return setup;
+}
+}  // namespace
+
+// #2555: the bomber's hardpoint, on its first shot, calls in a special weapon.
+void test_ai_hardpoint_range() {
+    const auto d = weapon_data([](const fs::path& root) {
+        write_file(root / "Data/Scripts/AI/SpaceMode/Fire.lua", R"(
+function Base_Definitions()
+    Category = "Shoot"
+    IgnoreTarget = true
+    TaskForce = {{"BomberForce", "S10_Corvette = 1"}}
+end
+function BomberForce_Thread()
+    BomberForce.Set_As_Goal_System_Removable(false)
+    local build = BomberForce.Produce_Force()
+    while not build.IsFinished() do coroutine.yield(true) end
+    BomberForce.Attack_Target(AITarget)
+    while true do coroutine.yield(true) end
+end
+function BomberForce_Hardpoint_Target_In_Range(tf, unit, target, ...)
+    assert(tf == BomberForce and arg.n == 0 and unit == tf.Get_Unit_Table()[1] and target == AITarget.Get_Game_Object())
+    assert(not fired)
+    fired = true
+    tf.Fire_Special_Weapon("S10_Corvette", AITarget)
+end
+)");
+    });
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    SimHost host(d->types, js, campaign_sim_config());
+    auto* gs = host.start_galactic(d->rules, make_setup(*d, false));
+    CHECK(gs);
+    if (!gs) return;
+    ai::AiDefinitions defs;
+    ai::EquationSet eqs;
+    CampaignBattleOptions opt;
+    opt.tactical_ai = weapon_plan(*d, defs, eqs);
+    opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    opt.battle.order_interval = 0;
+    opt.battle.fog = false;
+    CampaignBattles battles(host, d->crules, *d->catalog, load_space_b, opt);
+    CHECK(battles.attach(nullptr));
+    const auto fleets = gs->fleets_at(2, 1);
+    CHECK(!fleets.empty());
+    if (fleets.empty()) return;
+    CHECK(gs->move_fleet(1, fleets.front(), 1) == commands::RejectReason::None);
+    uint32_t first_shot = 0, callback = 0;
+    int shots = 0;
+    objects::ObjectId bomber = objects::kNoObjectId;
+    for (int i = 0; i < 1500; ++i) {
+        host.tick_once();
+        auto* battle = battles.battle();
+        if (!battle) continue;
+        if (battle->frame() == 20) {
+            auto& mode = *host.tactical();
+            auto& st = mode.primary();
+            for (const auto h : st.all_objects())
+                if (st.type(h) == d->types.resolve_name("S10_Corvette") && st.owner(h) == 0) bomber = st.id(h);
+            const auto enemy = battle->combat().attack_goal(bomber);
+            CHECK(bomber != objects::kNoObjectId && enemy != objects::kNoObjectId);
+            if (bomber == objects::kNoObjectId || enemy == objects::kNoObjectId) return;
+            const Vec3 p = st.position(st.find(bomber));
+            CHECK(battle->teleport(mode, enemy, {p.x + 500, p.y, p.z}, {-1, 0, 0}));
+        }
+        for (const auto& shot : battle->combat().shot_events()) {
+            if (shot.shooter != bomber) continue;
+            if (++shots == 1) first_shot = battle->frame();
+        }
+        for (const auto& e : battle->records().special_weapon_events())
+            if (e.kind == ta::SwEventKind::Fired) callback = e.frame;
+        if (battle->frame() >= 130) break;
+    }
+    CHECK(battles.tactical_ai() && battles.tactical_ai()->world().lua_errors().empty());
+    CHECK(shots > 1 && first_shot > 20);
+    CHECK(callback == first_shot);
+}
+
+// #2568: an interrupted ability is retried on recharge by the force still holding its owner.
+void test_ai_ability_recovery() {
+    const auto d = weapon_data([](const fs::path& root) {
+        write_file(root / "Data/Scripts/AI/SpaceMode/Fire.lua", R"(
+function Base_Definitions()
+    Category = "Shoot"
+    IgnoreTarget = true
+    TaskForce = {{"MainForce", "S10_Corvette = 1"}, {"OtherForce", "TaskForceRequired"}}
+end
+function MainForce_Thread()
+    MainForce.Set_As_Goal_System_Removable(false)
+    local build = MainForce.Produce_Force()
+    while not build.IsFinished() do coroutine.yield(true) end
+    ship = MainForce.Get_Unit_Table()[1]
+    ship.Activate_Ability("POWER_TO_WEAPONS", true)
+    while true do coroutine.yield(true) end
+end
+function OtherForce_Thread()
+    while true do coroutine.yield(true) end
+end
+function MainForce_Unit_Ability_Cancelled(tf, unit, ability, ...)
+    assert(tf == MainForce and unit == ship and ability == "POWER_TO_WEAPONS" and arg.n == 0)
+    assert(not cancelled and not unit.Is_Ability_Active(ability))
+    cancelled = ability
+end
+function Default_Unit_Ability_Ready(tf, unit, ability, ...)
+    assert(tf == MainForce and unit == ship and cancelled == ability and arg.n == 0)
+    cancelled = nil
+    unit.Activate_Ability(ability, true)
+end
+function Default_Unit_Ability_Finished()
+    error("interruption reported as a normal finish")
+end
+function OtherForce_Unit_Ability_Cancelled()
+    error("wrong force")
+end
+)");
+    });
+    ai::AiDefinitions defs;
+    ai::EquationSet eqs;
+    const auto setup = weapon_plan(*d, defs, eqs);
+    enum class Scenario { Serial, Workers, Reload, Transfer };
+    SaveFile save;
+    objects::ObjectId ship = objects::kNoObjectId;
+    uint32_t resumed = 0;
+    for (Scenario scenario : {Scenario::Serial, Scenario::Workers, Scenario::Reload, Scenario::Transfer}) {
+        jobs::JobSystem js(jobs::JobSystemConfig{scenario == Scenario::Serial ? 0 : 2});
+        SimHost host(d->types, js, campaign_sim_config());
+        auto* gs = host.start_galactic(d->rules, make_setup(*d, false));
+        CHECK(gs);
+        if (!gs) return;
+        CampaignBattleOptions opt;
+        opt.tactical_ai = setup;
+        opt.conflict.human_choice = galactic::BattleChoice::Fight;
+        opt.battle.order_interval = 0;
+        opt.battle.fog = false;
+        CampaignBattles battles(host, d->crules, *d->catalog, load_space_b, opt);
+        CHECK(battles.attach(nullptr));
+        std::string why;
+        if (scenario == Scenario::Reload) {
+            CHECK(host.load(save, &why));
+        } else {
+            const auto fleets = gs->fleets_at(2, 1);
+            CHECK(!fleets.empty());
+            if (fleets.empty()) return;
+            CHECK(gs->move_fleet(1, fleets.front(), 1) == commands::RejectReason::None);
+        }
+        uint32_t recovered = 0;
+        for (int i = 0; i < 1500; ++i) {
+            host.tick_once();
+            auto* battle = battles.battle();
+            if (!battle) continue;
+            const auto frame = battle->frame();
+            auto& abilities = TacticalBattleTestAccess::abilities(*battle);
+            if (frame == 20) {
+                const auto& st = host.tactical()->primary();
+                ship = objects::kNoObjectId;
+                for (const auto h : st.all_objects())
+                    if (st.owner(h) == 0 && abilities.is_active(st.id(h), ta::kPowerToWeapons)) ship = st.id(h);
+                CHECK(ship != objects::kNoObjectId);
+                CHECK(abilities.cancel_active_abilities(ship, frame) == 1);
+                CHECK(abilities.cancel_active_abilities(ship, frame) == 0);
+            }
+            if (frame == 25) {
+                if (scenario == Scenario::Serial) CHECK(host.save(save, &why));
+                if (scenario == Scenario::Transfer) {
+                    auto& mode = *host.tactical();
+                    CHECK(battle->script_change_owner(mode, mode.primary().find(ship), 1));
+                }
+            }
+            if (!recovered && frame > 20 && abilities.is_active(ship, ta::kPowerToWeapons)) recovered = frame;
+            if (frame >= 110) break;
+        }
+        CHECK(battles.tactical_ai() && battles.tactical_ai()->world().lua_errors().empty());
+        if (scenario == Scenario::Serial) {
+            CHECK(recovered > 25);
+            resumed = recovered;
+        }
+        CHECK(recovered == (scenario == Scenario::Transfer ? 0 : resumed));
+    }
+}
+
+// #2556: charge a special weapon held by a tactical plan. Only the callback can fire it again.
+void test_ai_weapon_online() {
+    const auto d = weapon_data([](const fs::path& root) {
+        write_file(root / "Data/Scripts/AI/SpaceMode/Fire.lua", R"(
+function Base_Definitions()
+    Category = "Shoot"
+    IgnoreTarget = true
+    TaskForce = {{"MainForce", "S10_Corvette = 1"}, {"OtherForce", "TaskForceRequired"}}
+end
+function MainForce_Thread()
+    MainForce.Set_As_Goal_System_Removable(false)
+    local build = MainForce.Produce_Force()
+    while not build.IsFinished() do coroutine.yield(true) end
+    MainForce.Fire_Special_Weapon("S10_Corvette", AITarget)
+    while true do coroutine.yield(true) end
+end
+function OtherForce_Thread()
+    while true do coroutine.yield(true) end
+end
+function MainForce_Special_Weapon_Online(tf, gun, ...)
+    assert(tf == MainForce and arg.n == 0 and gun == tf.Get_Unit_Table()[1])
+    assert(gun.Fire_Special_Weapon(AITarget, PlayerObject) == gun)
+end
+function OtherForce_Special_Weapon_Online()
+    error("wrong force")
+end
+)");
+    });
+    ai::AiDefinitions defs;
+    ai::EquationSet eqs;
+    const auto setup = weapon_plan(*d, defs, eqs);
+    enum class Scenario { Normal, Reload, Transfer, Lobbing };
+    SaveFile save;
+    for (Scenario scenario : {Scenario::Normal, Scenario::Reload, Scenario::Transfer, Scenario::Lobbing}) {
+        jobs::JobSystem js(jobs::JobSystemConfig{0});
+        SimHost host(d->types, js, campaign_sim_config());
+        auto* gs = host.start_galactic(d->rules, make_setup(*d, false));
+        CHECK(gs);
+        if (!gs) return;
+        CampaignBattleOptions opt;
+        opt.tactical_ai = setup;
+        opt.conflict.human_choice = galactic::BattleChoice::Fight;
+        opt.battle.order_interval = 0;
+        opt.battle.fog = false;
+        CampaignBattles battles(host, d->crules, *d->catalog, load_space_b, opt);
+        CHECK(battles.attach(nullptr));
+        std::string why;
+        if (scenario == Scenario::Reload) {
+            CHECK(host.load(save, &why));
+        } else {
+            const auto fleets = gs->fleets_at(2, 1);
+            CHECK(!fleets.empty());
+            if (fleets.empty()) return;
+            CHECK(gs->move_fleet(1, fleets.front(), 1) == commands::RejectReason::None);
+        }
+        std::vector<uint32_t> fired, ready;
+        objects::ObjectId gun = objects::kNoObjectId;
+        for (int i = 0; i < 1500; ++i) {
+            host.tick_once();
+            auto* battle = battles.battle();
+            if (!battle) continue;
+            for (const auto& e : battle->records().special_weapon_events()) {
+                if (e.kind == ta::SwEventKind::Fired) {
+                    gun = e.id;
+                    fired.push_back(e.frame);
+                }
+                if (e.kind == ta::SwEventKind::Ready) ready.push_back(e.frame);
+            }
+            if (battle->frame() == 20) {
+                CHECK(gun != objects::kNoObjectId);
+                if (scenario == Scenario::Normal) CHECK(host.save(save, &why));
+                if (scenario == Scenario::Transfer) {
+                    auto& mode = *host.tactical();
+                    CHECK(battle->script_change_owner(mode, mode.primary().find(gun), 1));
+                }
+                if (scenario == Scenario::Lobbing) {
+                    // Same holder and ready frame, but only a lobbing weapon.
+                    auto& weapons = TacticalBattleTestAccess::special_weapons(*battle);
+                    weapons.remove(gun);
+                    ta::SpecialWeaponDesc lob;
+                    lob.kinds = ta::kSwLobbing;
+                    lob.recharge_seconds = 1.0f;
+                    CHECK(weapons.add(gun, weapons.add_desc(lob), 0, 10));
+                    CHECK(weapons.restart(gun, 10));
+                }
+            }
+            if (battle->frame() >= 80) break;
+        }
+        CHECK(battles.tactical_ai() && battles.tactical_ai()->world().lua_errors().empty());
+        const bool held = scenario == Scenario::Normal || scenario == Scenario::Reload;
+        std::vector<uint32_t> expected;
+        if (scenario != Scenario::Reload) expected.push_back(10);
+        if (held) expected.insert(expected.end(), {40, 70});
+        CHECK(fired == expected);
+        CHECK(ready == (held ? std::vector<uint32_t>{40, 70} : std::vector<uint32_t>{40}));
+    }
+}
+
 void test_ai_station_hooks() {
     const char* prefix = g_temp_prefix;
     g_temp_prefix = "alamo_sim_battle_ai_tests_816_station";
@@ -3134,5 +3449,4 @@ void test_ai_station_hooks() {
     CHECK(saw_special);
     CHECK(checked);
 }
-#endif
 }  // namespace bo3split

@@ -19,10 +19,13 @@
 //       #963: saves compared chunk by chunk (alamo/core/save_compare.hpp): B saved again before any tick equals the file,
 //       and B's saves every 600 ticks after T and at T+K equal the original's there (which never loaded). A differing
 //       chunk prints its first tick and byte; it fails the check unless save_run.cpp kKnownSaveCheck lists it (filed under #909).
+//   --save-session KIND --save-check-fast --save-at T FILE --ticks K
+//       Fast save-check (#2447): runs A, the seed+1 descriptor refusal, and in-process B (load, resave, delayed saves,
+//       RNG and CRC checks) without repeating fresh-process C or command-replay runs D and E.
 //
 // Sessions:
-//   synthetic  no game data: a 5-planet galaxy (Empire / Underworld / Neutral), a story plot set with a Lua script
-//              (when built with engine/lua), the Empire buying units through the scheduled command pipeline and the
+//   synthetic  no game data: a 5-planet galaxy (Empire / Underworld / Neutral), a story plot set with a Lua script,
+//              the Empire buying units through the scheduled command pipeline and the
 //              Underworld moving / invading through execute_direct (state-driven stand-ins, nothing outside the sim).
 //              synthetic-nostory: the same without the story (no Lua).
 //   hotm       FoC Sandbox_Heart_Of_The_Maw_Underworld as alamo_headless --economy --galactic-ai runs it: every
@@ -53,14 +56,27 @@
 
 #include "battle_flags.hpp"
 
+#ifdef ALAMO_DEV_TOOLS
+struct ReplayDiagnostics {
+    std::string visual_log, divergence;
+    int32_t against_workers = -1;
+    bool inject_health = false;  // synthetic CTest only
+};
+#endif
+
+enum class SaveCheckMode : uint8_t { Off, Full, Fast };
+
 struct SaveRunOptions {
+#ifdef ALAMO_DEV_TOOLS
+    ReplayDiagnostics diagnostics;
+#endif
     std::string session;        // --save-session: synthetic | hotm | galactic
     std::string campaign;       // --campaign (galactic)
     std::string save_file;      // --save-at T FILE / check
     uint64_t save_at = 0;
     bool save_at_set = false;
     std::string load_file;      // --load FILE
-    bool check = false;         // --save-check
+    SaveCheckMode check_mode = SaveCheckMode::Off;  // --save-check (Full) / --save-check-fast (Fast: A+B only)
     uint64_t ticks = 0;         // K
     std::string crc_out;
     std::string replay;         // --replay with --load
@@ -85,6 +101,7 @@ int save_run(const SaveRunOptions& opt);
 // --- BM1 benchmark (bench_run.cpp): sessions loaded from a save, any number of times, and a save made for a scenario ---
 namespace alamo {
 struct CrcLog;
+namespace sim { class SimHost; }
 namespace commands {
 struct CommandRecording;
 }
@@ -94,6 +111,7 @@ struct CommandRecording;
 class LoadedSession {
 public:
     virtual ~LoadedSession() = default;
+    virtual alamo::sim::SimHost& host() = 0;
     virtual bool tick(std::string& err) = 0;  // one SimHost tick + the harness step after it (as save_run's runs)
     virtual const alamo::CrcLog& crc_log() const = 0;  // from the save tick on (first record: the loaded state)
     virtual uint64_t frame() const = 0;
@@ -107,6 +125,7 @@ class SaveSessionSource {
 public:
     virtual ~SaveSessionSource() = default;
     virtual uint64_t save_tick() const = 0;
+    virtual uint64_t save_digest() const = 0;
     virtual std::string describe() const = 0;  // "<kind> '<campaign>' seed <s>"
     // `replay` (may be null): a stream continuing the save, applied with replay_after_load. `record` (may be null): records
     // the orders given after the load as a stream continuing the save.

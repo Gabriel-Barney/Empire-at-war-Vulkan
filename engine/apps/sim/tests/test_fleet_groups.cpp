@@ -14,6 +14,7 @@
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/sim/fleet_groups.hpp"
+#include "alamo/test/runner.hpp"
 
 namespace mv = alamo::tactical::movement;
 namespace cmd = alamo::commands;
@@ -636,7 +637,8 @@ FleetRun run_fleet_battle(const Data& d, int32_t workers, bool on) {
         for (const FleetMember& m : g->members) {
             const float dist = mv::distance(b->movement().view(m.id).pos, m.goal);
             out.worst_goal = std::max(out.worst_goal, dist);
-            if (dist > 120.0f) out.arrived = false;
+            // 0x59a900: a move with a final facing may end anywhere in the goal's cell, 200 units wide here
+            if (dist > 283.0f) out.arrived = false;
         }
         break;
     }
@@ -689,7 +691,7 @@ int fleet_worker_check(int argc, char** argv) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_sim_fleet_groups_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_fleet_groups_tests";
     for (int i = 1; i < argc; ++i)

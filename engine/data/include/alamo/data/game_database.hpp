@@ -103,6 +103,7 @@ struct GameConstants {
     SharedGameConstants shared;  // ref4 t06
 
     std::optional<std::string_view> get(std::string_view tag) const;
+    std::vector<std::string_view> get_all(std::string_view tag) const;  // a list tag, which retail appends: every occurrence, in document order
     float get_float(std::string_view tag, float fallback) const;
     int32_t get_int(std::string_view tag, int32_t fallback) const;
     bool get_bool(std::string_view tag, bool fallback) const;

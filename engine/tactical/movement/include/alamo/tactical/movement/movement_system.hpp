@@ -611,7 +611,7 @@ private:
         return c.d.crusher && !c.d.no_locomotor && !v.d.no_locomotor && hostile(c.d.owner, v.d.owner) &&
                ((v.d.squashable_by_supercrusher && c.d.supercrusher) || v.d.squashable);
     }
-    void tick_space(uint32_t frame, const ParallelFor& pf);
+#include "alamo/tactical/movement/movement_system/space_flight.inl"
     void idle_drift_pass(uint32_t frame, SimRng& rng);  // #714: after tick_space, serial, ascending index
     void plan_land(uint32_t frame, const ParallelFor& pf);
     // S7 collision layer (TACTICAL_GAPS §6.7)
@@ -663,6 +663,7 @@ private:
     };
     StackPoly stack_poly(const Unit& u, std::vector<V2>& scratch) const;
     void stack_points(const Unit& u, std::vector<V2>& out) const;  // the unit's position, then the remaining points
+    uint32_t space_avoid_mask(const Unit& u, V2 goal) const;  // the SpaceCollisionType bits its path avoids
     V2 type_half(const Unit& u) const;         // 0x371be0: the type's half extents (UnitDesc::type_hx / type_hy)
     float half_width(const Unit& u) const;     // 0x396b70: the half width across (the deployed Y switch)
     float walk_max_speed(const Unit& u) const;
@@ -979,13 +980,12 @@ private:
     uint32_t form_serial_ = 0;                // the last Unit::form_id given (saved, version 18)
     uint32_t coord_serial_ = 0;               // the last Unit::coord_id given (saved, version 34)
     uint32_t cohesion_serial_ = 0;            // [port] #157: the last Unit::cohesion_group given (saved, version 41)
-    // [port] #157: this tick's playback advance (frames) of every space unit, before the pose pass (tick_space)
+    // [port] #157: this tick's playback advance (frames) of every space unit, before either model flies
     void cohesion_pace(std::vector<float>& advance) const;
     FighterFormationHooks fhooks_;          // s78f t02 (not saved: the loader re-sets them)
     FlyingHooks fly_hooks_;  // FIGHTER_FLYING §6
     // S8 t11
     DeployClipFn deploy_clip_;
-    UndeployBlockFn undeploy_block_;
     DeployBlockFn deploy_block_;  // TRU1 t03
     TurretRestFn turret_rest_;
     std::vector<DeployEvent> devents_;  // since the last take_deploy_events()

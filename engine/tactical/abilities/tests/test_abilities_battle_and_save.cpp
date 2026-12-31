@@ -1,3 +1,6 @@
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "test_abilities_common.hpp"
 
 namespace bo3split {
@@ -23,7 +26,7 @@ void test_oi_weapon_swap() {
     one.weapon_projectiles = {0};
     const uint32_t od = push(w.cd, w.ad, one, sa);
     SpecialAbilityDesc ps = oi_special("Disruptor_Permanent_Swap", SpecialClass::WeaponSwap, ActivationStyle::GroundAutomatic);
-    ps.weapon_index = 1;
+    edit_fields<WeaponSwapFields>(ps).weapon_index = 1;
     const uint32_t psi = add_special(w.ad, ps);
     AbilityObjectDesc pa_desc;
     pa_desc.specials = {psi};
@@ -62,10 +65,7 @@ void test_oi_berserker_speed() {
     OiWorld w;
     SpecialAbilityDesc b = oi_special("Berserk", SpecialClass::Berserker, ActivationStyle::UserInput);
     b.max_range = 500.0f;
-    b.berserker_speed = 7.5f;
-    b.berserker_damage = 1.0f;
-    b.berserker_damage_range = 1000.0f;
-    b.berserker_duration = 1.0f;  // 30 frames
+    b.fields = BerserkerFields{7.5f, 1.0f, 1000.0f, 1.0f};  // 30 frames
     const uint32_t bs = add_special(w.ad, b);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kBerserker, 0.0f, 60.0f, "Berserk")};
@@ -150,7 +150,7 @@ int oi_hack_timing(uint32_t count, float fps) {
     OiWorld w;
     SpecialAbilityDesc hk = oi_special("Hack", SpecialClass::Hack, ActivationStyle::UserInput);
     hk.max_range = 1000.0f;
-    hk.target_particle_effect = "Force_Lightning_Smoke";  // vis1 t06
+    hk.look.target_particle_effect = "Force_Lightning_Smoke";  // vis1 t06
     const uint32_t hs = add_special(w.ad, hk);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kTargetedHack, 0.0f, 10.0f, "Hack")};
@@ -159,14 +159,12 @@ int oi_hack_timing(uint32_t count, float fps) {
     const uint32_t td = push(w.cd, w.ad, oi_unit("T", 100.0f), AbilityObjectDesc{});
     w.make(GameMode::Land);
     if (count > 0) {
-        AbilityHost h;
-        h.anim_clip = [count, fps](ObjectId id, int32_t type, std::string_view, uint32_t, uint32_t& n, float& f) {
+        ::alamo::test::fake_world(*w.ab).clip_fn = [count, fps](ObjectId id, int32_t type, std::string_view, uint32_t, uint32_t& n, float& f) {
             if (id != 1 || type != 0x5a) return false;
             n = count;
             f = fps;
             return true;
         };
-        w.ab->set_host(std::move(h));
     }
     w.add(1, ad, 0, {0, 0, 0});
     w.add(2, td, 1, {300, 0, 0});
@@ -203,9 +201,9 @@ CableRun oi_cable_run(bool walker_moving, float paralyze, int leave = -1) {
     SpecialAbilityDesc cb = oi_special("Cable", SpecialClass::Cable, ActivationStyle::UserInput);
     cb.min_range = 0.0f;
     cb.max_range = 1000.0f;
-    cb.cable_drop_phase = 110.0f;
-    cb.cable_pull_phase = 140.0f;
-    cb.cable_paralyze_phase = paralyze;
+    edit_fields<CableFields>(cb).drop_phase = 110.0f;
+    edit_fields<CableFields>(cb).pull_phase = 140.0f;
+    edit_fields<CableFields>(cb).paralyze_phase = paralyze;
     const uint32_t cs = add_special(w.ad, cb);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kCableAttack, 0.0f, 10.0f, "Cable")};
@@ -247,7 +245,7 @@ CableRun oi_cable_run(bool walker_moving, float paralyze, int leave = -1) {
 // the next service (30); Deploy Troopers finishes 14 later (44): both troopers are released, each slides for its 5
 // slide services and the landing service (the slide ends at 50: TrooperReleased's value) and is unlocked after Rope Land's
 // 11 frames (61); Lift Rope finishes 29 after the release (73): the ability recharges and the walker is released. Without
-// an anim_clip host the spawn stays instant (test_gaps_deploy_troopers).
+// clip data the spawn stays instant (test_gaps_deploy_troopers).
 // #57 t02 (0x591a90 / 0x590730 / 0x58fb80 / 0x630fe0): the clips are played for the host - Drop Rope at the deployed
 // service (0), Deploy Troopers at the spawn (30), Lift Rope at the release (44), all blend 0; Rope Land on each trooper at
 // its slide end (50), blend 0.1; one-shots at speed 1, index 0xFFFF (variant 0: one variant each, no draw).
@@ -280,11 +278,10 @@ void r3g_troopers_run(int cut, int turn = 0, bool variants = false) {
         p = Vec3{bone == "B_Trooper_00" ? 10.0f : 30.0f, 5.0f, 20.0f};
         return 1;
     };
-    h.ground_height = [](float, float) { return 0.0f; };
     h.moving = [](ObjectId) { return false; };
     const uint32_t order_frame = w.frame;
     h.turning = [&w, order_frame, turn](ObjectId id) { return id == 1 && w.frame < order_frame + static_cast<uint32_t>(turn); };
-    h.anim_clip = [](ObjectId id, int32_t type, std::string_view, uint32_t variant, uint32_t& n, float& f) {
+    ::alamo::test::fake_world(*w.ab).clip_fn = [](ObjectId id, int32_t type, std::string_view, uint32_t variant, uint32_t& n, float& f) {
         f = 30.0f;
         n = 0;
         if (id == 1) n = type == 0x61 ? (variant == 1 ? 61u : 31u) : type == 0x5e ? 16u : type == 0x62 ? 31u : 0u;
@@ -292,7 +289,7 @@ void r3g_troopers_run(int cut, int turn = 0, bool variants = false) {
         return n > 0;
     };
     if (variants)
-        h.anim_variants = [](ObjectId id, int32_t type) -> uint32_t {
+        ::alamo::test::fake_world(*w.ab).clip_variants_fn = [](ObjectId id, int32_t type) -> uint32_t {
             if (id == 1) return type == 0x61 ? 2u : (type == 0x5e || type == 0x62) ? 1u : 0u;
             return type == 0x60 ? 1u : 0u;
         };
@@ -395,15 +392,13 @@ int oi_repair_timing(uint32_t hack, uint32_t repair) {
     const uint32_t ad = push(w.cd, w.ad, oi_unit("R", 100.0f), a);
     const uint32_t td = push(w.cd, w.ad, oi_unit("V", 100.0f), AbilityObjectDesc{});
     w.make(GameMode::Land);
-    AbilityHost h;
-    h.anim_clip = [hack, repair](ObjectId id, int32_t type, std::string_view, uint32_t, uint32_t& n, float& f) {
+    ::alamo::test::fake_world(*w.ab).clip_fn = [hack, repair](ObjectId id, int32_t type, std::string_view, uint32_t, uint32_t& n, float& f) {
         const uint32_t c = id != 1 ? 0u : type == 0x5a ? hack : type == 0x5b ? repair : 0u;
         if (c == 0) return false;
         n = c;
         f = 30.0f;
         return true;
     };
-    w.ab->set_host(std::move(h));
     w.add(1, ad, 0, {0, 0, 0});
     w.add(2, td, 0, {300, 0, 0});
     w.sys->set_health(2, 40.0f);
@@ -424,10 +419,7 @@ float oi_berserker_damage(uint32_t count) {
     OiWorld w;
     SpecialAbilityDesc b = oi_special("Berserk", SpecialClass::Berserker, ActivationStyle::UserInput);
     b.max_range = 500.0f;
-    b.berserker_speed = 5.0f;
-    b.berserker_damage = 10.0f;
-    b.berserker_damage_range = 1000.0f;
-    b.berserker_duration = 2.0f;  // 60 frames
+    b.fields = BerserkerFields{5.0f, 10.0f, 1000.0f, 2.0f};  // 60 frames
     const uint32_t bs = add_special(w.ad, b);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kBerserker, 0.0f, 60.0f, "Berserk")};
@@ -438,14 +430,12 @@ float oi_berserker_damage(uint32_t count) {
     const uint32_t td = push(w.cd, w.ad, e, AbilityObjectDesc{});
     w.make(GameMode::Land);
     if (count > 0) {
-        AbilityHost h;
-        h.anim_clip = [count](ObjectId id, int32_t type, std::string_view, uint32_t, uint32_t& n, float& f) {
+        ::alamo::test::fake_world(*w.ab).clip_fn = [count](ObjectId id, int32_t type, std::string_view, uint32_t, uint32_t& n, float& f) {
             if (id != 1 || type != 0x68) return false;
             n = count;
             f = 30.0f;
             return true;
         };
-        w.ab->set_host(std::move(h));
     }
     w.add(1, bd, 0, {0, 0, 0});
     w.add(2, td, 1, {100, 0, 0});
@@ -473,7 +463,7 @@ void test_oi_anim_timings() {
     CHECK(fast[0] == base[0] - 5 && fast[1] == base[0] - 1);  // speedup 2: hit at 5 sim frames, end at 9
     const std::array<int, 2> short_clip = oi_generic_timing(5, 30.0f, 1.0f);
     CHECK(short_clip[0] == base[0] && short_clip[1] == base[0]);  // clip ends before the hit: removed with it
-    // Hack: animation 0x5a end = ceil(max(count - 2, 0) / rate) sim frames, else kHackFrames (60).
+    // Hack: animation 0x5a end = ceil(max(count - 2, 0) / rate) sim frames, else kActionFrames (60).
     const int hack60 = oi_hack_timing(0, 0.0f);
     CHECK(hack60 > 60);
     CHECK(oi_hack_timing(32, 30.0f) == hack60 - 30);
@@ -686,8 +676,8 @@ namespace bo3split {
 void oi_gate_world(OiWorld& w, bool clips, const bool* script_lock) {
     SpecialAbilityDesc l = oi_special("Lightning", SpecialClass::ForceLightning, ActivationStyle::UserInput);
     l.max_range = 300.0f;
-    l.max_targets = 1;
-    l.targets_radius = 10.0f;
+    edit_fields<ForceLightningFields>(l).victims.max = 1;
+    edit_fields<ForceLightningFields>(l).victims.radius = 10.0f;
     const uint32_t ls = add_special(w.ad, l);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kForceLightning, 0.0f, 30.0f, "Lightning"), rec(kForceSight, 0.0f, 0.0f), rec(kHunt, 0.0f, 0.0f)};
@@ -697,7 +687,7 @@ void oi_gate_world(OiWorld& w, bool clips, const bool* script_lock) {
     w.make(GameMode::Land);
     AbilityHost h;
     if (clips)
-        h.anim_clip = [](ObjectId, int32_t type, std::string_view, uint32_t, uint32_t& n, float& f) {
+        ::alamo::test::fake_world(*w.ab).clip_fn = [](ObjectId, int32_t type, std::string_view, uint32_t, uint32_t& n, float& f) {
             if (type != 0x28) return false;
             n = 32;
             f = 30.0f;
@@ -794,6 +784,66 @@ void test_oi_anim_gates_and_locks() {
 }  // namespace bo3split
 
 namespace bo3split {
+
+// A mine and a buzz-droid cloud whose user has left the battle are saved, loaded and served as in the battle that went on.
+void test_save_load_ownerless_mine_and_cloud() {
+    struct Scene {
+        OiWorld w;
+        uint32_t cloud = 0;
+        Scene() {
+            SpecialAbilityDesc m = oi_special("Mines", SpecialClass::ProximityMines, ActivationStyle::UserInput);
+            m.max_range = 200.0f;
+            m.spawn_type = 9;
+            m.fields = ProximityMinesFields{1, 0.5f, 60.0f};
+            SpecialAbilityDesc b = oi_special("Buzz", SpecialClass::BuzzDroids, ActivationStyle::UserInput);
+            b.max_range = 200.0f;
+            b.spawn_type = 77;
+            b.fields = BuzzDroidsFields{0.0f, 50.0f, 300.0f, 3.0f, 30.0f};
+            AbilityObjectDesc a;
+            a.unit_abilities = {oi_gui(kProximityMines, 0.0f, 30.0f, "Mines"), oi_gui(kTargetedHack, 0.0f, 30.0f, "Buzz")};
+            a.specials = {add_special(w.ad, m), add_special(w.ad, b)};
+            const uint32_t user = push(w.cd, w.ad, oi_unit("Sapper", 100.0f), a);
+            const uint32_t dummy = push(w.cd, w.ad, oi_unit("Dummy", 1.0f), AbilityObjectDesc{});
+            const uint32_t fighter = push(w.cd, w.ad, oi_unit("Fighter", 100.0f, 5.0f, kCatFighter), AbilityObjectDesc{});
+            AbilityObjectDesc cd;
+            cd.special_weapon_valid_targets = kCatFighter;
+            cloud = push(w.cd, w.ad, oi_unit("Cloud", 20.0f, 5.0f, kCatCorvette), cd);
+            w.make();
+            w.add(1, user, 0, {0, 0, 0});
+            w.add(2, dummy, 1, {100, 0, 0}, {1, 0, 0}, kNoObject, kUnitSkipTargeting | kUnitInvulnerable);
+            w.add(3, fighter, 1, {120, 0, 0});
+        }
+    };
+    Scene a;
+    const ObjectId one[] = {1};
+    CHECK(a.w.ab->targeted_ability(one, kProximityMines, 2, -1, a.w.frame) == 1);
+    a.w.tick();
+    CHECK(a.w.ab->targeted_ability(one, kTargetedHack, 2, -1, a.w.frame) == 1);
+    a.w.ab->tick(a.w.frame, a.w.trees, a.w.rng, serial_for);
+    CHECK(a.w.ab->mine_count() == 1 && a.w.ab->spawn_requests().size() == 1);
+    if (a.w.ab->spawn_requests().size() != 1) return;
+    const SpawnRequest q = a.w.ab->spawn_requests()[0];
+    a.w.add(50, a.cloud, 0, q.position);
+    CHECK(a.w.ab->bind_spawn(q.serial, 50));
+    a.w.collect();
+    ++a.w.frame;
+    a.w.ab->remove(1);
+    CHECK(!a.w.sys->has_unit(1));
+    const SavedBattle saved = save_battle(*a.w.sys, *a.w.ab, a.w.rng);
+
+    Scene b;
+    CHECK(load_battle(*b.w.sys, *b.w.ab, b.w.rng, saved));
+    b.w.frame = a.w.frame;
+    CHECK(ability_bytes(*b.w.ab) == saved.abilities && !b.w.sys->has_unit(1) && b.w.ab->mine_count() == 1);
+    uint32_t diverged = 0;
+    for (uint32_t i = 0; i < 40; ++i) {
+        a.w.tick();
+        b.w.tick();
+        if (battle_digest(*a.w.sys, *a.w.ab, a.w.rng) != battle_digest(*b.w.sys, *b.w.ab, b.w.rng)) ++diverged;
+    }
+    CHECK(diverged == 0 && b.w.count(AbilityEventKind::MineTriggered) == 1 && b.w.ab->mine_count() == 0);
+    CHECK(std::fabs(b.w.sys->health(3) - 60.0f) < 1e-3f && std::fabs(b.w.sys->health(50) - 16.0f) < 1e-3f);  // 40 frames of the cloud
+}
 
 void test_save_load_mines() {
     MineScene a;

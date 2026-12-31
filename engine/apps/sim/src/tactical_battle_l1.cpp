@@ -10,14 +10,17 @@
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/data/xml.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/type_fields.hpp"
+#include "alamo/sim/battle_tables.hpp"
 #include "alamo/sim/l1_loaders.hpp"
 #include "tactical_battle_common.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"  // #128 Weapons stream
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"
-#endif
 
 namespace alamo::sim {
 
@@ -122,7 +125,7 @@ void TacticalBattle::l1_fields(uint32_t frame, SimRng& rng) {
                 if (!abilities_->nebula_stamped(u.id)) abilities_->cancel_active_abilities(u.id, frame);
                 abilities_->set_nebula(u.id, frame);
             } else if (abilities_->nebula_stamped(u.id)) {
-                abilities_->clear_nebula(u.id);
+                abilities_->clear_nebula(u.id, frame);
             }
         }
         // SHIELDED (0x5495e0): ion-storm stamp refreshed every service while inside.
@@ -215,6 +218,7 @@ uint32_t TacticalBattle::l1_desc_of(int32_t type) {
     d.requires_base_power = types.get(ti, objects::tags::Requires_Base_Power);
     d.target_action_index = types.get(ti, objects::tags::Special_Weapon_Target_Action_Index);
     d.max_speed = ti < types.columns().max_speed.size() ? types.columns().max_speed[ti] : 0.0f;
+    d.max_thrust = types.get(ti, objects::tags::Max_Thrust);
     d.tsw_start_distance = types.get(ti, objects::tags::TSW_Start_Distance_From_Target);
     d.tsw_attack_distance = types.get(ti, objects::tags::TSW_Attack_Distance_From_Target);
     d.tsw_match_target_z = types.get(ti, objects::tags::TSW_Start_Pos_Match_Targets_Z);
@@ -288,11 +292,7 @@ ta::SpecialWeaponWorld TacticalBattle::l1_target_world(const TacticalMode& mode)
         const objects::ObjectHandle h = st->find(t);
         return st->alive(h) ? st->owner(h) : -1;
     };
-    // "not allied" [M]: the relation matrix of the battle (enemies may be fired at; same / allied players not).
-    w.allied = [this, st](int32_t owner, tc::ObjectId t) {
-        const objects::ObjectHandle h = st->find(t);
-        return !st->alive(h) || !combat_->is_enemy(owner, st->owner(h));
-    };
+    w.world = &engagement_;  // "not allied" [M]: enemies may be fired at; same / allied players not
     w.category_mask = [this, st](tc::ObjectId t) -> uint64_t {
         if (combat_->has_unit(t)) return combat_->data().units[combat_->desc_index(t)].category_mask;
         const objects::ObjectHandle h = st->find(t);
@@ -522,18 +522,12 @@ uint32_t TacticalBattle::anim_clip_frames(const TacticalMode& mode, objects::Obj
 }
 
 uint32_t TacticalBattle::clip_finish_frames(uint32_t frames, float fps) {
-#ifdef ALAMO_SIM_HAVE_ANIM
     const uint64_t n = anim::one_shot_frames(frames, fps, 1.0f);
     return n >= 0xFFFFFFFFull ? 0xFFFFFFFEu : static_cast<uint32_t>(n);
-#else
-    (void)frames, (void)fps;
-    return 0;
-#endif
 }
 
 bool TacticalBattle::anim_clip_info(const TacticalMode& mode, objects::ObjectId id, int32_t anim_type, uint32_t& frames,
                                     float& fps, uint32_t variant) const {
-#ifdef ALAMO_SIM_HAVE_ANIM
     // static clip data, the same with and without the animation service (refixf t04's rule for death clones): the
     // attached service's models, else the clone-model source, else the battle's own loader over the catalog's files.
     SimAnimation* src = anim_ ? anim_ : visuals_.clone_models;
@@ -551,10 +545,6 @@ bool TacticalBattle::anim_clip_info(const TacticalMode& mode, objects::ObjectId 
     frames = c->clip->frame_count;
     fps = c->clip->fps;
     return true;
-#else
-    (void)mode, (void)id, (void)anim_type, (void)frames, (void)fps, (void)variant;
-    return false;
-#endif
 }
 
 uint32_t TacticalBattle::clip_variant(const TacticalMode& mode, objects::ObjectId id, int32_t anim, SimRng* rng) const {
@@ -568,7 +558,6 @@ uint32_t TacticalBattle::clip_variant(const TacticalMode& mode, objects::ObjectI
 
 bool TacticalBattle::play_clip(const TacticalMode& mode, objects::ObjectId id, uint8_t anim_type, float start_fraction, float speed,
                                uint64_t global_frame, bool loop, uint32_t variant) {
-#ifdef ALAMO_SIM_HAVE_ANIM
     uint32_t frames = 0;
     float fps = 0.0f;
     if (!anim_ || !anim_clip_info(mode, id, anim_type, frames, fps, variant)) return false;
@@ -584,10 +573,6 @@ bool TacticalBattle::play_clip(const TacticalMode& mode, objects::ObjectId id, u
     w.play(id, r, nullptr, global_frame);
     ++stats_.anim_plays;
     return true;
-#else
-    (void)mode, (void)id, (void)anim_type, (void)start_fraction, (void)speed, (void)global_frame, (void)loop, (void)variant;
-    return false;
-#endif
 }
 
 int32_t TacticalBattle::retreat_increment_frames(int32_t player) const {
@@ -680,6 +665,8 @@ void TacticalBattle::l1_weapons(TacticalMode& mode, SimRng& rng) {
         }
 
     if (l1_.weapons.empty()) return;
+    // A command, a script or the AI fires before this service, and its tick() clears those events.
+    records_.l1_sw_events_.insert(records_.l1_sw_events_.end(), l1_.weapons.events().begin(), l1_.weapons.events().end());
     objects::ObjectStore& st = mode.primary();
     l1_.weapons.prune([&st](tc::ObjectId id) { return st.alive(st.find(id)); });
     // #128: with the Weapons stream on, each pack's TSW draws come from its own stream (keyed by the pack id; the

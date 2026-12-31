@@ -32,8 +32,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import landing_gate  # noqa: E402  (tools/landing_gate.py: the list's matcher, shared with the landing gate)
+import repo_cache  # noqa: E402
 
 SKIP_DIRS = {'tests', 'testdata', 'tools', 'bench', 'benches', 'third_party', 'generated'}
 EXTS = {'.cpp', '.hpp', '.h', '.inl', '.cc'}
@@ -62,6 +64,9 @@ def strip_comments_and_strings(text: str) -> str:
 
 def reasons(text: str) -> list[str]:
     """Why a source file feeds the CRC or applies commands (empty: it does neither)."""
+    if ('StateHasher' not in text and 'add_parity' not in text
+            and 'register_' not in text and '_hook' not in text):
+        return []
     code = strip_comments_and_strings(text)
     out = []
     if _ADD_HASHER.search(code) or _ADD_PARITY.search(code) or _REGISTER.search(code):
@@ -73,45 +78,13 @@ def reasons(text: str) -> list[str]:
 
 def camera_reads(text: str) -> bool:
     """Whether a source file includes the camera header or names a camera type (comments and strings aside)."""
+    if 'camera.hpp' not in text and 'Camera' not in text:
+        return False
     def drop_comment(m: re.Match) -> str:
         s = m.group(0)
         return s if s.startswith(('"', "'")) else '\n' * s.count('\n')
     no_comments = _COMMENT_OR_STRING.sub(drop_comment, text)
     return bool(_CAMERA_INCLUDE.search(no_comments) or _CAMERA_TYPE.search(strip_comments_and_strings(text)))
-
-
-def engine_sources(root: Path) -> list[str]:
-    """Every repository-relative engine source file the scans read (SKIP_DIRS folders left out)."""
-    out = []
-    for dirpath, dirnames, filenames in os.walk(root / 'engine'):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
-        for name in sorted(filenames):
-            p = Path(dirpath) / name
-            if p.suffix in EXTS:
-                out.append(p.relative_to(root).as_posix())
-    return out
-
-
-def camera_readers(root: Path, patterns: list[str]) -> list[str]:
-    """Simulation files (by the list) that include the camera header or name a camera type."""
-    sim = landing_gate.simulation_paths(engine_sources(root), patterns)
-    return [f for f in sim if camera_reads((root / f).read_text(encoding='utf-8-sig', errors='replace'))]
-
-
-def scan(root: Path) -> dict[str, list[str]]:
-    """Repository-relative path -> reasons, for every engine source file that counts."""
-    found = {}
-    engine = root / 'engine'
-    for dirpath, dirnames, filenames in os.walk(engine):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
-        for name in sorted(filenames):
-            p = Path(dirpath) / name
-            if p.suffix not in EXTS:
-                continue
-            why = reasons(p.read_text(encoding='utf-8-sig', errors='replace'))
-            if why:
-                found[p.relative_to(root).as_posix()] = why
-    return found
 
 
 def uncovered(found: dict[str, list[str]], patterns: list[str]) -> list[str]:
@@ -120,13 +93,23 @@ def uncovered(found: dict[str, list[str]], patterns: list[str]) -> list[str]:
 
 
 def run(root: Path, list_paths: bool = False, out=sys.stdout) -> int:
-    found = scan(root)
     patterns = landing_gate.load_simulation_patterns(str(root / 'tests' / 'simulation_paths.txt'))
+    paths = repo_cache.walk_files(root, 'engine', SKIP_DIRS, EXTS)
+    rels = [p.relative_to(root).as_posix() for p in paths]
+    sim_set = set(landing_gate.simulation_paths(rels, patterns))
+    found = {}
+    cams = []
+    for p, rel in zip(paths, rels):
+        text = repo_cache.read_text(p, encoding='utf-8-sig', errors='replace')
+        why = reasons(text)
+        if why:
+            found[rel] = why
+        if rel in sim_set and camera_reads(text):
+            cams.append(rel)
     if list_paths:
         for f, why in found.items():
             print(f'{f}: {", ".join(why)}', file=out)
     missing = uncovered(found, patterns)
-    cams = camera_readers(root, patterns)
     for f in cams:
         print(f'{f}: simulation code reads the camera (alamo/ui/camera.hpp or a camera type): camera state must never '
               'enter the per-tick CRC (#1180)', file=out)

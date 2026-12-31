@@ -106,7 +106,8 @@ def _run_blockers(name: str, run: dict | None, asan: bool = False) -> tuple[list
     if asan and run.get("sanitizer"):
         out.append(f"{name}: sanitizer report: {run['sanitizer']}")
     if run.get("parsed") is False:
-        out.append(f"{name}: no summary line")
+        reason = "no summary line" if name in ("galactic", "asan galactic") else "missing or invalid skirmish JSON"
+        out.append(f"{name}: {reason}")
         return out, []
     if name != "galactic" and run.get("deterministic") is False:
         out.append(f"{name}: workers 0 vs 4 differ" + (f": {run['compare']}" if run.get("compare") else ""))
@@ -114,7 +115,13 @@ def _run_blockers(name: str, run: dict | None, asan: bool = False) -> tuple[list
         out.append(f"{name}: no AI orders")
     if int(run.get("decisions", 0) or 0) == 0:
         out.append(f"{name}: no AI decisions")
-    lua = int(run.get("lua_errors", 0) or 0) - int(run.get("retail_lua_errors", 0) or 0)
+    def lua_count(w: dict) -> int:
+        return int(w.get("lua_errors", 0) or 0) - int(w.get("retail_lua_errors", 0) or 0)
+
+    # The summary repeats the last worker. An error exclusive to worker 0 must still block.
+    lua = lua_count(run)
+    if any(lua_count(w) != lua for w in run.get("workers", {}).values()):
+        out.append(f"{name}: workers 0 vs 4 differ in Lua error count")
     if lua > 0:
         out.append(f"{name}: {lua} Lua error(s)" + (f": {run['first_lua_error']}" if run.get("first_lua_error") else ""))
     return out, []
@@ -149,10 +156,21 @@ def _parity_blockers(parity: dict | None) -> list[str]:
     return [f"parity: {parity.get('scenario', '?')} {st or 'failed'} (exit {parity.get('exit')})" + (f": {detail}" if detail else "")]
 
 
-def _accept(blockers: list[str], accepts: list[dict]) -> tuple[list[str], list[dict]]:
+def _only_lua_error(run: dict, text: str) -> bool:
+    """Require identical evidence from both normal skirmish runs, including on a cache hit."""
+    workers = run.get("workers", {})
+    count = run.get("lua_errors", 0)
+    return count > 0 and set(workers) == {"0", "4"} and all(
+        w.get("lua_errors") == count and w.get("retail_lua_errors") == 0 and w.get("lua_counts") == {text: count}
+        for w in workers.values())
+
+
+def _accept(blockers: list[str], accepts: list[dict], runs: dict | None = None) -> tuple[list[str], list[dict]]:
     kept, accepted = [], []
     for b in blockers:
-        hit = next((a for a in accepts if re.search(a.get("blocker", "^$"), b)), None)
+        run = (runs or {}).get(b.partition(":")[0], {})
+        hit = next((a for a in accepts if re.search(a.get("blocker", "^$"), b)
+                    and ("lua_text" not in a or _only_lua_error(run, a["lua_text"]))), None)
         if hit:
             accepted.append({"blocker": b, "why": hit.get("why", ""), "ref": hit.get("ref", "")})
         else:
@@ -162,7 +180,9 @@ def _accept(blockers: list[str], accepts: list[dict]) -> tuple[list[str], list[d
 
 def grade(result: dict, accepts: list[dict] | None = None) -> dict:
     """{grade, blocking (what keeps it from the next grade, first = first blocker), accepted, notes, cap}."""
-    accepts = accepts or []
+    # Parent settings reach submods. A reviewed stack must match even on a cache hit.
+    accepts = [a for a in accepts or [] if "fingerprint" not in a or
+               (result.get("fingerprint") and result["fingerprint"] == a["fingerprint"])]
     stages = result.get("stages") or list(DEFAULT_STAGES)
     cap = stage_cap(stages)
     report = result.get("report")
@@ -189,7 +209,7 @@ def grade(result: dict, accepts: list[dict] | None = None) -> dict:
         b, n = _run_blockers("asan " + name, run, True)
         g1 += b
         notes += n
-    g1, acc = _accept(g1, accepts)
+    g1, acc = _accept(g1, accepts, runs)
     accepted += acc
     if g1:
         return {"grade": "G1", "blocking": g1, "accepted": accepted, "notes": notes, "cap": cap}
@@ -310,6 +330,10 @@ def selftest() -> int:
     res["runs"]["space"] = {"status": "timeout", "seconds": 900}
     check("timeout", grade(res)["blocking"], ["space: timeout after 900 s"])
     res = _full()
+    res["runs"]["space"] = _ok_run(parsed=False)
+    res["runs"]["galactic"] = _ok_run(parsed=False)
+    check("missing run results", grade(res)["blocking"], ["space: missing or invalid skirmish JSON", "galactic: no summary line"])
+    res = _full()
     res["runs"]["space"] = _ok_run(status="failed", exit=3221225477, error="crash")
     check("crash", grade(res)["blocking"][0], "space: exit 3221225477 (crash)")
     res = _full()
@@ -317,12 +341,37 @@ def selftest() -> int:
     acc = [{"blocker": r"^galactic: no AI orders$", "why": "AI starts only after the human's popup", "ref": "legacy docs/MODS.md §10.4 t45"}]
     r = grade(res, acc)
     check("accepted blocker", (r["grade"], len(r["accepted"])), ("G3", 1))
+    res = _full()
+    workers = {w: {"lua_errors": 2, "retail_lua_errors": 0, "lua_counts": {"known": 2}} for w in ("0", "4")}
+    acc = [{"blocker": r"^space: 2 Lua error\(s\)$", "lua_text": "known", "why": "mod data", "ref": "fixture"}]
+    res["runs"]["space"] = _ok_run(workers={"0": workers["0"], "4": _ok_run(lua_counts={})})
+    check("worker 0 errors still block a clean worker 4", grade(res, acc)["grade"], "G1")
+    res["runs"]["space"] = _ok_run(lua_errors=2, workers={"0": _ok_run(lua_errors=3), "4": workers["4"]})
+    count_only = [{"blocker": acc[0]["blocker"]}]
+    check("worker 0 mismatch blocks a count-only exception for worker 4", grade(res, count_only)["grade"], "G1")
+    res["runs"]["space"] = _ok_run(lua_errors=2, workers=workers)
+    check("same Lua error on both workers", grade(res, acc)["grade"], "G3")
+    for w in workers:
+        workers[w]["lua_counts"] = {"known": 1, "unexpected": 1}
+        check(f"same count but new error on worker {w}", grade(res, acc)["grade"], "G1")
+        workers[w]["lua_counts"] = {"known": 2}
+    del workers["0"]["lua_counts"]
+    check("missing Lua evidence", grade(res, acc)["grade"], "G1")
+    del workers["0"]
+    check("missing worker", grade(res, acc)["grade"], "G1")
     res = _full(smokes={"smoke_skirmish": {"status": "failed", "exit": 1, "error": "step 12 of 91"}})
     r = grade(res)
     check("smoke failed", r["blocking"], ["smoke_skirmish: failed (exit 1): step 12 of 91", "smoke_campaign: not run"])
     res = _full()
     res["report"]["grade"] = {"grade": "G1", "g3_static": False, "blocking": ["honour_gap Foo.Bar"]}
     check("static open", grade(res)["blocking"], ["static: honour_gap Foo.Bar"])
+    pinned = [{"blocker": r"^static: honour_gap Foo\.Bar$", "fingerprint": "abc", "why": "reviewed stack", "ref": "fixture"}]
+    check("missing stack fingerprint", grade(res, pinned)["grade"], "G2")
+    check("different stack", grade(dict(res, fingerprint="def"), pinned)["grade"], "G2")
+    res["fingerprint"] = "abc"
+    check("reviewed stack", grade(res, pinned)["grade"], "G3")
+    res["report"]["grade"]["blocking"].append("honour_gap Foo.Baz")
+    check("new finding still blocks", grade(res, pinned)["blocking"], ["static: honour_gap Foo.Baz"])
     res = _full(asan_mode=True, asan={"space": _ok_run(sanitizer="heap-use-after-free")})
     check("asan report", grade(res)["blocking"], ["asan space: sanitizer report: heap-use-after-free"])
     # G4 (#705): only with the parity stage, and only when the mod's harness scenario passed

@@ -38,6 +38,7 @@
 #include "alamo/objects/object_types.hpp"
 #include "foc_data.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #ifdef ALAMO_GALACTIC_TESTS_HAVE_VFS
 #include "alamo/vfs/vfs.hpp"
@@ -329,6 +330,10 @@ void test_income() {
     CHECK(s.last_income(pEmpire) == 0.0f && s.player_income_preview(pEmpire) == 45.0f);
     CHECK(s.player_income_preview(pUnder) == 8.0f && s.player_income_preview(pNeutral) == 0.0f && s.player_income_preview(99) == 0.0f);
     CHECK(s.planet_income_net_preview(rA) == 15.0f && s.planet_income_net_preview(rB) == 30.0f && s.planet_income_net_preview(rCore) == 0.0f);
+    std::vector<IncomeLine> lines;
+    CHECK(s.planet_income_net_preview(rA, nullptr, &lines) == 15.0f);
+    CHECK(lines.size() == 2 && lines[0].kind == kIncomeBase && lines[0].value == 10.0f);
+    CHECK(lines[1].kind == kIncomeTrade && lines[1].value == 5.0f);
     CHECK(w.planet(rA).income.size() == entries_a);
     // A: base 10 + force -0 (Dark owner, Neutral planet, k 0) + trade 10 * 0.5 (A_B, B held) = 15.
     CHECK(s.planet_income(rA, false) == 15.0f);
@@ -375,7 +380,7 @@ void test_income() {
     s.set_corruption(rB, kCorruptionPiracy, pUnder);
     // Credit halt, destroyed planet, ability entry with expiry, clamps.
     s.set_credit_halt(rA, s.frame() + 10);
-    CHECK(s.planet_income_net_preview(rA) == 0.0f);
+    CHECK(s.planet_income_net_preview(rA, nullptr, &lines) == 0.0f && lines.empty());
     CHECK(s.planet_income(rA, false) == 0.0f);
     w.run(11);
     CHECK(s.planet_income(rA, false) == 15.0f);
@@ -644,6 +649,31 @@ void test_fleets() {
         }) == 1);
         CHECK(w.fl(f).planet == rB && !w.fl(f).moving);
         CHECK(w.sim.move_fleet_path(pEmpire, f, std::vector<PlanetIndex>{rB, rE}) == RejectReason::InvalidTarget);
+    }
+    // #2287 (0x569980 [H]): a closed system on the way is flown past. The fleet does not enter its orbit, so nobody stops it there.
+    for (bool lock_in_flight : {false, true}) {
+        World w({{pEmpire, rA, tFrigate}, {pUnder, lock_in_flight ? rC : rD, tCorvette}});  // an enemy there: a danger the route avoids
+        w.sim.set_emit_events(true);
+        StoryGates gates;
+        gates.set(rC, StoryGates::kRestricted, true);
+        if (!lock_in_flight) w.sim.set_story_gates(gates);
+        const uint32_t f = w.fleet(rA, pEmpire);
+        const std::vector<PlanetIndex> way{rA, rB, rC, rE};
+        if (!lock_in_flight) {  // as the destination it is refused, and the route search knows no restriction (0x3ef4c0)
+            CHECK(w.sim.move_fleet_path(pEmpire, f, std::vector<PlanetIndex>{rA, rB, rC}) == RejectReason::NotAllowed);
+            CHECK(w.sim.move_fleet(pEmpire, f, rC) == RejectReason::NotAllowed);
+        }
+        const RejectReason ordered = lock_in_flight ? w.sim.move_fleet_path(pEmpire, f, way) : w.sim.move_fleet(pEmpire, f, rE);
+        CHECK(ordered == RejectReason::None && w.fl(f).path == way);
+        if (lock_in_flight) w.sim.set_story_gates(gates);
+        for (int i = 0; i < 3000 && w.fl(f).moving; ++i) w.run(1);
+        CHECK(w.fl(f).planet == rE && !w.fl(f).moving && w.fl(f).path.empty());
+        const auto& events = w.sim.events();
+        CHECK(std::none_of(events.begin(), events.end(), [&](const GalacticEvent& e) {
+            return e.fleet == f && (e.kind == GalacticEventKind::FleetBounced ||
+                                    (e.planet == rC && (e.kind == GalacticEventKind::FleetArrived || e.kind == GalacticEventKind::FleetDeparted)));
+        }));
+        CHECK(w.sim.fleets_at(rC, pEmpire).empty() && w.sim.fleets_at(rC, pUnder).size() == (lock_in_flight ? 1u : 0u));
     }
 }
 
@@ -1524,8 +1554,11 @@ void test_diplomacy_and_build_locks() {
     VictoryRules vr;
     vr.human.conditions = {VictoryCondition::AllPlanetsControlled};
     CHECK(!victory_condition_met(s, vr.human, VictoryCondition::AllPlanetsControlled, pEmpire));  // Underworld still holds E
-    // Make_Ally: both directions; no blockade, E counts as held by an ally, no hostile planet left.
+    // Make_Ally writes the caller's own entry (#1841). Both ways: no blockade, E counts as held by an ally, no hostile
+    // planet left.
     s.set_relation(pEmpire, pUnder, Relation::Ally);
+    CHECK(s.relation(pEmpire, pUnder) == Relation::Ally && s.relation(pUnder, pEmpire) == Relation::Enemy);
+    s.set_relation(pUnder, pEmpire, Relation::Ally);
     CHECK(s.relation(pUnder, pEmpire) == Relation::Ally && !s.is_hostile(pUnder, pEmpire) && s.allied(pEmpire, pUnder));
     CHECK(s.relation(pEmpire, pNeutral) == Relation::Neutral);  // untouched pairs keep their defaults
     CHECK(!s.blockaded(rE, pEmpire) && s.player_view(pEmpire).held_by_ally.test(rE));
@@ -1541,11 +1574,12 @@ void test_diplomacy_and_build_locks() {
     CHECK(s.relation(pEmpire, pEmpire) == Relation::Self && s.relation(pEmpire, pNeutral) == Relation::Neutral);
     // Make_Enemy restores hostility (the table stays hashed); reset_relations drops the tail.
     s.set_relation(pUnder, pEmpire, Relation::Enemy);
+    s.set_relation(pEmpire, pUnder, Relation::Enemy);
     CHECK(s.is_hostile(pEmpire, pUnder) && s.blockaded(rE, pEmpire) && digest() != fresh);
     s.set_relation(pEmpire, pNeutral, Relation::Enemy);  // a neutral faction made an enemy explicitly
-    CHECK(s.is_hostile(pNeutral, pEmpire));
+    CHECK(s.is_hostile(pEmpire, pNeutral) && !s.is_hostile(pNeutral, pEmpire));
     s.reset_relations();
-    CHECK(s.diplomacy_state_default() && digest() == fresh && !s.is_hostile(pNeutral, pEmpire));
+    CHECK(s.diplomacy_state_default() && digest() == fresh && !s.is_hostile(pEmpire, pNeutral));
 
     // Build locks. Lock_Tech list: refused by buildable / enqueue until unlocked.
     CHECK(s.buildable(rA, pEmpire, tFrigate));
@@ -2060,9 +2094,9 @@ void test_oi_base_info() {
     CHECK(s.can_see_starbase_info(pEmpire, rA) && !s.can_see_starbase_info(pUnder, rA) && s.can_see_groundbase_info(pUnder, rA));
     w.rules.types[tPlanetA].groundbase_stealth = true;
     CHECK(s.can_see_groundbase_info(pEmpire, rA) && !s.can_see_groundbase_info(pUnder, rA));
-    s.set_relation(pEmpire, pUnder, Relation::Ally);
+    s.set_relation(pUnder, pEmpire, Relation::Ally);
     CHECK(s.can_see_starbase_info(pUnder, rA) && s.can_see_groundbase_info(pUnder, rA));
-    s.set_relation(pEmpire, pUnder, Relation::Enemy);
+    s.set_relation(pUnder, pEmpire, Relation::Enemy);
     // The flag without a base owner falls through to step 3.
     w.rules.types[tPlanetB].starbase_stealth = w.rules.types[tPlanetB].groundbase_stealth = true;
     CHECK(s.can_see_starbase_info(pUnder, rB) && s.can_see_groundbase_info(pUnder, rB));
@@ -3248,13 +3282,7 @@ void test_synthetic_campaign() {
 
 using ::alamo::test::env_or_empty;
 
-struct FocData {
-    std::unique_ptr<FileProvider> provider;
-    data::GameDatabase db;
-    objects::ObjectTypeDatabase raw;
-    objects::GameObjectTypes types;
-    GalacticRules rules;
-};
+using FocData = testing::FocGalacticData;
 
 RunResult run_foc(const FocData& d, const ParallelFor& pf, int32_t days, int32_t stride) {
     objects::IdCounter ids;
@@ -3860,20 +3888,15 @@ void test_oi_thrawns_revenge() {
 }
 
 void test_foc_campaign() {
-    const std::string root = env_or_empty("ALAMO_FOC_DATA");
-    FocData d;
-    std::string how;
-    d.provider = testing::open_foc_data(root, how);
-    if (!d.provider) {
-        std::printf("ALAMO_FOC_DATA unset or without Data\\XML (loose, or a FoC install through the VFS): FoC campaign run skipped\n");
+    bool missing = false;
+    const FocData* dp = testing::shared_foc_galactic_data(&missing);
+    if (!dp) {
+        if (missing)
+            std::printf("ALAMO_FOC_DATA unset or without Data\\XML (loose, or a FoC install through the VFS): FoC campaign run skipped\n");
         return;
     }
-    std::printf("  FoC data: %s\n", how.c_str());
-    std::vector<std::string> diag;
-    CHECK(d.db.load(*d.provider, {}, &diag));
-    CHECK(d.raw.load(*d.provider, &diag));
-    CHECK(d.types.build(d.raw, d.provider.get(), &diag));
-    CHECK(load_galactic_rules(*d.provider, d.db, d.types, d.rules, &diag));
+    const FocData& d = *dp;
+    std::printf("  FoC data: %s\n", d.how.c_str());
     CHECK(d.rules.constants.fiscal_cycle_seconds == 45.0f && d.rules.constants.credit_cap_per_planet == 40000.0f);
     CHECK(d.rules.constants.corruption_income_pct[3] == 4.5f && d.rules.constants.corruption_hyperspace_bonus == 1.5f);
     CHECK(d.rules.constants.political_income_curve.eval(0.5f) == 0.5f);
@@ -3946,8 +3969,6 @@ void test_foc_campaign() {
     check_golden(base.golden_view, "galactic_foc_crc.txt");
 }
 
-}  // namespace
-
 // #699 (0x48d070 [H]): a production ability's set. The category pass takes a type whose mask meets
 // Applicable_Unit_Categories and misses Excluded_Unit_Categories ("All" too); Applicable_Unit_Types are always in and
 // Excluded_Unit_Types never.
@@ -3970,7 +3991,19 @@ void test_production_excluded_categories_699() {
     CHECK(SpecialRules::production_applies(a, 2, kUpgrade));
 }
 
-int main(int argc, char** argv) {
+void test_named_heroes() {
+    GalacticRules r = make_rules();
+    r.types[tFrigate].named_hero = true;
+    CHECK(r.is_named_hero(tFrigate) && !r.is_named_hero(tCorvette));  // rules built by hand: no special rules
+    CHECK(!r.is_named_hero(tTypeCount));
+    r.special.types.resize(tTypeCount);
+    r.special.types[tInfantry].named_hero = true;  // a company whose first member is one
+    CHECK(r.is_named_hero(tInfantry) && r.is_named_hero(tFrigate) && !r.is_named_hero(tCorvette));
+}
+
+}  // namespace
+
+ALAMO_TEST_MAIN_ARGS("alamo_galactic_economy_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash keeps the output so far
     std::string only;
     for (int i = 1; i < argc; ++i) {
@@ -3981,7 +4014,8 @@ int main(int argc, char** argv) {
         else if (a == "--only" && i + 1 < argc) only = argv[++i];  // units | synthetic | foc (ctest runs them apart)
     }
     const bool all = only.empty();
-    if (all || only == "units") {
+    if ((all || only == "units") && ::alamo::test::run_synthetic_part()) {
+        test_named_heroes();
         test_formulas();
         test_income();
         test_production();
@@ -4030,8 +4064,8 @@ int main(int argc, char** argv) {
         test_oi_victory();
         test_tsw_planet_destroy();
     }
-    if (!g_quick && (all || only == "synthetic")) test_synthetic_campaign();
-    if (!g_quick && (all || only == "foc")) {
+    if (!g_quick && (all || only == "synthetic") && ::alamo::test::run_synthetic_part()) test_synthetic_campaign();
+    if (!g_quick && (all || only == "foc") && ::alamo::test::run_retail_part()) {
         test_foc_campaign();
         test_oi_thrawns_revenge();  // OI galactic
     }
@@ -4042,3 +4076,22 @@ int main(int argc, char** argv) {
     std::printf("alamo_galactic_economy_tests: all passed\n");
     return 0;
 }
+
+namespace {
+int run_economy_foc_campaign(int, char**) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    if (::alamo::test::run_retail_part()) {
+        test_foc_campaign();
+        test_oi_thrawns_revenge();  // OI galactic
+    }
+    if (g_fail) {
+        std::printf("%d check(s) failed\n", g_fail);
+        return 1;
+    }
+    std::printf("alamo_galactic_economy_foc_campaign: all passed\n");
+    return 0;
+}
+
+const ::alamo::test::CaseRegistrar kEconomyFocCampaignReg{
+    "alamo_galactic_economy_foc_campaign", &run_economy_foc_campaign};
+}  // namespace

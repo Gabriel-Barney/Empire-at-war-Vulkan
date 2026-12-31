@@ -1,5 +1,7 @@
 // mcx4 (Stage 9, box MCX2): ability tags base FoC sets that the port stored without using. Expected values from
 // legacy docs/re/MCX4_RE_ANSWERS_TACTICAL.md.
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
 #include "test_abilities_common.hpp"
 
 #include <cmath>
@@ -37,9 +39,9 @@ void test_mcx4_absorb_blaster() {
     s.applicable_categories = ~uint64_t{0};
     s.name = "Absorb";
     s.cls = SpecialClass::AbsorbBlaster;
-    s.absorb_chance = 1.0f;
-    s.damage_absorb_percentage = 0.2f;  // Damage_Absorb_Percentage (Yoda 0.2)
-    s.damage_absorb_amount = 1.0f;      // Damage_Absorb_Amount (Yoda 1)
+    edit_fields<AbsorbBlasterFields>(s).chance = 1.0f;
+    edit_fields<AbsorbBlasterFields>(s).damage_share = 0.2f;  // Damage_Absorb_Percentage (Yoda 0.2)
+    edit_fields<AbsorbBlasterFields>(s).heal_amount = 1.0f;      // Damage_Absorb_Amount (Yoda 1)
     const uint32_t absorb = add_special(w.ad, s);
     UnitDesc jedi;
     jedi.name = "Jedi";
@@ -83,9 +85,9 @@ void test_mcx4_spawn_ability() {
     SpecialAbilityDesc s = oi_special("Handler_Spawn", SpecialClass::Spawn, ActivationStyle::UserInput);
     s.min_range = 75.0f;
     s.max_range = 270.0f;
-    s.creation_delay = 2.5f;
-    s.recharge_time_in_seconds = 3.0f;  // Recharge_Time_In_Seconds
-    s.spawn_bone = "MuzzleA_00";        // Spawn_Bone_Name
+    edit_fields<SpawnFields>(s).creation_delay_secs = 2.5f;
+    edit_fields<SpawnFields>(s).recharge_secs = 3.0f;  // Recharge_Time_In_Seconds
+    edit_fields<SpawnFields>(s).bone = "MuzzleA_00";        // Spawn_Bone_Name
     s.projectile = 0;                   // Explosion_Type
     s.spawn_type = 77;                  // Object_Type (a host type index)
     const uint32_t sd = add_special(w.ad, s);
@@ -183,8 +185,8 @@ void test_mcx4_redirect_chance_modifiers() {
         s.applicable_categories = ~uint64_t{0};
         s.name = "Deflect";
         s.cls = SpecialClass::RedirectBlaster;
-        s.redirect_chance = 1.0f;
-        s.block_chance = 1.0f;
+        edit_fields<RedirectBlasterFields>(s).redirect_chance = 1.0f;
+        edit_fields<RedirectBlasterFields>(s).block_chance = 1.0f;
         const uint32_t sd = add_special(w.ad, s);
         UnitDesc jedi;
         jedi.name = "Jedi";
@@ -234,11 +236,11 @@ static void test_mcx4_redirect_blaster_shots() {
             s.applicable_categories = ~uint64_t{0};
             s.name = "Deflect";
             s.cls = SpecialClass::RedirectBlaster;
-            s.redirect_chance = redirect;
-            s.block_chance = block;
-            s.reaction_arc_deg = 180.0f;  // h = 90
-            s.max_redirect_angle_deg = angle;
-            s.turn_to_face_unblockable = turn;
+            edit_fields<RedirectBlasterFields>(s).redirect_chance = redirect;
+            edit_fields<RedirectBlasterFields>(s).block_chance = block;
+            edit_fields<RedirectBlasterFields>(s).reaction_arc_deg = 180.0f;  // h = 90
+            edit_fields<RedirectBlasterFields>(s).max_angle_deg = angle;
+            edit_fields<RedirectBlasterFields>(s).turn_to_unblockable = turn;
             const uint32_t sd = add_special(w.ad, s);
             UnitDesc jedi;
             jedi.name = "Jedi";
@@ -311,7 +313,7 @@ static void test_mcx4_redirect_blaster_shots() {
         CHECK(!r.hit(Vec3{-1, 0, 0}));
         CHECK(r.w.sys->projectile_count() == 1u);
     }
-    CHECK(SpecialAbilityDesc{}.max_redirect_angle_deg == 0.0f && !SpecialAbilityDesc{}.turn_to_face_unblockable);
+    CHECK(RedirectBlasterFields{}.max_angle_deg == 0.0f && !RedirectBlasterFields{}.turn_to_unblockable);
 }
 
 // ledger: verifies HardPoint.Allow_Opportunity_Fire_When_Idle
@@ -382,8 +384,8 @@ static void test_mcx4_terminate_on_move() {
         SpecialAbilityDesc cb = oi_special("Cable", SpecialClass::Cable, ActivationStyle::UserInput);
         cb.min_range = 0.0f;
         cb.max_range = 1000.0f;
-        cb.cable_drop_phase = 110.0f;
-        cb.cable_pull_phase = 140.0f;
+        edit_fields<CableFields>(cb).drop_phase = 110.0f;
+        edit_fields<CableFields>(cb).pull_phase = 140.0f;
         cb.terminate_on_move = flag;  // Terminate_Effect_On_Move_Command
         const uint32_t cs = add_special(w.ad, cb);
         AbilityObjectDesc a;
@@ -418,10 +420,10 @@ static void test_mcx4_flame_damage_delay() {
     OiWorld w;
     SpecialAbilityDesc f = oi_special("Flame", SpecialClass::FlameThrower, ActivationStyle::UserInput);
     f.max_range = 100.0f;
-    f.duration_secs = 1.0f;       // Fire_Time_In_Secs
-    f.flame_damage_delay = 0.5f;  // Damage_Delay_In_Secs
-    f.damage_amount = 30.0f;
-    f.damage_arc = 90.0f;
+    edit_fields<FlameThrowerFields>(f).fire_secs = 1.0f;       // Fire_Time_In_Secs
+    edit_fields<FlameThrowerFields>(f).damage_delay_secs = 0.5f;  // Damage_Delay_In_Secs
+    edit_fields<FlameThrowerFields>(f).damage_amount = 30.0f;
+    edit_fields<FlameThrowerFields>(f).damage_arc = 90.0f;
     const uint32_t fs = add_special(w.ad, f);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kFlameThrower, 0.0f, 10.0f, "Flame")};
@@ -437,7 +439,7 @@ static void test_mcx4_flame_damage_delay() {
     for (int i = 0; i < 60; ++i) w.tick();
     CHECK(std::fabs((w.sys->max_health(2) - w.sys->health(2)) - 30.0f) < 1e-3f);
     CHECK(std::fabs((w.sys->max_health(3) - w.sys->health(3)) - 60.0f) < 1e-3f);
-    CHECK_EQ(SpecialAbilityDesc{}.flame_damage_delay, 0.2f);
+    CHECK_EQ(FlameThrowerFields{}.damage_delay_secs, 0.2f);
 }
 
 // ledger: verifies Personal_Flame_Thrower_Ability.Flame_Emitter_Model_Name
@@ -447,10 +449,10 @@ static void test_mcx4_flame_emitter_spent() {
     OiWorld w;
     SpecialAbilityDesc f = oi_special("Flame", SpecialClass::FlameThrower, ActivationStyle::UserInput);
     f.max_range = 100.0f;
-    f.duration_secs = 1.0f;
-    f.damage_amount = 30.0f;
-    f.damage_arc = 90.0f;
-    f.flame_emitter_model_name = "p_flamethrower00";
+    edit_fields<FlameThrowerFields>(f).fire_secs = 1.0f;
+    edit_fields<FlameThrowerFields>(f).damage_amount = 30.0f;
+    edit_fields<FlameThrowerFields>(f).damage_arc = 90.0f;
+    edit_fields<FlameThrowerFields>(f).emitter_model = "p_flamethrower00";
     const uint32_t fs = add_special(w.ad, f);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kFlameThrower, 0.0f, 10.0f, "Flame")};
@@ -461,14 +463,13 @@ static void test_mcx4_flame_emitter_spent() {
     w.add(1, ud, 0, {0, 0, 0});
     w.add(2, vd, 1, {50, 0, 0});
     const ObjectId one[] = {1};
-    CHECK(w.ab->spent_flame(1) == nullptr);
+    CHECK(w.ab->spent_flame_emitter(1).empty());
     CHECK(w.ab->targeted_ability(one, kFlameThrower, 2, -1, w.frame) == 1);
     for (int i = 0; i < 5; ++i) w.tick();
-    CHECK(w.ab->spent_flame(1) == nullptr);  // flaming
+    CHECK(w.ab->spent_flame_emitter(1).empty());  // flaming
     for (int i = 0; i < 60; ++i) w.tick();
-    const SpecialAbilityDesc* d = w.ab->spent_flame(1);
-    CHECK(d && d->flame_emitter_model_name == "p_flamethrower00");  // stopped: the host hides it while FLAME_ATTACK plays
-    CHECK(w.ab->spent_flame(2) == nullptr);
+    CHECK(w.ab->spent_flame_emitter(1) == "p_flamethrower00");  // stopped: the host hides it while FLAME_ATTACK plays
+    CHECK(w.ab->spent_flame_emitter(2).empty());
 }
 
 // ledger: verifies Hack_Ability.Team_Member_With_Ability
@@ -481,7 +482,7 @@ static void test_mcx4_hack_team_member() {
         OiWorld w;
         SpecialAbilityDesc hk = oi_special("Hack", SpecialClass::Hack, ActivationStyle::UserInput);
         hk.max_range = 1000.0f;
-        if (tag) hk.team_member_type = 11;  // Team_Member_With_Ability: Droid_R2D2
+        if (tag) edit_fields<TeamActionFields>(hk).member_type = 11;  // Team_Member_With_Ability: Droid_R2D2
         const uint32_t hs = add_special(w.ad, hk);
         AbilityObjectDesc r2;
         r2.object_type = 11;
@@ -496,14 +497,12 @@ static void test_mcx4_hack_team_member() {
         const uint32_t cd = push_container(w.cd, w.ad, team);
         const uint32_t td = push(w.cd, w.ad, oi_unit("T", 100.0f), AbilityObjectDesc{});
         w.make(GameMode::Land);
-        AbilityHost h;
-        h.anim_clip = [](ObjectId id, int32_t type, std::string_view, uint32_t, uint32_t& n, float& f) {
+        ::alamo::test::fake_world(*w.ab).clip_fn = [](ObjectId id, int32_t type, std::string_view, uint32_t, uint32_t& n, float& f) {
             if (id != 1 || type != 0x5a) return false;
             n = 40;
             f = 30.0f;
             return true;
         };
-        w.ab->set_host(std::move(h));
         w.add(1, rd, 0, {0, 0, 0});
         w.add(2, pd, 0, {10, 0, 0});
         w.add(3, td, 1, {300, 0, 0});
@@ -524,7 +523,7 @@ static void test_mcx4_hack_team_member() {
     };
     CHECK(played_on(true) == 1);
     CHECK(played_on(false) == kNoObject);
-    CHECK(SpecialAbilityDesc{}.team_member_type == -1);
+    CHECK(TeamActionFields{}.member_type == -1);
 }
 
 // ledger: verifies GameObjectType.Is_Force_Sensitive
@@ -570,7 +569,7 @@ static void test_mcx4_remote_bomb_cap() {
         SpecialAbilityDesc r = oi_special("Remote", SpecialClass::RemoteBomb, ActivationStyle::UserInput);
         r.max_range = 200.0f;
         r.projectile = 0;
-        r.spawn_frame = 12.0f;
+        edit_fields<RemoteBombFields>(r).toss.spawn_frame = 12.0f;
         AbilityObjectDesc a;
         a.unit_abilities = {oi_gui(kPlaceRemoteBomb, 0.0f, 30.0f, "Remote"), rec(kDetonateRemoteBomb, 0.0f, 0.0f)};
         a.specials = {add_special(w.ad, r)};
@@ -612,8 +611,8 @@ static void test_mcx4_corrupt_inaccuracy() {
     OiWorld w;
     SpecialAbilityDesc c = oi_special("Corrupt", SpecialClass::CorruptSystems, ActivationStyle::UserInput);
     c.max_range = 1000.0f;
-    c.duration_secs = 5.0f;
-    c.inaccuracy_radius = 500.0f;  // Inaccuracy_Radius
+    edit_fields<CorruptSystemsFields>(c).duration_secs = 5.0f;
+    edit_fields<CorruptSystemsFields>(c).inaccuracy_radius = 500.0f;  // Inaccuracy_Radius
     const uint32_t cs = add_special(w.ad, c);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kCorruptSystems, 0.0f, 10.0f, "Corrupt")};
@@ -645,11 +644,11 @@ static void test_mcx4_buzz_droids() {
     OiWorld w;
     SpecialAbilityDesc b = oi_special("Buzz", SpecialClass::BuzzDroids, ActivationStyle::UserInput);
     b.max_range = 1000.0f;
-    b.activation_time = 0.0f;
-    b.chase_radius = 300.0f;            // Chase_Radius
-    b.damage_range = 50.0f;             // Damage_Radius
-    b.own_damage_per_second = 3.0f;     // Own_Damage_Per_Second
-    b.enemy_damage_per_second = 30.0f;  // Enemy_Damage_Per_Second
+    edit_fields<BuzzDroidsFields>(b).activation_secs = 0.0f;
+    edit_fields<BuzzDroidsFields>(b).chase_radius = 300.0f;            // Chase_Radius
+    edit_fields<BuzzDroidsFields>(b).damage_radius = 50.0f;             // Damage_Radius
+    edit_fields<BuzzDroidsFields>(b).own_damage_per_second = 3.0f;     // Own_Damage_Per_Second
+    edit_fields<BuzzDroidsFields>(b).enemy_damage_per_second = 30.0f;  // Enemy_Damage_Per_Second
     b.spawn_type = 77;
     const uint32_t bs = add_special(w.ad, b);
     AbilityObjectDesc a;

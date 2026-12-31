@@ -65,7 +65,7 @@ target_compile_definitions(alamo_shaderxlat_checked PUBLIC ${_xlat_checked_defs}
 set_property(TARGET alamo_shaderxlat_checked PROPERTY DISABLE_PRECOMPILE_HEADERS ON)
 
 add_executable(alamo_shaderxlat_tests tests/test_shaderxlat.cpp tests/mini_asm.cpp tests/corpus.cpp tests/gpu_diff.cpp)
-target_link_libraries(alamo_shaderxlat_tests PRIVATE alamo_shaderxlat_checked alamo_fx2 alamo_test_support)
+target_link_libraries(alamo_shaderxlat_tests PRIVATE alamo_shaderxlat_checked alamo_fx2 alamo_test_support Threads::Threads)
 set_property(TARGET alamo_shaderxlat_tests PROPERTY DISABLE_PRECOMPILE_HEADERS ON)  # the checked copy's defines (above)
 target_include_directories(alamo_shaderxlat_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_compile_definitions(alamo_shaderxlat_tests PRIVATE
@@ -82,6 +82,7 @@ alamo_shaderxlat_copy_dxc(alamo_shaderxlat_tests)
 
 # (a) CPU: parser, emitter goldens, fuzz, determinism, cache, runtime DXC, corpus (ALAMO_FOC_DATA).
 add_test(NAME alamo_shaderxlat_tests COMMAND alamo_shaderxlat_tests cpu)
+set_tests_properties(alamo_shaderxlat_tests PROPERTIES COST 15)
 # (b) GPU differential test vs the CPU interpreter; prints SKIP without a Vulkan 1.3 device.
 add_test(NAME alamo_shaderxlat_gpu_tests COMMAND alamo_shaderxlat_tests gpu)
 set(_xlat_gpu_env "VK_LOADER_LAYERS_DISABLE=~implicit~")
@@ -89,4 +90,5 @@ if(EXISTS "${PROJECT_SOURCE_DIR}/toolchain/vvl/bin/VkLayer_khronos_validation.js
   # Project-local Khronos validation layer: the test then requires it and fails on any message.
   list(APPEND _xlat_gpu_env "VK_LAYER_PATH=${PROJECT_SOURCE_DIR}/toolchain/vvl/bin")
 endif()
-set_tests_properties(alamo_shaderxlat_gpu_tests PROPERTIES ENVIRONMENT "${_xlat_gpu_env}")
+set_tests_properties(alamo_shaderxlat_gpu_tests PROPERTIES ENVIRONMENT "${_xlat_gpu_env}" COST 40 PROCESSORS 4)
+alamo_label_suite_slow(alamo_shaderxlat_gpu_tests retail+vulkan)

@@ -33,6 +33,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "vm_internal.hpp"
 #if ALAMO_LUA_HAVE_COMMANDS
@@ -49,6 +50,8 @@ namespace fs = std::filesystem;
 using objects::ObjectHandle;
 
 using ::alamo::test::g_fail;
+
+namespace {
 
 static std::string run(LuaVm& vm, const std::string& code) {
     std::string err;
@@ -997,7 +1000,7 @@ struct FakeTactical final : AiTacticalScriptHost {
     int32_t tf_build_all(int32_t) override { return -1; }
     int32_t tf_build(int32_t, std::string_view, const AiArg&) override { return -1; }
     std::vector<ObjectHandle> tf_reserved_pads(int32_t) override { return {}; }
-    bool tf_withdraw(int32_t) override { return false; }
+    bool tf_withdraw(int32_t tf) override { return tf == 4; }
     double tf_self_threat(int32_t, bool) override { return 0.0; }
     double tf_distance(int32_t, const AiArg&, const AiPoint&) override { return -1.0; }
     void tf_set_targeting_priorities(int32_t, std::string_view) override {}
@@ -1114,6 +1117,8 @@ static void test_tactical_perception(const Db& db) {
           th.attack_pos_on && !vm.exit_requested() && vm.messages().size() == clean);
     CHECK(run(vm, "TF.Enable_Attack_Positioning(false)") == "" && th.attack_pos_calls == 2 && !th.attack_pos_on);
     set_task_force_global(vm, "STF", 4, AiTaskForceKind::Space);
+    // The land and space overrides, unlike the base implementation, report success to RetreatPlan.
+    CHECK(run(vm, "assert(TF.Withdraw_Units() == false and STF.Withdraw_Units() == true)") == "");
     CHECK(run(vm, "s1 = STF.Enable_Attack_Positioning(); STF.Enable_Attack_Positioning(1); STF.Enable_Attack_Positioning(true)") == "" &&
           gnil(vm, "s1") && th.attack_pos_calls == 2 && !vm.exit_requested() && vm.messages().size() == clean);
     // Release_Reinforcements (0x6e8a70, land and space): arguments ignored, no error path, nothing returned.
@@ -1307,7 +1312,9 @@ static void test_dual_session_fallback_isolation(const Db& db) {
     CHECK(process_global_values().size() == 0);
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_lua_script_remaining_tests") {
     log::set_min_level(log::Level::Error);
     std::printf("alamo_lua_script_remaining_tests\n");
     test_table();

@@ -26,16 +26,16 @@ namespace alamo::lua::object_bindings {
 // members, which are hits themselves); a dead garrisoned object is skipped (the original passes an empty wrapper);
 // each object fires at most once per registration and call. A callback's Lua error stops the call and is a binding
 // error (the thread that called Service_Wrapper dies with the message) [port M].
-constexpr char kProxKey[] = "alamo.objects.prox";  // {n = count, c = list-change counter, s = call serial,
-                                                    //  [i] = {id, fn, range, player (-1 none), type (-1 none), done}}
+// detail::kProxKey registry table: {n = count, c = list-change counter, s = call serial,
+//  [i] = {id, fn, range, player (-1 none), type (-1 none), done}}
 
 int push_prox(lua_State* L) {
-    lua_pushstring(L, kProxKey);
+    lua_pushstring(L, detail::kProxKey);
     lua_rawget(L, LUA_REGISTRYINDEX);
     if (lua_type(L, -1) != LUA_TTABLE) {
         lua_pop(L, 1);
         lua_newtable(L);
-        lua_pushstring(L, kProxKey);
+        lua_pushstring(L, detail::kProxKey);
         lua_pushvalue(L, -2);
         lua_rawset(L, LUA_REGISTRYINDEX);
     }

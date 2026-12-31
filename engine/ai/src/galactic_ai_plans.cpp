@@ -1,9 +1,103 @@
 #include "galactic_ai_impl.hpp"
 
+#include <format>
+
 #include "alamo/core/frames.hpp"
 #include "alamo/core/profile.hpp"
+#include "alamo/core/visual_log.hpp"
 
 namespace alamo::ai {
+
+namespace {
+
+// FoC 0x67045f / 0x67050c visit factions then levels, starting at zero. 0x407b60 takes the first
+// explicitly affiliated type in table order. Index only existing variants so a sparse or very large
+// level limit does not multiply the cost of a team lookup.
+void append_base_variants(const gal::GalacticRules& rules, std::span<const GalacticAiTypeInfo> info,
+                          uint8_t behavior, std::vector<uint32_t>& out) {
+    const auto& gc = rules.constants;
+    const int32_t limit = behavior == gal::kDummyStarBase ? gc.max_starbase_level : gc.max_groundbase_level;
+    std::map<std::pair<uint32_t, int32_t>, uint32_t> variants;
+    for (size_t i = 0; i < rules.types.size() && i < info.size(); ++i) {
+        if (info[i].dummy_base != behavior) continue;
+        const gal::TypeInfo& type = rules.types[i];
+        if (type.base_level < 0 || type.base_level > limit) continue;
+        for (uint32_t faction : type.affiliation)
+            if (faction < rules.factions.size())
+                variants.try_emplace(std::pair{faction, type.base_level}, static_cast<uint32_t>(i));
+    }
+    for (const auto& entry : variants) {
+        const uint32_t ty = entry.second;
+        if (std::find(out.begin(), out.end(), ty) == out.end()) out.push_back(ty);
+    }
+}
+
+}  // namespace
+
+// Team spec lhs (0x66fcc0, §1.3) [H]: a category mask when every name is a GameObjectCategoryType name (types in
+// type order: flags +0x67 / +0x29 / +0x21 clear, no behaviour 0x5C / 0x5B, mask overlap, the TF unit filter); else a
+// '|' list of type names. Excluded types (-Name) are removed.
+const std::vector<uint32_t>& GalacticAiWorld::Impl::team_type_list(uint32_t plan, uint32_t tf, uint32_t team) {
+    const auto key = std::make_tuple(plan, tf, team);
+    const auto it = team_types.find(key);
+    if (it != team_types.end()) return it->second;
+    const TaskForceDef& d = library.plans[plan].task_forces[tf];
+    const TeamDef& t = d.teams[team];
+    const auto& rules = sim.rules();
+    std::vector<uint32_t> out;
+    uint64_t mask = 0;
+    bool is_mask = !t.names.empty();
+    for (const std::string& n : t.names) {
+        const uint64_t b = category_bit(n);
+        if (b == 0 && !ai_iequal(n, "None")) is_mask = false;
+        mask |= b;
+    }
+    uint64_t filter = 0;
+    for (const std::string& n : d.masks) filter |= category_bit(n);
+    if (is_mask) {
+        for (size_t ty = 0; ty < rules.types.size(); ++ty) {
+            const gal::TypeInfo& x = rules.types[ty];
+            const bool unit_like = x.kind == gal::UnitKind::SpaceUnit || x.kind == gal::UnitKind::Squadron ||
+                                   x.kind == gal::UnitKind::GroundUnit || x.kind == gal::UnitKind::GroundStructure;
+            const bool clone = ty < tinfo.size() && tinfo[ty].death_clone;
+            // AI_GALACTIC_2 §1.3 + STRATEGIC_GAPS §1.2 [H]: flags +0x67 Create_Team, +0x29 squadron member, +0x21
+            // Cinematic_Object_Only clear, and no behaviour 0x5C / 0x5B (DUMMY_STAR_BASE / DUMMY_GROUND_BASE).
+            const bool flagged = ty < tinfo.size() && (tinfo[ty].create_team || tinfo[ty].squadron_member ||
+                                                       tinfo[ty].cinematic_only || tinfo[ty].dummy_base);
+            // [port] kept on top: the galactic unit kinds the port's sim produces, no IsDeathClone, no TRANSPORT
+            // behaviour (a free-store transport is a company's carrier in the port, not a plan unit). The former
+            // "cost > 0 unless a hero" rule (no such rule in §1.3) is gone since A2f t02: zero-cost types are listed as
+            // in the original; the Production veto on Setup C t = 1e18 (R1) keeps a produced one out of the plan, a
+            // free-store one may still join.
+            const bool port_out = ty < tinfo.size() && tinfo[ty].transport_behavior;
+            if (!unit_like || clone || flagged || port_out) continue;
+            const uint64_t m = mask_of(static_cast<uint32_t>(ty));
+            if ((mask & m) == 0) continue;
+            if (filter != 0 && (filter & m) != filter) continue;
+            out.push_back(static_cast<uint32_t>(ty));
+        }
+    } else {
+        std::set<uint8_t> expanded;
+        for (const std::string& n : t.names) {
+            const uint32_t ty = rules.find_type(n);
+            if (ty < tinfo.size() && tinfo[ty].dummy_base) {
+                const uint8_t behavior = tinfo[ty].dummy_base;
+                if (expanded.insert(behavior).second) append_base_variants(rules, tinfo, behavior, out);
+                continue;
+            }
+            // flags +0x67 / +0x29 / +0x21 clear [H] (+ TRANSPORT behaviour [port], see above)
+            if (ty == gal::kNoIndex || (ty < tinfo.size() && (tinfo[ty].create_team || tinfo[ty].squadron_member ||
+                                                             tinfo[ty].cinematic_only || tinfo[ty].transport_behavior)))
+                continue;
+            if (std::find(out.begin(), out.end(), ty) == out.end()) out.push_back(ty);
+        }
+    }
+    for (const std::string& x : d.excluded_types) {
+        const uint32_t ty = rules.find_type(x);
+        out.erase(std::remove(out.begin(), out.end(), ty), out.end());
+    }
+    return team_types.emplace(key, std::move(out)).first->second;
+}
 
 // ================================================================ plans
 
@@ -104,8 +198,15 @@ int32_t GalacticAiWorld::Impl::instantiate(PlayerAi& p, Goal& g) {
     char cost[64];
     std::snprintf(cost, sizeof cost, " net %.0f gross %.0f eta %.1f", static_cast<double>(pp.net), static_cast<double>(pp.gross),
                   static_cast<double>(pp.eta));
-    decide(p.player, "plan " + std::to_string(pi.id) + " " + def.name + " for " + defs.goals[g.type].name + " @" +
-                         (g.target >= 0 ? planet_name(static_cast<PlanetIndex>(g.target)) : std::string("global")) + tf_names + cost);
+    std::string started = "plan " + std::to_string(pi.id) + " " + def.name + " for " + defs.goals[g.type].name + " @" +
+                          (g.target >= 0 ? planet_name(static_cast<PlanetIndex>(g.target)) : std::string("global")) + tf_names + cost;
+    ALAMO_VISUAL_LOG(
+        const ObjectHandle target = g.target >= 0 ? sim.planets()[static_cast<size_t>(g.target)].object : ObjectHandle{};
+        const auto object = store.alive(target) ? store.id(target) : 0;
+        visual_log::note(object, "goal", std::format("Player {} executing {} desire {} priority {}", p.player, defs.goals[g.type].name,
+                                                     g.desire, g.priority));
+        visual_log::note(object, "plan", std::format("Player {} {}", p.player, started)));
+    decide(p.player, std::move(started));
     const int32_t id = pi.id;
     plans.emplace(id, std::move(pi));
     return id;
@@ -143,8 +244,10 @@ void GalacticAiWorld::Impl::end_plan(int32_t id, bool by_goal_system) {
         if (!by_goal_system) pa->ctx.goals.plan_ended(id);
     }
     if (pi.pp >= 0) release_pp(pi.pp);  // 0x6c2520 queue slots, 0x6c2320 free-store entries
-    decide(pi.player, "plan " + std::to_string(id) + " " + library.plans[pi.plan].name + " ended " +
-                          (pi.result ? "success" : "failure") + (by_goal_system ? " (released)" : ""));
+    std::string ended = "plan " + std::to_string(id) + " " + library.plans[pi.plan].name + " ended " +
+                        (pi.result ? "success" : "failure") + (by_goal_system ? " (released)" : "");
+    ALAMO_VISUAL_LOG(visual_log::note(0, "plan", std::format("Player {} {}", pi.player, ended)));
+    decide(pi.player, std::move(ended));
     if (pi.vm) {
         append_script_errors(*pi.vm, library.plans[pi.plan].name + ": ", errors);  // with SCRIPT ERROR lines
         lua::attach_markup_host(*pi.vm, nullptr);

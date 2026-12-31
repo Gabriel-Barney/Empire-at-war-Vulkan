@@ -26,6 +26,7 @@
 #include "alamo/ui/hud_input.hpp"
 #include "alamo/ui/load_screen.hpp"
 #include "alamo/ui/picking.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #ifdef ALAMO_UI_HAVE_VFS
 #include "alamo/vfs/vfs.hpp"
@@ -822,6 +823,27 @@ void test_static_whole_words() {
         }
     std::printf("static whole words: %zu rows\n", rows.size());
     CHECK(rows.size() == 2);  // "Barracks" / "Hangar"
+}
+
+// #2254 (0x26e460 [H]): an empty line in a static takes no room (TR's Fleet Builder description has one per faction).
+void test_static_empty_lines() {
+    Env env;
+    GuiDialog* d = env.gui.open("IDD_TEST_WIDGETS");
+    CHECK(d != nullptr);
+    if (!d) return;
+    const auto drawn = [&](std::u32string text, int32_t fit_lines) {
+        d->set_text("IDC_CAMPAIGN_DESCRIPTION", std::move(text));
+        d->get("IDC_CAMPAIGN_DESCRIPTION")->fit_lines = fit_lines;
+        HudDrawList dl;
+        env.gui.build(dl, env.now);
+        std::vector<std::pair<float, float>> at;
+        for (const HudQuad& q : dl.items(0, HudList::Text)) at.emplace_back(q.min.x, q.min.y);
+        return at;
+    };
+    for (const int32_t fit : {0, 3}) {
+        const auto plain = drawn(U"First\nSecond", fit);
+        CHECK(plain.size() >= 11 && drawn(U"\nFirst\n\n\nSecond\n\n", fit) == plain);
+    }
 }
 
 void test_widgets_ui5() {
@@ -1849,10 +1871,9 @@ void test_load_screen() {
     CHECK(load_screen_weather_icon("i_pa_weather_rain.tga") == "load_weather_rain.tga" &&
           load_screen_weather_icon("i_pr_supports_bank.tga") == "i_pr_supports_bank.tga" && load_screen_weather_icon("").empty());  // #2176
     // #138, legacy docs/re/UI.md §5.1 "Which dialog": a SET_TACTICAL_MAP override, a LINK_TACTICAL battle (0x28f590 ->
-    // 0x8dc40) and a save taken in the battle take the Mission pair; without a map name, and any other battle, the Battle pair.
-    CHECK(mission_load_screen(true, false, false, "_Land_Planet_Kessel_01.ted") && mission_load_screen(false, true, false, "Kessel.ted"));
-    CHECK(mission_load_screen(false, false, true, "_Land_Planet_Kessel_01.ted") && !mission_load_screen(false, false, true, ""));
-    CHECK(!mission_load_screen(false, false, false, "_Land_Planet_Kessel_01.ted"));
+    // 0x8dc40) take the Mission pair; without a map name, and any other battle, the Battle pair.
+    CHECK(mission_load_screen(true, false, "_Land_Planet_Kessel_01.ted") && mission_load_screen(false, true, "Kessel.ted"));
+    CHECK(!mission_load_screen(true, true, "") && !mission_load_screen(false, false, "_Land_Planet_Kessel_01.ted"));
     CHECK(mission_text_id("MT", "_Story_Space.ted") == "MT_STORY_SPACE" && mission_text_id("MB", "Data\\Art\\Maps\\A.TED") == "MBA");
     {  // 0x8f6c0: the Mission pair shows the planet's name, the mission's title and briefing, and the map
         LoadScreenInfo mission;
@@ -1869,7 +1890,7 @@ void test_load_screen() {
     }
     CHECK(battle_load_screen(true, false, false) == LoadScreenKind::LandMission);
     CHECK(battle_load_screen(true, false, true) == LoadScreenKind::SpaceMission);
-    CHECK(battle_load_screen(true, true, true) == LoadScreenKind::SpaceMission);  // a skirmish save: retail clears the flag
+    CHECK(battle_load_screen(true, true, true) == LoadScreenKind::SpaceMission);
     CHECK(battle_load_screen(false, true, false) == LoadScreenKind::Skirmish && battle_load_screen(false, true, true) == LoadScreenKind::Skirmish);
     CHECK(battle_load_screen(false, false, false) == LoadScreenKind::LandBattle);
     CHECK(battle_load_screen(false, false, true) == LoadScreenKind::SpaceBattle);
@@ -3968,27 +3989,32 @@ void test_save_eligibility_async() {
 
 }  // namespace
 
-int main() {
-    test_parse();
-    test_placement();
-    test_routing_and_controls();
-    test_static_whole_words();
-    test_widgets_ui5();
-    test_campaign_menu_is_listed();
-    test_campaign_menu_fields();
-    test_campaign_menu_tutorial_flag();
-    test_campaign_menu_faction_text_id();
-    test_menus();
-    test_save_eligibility_async();
-    test_main_campaign();
-    test_load_screen();
-    test_galactic_hud();
-    test_galactic_dialogs();
-    test_base_layout_caption();
-    test_organiser_structure_row();
-    test_lua_gui();
-    test_image_pages();
-    test_real_data();
+ALAMO_TEST_MAIN("alamo_ui_gui_tests") {
+    if (alamo::test::run_synthetic_part()) {
+        test_parse();
+        test_placement();
+        test_routing_and_controls();
+        test_static_whole_words();
+        test_static_empty_lines();
+        test_widgets_ui5();
+        test_campaign_menu_is_listed();
+        test_campaign_menu_fields();
+        test_campaign_menu_tutorial_flag();
+        test_campaign_menu_faction_text_id();
+        test_menus();
+        test_save_eligibility_async();
+        test_main_campaign();
+        test_load_screen();
+        test_galactic_hud();
+        test_galactic_dialogs();
+        test_base_layout_caption();
+        test_organiser_structure_row();
+        test_lua_gui();
+        test_image_pages();
+    }
+    if (alamo::test::run_retail_part()) {
+        test_real_data();
+    }
     if (g_fail) {
         std::printf("alamo_ui_gui_tests: %d failure(s)\n", g_fail);
         return 1;

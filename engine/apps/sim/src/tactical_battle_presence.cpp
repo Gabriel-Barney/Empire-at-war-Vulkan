@@ -1,5 +1,8 @@
+#include "battle_hooks.hpp"
 #include "tactical_battle_internal.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 
@@ -12,7 +15,6 @@ const TacticalBattle::PresenceTypeInfo& TacticalBattle::presence_info(uint32_t t
     PresenceTypeInfo& info = queries_.presence_cache[type];
     if (info.parsed) return info;
     info.parsed = true;
-#ifdef ALAMO_SIM_HAVE_ANIM
     const objects::GameObjectTypes& ty = catalog_->types();
     const auto t = static_cast<objects::TypeIndex>(type);
     info.range = ty.get(t, objects::tags::Presence_Range);
@@ -28,12 +30,10 @@ const TacticalBattle::PresenceTypeInfo& TacticalBattle::presence_info(uint32_t t
             if (r != objects::kNone) info.anims.back().second.push_back(static_cast<uint32_t>(r));
         }
     }
-#endif
     return info;
 }
 
 void TacticalBattle::imposing_presence(objects::ObjectStore& store, const std::vector<uint8_t>& gated) {
-#ifdef ALAMO_SIM_HAVE_ANIM
     // s78l t03 (TACTICAL_COMBAT slot 47 "s78l t03" (c), TACTICAL_GAPS 6.2): IMPOSING_PRESENCE 0x624ab0 on its interval-30
     // schedule (the store's: first due frame drawn at the attach, TACTICAL_GAPS 6.4). Each due presence object P (alive,
     // the behaviour enabled; death clones keep it) refreshes, for every battle unit R with IDLE that the cube of half size
@@ -79,13 +79,9 @@ void TacticalBattle::imposing_presence(objects::ObjectStore& store, const std::v
             if (listed) beh.presence_refresh(u.id, pid, frames);
         }
     }
-#else
-    (void)store, (void)gated;
-#endif
 }
 
 int32_t TacticalBattle::presence_pick(const objects::ObjectStore& st, int32_t unit, const anim::IdleRecord* records, size_t count) {
-#ifdef ALAMO_SIM_HAVE_ANIM
     // The default idle type's presence step (0x395920 step 2): among the records whose object still exists the largest
     // value wins; on <= an allied record (0x2823e0) replaces a non-allied best (ascending presence id); the idle = the
     // first Presence_Induced_Animations entry of the unit's type listing the winner's type, else none (the plain idle).
@@ -112,10 +108,6 @@ int32_t TacticalBattle::presence_pick(const objects::ObjectStore& st, int32_t un
     for (const auto& e : presence_info(st.type(uh)).anims)
         if (std::find(e.second.begin(), e.second.end(), static_cast<uint32_t>(best_type)) != e.second.end()) return e.first;
     return anim::kNoAnimType;
-#else
-    (void)st, (void)unit, (void)records, (void)count;
-    return -1;
-#endif
 }
 
 }  // namespace alamo::sim

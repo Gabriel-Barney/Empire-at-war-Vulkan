@@ -13,9 +13,12 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/sim/reinforcement.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/ui/camera.hpp"
 #include "alamo/test/memory_files.hpp"
 #include "alamo/test/stub_battle_view.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using ::alamo::test::g_fail;
@@ -274,6 +277,10 @@ void drop_models() {
       <Squadron Name="Wing"><Squadron_Units>Fighter, Fighter, Fighter</Squadron_Units>
         <Squadron_Offsets>0, 0, 5</Squadron_Offsets><Squadron_Offsets>10, 4, 0</Squadron_Offsets></Squadron>
       <GroundCompany Name="Company"><Company_Units>Trooper, Trooper</Company_Units></GroundCompany>
+      <SpaceUnit Name="Transport"><Layer_Z_Adjust>30</Layer_Z_Adjust></SpaceUnit>
+      <GroundInfantry Name="Ace"><Unique_Space_Unit>Fighter</Unique_Space_Unit></GroundInfantry>
+      <GroundCompany Name="Riders"><Company_Units>Trooper, Trooper</Company_Units><Company_Transport_Unit>Transport</Company_Transport_Unit></GroundCompany>
+      <HeroCompany Name="Ace_Team"><Company_Units>Trooper, Ace</Company_Units><Company_Transport_Unit>Transport</Company_Transport_Unit></HeroCompany>
     </Drop>)");
     alamo::objects::ObjectTypeDatabase raw;
     alamo::objects::GameObjectTypes types;
@@ -283,7 +290,7 @@ void drop_models() {
     Battle b;
     b.view.space = true;
     b.view.player(kMe).drop_yaw = 90.0f;
-    b.view.player(kMe).reserves = {{1, type("Wing")}, {2, type("Cruiser")}};
+    b.view.player(kMe).reserves = {{1, type("Wing")}, {2, type("Cruiser")}, {3, type("Riders")}, {4, type("Ace_Team")}};
     auto ctx = b.ctx();
     ctx.space = true;
     ctx.types = &types;
@@ -311,6 +318,10 @@ void drop_models() {
     CHECK(units.size() == 3 && units[0].light[0] > 0.7f && units[0].light[1] == 0.0f);
     units = drag(2, 50);
     CHECK(units.size() == 1 && units[0].type == type("Cruiser") && near(units[0].position.z, -150));
+    units = drag(3, 50);  // #2147: a company shows its transport
+    CHECK(units.size() == 1 && units[0].type == type("Transport") && near(units[0].position.z, 30));
+    units = drag(4, 50);  // and one whose member has a ship of its own, that ship
+    CHECK(units.size() == 1 && units[0].type == type("Fighter") && near(units[0].position.z, 20));
     b.t.escape();
     CHECK(b.t.drop_units().empty());
     drag(1, 100);
@@ -479,6 +490,18 @@ void drop_beacon_and_aim() {
     t.toggle_aim(ctx, q.aim(), false);
     r = update(1, PickClick::Cancel);
     CHECK(!r.click_used && r.commands.empty() && !t.picks().any());
+
+    // A station taking over the button cancels the hotkey aim before its weapon can be used.
+    t.toggle_aim(ctx, q.aim(), true);
+    CHECK(t.picks().is(WorldPick::SpecialWeapon));
+    q.aim = [] { return game::SpaceAim{13, 1.0f, 2, true}; };
+    r = update(1, PickClick::Confirm);
+    CHECK(!t.picks().any() && r.commands.empty());
+    t.toggle_aim(ctx, q.aim(), false);
+    CHECK(t.picks().is(WorldPick::SpecialWeapon));
+    q.aim = [] { return game::SpaceAim{13, 0.9f, 2, true}; };
+    r = update(1, PickClick::Confirm);
+    CHECK(!t.picks().any() && r.commands.empty());
 }
 
 }  // namespace
@@ -882,7 +905,7 @@ void land_snapshot_targeting_and_setup_drag_1934() {
 }
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_tactical_targeting_tests") {
     battle_clicks();
     displayed_preview_and_commit_validation_1916();  // #1916 (07)
     land_snapshot_targeting_and_setup_drag_1934();   // #1934

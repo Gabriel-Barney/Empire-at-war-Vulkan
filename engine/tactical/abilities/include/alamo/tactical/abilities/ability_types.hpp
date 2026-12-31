@@ -1,9 +1,10 @@
-// S9 - unit-ability type enum, its static per-type info table and the special-ability enums
-// (legacy docs/re/ABILITIES_HARDPOINTS.md 2.1, 3.1). Pure data, no state.
+// S9 - unit-ability type enum, its static per-type info table and ActivationStyle
+// (legacy docs/re/ABILITIES_HARDPOINTS.md 2.1, 3.1). SpecialClass lives in special_class.hpp. Pure data, no state.
 #pragma once
 #include <cstdint>
 #include <string_view>
 
+#include "alamo/objects/activation_style.hpp"
 #include "alamo/tactical/combat/formulas.hpp"
 
 namespace alamo::tactical::abilities {
@@ -119,107 +120,11 @@ const AbilityTypeInfo& ability_type_info(uint32_t type);  // out of range -> the
 // Case-insensitive name lookup ("power_to_weapons" is accepted); 0 if unknown.
 uint8_t ability_type_from_name(std::string_view name);
 
-// Activation_Style (0x5e42e0) [H].
-enum class ActivationStyle : uint8_t {
-    None = 0,
-    GlobalAutomatic = 1,
-    CombatAutomatic = 2,
-    GalacticAutomatic = 3,
-    SpaceAutomatic = 4,
-    GroundAutomatic = 5,
-    GroundActivated = 6,
-    HeroDetected = 7,
-    CombatImminent = 8,
-    SpecialAttack = 9,
-    TakeDamage = 10,
-    UserInput = 11,
-    SkirmishAutomatic = 12,
-};
-ActivationStyle activation_style_from_name(std::string_view name);  // case-insensitive; None if unknown
+using objects::ActivationStyle;
 // SAP_Style_Allowed_In_Mode (0x37c270) [H]: 1 always; 2, 9, 10, 11 tactical; 3, 6, 7, 8 galactic;
 // 4 space; 5 land; 12 skirmish only.
 bool style_allowed(ActivationStyle style, GameMode mode, bool skirmish);
 // Styles applied when the unit is added (auras / passive abilities, 3.1 "event triggers") [M].
 bool style_automatic(ActivationStyle style);
-
-// Special-ability classes this module implements (the XML element name selects the class).
-enum class SpecialClass : uint8_t {
-    Unsupported = 0,  // parsed (fields kept) but no behaviour: apply fails, reported in events
-    TractorBeam,      // Tractor_Beam_Attack_Ability (3.2)
-    IonCannonShot,    // Ion_Cannon_Shot_Attack_Ability (3.3)
-    LuckyShot,        // Lucky_Shot_Attack_Ability (3.4)
-    ConcentrateFire,  // Concentrate_Fire_Attack_Ability (3.5)
-    EnergyWeapon,     // Energy_Weapon_Attack_Ability (3.6)
-    Stealth,          // Stealth_Ability (3.7)
-    SensorJamming,    // Sensor_Jamming_Ability (3.8)
-    LaserDefense,     // Laser_Defense_Ability (3.10)
-    RedirectBlaster,  // Redirect_Blaster_Ability (4.6, TACTICAL 3.8)
-    AbsorbBlaster,    // Absorb_Blaster_Ability (4.6) [L]
-    ForceSight,       // Force_Sight_Ability (legacy docs/re/FOG_OF_WAR.md §3.3: Reveal_All for the owner while channelling)
-    // ---- OI abilities (legacy docs/re/TACTICAL_GAPS.md §2.3, TACTICAL_COMBAT §4.3) ----
-    CombatBonus,          // Combat_Bonus_Ability (aura: object ModifierSet entries, event-driven)
-    EnhanceDefense,       // Enhance_Defense_Ability: permanent per-player list-0 entries (TACTICAL_COMBAT §5.4.4 3c)
-    BattlefieldModifier,  // Battlefield_Modifier_Ability (player-level lists, §2.3.11)
-    ForceHealing,         // Force_Healing_Ability (§2.3.1)
-    Berserker,            // Berserker_Ability (§2.3.2)
-    ProximityMines,       // Proximity_Mines_Ability (§2.3.3)
-    Earthquake,           // Earthquake_Attack_Ability (§2.3.4)
-    Telekinesis,          // Force_Telekinesis_Ability (§2.3.4)
-    GrenadeAttack,        // Grenade_Attack_Ability (§2.3.5)
-    ForceLightning,       // Force_Lightning_Ability (§2.3.6)
-    ForceWhirlwind,       // Force_Whirlwind_Ability (§2.3.7)
-    StunWave,             // Stun_Ability (§2.3.7)
-    ForceConfuse,         // Force_Confuse_Ability (§2.3.7)
-    ArcSweep,             // Arc_Sweep_Attack_Ability (§2.3.8)
-    GenericAttack,        // Generic_Attack_Ability (§2.3.8)
-    EatAttack,            // Eat_Attack_Ability (§2.3.8)
-    SuperLaser,           // Super_Laser_Ability (§2.3.9)
-    DrainLife,            // Drain_Life_Ability (§2.3.10)
-    LeechShields,         // Leech_Shields_Ability
-    Blast,                // Blast_Ability
-    ForceCloak,           // Force_Cloak_Ability
-    Hack,                 // Hack_Ability
-    Repair,               // Repair_Ability
-    VehicleThief,         // Vehicle_Thief_Ability
-    MaximumFirepower,     // Maximum_Firepower_Attack_Ability
-    EnableAbility,        // Enable_Ability
-    BasePower,            // Base_Power_Ability (§7.3)
-    RetreatPrevention,    // Retreat_Prevention_Ability (§1.5, the interdict list) [M]
-    TacticalBribe,        // Tactical_Bribe_Ability (§2.3.12)
-    CorruptSystems,       // Corrupt_Systems_Ability
-    BuzzDroids,           // Buzz_Droids_Ability
-    Summon,               // Summon_Ability
-    Spawn,                // Spawn_Ability
-    ClusterBomb,          // Cluster_Bomb_Ability
-    RemoteBomb,           // Remote_Bomb_Ability
-    FlameThrower,         // Personal_Flame_Thrower_Ability
-    ShieldFlare,          // Shield_Flare_Ability
-    Infection,            // Infection_Ability
-    Radioactive,          // Radioactive_Contaminate_Ability
-    SaberThrow,           // Saber_Throw_Ability
-    WeaponSwap,           // Permanent_Weapon_Swap_Ability
-    Weatherproof,         // Weatherproof_Ability (§7.4)
-    CancelSpecial,        // Cancel_Special_Ability
-    Cable,                // Cable_Ability
-    // Starbase_Upgrade_Ability (legacy docs/re/STATION_HANGARS_SOUND.md §1.1, update 0x70ec20): the skirmish station upgrade. Service
-    // interval 2 (first due = synced Get_Int(now, now + 2) at the SAP init); on the first service it asks the host for
-    // the station's Next_Level_Base (SpawnPurpose::StationUpgrade) and then for the upgrade object's silent removal
-    // (AbilityEventKind::RemoveSilently), whether or not a station was found. One-shot.
-    StarbaseUpgrade,
-    // tru3 t05 (SKIRMISH_SETUP §2.4 "Garrison_Upgrade_Ability" [H]): apply 0x6ffc60 / remove 0x6ffe30, skirmish only
-    // (0x6ffdb0). Appends the Additional_Garrison_Units types to the owner's (Apply_To_All_Allies: every allied
-    // player's) skirmish garrison list, the list the start-force re-delivery copies; the remove erases one occurrence of
-    // each. An aura class (no service).
-    GarrisonUpgrade,
-    // #1343 (FindWeaknessAbilityClass, update 0x6fb360 [H]): automatic; while the ability has no live marked object it
-    // marks the enemy unit (applicable categories / types) with the largest type Damage (+0xdec): a permanent Defense
-    // (list 0) entry of -Damage_Bonus_Percentage set by source (the owner), so allied fire deals 1 + bonus there.
-    FindWeakness,
-};
-SpecialClass special_class_from_tag(std::string_view element_name);
-const char* special_class_name(SpecialClass c);
-// OI abilities: the class's SAP service interval (vfunc +0x18, TACTICAL_GAPS §1.4) [H]: 0 never updated, 1 every
-// frame, FPS / 10 (integer divide) for Earthquake_Attack / Force_Telekinesis. Galactic / unknown classes: 0.
-int32_t special_service_interval(SpecialClass c, uint32_t fps);
 
 }  // namespace alamo::tactical::abilities

@@ -13,10 +13,15 @@
 #include "alamo/data/game_database.hpp"
 #include "alamo/data/xml.hpp"
 #include "alamo/data/xml_values.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/type_fields.hpp"
+#include "alamo/sim/battle_tables.hpp"
 #include "alamo/sim/l1_loaders.hpp"
 #include "tactical_battle_common.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"  // #128 Weapons stream
 
 namespace alamo::sim {
@@ -175,12 +180,27 @@ void TacticalBattle::l1_strikes_setup(TacticalMode& mode) {
         // faction has Is_Playable and a Skirmish_Land_Bomber gets an enabled, available record: interval = int(FPS x
         // Max_Bombing_Run_Interval_Seconds), ready = now + interval, last start -1. The service then keeps `available` from
         // the gate list (empty = refused in a skirmish: an Enable_Bombing_Runs upgrade opens it) and the ready frame.
+        // #2247 (0x5284b0 skirmish branch [H]): a playable faction with a first Bombardment_Required_Orbital_Ships type gets a
+        // bombardment record the same way, with Min_Bombard_Interval_Seconds. [port] Not without a Bombardment_Projectile.
         const objects::GameObjectTypes& types = catalog_->types();
         const auto& players = galaxy_->players();
         for (size_t p = 0; p < players.size(); ++p) {
             const uint32_t fi = players[p].faction;
-            if (fi >= l1_.factions.size() || !l1_.factions[fi].playable || l1_.factions[fi].skirmish_land_bomber.empty()) continue;
-            const objects::TypeIndex bt = types.resolve_name(l1_.factions[fi].skirmish_land_bomber);
+            if (fi >= l1_.factions.size() || !l1_.factions[fi].playable) continue;
+            const L1Faction& f = l1_.factions[fi];
+            if (!f.bombard_ships.empty() && types.resolve_name(f.bombard_ships.front()) != objects::kNone && !f.bombard_projectiles.empty()) {
+                L1Bombard b;
+                b.player = static_cast<int32_t>(p);
+                b.faction = fi;
+                b.enabled = true;
+                b.timer_only = false;
+                b.interval = static_cast<uint32_t>(frames_trunc(static_cast<float>(fps) * l1_.constants.min_bombard_interval));
+                b.ready = frame_ + b.interval;
+                b.start = 0xFFFFFFFFu;
+                l1_.bombard.push_back(b);
+            }
+            if (f.skirmish_land_bomber.empty()) continue;
+            const objects::TypeIndex bt = types.resolve_name(f.skirmish_land_bomber);
             if (bt == objects::kNone || bt >= types.size()) continue;
             L1BombingRun r;
             r.player = static_cast<int32_t>(p);
@@ -192,7 +212,7 @@ void TacticalBattle::l1_strikes_setup(TacticalMode& mode) {
             r.last_start = 0xFFFFFFFFu;
             l1_.runs.push_back(r);
         }
-        if (!l1_.runs.empty()) l1_.used = true;
+        if (!l1_.bombard.empty() || !l1_.runs.empty()) l1_.used = true;
         return;
     }
     const int32_t player = req_.info.attacker;  // battle record [1] [M]

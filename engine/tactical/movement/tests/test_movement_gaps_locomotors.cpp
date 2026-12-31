@@ -2,6 +2,8 @@
 
 #include "alamo/tactical/movement/formation_stack.hpp"
 
+namespace test_movement_gaps_t {
+
 ParallelFor make_thread_pf(unsigned threads) { return ::alamo::test::make_thread_parallel_for(threads); }
 
 bool near(float a, float b, float eps) { return std::fabs(a - b) <= eps; }
@@ -1271,9 +1273,9 @@ void test_jetpack_turn_bands() {
     d.hover_offset = 30.0f;
     d.has_pre_turn_anim = true;
     CHECK(sys.add_unit(d));
-    // A static obstacle overlapping the start, ahead of the unit: the plan opens with a turn in place to an escape heading
+    // A static obstacle right ahead of the unit: the plan opens with a turn in place to an escape heading
     // far from 180, so the take-off turn is long (the aim is the first waypoint away from the start).
-    sys.air().add_static(900, cell_center(10, 10) + V2{-30.0f, 0.0f}, 40.0f);
+    sys.air().add_static(900, cell_center(10, 10) + V2{-60.0f, 0.0f}, 45.0f);
     const float mult = sys.view(1).max_speed / 2.0f;
     const float R = 2.0f * mult;
     SimRng rng(5);
@@ -2483,3 +2485,5 @@ void test_arrival_turn() {
         std::printf("arrival turn: a new order turns on the move, yaw %.3f after 39 frames\n", static_cast<double>(r.after.back()));
     }
 }
+
+}  // namespace test_movement_gaps_t

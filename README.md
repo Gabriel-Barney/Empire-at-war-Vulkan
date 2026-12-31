@@ -38,22 +38,24 @@ adding modern graphics options, smoother performance, better mod support and som
 
 ## Project status
 
-**Feature-complete for base Forces of Corruption, now in the parity, mod-audit and performance stage.** As of
-18 December 2026 the project has over 1,000 merged changes and almost every box on the
-[roadmap](https://gabriel-barney.github.io/Empire-at-war-Vulkan/docs/roadmap/) is closed. Work since 11 December:
+**Feature-complete for base Forces of Corruption, now in the parity, mod and performance stage.** As of
+29 December 2026 the project has over 1,100 merged pull requests. Work since 18 December:
 
-- **Thrawn's Revenge parity.** The side-by-side comparison with retail drove fixes to space entry and reinforcements,
-  fleet movement and firing positions, campaign AI fleet quotas, auto-resolve, galactic HUD layout and tactical speed
-  controls. A second round of reported differences is open.
-- **Fall of the Republic** now starts Galactic Conquest, with retail's difficulty and year selection.
-- **Mod audit.** New tooling sweeps every unit type, ability and story event of a mod, compares Lua call shapes and
-  data readers with retail, and files what it finds. The second audit pass closed 13 of 13 tickets; its leads are
-  open issues.
-- **Performance.** Parallel AI planning, Lua and object fast paths, asynchronous particle, model and audio loading,
-  saved Vulkan pipeline caches, and a built-in per-mode profiler with live GPU timers and Perfetto export.
-- **Simulation thread trial.** Milestones A, S and B of moving the simulation off the render thread are done: the
-  overlap is measured, a reduced space replay proves it, and presentation no longer reads live session state.
-- **Main-menu battles** fly smoothly and keep map switches covered.
+- **Thrawn's Revenge parity.** About 150 parity tickets are closed and seven are open. The latest fixes cover space
+  flight and attack positions, fighter auto-engage, Hunt for Enemies, selling units, ground battles from Galactic
+  Conquest, auto-resolve, the results screen, the HUD and battle sounds.
+- **Optional simulation thread.** The game can run its simulation on its own thread (`--sim-thread dedicated`) in
+  space and land skirmishes and in Galactic Conquest. On the one PC measured, the 99th-percentile CPU frame time was
+  54 % lower in space and 39 % lower on land. It stays off by default until it is measured on other processors.
+- **Faster builds.** The engine now builds only with clang-cl, and packages use link-time and profile-guided
+  optimisation.
+- **Rendering.** GPU work was trimmed, frames follow the display more evenly, shadows no longer flicker on large maps
+  and dark skies no longer show bands.
+- **Failure handling.** A lost graphics device saves the game and tells the player. Crash and hang reports carry the
+  session details and recent log lines.
+- **Debugging tools.** A developer console, a unit inspector, battle overlays, replay comparison and a Lua debugger
+  for VS Code.
+- **Code structure.** 22 of the 25 modules picked in the 27 December architecture review are done.
 
 | Area | What works today |
 | --- | --- |
@@ -67,15 +69,19 @@ adding modern graphics options, smoother performance, better mod support and som
 
 Still in progress:
 
-- The second round of Thrawn's Revenge differences: selling units, ground battles from Galactic Conquest, fighter
-  auto-engage, Hunt, the results screen, camera feel and a few HUD details.
-- Fall of the Republic's main-menu battles: lighting, colours and camera.
-- Mod-audit leads: Lua bindings whose return values differ from retail, targeting validity and a few units the sweep
-  could not move or kill.
-- Milestones C to E of the simulation thread trial (full replay, opt-in live space play, then other modes). Inline
-  simulation stays the default until each mode qualifies.
-- GPU-side renderer optimisations and a 16-bit float scene with 10-bit output.
-- The milestone tier-2 parity check against the retail game. One skirmish metric is outside retail's range.
+- The last Thrawn's Revenge differences: how large ships turn and avoid each other, fighter colours, fighter cards and
+  hero portraits, and the Instant Action Fleet Builder.
+- Fall of the Republic: a campaign that stalls at its first story battle, a space skirmish where neither side fields
+  combat units, land units that do not move or fire, and the look of the main-menu battles.
+- Mod-audit leads: Lua bindings whose return values differ from retail, and automatic targeting that ignores
+  `Is_Valid_Target`.
+- Attack orders to a whole large fleet, which can take up to 29 ms in one tick (the goal is 16.7 ms), and memory that
+  grows slowly during play.
+- Making the simulation thread the default, once each mode has passed its remaining checks.
+- Separating the game session from the retail interface, so that another front end can drive it.
+- Command Center: clearer mod and save handling, keyboard focus and screen reader support.
+- The milestone tier-2 parity check against the retail game. In one skirmish scenario the Rebel AI takes about 1.8
+  times retail's hull damage.
 - Removing the optional Fleet Groups feature, and interactive QA leftovers from the 4K and galactic playtests.
 
 The [roadmap page](https://gabriel-barney.github.io/Empire-at-war-Vulkan/docs/roadmap/) reads its progress live from
@@ -91,7 +97,7 @@ the GitHub issues, so what is done and what is open is kept there only.
 | Smooth motion at any refresh rate | The view blends between simulation steps, so motion is smooth at 144 Hz and beyond instead of stepping at 30 Hz |
 | Anti-aliasing | Off, SMAA, TAA, or MSAA 2x / 4x / 8x |
 | Upscaling | AMD FSR 4.1 / 3.1 and Intel XeSS Super Resolution, falling back to TAA where the GPU or driver lacks them |
-| Ambient occlusion | Screen-space AO for land battles |
+| Ambient occlusion | Ground truth ambient occlusion (GTAO) for land battles: contact shading under units and at building bases |
 | Display | Exclusive fullscreen, borderless fullscreen or windowed, at any resolution the monitor offers; standard or low-latency V-sync; a frame-rate cap from 20 to 500 fps; anisotropic filtering up to 16x |
 | Wide and ultrawide screens | The galactic map widens its view instead of stretching or cropping |
 | UI scale | 100 % to 500 %, so the HUD stays readable on 1440p and 4K screens |
@@ -105,7 +111,7 @@ the GitHub issues, so what is done and what is open is kept there only.
 | Queued orders | Shift+click queues orders; the HUD draws each unit's queue as a numbered dotted path |
 | Squadron wings | Select all your fighters or all your bombers at once (F2 / F3) |
 | Fleet and ship names | Name and rename your own fleets and ships; names are kept in saves and shown on the galaxy map and in battles |
-| Fleet cohesion | Toggle (O, or click the HUD line) between ships flying at their own speeds and the whole fleet keeping pace and shape with its slowest ship |
+| Fleet cohesion | Toggle (O, or click the HUD line) between retail's group movement and a tight fleet whose ships all keep pace with the slowest one |
 | Mission holocron | Opens by itself at the start of a new campaign instead of only flashing its button |
 
 ### Mods
@@ -119,13 +125,26 @@ Four large mods are the reference set the engine is graded against:
 
 | Mod | Steam Workshop | State |
 | --- | --- | --- |
-| Thrawn's Revenge | [1125571106](https://steamcommunity.com/sharedfiles/filedetails/?id=1125571106) | G3. Checked against retail side by side; the first round of differences is fixed and a second is open |
-| Fall of the Republic | [1976399102](https://steamcommunity.com/sharedfiles/filedetails/?id=1976399102) | G3. Galactic Conquest now starts; main-menu battle visuals still differ |
-| EAW-Remake | [1770851727](https://steamcommunity.com/sharedfiles/filedetails/?id=1770851727) | G3 |
+| Thrawn's Revenge | [1125571106](https://steamcommunity.com/sharedfiles/filedetails/?id=1125571106) | G3. Checked against retail side by side; about 150 parity tickets are closed and seven are open |
+| Fall of the Republic | [1976399102](https://steamcommunity.com/sharedfiles/filedetails/?id=1976399102) | G3 on 7 December. A later run found a campaign that stalls at its first story battle and a space skirmish without combat |
+| EAW-Remake 5.0 | [3689306867](https://steamcommunity.com/sharedfiles/filedetails/?id=3689306867) | G3 with [documented exceptions](tools/modcorpus/corpus.json) for four XML fields and the asteroid AI filter errors. Both smokes pass. |
 | Age of Legends | [1463042552](https://steamcommunity.com/sharedfiles/filedetails/?id=1463042552) | G3 |
 
 G3 ("Plays") means the mod loads with no errors and its skirmish, campaign and smoke runs pass. G4 ("Matches") adds
-agreement with retail runs of the same mod, and those runs are in progress (`docs/MODS.md "Compatibility grades"`).
+agreement with recorded retail runs of the same mod (`docs/MODS.md "Compatibility grades"`). No mod has G4: those runs
+are on hold, and parity is checked by playing retail and the port side by side instead.
+
+### Tools for modders and developers
+
+The build you make from source includes these. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) explains how to use them.
+
+| Tool | What it does |
+| --- | --- |
+| Developer console | Changes display and logging settings, spawns units and gives credits while the game runs (`--developer`) |
+| Unit inspector and overlays | Show a unit's orders, target, abilities, AI assignment and script state, and draw paths, targets and weapon ranges |
+| Lua debugger | Sets breakpoints in a mod's scripts from VS Code, steps through them and shows variables, without changing the run |
+| Replay tools | Name the first tick and system where two runs differ, and step through what units and the AI decided |
+| Mod audit | Sweeps a mod's units, abilities, scripts and story events and lists what does not work |
 
 ### Command Center launcher
 
@@ -266,9 +285,10 @@ are recorded on the pull request.
 
 | Document | Holds |
 | --- | --- |
-| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Building, testing, continuous integration, packages, game data and agent setup |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Building, testing, landing, packages, game data and agent setup |
+| [docs/CI.md](docs/CI.md) | Continuous integration in detail: which jobs a change runs, caches, test shards, nightly checks |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The detail of each engine layer |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | Standing decisions: scope, platform, dependencies, port features, build policy |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | Index of the standing decisions in `docs/decisions/`: scope, platform, dependencies, port features, build policy |
 | [docs/SIMULATION.md](docs/SIMULATION.md) | Determinism, parity tiers, checksums, behaviour checks |
 | [docs/MODS.md](docs/MODS.md) | Mod loading and compatibility |
 

@@ -8,7 +8,7 @@
 //                display size or preset changes) and the render size XeSS wants (xessGetOptimalInputResolution);
 //   dispatch():  scene colour (render size) + TaaPass::upscale_motion() / upscale_depth() -> output() (display size, RGBA16F
 //                storage image, left in General), with the frame's jitter - the same inputs as FSR.
-// Colour: the frame graph's 8-bit back-buffer colour is display-referred (gamma), so XeSS is told it is LDR
+// Colour: the scene colour is display-referred (gamma, 0..1), so XeSS is told it is LDR
 // (XESS_INIT_FLAG_LDR_INPUT_COLOR, exposure 1, no auto exposure) - XeSS's documented "after tone mapping" mode.
 // Motion vectors: render pixels, current -> previous (velocity scale 1). Depth: 0..1, not inverted.
 #pragma once

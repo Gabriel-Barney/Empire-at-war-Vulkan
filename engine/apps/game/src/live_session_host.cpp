@@ -14,14 +14,12 @@
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/save_games.hpp"
 #include "alamo/game/game_info.hpp"
-#include "alamo/game/story_playback.hpp"
-#include "alamo/game/story_present.hpp"
+#include "alamo/game/story_capture.hpp"
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/campaign_battles.hpp"
+#include "alamo/sim/campaign_missions.hpp"
 #include "alamo/sim/sim_host.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/sim/story_session.hpp"
-#endif
 
 namespace alamo::game {
 
@@ -42,7 +40,8 @@ BattleEndFacts capture_battle_end_facts(const GameSession& session, int32_t me) 
     const sim::CampaignBattles* cb = session.battles();
     if (!cb) return f;
     const galactic::GalacticSim* g = session.galaxy();
-    const sim::CampaignBattles::LastBattleEnd& end = cb->last_battle_end();
+    const auto quit = session.spec().kind == SessionKind::Skirmish ? cb->quit_battle(me) : std::nullopt;
+    const sim::CampaignBattles::LastBattleEnd& end = quit ? quit->end : cb->last_battle_end();
     if (end.valid) {
         f.valid = true;
         f.winner = end.winner;
@@ -53,7 +52,7 @@ BattleEndFacts capture_battle_end_facts(const GameSession& session, int32_t me) 
         const int32_t other = end.winner == me ? (end.winner == end.attacker ? end.defender : end.attacker) : end.winner;
         f.music_faction = resolve_winner_faction(session, other);
     }
-    for (const sim::BattleHostState::RemovalRecord& r : cb->last_battle_losses()) f.losses.push_back({r.owner, r.object_type});
+    for (const sim::BattleHostState::RemovalRecord& r : quit ? quit->losses : cb->last_battle_losses()) f.losses.push_back({r.owner, r.object_type});
     f.local_benefits_from_corruption = g && benefits_from_corruption(*g, me);
     return f;
 }
@@ -75,7 +74,7 @@ LiveBattleEndSnapshot capture_battle_end(const GameSession& session, int32_t loc
             end.victory = (le.winner == local_player);
             end.winner_faction = resolve_winner_faction(session, le.winner);
         }
-        end.skipped_dialog = b->linked_presentation().last_battle_skipped_dialog;
+        end.skipped_dialog = b->missions().linked_presentation().last_battle_skipped_dialog;
         end.battle_log = b->log();
         end.ai_log = b->ai_log();
     }
@@ -83,13 +82,10 @@ LiveBattleEndSnapshot capture_battle_end(const GameSession& session, int32_t loc
     return end;
 }
 
-bool write_battle_autosave_on_owner(GameSession& session, uint64_t gen, const std::string& saves_dir,
-                                    const std::string& session_title, int64_t autosave_time, bool& out_ok,
-                                    std::string& out_path, std::string& out_err) {
-    out_ok = false;
-    out_path.clear();
-    out_err.clear();
-    if (saves_dir.empty() || !session.in_battle() || !session.check_save().empty()) return false;
+// The battle-entry [AutoSave] without the host's display; null when the session cannot be saved.
+std::shared_ptr<SaveCheckpointResult> capture_battle_autosave(GameSession& session, uint64_t gen, const std::string& saves_dir,
+                                                              const std::string& session_title, int64_t autosave_time) {
+    if (saves_dir.empty() || !session.in_battle() || !session.check_save().empty()) return nullptr;
     SaveCheckpointRequest req;
     req.session_generation = gen;
     req.mode_instance = session.active_mode_instance();
@@ -98,7 +94,19 @@ bool write_battle_autosave_on_owner(GameSession& session, uint64_t gen, const st
     req.saved_at = autosave_time;
     req.dir = saves_dir;
     req.autosave = true;
-    SaveCheckpointResult cp = capture_save_checkpoint(session, req);
+    return std::make_shared<SaveCheckpointResult>(capture_save_checkpoint(session, req));
+}
+
+// A session that starts in its battle: a new game, so there is no display to add yet.
+bool write_battle_autosave_on_owner(GameSession& session, uint64_t gen, const std::string& saves_dir,
+                                    const std::string& session_title, int64_t autosave_time, bool& out_ok,
+                                    std::string& out_path, std::string& out_err) {
+    out_ok = false;
+    out_path.clear();
+    out_err.clear();
+    const auto checkpoint = capture_battle_autosave(session, gen, saves_dir, session_title, autosave_time);
+    if (!checkpoint) return false;
+    SaveCheckpointResult& cp = *checkpoint;
     if (!cp.ok) {
         out_err = std::move(cp.err);
         return false;
@@ -139,15 +147,12 @@ std::shared_ptr<const render::GalacticPanelSnapshot> capture_galactic_panels_on_
 }
 
 LiveBattleEnterSnapshot build_battle_enter(const GameSession& session, uint64_t mode_instance, bool from_save,
-                                           bool autosave_ok, const std::string& autosave_path,
                                            std::shared_ptr<const void> start_info) {
     LiveBattleEnterSnapshot enter;
     enter.active = true;
     enter.mode_instance = mode_instance;
     enter.frame = session.host().frame();
     enter.from_save = from_save;
-    enter.autosave_written = autosave_ok;
-    enter.autosave_path = autosave_path;
     enter.start_info = std::move(start_info);
     if (const sim::TacticalMode* tm = session.host().modes().top_tactical()) {
         enter.space = (tm->kind() == objects::ModeKind::Space);
@@ -160,16 +165,14 @@ LiveBattleEnterSnapshot build_battle_enter(const GameSession& session, uint64_t 
             enter.linked = req->linked;
             enter.story_map = req->story_map;
             if (const auto* cb = session.battles(); cb && req->linked) {
-                enter.presentation_a = cb->linked_presentation().presentation_a;
-                enter.presentation_b = cb->linked_presentation().presentation_b;
+                enter.presentation_a = cb->missions().linked_presentation().presentation_a;
+                enter.presentation_b = cb->missions().linked_presentation().presentation_b;
             }
         }
     }
-#ifdef ALAMO_SIM_HAVE_STORY
     if (const sim::StorySession* story = session.host().story()) {
         enter.battle_plots = story->tactical_plots_file();
     }
-#endif
     return enter;
 }
 
@@ -183,7 +186,6 @@ std::optional<LiveCampaignEndSnapshot> check_campaign_end_on_owner(GameSession& 
     std::string lc_name;
     int32_t lc_side = -1;
     int32_t lc_diff = 1;
-#ifdef ALAMO_SIM_HAVE_STORY
     if (sim::StorySession* story = session.host().story()) {
         if (std::optional<sim::StoryLoadCampaign> lc = story->take_load_campaign()) {
             have_load_campaign = true;
@@ -192,7 +194,6 @@ std::optional<LiveCampaignEndSnapshot> check_campaign_end_on_owner(GameSession& 
             lc_diff = lc->difficulty;
         }
     }
-#endif
     const int32_t outcome = galactic::victory_outcome(*g, local_player);
     if (outcome == 0 && !have_load_campaign) return std::nullopt;
 
@@ -234,21 +235,11 @@ std::optional<LiveCampaignEndSnapshot> check_campaign_end_on_owner(GameSession& 
 }  // namespace
 
 struct LiveSessionHost::OwnerStoryCursors {
-    StoryPlayback playback;
-    uint64_t battle_seq = 0;
-    bool prev_in_battle = false;
-    size_t lua_event_cursor = 0;
-    size_t particle_cursor = 0;
-    std::vector<size_t> dialog_load_cursors;
-    const void* last_dialog_tactical = nullptr;
-    size_t tactical_dialog_load_cursor = 0;
-    size_t dialog_log_cursor = 0;
-    size_t lua_message_cursor = 0;
-    size_t corruption_speech_seen = 0;  // #2041: capture_galactic_feedback's CampaignBattles::corruption_speech position
+    StoryCapture story;
+    size_t corruption_speech_seen = 0;  // #2041: capture_galactic_feedback's CampaignMissions::corruption_speech position
     uint64_t cinematic_mode = 0;        // #2067: the battle mode instance ScriptCinematics belongs to
 };
 
-#ifdef ALAMO_SIM_HAVE_STORY
 namespace {
 // #2067: what App::script_cinematic_event / lua_presentation do inline, on the owner's battle: this tick's
 // Cinematic_Hyperspace_In calls go to the session's ScriptCinematics (the capture's hides read it), and the arrival
@@ -283,157 +274,14 @@ void run_script_cinematics(GameSession& session, uint64_t& cinematic_mode, const
         if (st.alive(h)) out.push_back({false, static_cast<uint64_t>(id), st.owner(h), -1, st.position(h)});
     }
 }
-}  // namespace
-#endif
 
-void LiveSessionHost::capture_story_delta_on_owner(const GameSession& session, const StoryTextLookup& text_lookup,
-                                                   bool loaded_presentation_present, OwnerStoryCursors& cursors,
-                                                   LiveStoryState& out_state, LiveStoryBatch& out_batch,
-                                                   std::vector<HolocronRecord>& out_holocron,
-                                                   bool& out_holocron_valid) {
-    out_state = LiveStoryState{};
-    out_state.session_paused = session.paused();
-    out_state.pause_requested = session.pause_requested();
-    out_state.fast_forward = session.fast_forward();
-    out_state.galaxy_paused = session.galaxy() && session.galaxy()->paused();
-    out_state.host_frame = session.host().frame();
-    const bool in_battle = session.in_battle();
-    if (in_battle && !cursors.prev_in_battle) ++cursors.battle_seq;
-    cursors.prev_in_battle = in_battle;
-    const galactic::GalacticSim* g = session.galaxy();
-    if (const auto b = sim::live_battle_view(session.battle())) {
-        out_state.battle_frame = b->frame();
-        // #2068: the countdown column's retreat timer (App::build_countdown_column)
-        const int32_t rp = b->retreating_player();
-        const float left = b->retreat_seconds_left();
-        if (g && rp >= 0 && left >= 0.0f && static_cast<size_t>(rp) < g->players().size()) {
-            const uint32_t fi = g->players()[static_cast<size_t>(rp)].faction;
-            if (fi < g->rules().factions.size()) {
-                const galactic::FactionRules& fr = g->rules().factions[fi];
-                out_state.retreat_player = rp;
-                out_state.retreat_seconds = left;
-                out_state.retreat_land = !b->is_space();
-                out_state.retreat_faction_label =
-                    std::string(fr.xml_text(out_state.retreat_land ? "Land_Retreat_Countdown_Text_ID" : "Space_Retreat_Countdown_Text_ID"));
-                out_state.retreat_faction_rgba =
-                    std::string(fr.xml_text(out_state.retreat_land ? "Land_Retreat_Countdown_Color_RGBA" : "Space_Retreat_Countdown_Color_RGBA"));
-            }
-        }
-    }
-    if (g) {
-        out_state.galactic_day = static_cast<uint64_t>(g->galactic_day());
-        for (const galactic::PlanetState& p : g->planets())  // #2068: the countdown column's build timers
-            for (const auto& q : p.queue) {
-                if (q.empty()) continue;
-                const galactic::BuildEntry& e = q.front();
-                if (e.type >= g->rules().types.size() || !g->rules().types[e.type].build_countdown_timer) continue;
-                out_state.build_timers.push_back(
-                    {static_cast<int32_t>(e.type), galactic::econ::timer_remaining_seconds(e.start, e.duration, g->frame())});
-            }
-    }
-    out_state.skirmish_map_planet = session.skirmish_map_planet();
-
-    out_batch = LiveStoryBatch{};
-    const sim::TacticalMode* tm = in_battle ? session.host().modes().top_tactical() : nullptr;
-    const uint8_t tac_mode = (!in_battle || (tm && tm->kind() == objects::ModeKind::Space)) ? uint8_t{1} : uint8_t{2};
-    out_holocron_valid = false;
-
-#ifdef ALAMO_SIM_HAVE_STORY
-    const sim::StorySession* story = session.host().story();
-    if (!story) return;
-    out_state.story_running = true;
-    const lua::StoryModel* tac = story->tactical_model();
-    out_state.has_tactical_story = tac != nullptr;
-    out_state.esc_goes_to_story = story->esc_goes_to_story();
-    out_state.zoom_gate_allowed = story->gui_event_allowed(4);
-    for (size_t set = 0; set < story->plot_set_count(); ++set) {  // #2068: App::build_story_pointers' highlights
-        if (story->plot_set_player(set) != session.local_player()) continue;
-        for (const lua::StoryHighlight& hl : story->model(set).highlights()) out_state.story_highlights.push_back(hl.object_id);
-        for (const lua::StoryBlip& b : story->model(set).blips())
-            if (b.name.empty()) out_state.story_highlights.push_back(b.object_id);
-    }
-    {  // #2036: the story's Lua warnings and script errors, printed by App::story_lua_log as inline play does
-        const std::vector<std::string>& msgs = story->lua_messages();
-        if (cursors.lua_message_cursor > msgs.size()) cursors.lua_message_cursor = 0;
-        out_batch.lua_messages.assign(msgs.begin() + static_cast<ptrdiff_t>(cursors.lua_message_cursor), msgs.end());
-        cursors.lua_message_cursor = msgs.size();
-    }
-
-    // 1. PresentationLog delta events + particles + current PresentationState flags.
-    if (const lua::PresentationLog* log = story->presentation()) {
-        const lua::PresentationState& ps = log->state();
-        out_state.controls_locked = ps.controls_locked;
-        out_state.cinematic_mode = ps.cinematic_mode;
-        out_state.cinematic_camera = ps.camera == lua::CameraMode::Cinematic;
-
-        const auto& evs = log->events();
-        if (cursors.lua_event_cursor > evs.size()) cursors.lua_event_cursor = 0;
-        if (cursors.lua_event_cursor < evs.size()) {
-            out_batch.lua_events.assign(evs.begin() + static_cast<ptrdiff_t>(cursors.lua_event_cursor), evs.end());
-            cursors.lua_event_cursor = evs.size();
-        }
-        const auto& fx = log->particle_effects();
-        if (cursors.particle_cursor > fx.size()) cursors.particle_cursor = 0;
-        if (cursors.particle_cursor < fx.size()) {
-            out_batch.particle_effects.assign(fx.begin() + static_cast<ptrdiff_t>(cursors.particle_cursor), fx.end());
-            cursors.particle_cursor = fx.size();
-        }
-    }
-
-    // 2. Fired StoryRewards delta (using StoryPlayback for exact inline parity on fresh vs loaded saves).
-    std::vector<StoryPlayback::Plot> plots;
-    plots.reserve(story->plot_set_count());
-    for (size_t set = 0; set < story->plot_set_count(); ++set) {
-        plots.push_back({story->model(set).fired(), story_plot_presented(story->plot_set_player(set))});
-    }
-    StoryPlayback::Plot tactical{};
-    if (tac) tactical = {tac->fired(), story_plot_presented(story->tactical_player())};
-    const auto start = StoryPlayback::start(session.loaded(), session.loaded() && loaded_presentation_present);
-    const auto pending = cursors.playback.consume(plots, tactical, tac, cursors.battle_seq, start);
-    out_batch.stop_advisor = pending.stop_advisor;
-    for (const lua::StoryFired* f : pending.lasting) {
-        out_batch.rewards.push_back(capture_story_reward_copy(*f, 0, text_lookup, false, true, false));
-    }
-    for (const lua::StoryFired* f : pending.galactic) {
-        out_batch.rewards.push_back(capture_story_reward_copy(*f, 0, text_lookup, false, false, false));
-    }
-    for (const lua::StoryFired& f : pending.tactical) {
-        out_batch.rewards.push_back(capture_story_reward_copy(f, tac_mode, text_lookup, false, false, true));
-    }
-
-    // 3. Dialog script load requests delta.
-    auto drain_loads = [&](const lua::StoryModel& m, size_t& cursor) {
-        const std::vector<std::string>& names = m.dialog_loads();
-        if (cursor > names.size()) cursor = 0;
-        for (; cursor < names.size(); ++cursor) out_batch.dialog_loads.push_back(names[cursor]);
-    };
-    cursors.dialog_load_cursors.resize(story->plot_set_count(), 0);
-    for (size_t set = 0; set < story->plot_set_count(); ++set) {
-        drain_loads(story->model(set), cursors.dialog_load_cursors[set]);
-    }
-    if (tac != cursors.last_dialog_tactical) {
-        cursors.last_dialog_tactical = tac;
-        cursors.tactical_dialog_load_cursor = 0;
-    }
-    if (tac) drain_loads(*tac, cursors.tactical_dialog_load_cursor);
-
-    // 4. StoryDialog log entries delta + Holocron records snapshot.
-    if (const lua::StoryHolocron* holo = story->holocron()) {
-        const auto& dlog = holo->log();
-        if (cursors.dialog_log_cursor > dlog.size()) cursors.dialog_log_cursor = 0;
-        for (; cursors.dialog_log_cursor < dlog.size(); ++cursors.dialog_log_cursor) {
-            out_batch.dialog_entries.push_back(copy_story_dialog_entry(*holo, dlog[cursors.dialog_log_cursor]));
-        }
-        out_holocron = copy_holocron_records(*holo);
-        out_holocron_valid = true;
-    }
-#else
-    (void)text_lookup;
-    (void)loaded_presentation_present;
-    (void)tac_mode;
-    (void)out_holocron;
-#endif
+// Dedicated readers also need an owned copy of the full mission summary between ticks.
+std::optional<std::vector<HolocronRecord>> capture_holocron(const GameSession& session) {
+    if (const auto* story = session.host().story())
+        if (const auto* holo = story->holocron()) return copy_holocron_records(*holo);
+    return std::nullopt;
 }
+}  // namespace
 
 struct LiveSessionHost::State {
     mutable std::mutex mu;
@@ -467,6 +315,24 @@ struct LiveSessionHost::State {
     std::shared_ptr<const SimOwnerPublication> step_pub;
     uint64_t step_seq = 0;
     SimOwner* active_owner = nullptr;  // guarded by mu; cleared before join returns
+
+    bool capture_galaxy(const LiveSessionConfig& cfg, uint64_t gen, const GameSession& session, jobs::JobSystem& js,
+                        std::shared_ptr<const void>& payload, size_t& bytes, std::string& err) {
+        std::shared_ptr<const render::GalacticPanelSnapshot> panels;
+        if (cfg.galactic_capture_fn) {
+            if (!cfg.galactic_capture_fn(session, js, panels, payload, bytes, err)) return false;
+        } else {
+            panels = capture_galactic_panels_on_owner(session, cfg.data);
+            payload = panels;
+            bytes = panels ? sizeof(render::GalacticPanelSnapshot) : 0;
+        }
+        std::lock_guard<std::mutex> lk(mu);
+        if (session_generation == gen)
+            latest_galactic_panels = std::move(panels);
+        else if (staged_replace_snapshot && gen > session_generation)
+            staged_replace_panels = std::move(panels);  // the candidate's initial publication precedes promotion
+        return true;
+    }
 };
 
 LiveSessionHost::LiveSessionHost() : state_(std::make_shared<State>()) {}
@@ -502,19 +368,15 @@ bool LiveSessionHost::handle_post_tick_on_owner(GameSession& session, uint64_t m
     // Always capture owner-side story presentation, Lua GUI, dialog, and holocron deltas before mode transitions.
     {
         LiveStoryState story_st;
-        LiveStoryBatch story_batch;
-        std::vector<HolocronRecord> holo_recs;
-        bool holo_valid = false;
-        capture_story_delta_on_owner(session, cfg.story_text, false, cursors, story_st, story_batch, holo_recs, holo_valid);
+        auto story_batch = cursors.story.capture(session, cfg.story_text, story_st);
+        auto holo_recs = capture_holocron(session);
         story_batch.galactic_feedback = capture_galactic_feedback(session, local_player, cursors.corruption_speech_seen);
-#ifdef ALAMO_SIM_HAVE_STORY
         run_script_cinematics(session, cursors.cinematic_mode, story_batch.lua_events, story_batch.cinematic_sounds);
-#endif
         std::lock_guard<std::mutex> lk(state_->mu);
         if (state_->session_generation == my_gen) {
             state_->story_state = story_st;
             if (!story_batch.empty()) state_->pending_story.append(std::move(story_batch));
-            if (holo_valid) state_->holocron_records = std::move(holo_recs);
+            if (holo_recs) state_->holocron_records = std::move(*holo_recs);
         }
     }
 
@@ -523,30 +385,25 @@ bool LiveSessionHost::handle_post_tick_on_owner(GameSession& session, uint64_t m
 
     // 1. Galaxy -> Battle transition on the SAME SimOwner (never restarts SimOwner).
     if (!was_in_battle && now_in_battle) {
-        bool as_ok = false;
-        std::string as_path;
-        std::string as_err;
-        if (!cfg.saves_dir.empty()) {
-            (void)write_battle_autosave_on_owner(session, my_gen, cfg.saves_dir, cfg.session_title, cfg.autosave_time,
-                                                 as_ok, as_path, as_err);
-        }
+        auto autosave = capture_battle_autosave(session, my_gen, cfg.saves_dir, cfg.session_title, cfg.autosave_time);
         std::shared_ptr<const void> start_info;
         if (cfg.on_battle_enter && !cfg.on_battle_enter(session, start_info, err)) {
             return false;
         }
-        LiveBattleEnterSnapshot enter = build_battle_enter(session, now_mode, false, as_ok, as_path, std::move(start_info));
+        LiveBattleEnterSnapshot enter = build_battle_enter(session, now_mode, false, std::move(start_info));
         SimOwner* to_hold = nullptr;
         {
             std::lock_guard<std::mutex> lk(state_->mu);
             if (state_->session_generation != my_gen) return true;
             state_->mode_instance = now_mode;
             state_->in_battle = true;
-            state_->autosave_written = as_ok;
-            state_->autosave_path = as_path;
-            state_->autosave_error = as_err;
+            state_->autosave_written = false;
+            state_->autosave_path.clear();
+            state_->autosave_error.clear();
             state_->battle_end.reset();
-            state_->battle_enter = enter;
+            state_->battle_enter = enter;  // without the autosave: battle_enter() outlives it
             state_->pending_battle_enter = std::move(enter);
+            state_->pending_battle_enter->autosave = std::move(autosave);
             if (cfg.hold_on_battle_enter) to_hold = state_->active_owner;
         }
         if (to_hold) to_hold->set_tick_hold(true);
@@ -557,7 +414,7 @@ bool LiveSessionHost::handle_post_tick_on_owner(GameSession& session, uint64_t m
     if (was_in_battle && !now_in_battle) {
         if (cfg.on_battle_exit) cfg.on_battle_exit(session);
         const sim::CampaignBattles* cb = session.battles();
-        const bool skipped = cb && cb->linked_presentation().last_battle_skipped_dialog;
+        const bool skipped = cb && cb->missions().linked_presentation().last_battle_skipped_dialog;
         {
             std::lock_guard<std::mutex> lk(state_->mu);
             if (state_->session_generation != my_gen) return true;
@@ -658,14 +515,14 @@ SimOwnerHooks LiveSessionHost::make_hooks(uint64_t gen, bool from_save, const Li
 
         const LoadedSessionSnapshot ready_snap = extract_loaded_session_snapshot(session);
         std::shared_ptr<const render::GalacticPanelSnapshot> initial_panels;
-        if (!session.in_battle()) {
+        if (!session.in_battle() && cfg_copy.skip_initial_capture) {
             initial_panels = capture_galactic_panels_on_owner(session, cfg_copy.data);
         }
         std::optional<LiveBattleEnterSnapshot> initial_enter;
         if (session.in_battle() && session.spec().kind == SessionKind::Campaign) {
             std::shared_ptr<const void> si;
             if (cfg_copy.on_battle_enter && !cfg_copy.on_battle_enter(session, si, ready_err)) return false;
-            initial_enter = build_battle_enter(session, ready_snap.mode_instance, from_save, as_ok, as_path, std::move(si));
+            initial_enter = build_battle_enter(session, ready_snap.mode_instance, from_save, std::move(si));
         }
 
         if (cfg_copy.on_battle_ready && !cfg_copy.on_battle_ready(session, ready_err)) {
@@ -673,11 +530,8 @@ SimOwnerHooks LiveSessionHost::make_hooks(uint64_t gen, bool from_save, const Li
         }
         std::optional<std::vector<uint8_t>> initial_loaded_pres = ready_snap.loaded_presentation;  // taken by the snapshot
         LiveStoryState initial_story_state;
-        LiveStoryBatch initial_story_batch;
-        std::vector<HolocronRecord> initial_holocron;
-        bool initial_holo_valid = false;
-        capture_story_delta_on_owner(session, cfg_copy.story_text, initial_loaded_pres.has_value(), *cursors,
-                                     initial_story_state, initial_story_batch, initial_holocron, initial_holo_valid);
+        auto initial_story_batch = cursors->story.capture(session, cfg_copy.story_text, initial_story_state, initial_loaded_pres.has_value());
+        auto initial_holocron = capture_holocron(session);
 
         if (staged_snap) *staged_snap = ready_snap;
         if (staged_snap != nullptr) {
@@ -694,7 +548,7 @@ SimOwnerHooks LiveSessionHost::make_hooks(uint64_t gen, bool from_save, const Li
             st->latest_galactic_panels = initial_panels;
             st->story_state = initial_story_state;
             st->pending_story = std::move(initial_story_batch);
-            st->holocron_records = initial_holo_valid ? std::move(initial_holocron) : std::vector<HolocronRecord>{};
+            st->holocron_records = initial_holocron ? std::move(*initial_holocron) : std::vector<HolocronRecord>{};
             st->loaded_presentation = std::move(initial_loaded_pres);
             st->active_story_cursors = cursors;
             if (initial_enter) {
@@ -711,7 +565,7 @@ SimOwnerHooks LiveSessionHost::make_hooks(uint64_t gen, bool from_save, const Li
             st->staged_replace_story_state = initial_story_state;
             st->staged_replace_story_batch = std::move(initial_story_batch);
             st->staged_replace_holocron =
-                initial_holo_valid ? std::move(initial_holocron) : std::vector<HolocronRecord>{};
+                initial_holocron ? std::move(*initial_holocron) : std::vector<HolocronRecord>{};
             st->staged_replace_loaded_presentation = std::move(initial_loaded_pres);
             st->staged_replace_story_cursors = cursors;
         }
@@ -735,19 +589,7 @@ SimOwnerHooks LiveSessionHost::make_hooks(uint64_t gen, bool from_save, const Li
             out_bytes = 0;
             return true;
         }
-        // Galactic capture: always refresh immutable GalacticPanelSnapshot for copied-data HUD/tests.
-        std::shared_ptr<const render::GalacticPanelSnapshot> panels =
-            capture_galactic_panels_on_owner(session, cfg_copy.data);
-        if (panels) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            if (st->session_generation == gen) st->latest_galactic_panels = panels;
-        }
-        if (cfg_copy.galactic_capture_fn) {
-            return cfg_copy.galactic_capture_fn(session, js, seq, out_payload, out_bytes, cap_err);
-        }
-        out_payload = std::move(panels);
-        out_bytes = out_payload ? sizeof(render::GalacticPanelSnapshot) : 0;
-        return true;
+        return st->capture_galaxy(cfg_copy, gen, session, js, out_payload, out_bytes, cap_err);
     };
 
     return hooks;
@@ -771,7 +613,7 @@ bool LiveSessionHost::start(LiveSessionConfig cfg, std::string* err) {
     std::unique_ptr<CampaignPollChannel> poll_ch;
     if (want_campaign_poll) {
         const size_t cap = cfg.campaign_poll_capacity == 0 ? CampaignPollChannel::kDefaultCapacity : cfg.campaign_poll_capacity;
-        poll_ch = std::make_unique<CampaignPollChannel>(cap, cfg.campaign_poll_fps_cap);
+        poll_ch = std::make_unique<CampaignPollChannel>(cap, cfg.campaign_poll_fps_cap, cfg.fast_clock);
         poll_ch->set_wake_callback([owner_raw = owner.get()] { owner_raw->wake(); });
     }
 
@@ -787,6 +629,7 @@ bool LiveSessionHost::start(LiveSessionConfig cfg, std::string* err) {
     owner_cfg.crc_cadence = cfg.crc_cadence;
     owner_cfg.max_ticks = cfg.max_ticks;
     owner_cfg.realtime_pacing = cfg.realtime_pacing;
+    owner_cfg.fast_clock = cfg.fast_clock;
     owner_cfg.allow_isolated_profile = cfg.allow_isolated_profile;
     owner_cfg.keep_tick_timings = cfg.keep_tick_timings;
     owner_cfg.start_paused = cfg.start_paused || cfg.hold_on_battle_enter;  // released below, after hold_for_battle_enter
@@ -926,18 +769,7 @@ void LiveSessionHost::publish_between_ticks_on_owner(GameSession& session, uint6
     if (session.in_battle() && cfg.capture_fn) {
         captured = cfg.capture_fn(session, *cfg.sim_js, seq, payload, cap_bytes, cap_err);
     } else if (!session.in_battle()) {
-        auto panels = capture_galactic_panels_on_owner(session, cfg.data);
-        if (panels) {
-            std::lock_guard<std::mutex> lk(state_->mu);
-            if (state_->session_generation == my_gen) state_->latest_galactic_panels = panels;
-        }
-        if (cfg.galactic_capture_fn) {
-            captured = cfg.galactic_capture_fn(session, *cfg.sim_js, seq, payload, cap_bytes, cap_err);
-        } else {
-            payload = std::move(panels);
-            cap_bytes = payload ? sizeof(render::GalacticPanelSnapshot) : 0;
-            captured = payload != nullptr;
-        }
+        captured = state_->capture_galaxy(cfg, my_gen, session, *cfg.sim_js, payload, cap_bytes, cap_err) && payload;
     }
     if (captured) {
         auto pub = std::make_shared<SimOwnerPublication>();
@@ -964,6 +796,13 @@ void LiveSessionHost::publish_if_paused() {
     const uint64_t gen = session_generation();
     (void)owner_->enqueue_session_op([this, gen, cfg_copy = cfg_](GameSession& session) {
         if (session.stopped()) publish_between_ticks_on_owner(session, gen, false, cfg_copy);
+    });
+}
+
+void LiveSessionHost::refresh_hud() {
+    if (!owner_ || !cfg_.refresh_hud_fn) return;
+    (void)owner_->enqueue_session_op([refresh = cfg_.refresh_hud_fn](GameSession& session) {
+        if (session.in_battle()) refresh(session);
     });
 }
 
@@ -1070,6 +909,13 @@ std::shared_ptr<const render::GalacticPanelSnapshot> LiveSessionHost::latest_gal
     return state_->latest_galactic_panels;
 }
 
+bool LiveSessionHost::quit_skirmish() {
+    if (!owner_) return false;
+    return owner_->enqueue_session_op([this, gen = session_generation()](GameSession& session) {
+        record_battle_end_on_owner(session, gen, 0, true);
+    });
+}
+
 bool LiveSessionHost::resume_galaxy_after_battle_end() {
     if (!owner_) return false;
     uint64_t gen = 0;
@@ -1137,6 +983,18 @@ bool LiveSessionHost::commit_saved_crc(CrcRecord rec, uint64_t session_generatio
     return coordinator_.commit_saved_crc(*owner_, gen, std::move(rec));
 }
 
+bool LiveSessionHost::write_battle_autosave(SaveCheckpointResult& checkpoint, const GamePresentationSaveData& pres) {
+    std::string path, err;
+    const bool written = write_checkpoint_file(checkpoint, pres, cfg_.saves_dir, kAutoSaveName, &path, &err);
+    if (written && checkpoint.has_pending_crc)
+        (void)commit_saved_crc(std::move(checkpoint.pending_crc), checkpoint.session_generation);
+    std::lock_guard<std::mutex> lk(state_->mu);
+    state_->autosave_written = written;
+    state_->autosave_path = std::move(path);
+    state_->autosave_error = std::move(err);
+    return written;
+}
+
 bool LiveSessionHost::replace_from_save(std::string save_path, bool allow_different_data,
                                         LoadedSessionSnapshot& out_snap, bool* out_different_data,
                                         std::string* out_err, uint32_t park_timeout_ms) {
@@ -1151,7 +1009,7 @@ bool LiveSessionHost::replace_from_save(std::string save_path, bool allow_differ
     std::unique_ptr<CampaignPollChannel> cand_poll;
     if (cfg_.enable_campaign_poll || cfg_.spec.kind == SessionKind::Campaign || campaign_poll_ != nullptr) {
         const size_t cap = cfg_.campaign_poll_capacity == 0 ? CampaignPollChannel::kDefaultCapacity : cfg_.campaign_poll_capacity;
-        cand_poll = std::make_unique<CampaignPollChannel>(cap, cfg_.campaign_poll_fps_cap);
+        cand_poll = std::make_unique<CampaignPollChannel>(cap, cfg_.campaign_poll_fps_cap, cfg_.fast_clock);
     }
 
     SimOwnerConfig cand_cfg;
@@ -1165,6 +1023,7 @@ bool LiveSessionHost::replace_from_save(std::string save_path, bool allow_differ
     cand_cfg.crc_cadence = cfg_.crc_cadence;
     cand_cfg.max_ticks = cfg_.max_ticks;
     cand_cfg.realtime_pacing = cfg_.realtime_pacing;
+    cand_cfg.fast_clock = cfg_.fast_clock;
     cand_cfg.allow_isolated_profile = cfg_.allow_isolated_profile;
     cand_cfg.keep_tick_timings = cfg_.keep_tick_timings;
     // Keep candidate paused until state_ and coordinator_ are promoted, eliminating any pre-promotion tick race.
@@ -1279,7 +1138,6 @@ bool LiveSessionHost::mark_holocron_read(size_t index) {
     const uint64_t expected_gen = session_generation();
     if (expected_gen == 0) return false;
     return owner_->enqueue_session_op([st, expected_gen, index](GameSession& session) {
-#ifdef ALAMO_SIM_HAVE_STORY
         {
             std::lock_guard<std::mutex> lk(st->mu);
             if (st->session_generation != expected_gen) return;
@@ -1292,12 +1150,6 @@ bool LiveSessionHost::mark_holocron_read(size_t index) {
                 if (st->session_generation == expected_gen) st->holocron_records = std::move(recs);
             }
         }
-#else
-        (void)session;
-        (void)st;
-        (void)expected_gen;
-        (void)index;
-#endif
     });
 }
 

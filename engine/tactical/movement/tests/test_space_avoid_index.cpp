@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "alamo/tactical/movement/space_avoid.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -55,7 +56,7 @@ bool same_bits(float a, float b) { return std::memcmp(&a, &b, sizeof a) == 0; }
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_tactical_movement_avoid_index_tests") {
     AvoidModel plain;
     {
         AvoidModel::Mesh rock;

@@ -24,7 +24,8 @@ C++ at `82cf5ee4`. The same measures at #1705 meet the roadmap targets.
 
 The largest header is `movement_system.hpp` and the largest source is `galactic_hud.cpp` at 2,382 lines.
 The [baseline](../tools/lint/maintainability.txt) gives the reason for each of the nine source exceptions.
-[The check in landing](DEVELOPMENT.md#size-and-coupling-budgets) also keeps lower counts from growing back.
+[The check in landing](DEVELOPMENT.md#size-and-coupling-budgets) stops a count from growing past its budget. Budgets are lowered in
+pull requests of their own.
 
 ## Preplanning
 
@@ -57,7 +58,7 @@ lifetime or edge case can change. High means a difference can affect simulation 
 | 08 | P2 | Isolate launcher test folders | 2–4 | Low | Repeated tags can safely coexist |
 | 09 | P2 | Share materials report escaping | 1–2 | Low | Both reports handle unusual paths consistently |
 | 10 | P3 | Share tactical AI unit service | 5–8 | High | One rule for eligibility after Lua callbacks |
-| 11 | P3 | Share space arrival transitions | 6–10 | High | Both steering modes agree on final facing and arrival |
+| 11 | P3 | Share space arrival transitions (done by [#2323](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/issues/2323)) | 6–10 | High | Both steering modes agree on final facing and arrival |
 | 12 | P3 | Name AI lane write fields | 6–10 | High | Avoid positional errors when queuing host operations |
 | 13 | P3 | Give fleet departure one invalidation point | 2–4 | High | One place defines when the fleet leaves the planet |
 | 14 | P3 | Share full-screen pass layout setup | 4–7 | High | One descriptor contract for gamma and frame fade |
@@ -129,13 +130,9 @@ Follow [the verification rules](../AGENTS.md) for retail, Vulkan and launcher wo
     cursors and request draining with each caller. In `alamo_ai_tactical_tests` exercise a callback
     reserving the next unit and an error on a later call. Verify each scheduling mode against its own
     callback order, diagnostic log and CRCs.
-11. **Arrival.** `MovementSystem::tick_space` in
-    `engine/tactical/movement/src/movement_system_part3.cpp` (418–33, 575–90) repeats final-turn
-    setup and parking. Share that transition after each path commits its pose. Keep eligibility,
-    `frame + 1`, angle wrapping, slowdown and rounding intact. In `alamo_tactical_movement_tests` check
-    zero turn rate, either side of 0.01 degrees and a wrapped heading with steering on and off. Compare
-    arrival ticks and saved continuations per mode. Recheck against [#1612](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/issues/1612)
-    before touching this area. This duplication does not establish the cause of stuck units.
+11. **Arrival.** Done by [#2323](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/issues/2323): planned and steered ships end their flight through `finish_flight` and turn in
+    place through `start_space_turn`, both in `engine/tactical/movement/src/movement_system_space.cpp`.
+    `alamo_tactical_movement_space_flight_tests` runs the same arrival cases against both.
 12. **AI lane.** In `engine/apps/sim/src/battle_ai.cpp`, `wrap_lane_hooks` (484–96, 634–43)
     encodes teleport facing in the eighth argument and immediate facing in the fourth.
     `apply_host_write` (869–71) reads different fields. Build those records with named fields using the
@@ -157,7 +154,7 @@ Follow [the verification rules](../AGENTS.md) for retail, Vulkan and launcher wo
 
 The inventory measured **1,534 files and 669,804 physical lines**. Of 165 files over 1,000 lines,
 79 are in test or test-support directories. Size is a lead. Existing file splits follow
-[the project convention](DECISIONS.md#big-file-splits-are-by-position-with-named-namespace-helpers).
+[the project convention](decisions/code-structure.md#big-file-splits-are-by-position-with-named-namespace-helpers).
 For example, the 809-line `app_hud.cpp` changed in 19 of the last 100 engine commits, compared with
 11 for the 2,675-line `gui_menus.cpp`. The repeated lookup in the smaller file ranks higher.
 

@@ -23,12 +23,10 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/sim/campaign_battles.hpp"
-#include "alamo/sim/session_assembly.hpp"
+#include "alamo/sim/battle_recipe.hpp"
 #include "alamo/vfs/mod_environment.hpp"
 #include "alamo/vfs/vfs.hpp"
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"
-#endif
 #endif
 
 #ifdef ALAMO_SIM_HAVE_BATTLES
@@ -45,12 +43,6 @@ int battle_run(const MapRunOptions& opt, const std::string& data_dir, const Batt
         anim = true;
         bopt.mode = bopt.mode.substr(0, plus);
     }
-#ifndef ALAMO_SIM_HAVE_ANIM
-    if (anim) {
-        std::fprintf(stderr, "--battles %s: this build has no engine/anim\n", bopt_in.mode.c_str());
-        return 2;
-    }
-#endif
     std::unique_ptr<FileProvider> files;
     const vfs::Vfs* vfs_files = nullptr;  // = files when it is a VFS (map listing)
     std::string err;
@@ -113,44 +105,27 @@ int battle_run(const MapRunOptions& opt, const std::string& data_dir, const Batt
         // The session (sim::assemble_session): host, galaxy, animation, battles glue; no story, scoring or galactic AI.
         sim::SessionOptions so;
         so.config = cfg;
-        sim::CampaignBattleOptions& bo = so.battle;
-        bo.conflict.human_choice = bopt.mode == "auto" ? galactic::BattleChoice::AutoResolve : galactic::BattleChoice::Fight;
-        bo.conflict.fight_ai_battles = bopt.mode == "fight-all";
-        bo.tactical = bopt.mode != "auto";
-        bo.battle.retreat_ratio = bopt.retreat_ratio;
-        bo.battle.max_frames = bopt.max_frames;
-        bo.battle.settings = opt.flags.battle;  // #1515
-        so.map_loader = sim::CampaignBattles::file_map_loader(*files);
-#ifdef ALAMO_SIM_HAVE_ANIM
+        sim::campaign_run(so, *files, bopt.mode, opt.flags.battle);
+        so.battle.battle.retreat_ratio = bopt.retreat_ratio;
+        so.battle.battle.max_frames = bopt.max_frames;
         so.animation = anim;
         so.animation_crc = true;
-#endif
         sim::SessionHooks hooks;
         hooks.after_galactic = [](sim::SimHost&, galactic::GalacticSim& g) {
             g.set_emit_events(true);
             return true;
         };
         hooks.battle_options = [&](sim::SimHost&, galactic::GalacticSim&, sim::CampaignBattleOptions& b) {
-            sim::load_tactical_systems(*files, rules, &db.constants(), b, alamo::headless::clash_speech_frames(*files));  // Int-final: weather, retreat, strikes data
-            if (vfs_files) {
-                // the random map picker's candidate table (CU8F_T03_T05_RE §1.1), built on the first pick [port].
-                b.map_candidate_source = sim::map_candidate_source(*files, [v = vfs_files](std::string_view g, bool mod) {
-                    return v->list(g, mod ? vfs::Vfs::kLayerMod : vfs::Vfs::kLayerBase | vfs::Vfs::kLayerMeg);
-                });
-            }
+            sim::load_battle_data(b, *files, rules, db.constants(), vfs_files, alamo::headless::clash_speech_frames(*files));
             return true;
         };
         std::unique_ptr<sim::SimHost> host_holder;
-#ifdef ALAMO_SIM_HAVE_ANIM
         std::unique_ptr<sim::SimAnimation> animation;  // before the battles glue that points at it
-#endif
         std::unique_ptr<sim::CampaignBattles> battles_holder;
         sim::SessionParts parts;
         parts.host = &host_holder;
         parts.battles = &battles_holder;
-#ifdef ALAMO_SIM_HAVE_ANIM
         parts.animation = &animation;
-#endif
         sim::SessionInputs in;
         in.types = &types;
         in.js = &js;

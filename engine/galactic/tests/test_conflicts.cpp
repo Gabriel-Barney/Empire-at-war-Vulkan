@@ -23,6 +23,7 @@
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/galactic/special_systems.hpp"
 #include "alamo/objects/game_object_types.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -357,8 +358,16 @@ void test_auto_resolve_rules() {
         SimRng rng(21u);
         const AutoResolveResult r = auto_resolve(in, ct, k, rng);
         CHECK(r.winner == 1 && r.loser == 0);
-        // k = 4 carried units: m = round(0.667 x 4) = 3 non-hero survivors; the hero always survives.
-        CHECK(r.cargo_survives[0] == 1 && r.cargo_survives[1] == 1 && r.cargo_survives[2] == 1 && r.cargo_survives[3] == 1);
+        // k = 4 carried units: m = round(0.667 x 4) = 3 places, the hero's first (0x60aac0 [H], #2164).
+        CHECK(r.cargo_survives == std::vector<uint8_t>({1, 1, 1, 0}));
+        std::swap(in.cargo[1], in.cargo[3]);  // the hero last in the list
+        CHECK(auto_resolve(in, ct, k, rng).cargo_survives == std::vector<uint8_t>({1, 1, 0, 1}));
+        AutoResolveInput lone = in;  // a single transport has no place, whoever is in it; nor has a side that is not playable
+        lone.cargo = {{0, true}};
+        CHECK(auto_resolve(lone, ct, k, rng).cargo_survives == std::vector<uint8_t>({0}));
+        lone.cargo = {{0, true}, {0, true}, {0, false}};
+        lone.players = {{0, true, false}, {1, true, true}};
+        CHECK(auto_resolve(lone, ct, k, rng).cargo_survives == std::vector<uint8_t>({0, 0, 0}));
         CHECK(r.retreating == 0);
         // Cargo triggered retreat, so the losing side uses retreat attrition.
         const double b = r.budget[0];
@@ -391,6 +400,15 @@ void test_auto_resolve_rules() {
         const AutoResolveResult win = auto_resolve(in, ct, limited, rng);
         CHECK(win.winner == 0 && win.budget[0] >= 300 && win.budget[0] < 600);
         CHECK(win.survives[0] && win.starbase_type[0] == 11u);
+        // One that can afford no level loses its base, though nothing else of it is left (#2164). Inside a battle the base
+        // is the weakest unit, which stays.
+        limited.attrition_allowance = 100.0f;
+        for (const bool from_tactical : {false, true}) {
+            in.from_tactical = from_tactical;
+            const AutoResolveResult broke = auto_resolve(in, ct, limited, rng);
+            CHECK(broke.winner == 0 && broke.survives[0] == (from_tactical ? 1 : 0));
+            CHECK(broke.starbase_type[0] == (from_tactical ? 10u : kNoIndex));
+        }
     }
 }
 
@@ -682,6 +700,16 @@ void test_force_split() {
     w.cm->split_space_forces(pEmpire, units, f, tCorvette, false, {});
     CHECK(f.reserve.size() == 8);
     CHECK(f.start.size() == 2 && f.start[0] == units[0] && f.start[1] == units[3]);
+
+    // #2147 [H]: transports start first, up to the cap in a count of their own, and leave the ships' share alone.
+    c.types[tInfantry].space_transport = tCorvette;
+    c.factions[0].space_unit_cap = 2.0f;
+    units = {mk(tCorvette), mk(tInfantry), mk(tCorvette), mk(tInfantry), mk(tInfantry), mk(tCorvette)};
+    w.cm->split_space_forces(pEmpire, units, f);
+    CHECK(f.start.size() == 4 && f.start[0] == units[1] && f.start[1] == units[3]);
+    CHECK(f.reserve.size() == 2 && f.reserve[0] == units[4] && f.reserve[1] == units[0]);
+    w.cm->split_space_forces(pEmpire, units, f, tFrigate, true, {units[2]});  // behind a lead they all wait
+    CHECK(f.start.size() == 1 && f.start[0] == units[2] && f.reserve.size() == 5);
 }
 
 // ---- 4. conflict flow ---------------------------------------------------------------------------------------------
@@ -1890,6 +1918,63 @@ void test_p4_resolve_battle() {
     CHECK(std::count(reported.begin(), reported.end(), std::pair{pEmpire, static_cast<uint32_t>(tSB1)}) == 1);
 }
 
+// #2528: reserves belong to the invasion record too. A victory should leave excess companies in orbit.
+void test_invasion_survivor_limit() {
+    for (bool tactical : {false, true}) {
+        // Vary both the cap and the number of slots occupied before the battle.
+        for (const auto& [limit, present] : {std::pair{10, 0}, std::pair{5, 1}, std::pair{1, 1}, std::pair{0, 0}}) {
+            std::vector<StartingForce> forces{{pEmpire, rB, tBarracks}};
+            for (int i = 0; i < 11; ++i) forces.push_back({pUnder, rB, tInfantry});
+            World w(forces, tactical);
+            w.rules.constants.max_ground_forces_on_planet = limit;
+            w.rules.types[tInfantry].ai_combat_power = 1000.0f;
+            auto& sim = w.sim;
+            const auto& planet = sim.planets()[rB];
+            std::vector<ObjectHandle> troops = planet.surface;
+            CHECK(troops.size() == 11);
+            if (present) troops.pop_back();
+            const int32_t slots = limit - present;
+            CHECK(sim.launch_units(pUnder, rB, troops) == commands::RejectReason::None);
+            w.cm->config().human_choice = BattleChoice::Fight;
+            w.cm->start_battle = [](const BattleRequest&) { return true; };
+            CHECK(sim.invade(pUnder, rB, troops) == commands::RejectReason::None);
+            CHECK(w.cm->land_queue().size() == 1);
+            const auto invaders = w.cm->land_queue().front().units;
+            CHECK(invaders.size() == troops.size());
+            sim.update();
+            if (tactical) {
+                CHECK(w.cm->battle_active());
+                BattleResult result;
+                result.winner = pUnder;
+                result.destroyed = planet.structures;
+                result.landed = {invaders.front()};
+                w.cm->finish_battle(result);
+            }
+            CHECK(w.cm->log().size() == 1 && w.cm->log().front().winner == pUnder);
+            CHECK(sim.surface_forces(rB) == limit);
+            int32_t landed = 0;
+            for (const auto& event : sim.events())
+                if (event.kind == GalacticEventKind::UnitsLanded && event.planet == rB && event.player == pUnder)
+                    landed += event.value;
+            CHECK(landed == slots);
+            for (size_t i = 0; i < invaders.size(); ++i) {
+                const ObjectHandle unit = invaders[i];
+                CHECK(w.store.alive(unit) && w.store.owner(unit) == pUnder);
+                const bool on_ground = i < static_cast<size_t>(slots);
+                CHECK(std::count(planet.surface.begin(), planet.surface.end(), unit) == (on_ground ? 1 : 0));
+                int in_orbit = 0;
+                for (uint32_t f : sim.fleets_at(rB, pUnder)) {
+                    const auto& members = sim.fleets()[f].contents;
+                    if (std::find(members.begin(), members.end(), unit) != members.end()) ++in_orbit;
+                }
+                CHECK(in_orbit == (on_ground ? 0 : 1));
+            }
+            sim.update();
+            if (limit > 0) CHECK(planet.owner == pUnder);
+        }
+    }
+}
+
 void test_land_invasion() {
     World w({{pEmpire, rB, tInfantry}, {pUnder, rB, tFrigate}, {pUnder, rB, tInfantry}, {pUnder, rB, tInfantry},
              {pUnder, rB, tInfantry}},
@@ -2587,8 +2672,6 @@ void test_land_skirmish_unit_cap() {
     CHECK(f.unit_cap_for_players(4.5f) < f.unit_cap_for_players(2.0f));  // never rises with more players
 }
 
-}  // namespace
-
 // story t07 (BT §2.9.6): LINK_TACTICAL Param12 at the end of a linked battle. The human Empire attacks the AI Underworld at
 // B (land: two infantry and a barracks on the surface; space: a frigate fleet). The loser would retreat (R = defender);
 // with a resolution won by the human that retreat is skipped and the resolution runs instead. An AI winner: nothing.
@@ -2709,7 +2792,9 @@ void test_linked_sandbox_split() {
     }
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_galactic_conflict_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("contrast\n");
     test_contrast_parse();
@@ -2745,6 +2830,7 @@ int main() {
     test_change_owner_evacuates_local_player();  // #189
     std::printf("land invasion\n");
     test_land_invasion();
+    test_invasion_survivor_limit();
     test_land_planet_combatant();  // #558
     test_fleet_land_on_foreign_surface();
     test_garrison_lift();

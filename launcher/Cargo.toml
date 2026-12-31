@@ -52,3 +52,10 @@ opt-level = 3
 opt-level = 3
 lto = "thin"
 strip = true
+
+# Used by `dev.cmd launcher-test` (local and CI): keeps release optimization without ThinLTO
+# so test builds stay fast and never disturb `target/release`.
+[profile.test-fast]
+inherits = "release"
+lto = false
+strip = false

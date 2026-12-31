@@ -255,7 +255,6 @@ void TaaPass::shutdown() {
 
 bool TaaPass::ensure_pipelines(VkFormat scene_format) {
     if (resolve_ && sharpen_ && depth_ && sharpen_format_ == scene_format) return true;
-    // A colour format change (RendererCore::set_color_format) happens with the GPU idle, so the old pipelines are unused.
     destroy_pipelines();
     const std::vector<uint32_t> vs = rhi::spirv_from_bytes({g_taa_vs, sizeof(g_taa_vs)});
     const std::vector<uint32_t> ps_r = rhi::spirv_from_bytes({g_taa_ps_resolve, sizeof(g_taa_ps_resolve)});
@@ -330,9 +329,8 @@ bool TaaPass::ensure_velocity_pipelines(VkFormat depth_format) {
 }
 
 bool TaaPass::ensure_history(VkExtent2D ext) {
-    if (history_[0].has_color() && history_[0].extent().width == ext.width && history_[0].extent().height == ext.height)
-        return true;
-    if (history_[0].has_color()) ctx_->wait_idle();  // render() resizes on the frame thread; old images may be in flight
+    // velocity_ is there without a history after an upscaler frame (ensure_fsr_targets), and frames in flight may still read it.
+    if (!detail::must_create(*ctx_, graph::resize({detail::size_of(history_[0]), detail::size_of(velocity_)}, ext))) return true;
     for (int i = 0; i < 2; ++i) {
         history_[i].shutdown();
         depth_history_[i].shutdown();
@@ -504,8 +502,7 @@ void TaaPass::record_velocity(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi
 }
 
 bool TaaPass::ensure_reactive(VkExtent2D ext) {
-    if (reactive_.has_color() && reactive_.extent().width == ext.width && reactive_.extent().height == ext.height) return true;
-    if (reactive_.has_color()) ctx_->wait_idle();  // resize on the frame thread: the old mask may be in flight
+    if (!detail::must_create(*ctx_, graph::resize({detail::size_of(reactive_)}, ext))) return true;
     reactive_.shutdown();
     rhi::RenderTargetDesc d;
     d.color = rhi::from_vk(kReactiveFormat);
@@ -561,8 +558,8 @@ bool TaaPass::record_reactive(rhi::Frame& frame, VkCommandBuffer cmd, rhi::Rende
     return true;
 }
 
-bool TaaPass::resolve(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, float sharpen, float weight,
-                      VkDescriptorSet hot_set0, SceneHook* reactive, const ViewMatrices* view) {
+bool TaaPass::resolve(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, const graph::Pass& pass, float sharpen,
+                      float weight, VkDescriptorSet hot_set0, SceneHook* reactive, const ViewMatrices* view) {
     history_valid_ = false;  // set again below once the new history is written
     if (!scene.has_color() || !scene.has_depth()) return false;
     const VkExtent2D ext = scene.extent();
@@ -665,12 +662,8 @@ bool TaaPass::resolve(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget&
     fn.vkCmdDraw(cmd, 3, 1, 0, 0);
     depth_dst.end_rendering(fn, cmd);
     depth_dst.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
-    // 3. Sharpen history[cur] -> scene colour (depth back to an attachment for the next frame's first pass).
-    scene.transition_depth(fn, cmd, rhi::ImageState::DepthAttachment);
-    rhi::RenderingOps overwrite;
-    overwrite.depth = false;
-    overwrite.color_load = rhi::LoadOp::DontCare;
-    detail::begin_target(fn, cmd, scene, overwrite);
+    // 3. Sharpen history[cur] -> scene colour.
+    detail::begin_target(fn, cmd, scene, detail::rendering_ops(pass));
     fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, sharpen_);
     fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_sharpen_, 0, 1, &ss, 0, nullptr);
     fn.vkCmdPushConstants(cmd, layout_sharpen_, kPushStages, 0, sizeof pc, &pc);
@@ -685,11 +678,9 @@ bool TaaPass::resolve(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget&
 // ------------------------------------------------------------------------------------------- [port] FSR inputs
 
 bool TaaPass::ensure_fsr_targets(VkExtent2D ext) {
-    auto same = [&](const rhi::RenderTarget& t) {
-        return t.has_color() && t.extent().width == ext.width && t.extent().height == ext.height;
-    };
-    if (same(upscale_motion_) && same(upscale_depth_) && same(velocity_)) return true;
-    if (upscale_motion_.has_color() || velocity_.has_color()) ctx_->wait_idle();  // resize: old images may be in flight
+    if (!detail::must_create(*ctx_, graph::resize({detail::size_of(upscale_motion_), detail::size_of(upscale_depth_),
+                                                  detail::size_of(velocity_)}, ext)))
+        return true;
     struct Spec {
         rhi::RenderTarget* t;
         VkFormat f;
@@ -828,8 +819,6 @@ bool TaaPass::upscale_inputs(rhi::Frame& frame, VkCommandBuffer cmd, rhi::Render
     fn.vkCmdDraw(cmd, 3, 1, 0, 0);
     fn.vkCmdEndRendering(cmd);
     transition_outs(rhi::ImageState::ShaderRead);
-    // #1482: transition scene depth back to DepthAttachment so Frame N+1's depth-stencil clear/writes wait on this read.
-    scene.transition_depth(fn, cmd, rhi::ImageState::DepthAttachment);
     prev_ = cam_;
     history_valid_ = true;
     return true;

@@ -18,6 +18,19 @@ Both tactical battle end (`0x878e2`) and galactic auto-resolve end (`0x88050`, r
 | Tactical (`0x878e2`) | `0` (`0x87923`) | `IDC_DIALOG_CLOSE_BUTTON`, `IDC_LAND_INVADE_BUTTON`, `IDC_STATIC_BOUNTY` |
 | Auto-resolve (`0x88050`) | conflict pointer `rcx` (non-null, `0x880d0`) | `IDC_SAVE_REPLAY_BUTTON`, `IDC_DIALOG_CLOSE_BUTTON`, `IDC_LAND_INVADE_BUTTON`, `IDC_STATIC_BOUNTY` |
 
+### 1.0 Keys, and Esc on the other dialogs that end something (#2272) [H]
+
+A dialog's input function `0x1e2190` closes an open combo box on Esc, else it calls the dialog's callback with event 0. A
+button click is event 1, and another key is event 0xe. The callback decides:
+
+| Dialog | Callback | Esc |
+|---|---|---|
+| `IDD_BATTLE_END_DIALOG` | `0x88af0` | event 0 runs the Continue button's code; Enter and Space (0xe) do too |
+| `IDD_CAMPAIGN_SCORE_DIALOG` | `0x93fc0` | as `IDC_QUIT_BUTTON` |
+| `IDD_RETRY_DIALOG` | `0xdcc40` | nothing: it takes only event 1 |
+| `IDD_RETREAT_DIALOG` | `0xdc5d0` | closes it, no retreat |
+| message boxes (`0x99d90`) | `0x9acf0` | closes with result 0 (the buttons are 1 to 3) |
+
 ### 1.1 Battle time (`IDC_TIME_STATIC`, `0x89cca..0x89f70`)
 
 - `0x89cca` compares `qword ptr [0xa61c90]` with `0`, reads elapsed battle milliseconds from `dword ptr [0xb155cc]`

@@ -23,6 +23,7 @@
 #include "alamo/core/log.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/jobs/job_system.hpp"
+#include "alamo/objects/ability_element.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/render/beams.hpp"
@@ -34,9 +35,12 @@
 #include "alamo/render/sim_snapshot.hpp"
 #include "alamo/render/waypoint_lines.hpp"
 #include "alamo/rhi/rhi.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/test/stub_battle_view.hpp"
 #include "alamo/vfs/vfs.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/render/test/gpu.hpp"
 #include "renderer_core.hpp"  // RendererCore inspection points (src/, target alamo_render_internal)
@@ -483,7 +487,9 @@ static void test_frame_resolution() {
     zp.frame = 1234;
     zp.style = render::default_beam_style(render::kBeamLaserZap, {});
     zp.style.bones = {"muzzleB_00", "muzzleB_01", "nope"};
-    f.beams = {tr, ew, sl, zp};
+    auto captured = std::make_shared<render::SimSnapshot>();
+    f.held = captured;
+    captured->beams = {tr, ew, sl, zp};
     const std::vector<render::BeamInstance> out = render::beams_from_frame(f, &styles, bone);
     CHECK(out.size() == 4);
     if (out.size() == 4) {
@@ -492,7 +498,7 @@ static void test_frame_resolution() {
         CHECK(out[1].kind == 31 && out[1].end.x == 610.0f && out[1].end.y == 3.0f && out[1].end.z == 4.0f);  // the hardpoint's bone
         CHECK(out[2].kind == 55 && out[2].start.x == 9.0f && out[2].end.y == 500.0f);  // MuzzleA_00, target centre (type 1 has z adjust only via the record: 0)
         CHECK(out[3].kind == 56 && !out[3].continuous && out[3].start.y == 50.0f && out[3].end.y == 80.0f);  // nearest bone to the end point
-        CHECK(out[0].key != out[1].key && out[3].key != beam_key(f.beams[0]));
+        CHECK(out[0].key != out[1].key && out[3].key != beam_key(captured->beams[0]));
     }
     // no bone source: owner position, target centre + z
     const std::vector<render::BeamInstance> nb = render::beams_from_frame(f, &styles, {});
@@ -529,7 +535,9 @@ static void test_drain_beams() {
     render::SnapshotBeam d2 = d;
     d.target = 20;
     d2.target = 30;
-    f.beams = {d, d2};
+    auto captured = std::make_shared<render::SimSnapshot>();
+    f.held = captured;
+    captured->beams = {d, d2};
     CHECK(render::beam_key(d) != render::beam_key(d2));
     {  // #728: Force_Lightning bolts are keyed per victim too, apart from a drain on the same victim
         render::SnapshotBeam l = d, l2 = d2;
@@ -590,10 +598,10 @@ static void test_snapshot_fields() {
     c.beams[0].hardpoint = 3;
     CHECK(b.digest() != c.digest());
     render::InterpolatedFrame f;
-    render::interpolate(&a, b, 0.5f, render::InterpMode::Smooth, f);
-    CHECK(f.beams.size() == 1 && f.beams[0].owner == 1 && f.beams[0].style.width == 10.0f);
-    render::interpolate(nullptr, a, 1.0f, render::InterpMode::Original, f);
-    CHECK(f.beams.empty());
+    render::interpolate(&a, std::make_shared<const render::SimSnapshot>(b), 0.5f, render::InterpMode::Smooth, f);
+    CHECK(f.events().beams.size() == 1 && f.events().beams[0].owner == 1 && f.events().beams[0].style.width == 10.0f);
+    render::interpolate(nullptr, std::make_shared<const render::SimSnapshot>(a), 1.0f, render::InterpMode::Original, f);
+    CHECK(f.events().beams.empty());
 }
 
 // ------------------------------------------------------------------------------------------------ #1294 cable rope
@@ -790,7 +798,9 @@ static void test_cables() {
         cb.counter = 7;
         cb.speed = 5.0f;
         cb.style = render::default_beam_style(render::kBeamCable, {});
-        f.beams = {cb};
+        auto captured = std::make_shared<render::SimSnapshot>();
+        f.held = captured;
+        captured->beams = {cb};
         const std::vector<render::BeamInstance> out = render::beams_from_frame(f, nullptr, {});
         CHECK(out.size() == 1);
         if (out.size() == 1)
@@ -827,12 +837,17 @@ static ta::UnitAbilityRecord gui_record(uint8_t type, float exp, float rech, con
     r.gui_name_crc = name_crc(name);
     return r;
 }
-static uint32_t add_special(ta::AbilityData& ad, ta::SpecialAbilityDesc s) {
-    s.name_crc = name_crc(s.name);
+// An ability the user gives an order for, on any target.
+static uint32_t add_special(ta::AbilityData& ad, const std::string& tag, const std::string& name, const std::string& fields) {
+    const auto doc = alamo::data::XmlDocument::parse("<" + tag + " Name=\"" + name + "\">" + fields + "</" + tag + ">", "special.xml");
+    ta::SpecialAbilityDesc s = ta::parse_special_ability(doc.root(), {});
+    s.style = ta::ActivationStyle::UserInput;
+    s.applicable_categories = ~uint64_t{0};
     ad.specials.push_back(std::move(s));
     return static_cast<uint32_t>(ad.specials.size() - 1);
 }
 
+namespace {
 struct Sandbox {
     tc::CombatData cd;
     ta::AbilityData ad;
@@ -865,32 +880,16 @@ struct Sandbox {
         gen.kind = tc::HardpointKind::ShieldGenerator;
         gen.attach_offset = {40, 0, 0};
         cd.hardpoints = {tb, gen};
-        ta::SpecialAbilityDesc s;
-        s.style = ta::ActivationStyle::UserInput;
-        s.applicable_categories = ~uint64_t{0};
-        s.name = "Tractor";
-        s.cls = ta::SpecialClass::TractorBeam;
-        s.max_range = 1000.0f;
-        s.target_speed_decrease = 0.75f;
-        const uint32_t tractor_sp = add_special(ad, s);
-        s = ta::SpecialAbilityDesc{};
-        s.style = ta::ActivationStyle::UserInput;
-        s.applicable_categories = ~uint64_t{0};
-        s.name = "EnergyWeapon";
-        s.cls = ta::SpecialClass::EnergyWeapon;
-        s.max_range = 800.0f;
-        s.damage_per_frame = 50.0f;
-        const uint32_t ew_sp = add_special(ad, s);
-        s = ta::SpecialAbilityDesc{};
-        s.style = ta::ActivationStyle::UserInput;
-        s.name = "LaserDef";
-        s.cls = ta::SpecialClass::LaserDefense;
-        s.defense_duration = 10.0f;
-        s.protection_radius = 400.0f;
-        s.zap_recharge = 0.25f;
-        s.dist_travelled = 40.0f;
-        s.targeted_categories = 1u << 1;
-        const uint32_t ld_sp = add_special(ad, s);
+        const uint32_t tractor_sp = add_special(ad, "Tractor_Beam_Attack_Ability", "Tractor",
+                                                "<Activation_Max_Range>1000</Activation_Max_Range>"
+                                                "<Target_Speed_Decrease_Percent>0.75</Target_Speed_Decrease_Percent>");
+        const uint32_t ew_sp = add_special(ad, "Energy_Weapon_Attack_Ability", "EnergyWeapon",
+                                           "<Activation_Max_Range>800</Activation_Max_Range><Damage_Per_Frame>50</Damage_Per_Frame>");
+        const uint32_t ld_sp = add_special(ad, "Laser_Defense_Ability", "LaserDef",
+                                           "<Defense_Duration_In_Secs>10</Defense_Duration_In_Secs><Protection_Radius>400</Protection_Radius>"
+                                           "<Recharge_Time_In_Secs>0.25</Recharge_Time_In_Secs>"
+                                           "<Projectile_Dist_Travelled>40</Projectile_Dist_Travelled>"
+                                           "<Projectile_Types_Targeted>MISSILE</Projectile_Types_Targeted>");
         tc::UnitDesc u;
         u.name = "SD";
         u.tactical_health = 5000.0f;
@@ -960,6 +959,7 @@ struct Sandbox {
         return s;
     }
 };
+}  // namespace
 
 static test::StubBattleView beam_view(Sandbox& w) {
     test::StubBattleView v;
@@ -1365,48 +1365,52 @@ static void test_beams_gpu(Gpu& g, [[maybe_unused]] const std::string& src_dir) 
     o.destroy(g);
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_render_beams_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
     const std::string src_dir = ALAMO_RENDER_SOURCE_DIR;
-    test_constants_and_styles();
-    test_geometry();
-    test_animation();
-    test_geometry_build();
-    test_frame_resolution();
-    test_drain_beams();  // vis1 t08
-    test_snapshot_fields();
-    test_cables();  // #1294
-    test_apply_beams();
-    test_waypoint_lines();  // #319
-    const bool strict = render::setup_validation_env(src_dir);
-    {
-        rhi::Loader probe;
-        if (!probe.open()) {
-            std::printf("SKIP gpu: no Vulkan loader\n");
-            std::printf(g_fail ? "alamo_render_beams_tests: %d failure(s)\n" : "alamo_render_beams_tests: OK (cpu)\n", g_fail);
-            return g_fail ? 1 : 0;
+    if (alamo::test::run_synthetic_part()) {
+        test_constants_and_styles();
+        test_geometry();
+        test_animation();
+        test_geometry_build();
+        test_frame_resolution();
+        test_drain_beams();  // vis1 t08
+        test_snapshot_fields();
+        test_cables();  // #1294
+        test_apply_beams();
+        test_waypoint_lines();  // #319
+    }
+    if (alamo::test::run_retail_vulkan_part()) {
+        const bool strict = render::setup_validation_env(src_dir);
+        {
+            rhi::Loader probe;
+            if (!probe.open()) {
+                std::printf("SKIP gpu: no Vulkan loader\n");
+                std::printf(g_fail ? "alamo_render_beams_tests: %d failure(s)\n" : "alamo_render_beams_tests: OK (cpu)\n", g_fail);
+                return g_fail ? 1 : 0;
+            }
         }
+        Gpu g;
+        rhi::ContextDesc cd;
+        cd.app_name = "alamo_render_beams_tests";
+        cd.validation = strict ? rhi::Validation::Required : rhi::Validation::IfAvailable;
+        if (!g.ctx.init(cd)) {
+            std::printf("SKIP gpu: no suitable Vulkan 1.3 device\n");
+            std::printf(g_fail ? "alamo_render_beams_tests: %d failure(s)\n" : "alamo_render_beams_tests: OK (cpu)\n", g_fail);
+            return g_fail || strict ? 1 : 0;
+        }
+        rhi::FrameRingDesc fd;
+        fd.frames_in_flight = 2;
+        fd.uniform_bytes = 16ull << 20;
+        fd.recording_threads = jobs::JobSystem::default_worker_count() + 1;
+        CHECK(g.alloc.init(g.ctx) && g.up.init(g.ctx, g.alloc) && g.ring.init(g.ctx, g.alloc, fd));
+        test_beams_gpu(g, src_dir);
+        g.ring.shutdown();
+        g.up.shutdown();
+        g.alloc.shutdown();
+        CHECK(rhi::report_shutdown(g.ctx).clean());
     }
-    Gpu g;
-    rhi::ContextDesc cd;
-    cd.app_name = "alamo_render_beams_tests";
-    cd.validation = strict ? rhi::Validation::Required : rhi::Validation::IfAvailable;
-    if (!g.ctx.init(cd)) {
-        std::printf("SKIP gpu: no suitable Vulkan 1.3 device\n");
-        std::printf(g_fail ? "alamo_render_beams_tests: %d failure(s)\n" : "alamo_render_beams_tests: OK (cpu)\n", g_fail);
-        return g_fail || strict ? 1 : 0;
-    }
-    rhi::FrameRingDesc fd;
-    fd.frames_in_flight = 2;
-    fd.uniform_bytes = 16ull << 20;
-    fd.recording_threads = jobs::JobSystem::default_worker_count() + 1;
-    CHECK(g.alloc.init(g.ctx) && g.up.init(g.ctx, g.alloc) && g.ring.init(g.ctx, g.alloc, fd));
-    test_beams_gpu(g, src_dir);
-    g.ring.shutdown();
-    g.up.shutdown();
-    g.alloc.shutdown();
-    CHECK(rhi::report_shutdown(g.ctx).clean());
     std::printf(g_fail ? "alamo_render_beams_tests: %d failure(s)\n" : "alamo_render_beams_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;
 }

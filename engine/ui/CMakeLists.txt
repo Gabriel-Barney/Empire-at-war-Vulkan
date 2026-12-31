@@ -46,6 +46,10 @@ add_library(alamo_ui_hud STATIC
   src/hotkeys.cpp
   src/object_tooltip.cpp
   src/tactical_hud.cpp
+  src/ability_palette.cpp
+  src/wing_buttons.cpp
+  src/tactical_sell.cpp
+  src/selection_cards.cpp
   src/tactical_production.cpp
   src/tactical_reinforcements.cpp
   src/upgrade_sidebar.cpp  # #478 the skirmish_upgrade sidebar lists and placement
@@ -66,6 +70,7 @@ add_library(alamo_ui_hud STATIC
   src/load_screen.cpp
   src/galactic_hud.cpp
   src/galactic_drop.cpp
+  src/galactic_organiser.cpp
   src/galactic_fleet_order.cpp
   src/galactic_hud_map.cpp
   src/galactic_screen_text.cpp
@@ -91,7 +96,8 @@ else()
   # targeting.cpp reads the ability type enums only (header-only); without the abilities library (a module list that
   # leaves out objects) it still needs their headers (the one include failure the module closure leaves).
   target_include_directories(alamo_ui_hud PRIVATE ${PROJECT_SOURCE_DIR}/engine/tactical/abilities/include
-                             ${PROJECT_SOURCE_DIR}/engine/tactical/combat/include ${PROJECT_SOURCE_DIR}/engine/tactical/include)
+                             ${PROJECT_SOURCE_DIR}/engine/tactical/combat/include ${PROJECT_SOURCE_DIR}/engine/tactical/include
+                             ${PROJECT_SOURCE_DIR}/engine/objects/include)
 endif()
 if(TARGET alamo_objects)
   target_sources(alamo_ui_hud PRIVATE src/hud_types.cpp)  # build_hud_type_table (GameObjectTypes)
@@ -105,29 +111,6 @@ if(WIN32)
   target_link_libraries(alamo_ui_hud PRIVATE gdi32)
 endif()
 
-add_executable(alamo_ui_hud_tests tests/test_hud.cpp tests/test_hud_stage2.cpp)
-target_link_libraries(alamo_ui_hud_tests PRIVATE alamo_ui_hud alamo_data alamo_test_support)
-target_compile_definitions(alamo_ui_hud_tests PRIVATE "ALAMO_UI_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\"")
-if(TARGET alamo_assets)
-  target_compile_definitions(alamo_ui_hud_tests PRIVATE ALAMO_UI_HAVE_ASSETS=1)
-endif()
-if(TARGET alamo_vfs)  # real-data shell check (MEG archives) when ALAMO_FOC_DATA is set
-  target_link_libraries(alamo_ui_hud_tests PRIVATE alamo_vfs)
-  target_compile_definitions(alamo_ui_hud_tests PRIVATE ALAMO_UI_HAVE_VFS=1)
-endif()
-add_test(NAME alamo_ui_hud_tests COMMAND alamo_ui_hud_tests)
-set_tests_properties(alamo_ui_hud_tests PROPERTIES TIMEOUT 120)
-# ui3 (UIART "Tactical HUD controls"): ability hotkeys, keyboard edit-box order, command-bar button state, tooltips.
-# #478 / #548: the skirmish_upgrade sidebar's lists (0x317480) and placement (0x301190).
-add_executable(alamo_ui_upgrade_sidebar_tests tests/test_upgrade_sidebar.cpp)
-target_link_libraries(alamo_ui_upgrade_sidebar_tests PRIVATE alamo_ui_hud alamo_test_support)
-add_test(NAME alamo_ui_upgrade_sidebar_tests COMMAND alamo_ui_upgrade_sidebar_tests)
-set_tests_properties(alamo_ui_upgrade_sidebar_tests PROPERTIES TIMEOUT 120)
-add_executable(alamo_ui_hud_ui3_tests tests/test_hud_ui3.cpp)
-target_link_libraries(alamo_ui_hud_ui3_tests PRIVATE alamo_ui_hud alamo_data alamo_test_support)
-add_test(NAME alamo_ui_hud_ui3_tests COMMAND alamo_ui_hud_ui3_tests)
-set_tests_properties(alamo_ui_hud_ui3_tests PROPERTIES TIMEOUT 120)
-
 # P4: engine/lua -> UI adapters (GUI_* presentation events, story objectives); only when the lua module is configured.
 if(TARGET alamo_lua)
   add_library(alamo_ui_lua STATIC src/gui_script_lua.cpp)
@@ -135,40 +118,64 @@ if(TARGET alamo_lua)
   target_link_libraries(alamo_ui_lua PUBLIC alamo_ui_hud PRIVATE alamo_lua alamo_engine_flags)
 endif()
 
-# P4 GUI tests (CPU): dialog script / ids / skin parsing, controls, focus, modal routing, menus, load screens, galactic
-# HUD, Lua GUI ops; real GUIDialogs.rc / Resource.h / GUIDialogs.xml / campaigns through the VFS with ALAMO_FOC_DATA.
-add_executable(alamo_ui_gui_tests tests/test_gui.cpp)
-target_link_libraries(alamo_ui_gui_tests PRIVATE alamo_ui_hud alamo_data alamo_test_support)
-target_compile_definitions(alamo_ui_gui_tests PRIVATE "ALAMO_UI_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\"")
-if(TARGET alamo_vfs)
-  target_link_libraries(alamo_ui_gui_tests PRIVATE alamo_vfs)
-  target_compile_definitions(alamo_ui_gui_tests PRIVATE ALAMO_UI_HAVE_VFS=1)
+# Consolidated headless CPU unit-test runner for engine/ui (9 cases -> 1 executable).
+add_executable(alamo_ui_unit_tests
+  tests/test_hud.cpp
+  tests/test_hud_stage2.cpp
+  tests/test_upgrade_sidebar.cpp
+  tests/test_hud_ui3.cpp
+  tests/test_gui.cpp
+  tests/test_gui_screens.cpp
+  tests/test_gui_screens_a.cpp
+  tests/test_gui_screens_b.cpp
+  tests/test_gui_screens_c.cpp
+  tests/test_gui_skirmish_maps.cpp
+  tests/test_gui_colour_arrows.cpp
+  tests/test_ui.cpp
+  tests/test_camera_rework.cpp
+  tests/test_gui_organizer.cpp
+)
+target_link_libraries(alamo_ui_unit_tests PRIVATE alamo_ui_hud alamo_data alamo_test_runner)
+target_compile_definitions(alamo_ui_unit_tests PRIVATE "ALAMO_UI_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\"")
+if(TARGET alamo_assets)
+  target_compile_definitions(alamo_ui_unit_tests PRIVATE ALAMO_UI_HAVE_ASSETS=1)
+endif()
+if(TARGET alamo_vfs)  # real-data shell / GUI / screens checks (MEG archives) when ALAMO_FOC_DATA is set
+  target_link_libraries(alamo_ui_unit_tests PRIVATE alamo_vfs)
+  target_compile_definitions(alamo_ui_unit_tests PRIVATE ALAMO_UI_HAVE_VFS=1)
 endif()
 if(TARGET alamo_ui_lua)
-  target_link_libraries(alamo_ui_gui_tests PRIVATE alamo_ui_lua alamo_lua)
-  target_compile_definitions(alamo_ui_gui_tests PRIVATE ALAMO_UI_HAVE_LUA=1)
+  target_link_libraries(alamo_ui_unit_tests PRIVATE alamo_ui_lua alamo_lua)
+  target_compile_definitions(alamo_ui_unit_tests PRIVATE ALAMO_UI_HAVE_LUA=1)
 endif()
-add_test(NAME alamo_ui_gui_tests COMMAND alamo_ui_gui_tests)
-set_tests_properties(alamo_ui_gui_tests PROPERTIES TIMEOUT 120)
 
+alamo_add_test_case(alamo_ui_unit_tests alamo_ui_hud_tests)
+set_tests_properties(alamo_ui_hud_tests PROPERTIES TIMEOUT 120)
+# #478 / #548: the skirmish_upgrade sidebar's lists (0x317480) and placement (0x301190).
+alamo_add_test_case(alamo_ui_unit_tests alamo_ui_upgrade_sidebar_tests)
+set_tests_properties(alamo_ui_upgrade_sidebar_tests PROPERTIES TIMEOUT 120)
+# ui3 (UIART "Tactical HUD controls"): ability hotkeys, keyboard edit-box order, command-bar button state, tooltips.
+alamo_add_test_case(alamo_ui_unit_tests alamo_ui_hud_ui3_tests)
+set_tests_properties(alamo_ui_hud_ui3_tests PROPERTIES TIMEOUT 120)
+# P4 GUI tests (CPU): dialog script / ids / skin parsing, controls, focus, modal routing, menus, load screens, galactic
+# HUD, Lua GUI ops; real GUIDialogs.rc / Resource.h / GUIDialogs.xml / campaigns through the VFS with ALAMO_FOC_DATA.
+alamo_add_test_case(alamo_ui_unit_tests alamo_ui_gui_tests)
+set_tests_properties(alamo_ui_gui_tests PROPERTIES TIMEOUT 120)
 # P4 completion tests (CPU): in-game screens, advanced video, HUD panels, camera hotkeys;
 # real GUIDialogs.rc / CommandBarComponents through the VFS with ALAMO_FOC_DATA.
-add_executable(alamo_ui_screens_tests tests/test_gui_screens.cpp tests/test_gui_screens_a.cpp tests/test_gui_screens_b.cpp tests/test_gui_screens_c.cpp
-  tests/test_gui_skirmish_maps.cpp)
-target_link_libraries(alamo_ui_screens_tests PRIVATE alamo_ui_hud alamo_data alamo_test_support)
-if(TARGET alamo_vfs)
-  target_link_libraries(alamo_ui_screens_tests PRIVATE alamo_vfs)
-  target_compile_definitions(alamo_ui_screens_tests PRIVATE ALAMO_UI_HAVE_VFS=1)
-endif()
-add_test(NAME alamo_ui_screens_tests COMMAND alamo_ui_screens_tests)
+alamo_add_test_case(alamo_ui_unit_tests alamo_ui_screens_tests)
 set_tests_properties(alamo_ui_screens_tests PROPERTIES TIMEOUT 120)
-
 # p4ui t03 (CPU): colour combos draw item text in the item colour, tech-tree arrows / tints, battle-end arrows, fleet
 # summary dividers (legacy docs/re/UI.md §3.7).
-add_executable(alamo_ui_colour_arrows_tests tests/test_gui_colour_arrows.cpp)
-target_link_libraries(alamo_ui_colour_arrows_tests PRIVATE alamo_ui_hud alamo_data alamo_test_support)
-add_test(NAME alamo_ui_colour_arrows_tests COMMAND alamo_ui_colour_arrows_tests)
+alamo_add_test_case(alamo_ui_unit_tests alamo_ui_colour_arrows_tests)
 set_tests_properties(alamo_ui_colour_arrows_tests PROPERTIES TIMEOUT 120)
+alamo_add_test_case(alamo_ui_unit_tests alamo_ui_tests)
+set_tests_properties(alamo_ui_tests PROPERTIES TIMEOUT 60)
+alamo_add_test_case(alamo_ui_unit_tests alamo_ui_camera_rework_tests)
+set_tests_properties(alamo_ui_camera_rework_tests PROPERTIES TIMEOUT 60)
+# p4ui t04 (CPU, synthetic data): which fleet fills which of the three organiser panes (legacy docs/re/UI.md §7).
+alamo_add_test_case(alamo_ui_unit_tests alamo_ui_organizer_tests)
+set_tests_properties(alamo_ui_organizer_tests PROPERTIES TIMEOUT 60)
 
 # P2 HUD, GPU side (only with the renderer): the HUD Vulkan pass after the post chain (hud_renderer.hpp),
 # selection circles as 3D primitives (selection_blob.hpp), header-only snapshot bridge (hud_sim_bridge.hpp).
@@ -202,67 +209,39 @@ if(TARGET alamo_render AND TARGET alamo_rhi)
   add_dependencies(alamo_ui_draw alamo_ui_draw_shaders)
   target_include_directories(alamo_ui_draw PRIVATE ${_ui_gen})
   target_link_libraries(alamo_ui_draw PUBLIC alamo_ui_hud alamo_render alamo_rhi alamo_terrain PRIVATE alamo_engine_flags)
-
-  add_executable(alamo_ui_draw_tests tests/test_hud_draw.cpp)
-  target_link_libraries(alamo_ui_draw_tests PRIVATE alamo_core alamo_ui_draw alamo_engine_flags alamo_render_test_support)
-  target_compile_definitions(alamo_ui_draw_tests PRIVATE "ALAMO_UI_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\"")
-  if(TARGET alamo_objects)  # hud_sim_bridge.hpp (header-only) needs the object-store headers of sim_snapshot.hpp
-    target_link_libraries(alamo_ui_draw_tests PRIVATE alamo_objects)
-    target_compile_definitions(alamo_ui_draw_tests PRIVATE ALAMO_UI_HAVE_OBJECTS=1)
-  endif()
-  if(TARGET alamo_vfs AND TARGET alamo_jobs)  # real-data HUD frames (shell .alo, atlas, text) with ALAMO_FOC_DATA
-    target_link_libraries(alamo_ui_draw_tests PRIVATE alamo_vfs alamo_jobs)
-    target_compile_definitions(alamo_ui_draw_tests PRIVATE ALAMO_UI_HAVE_VFS=1)
-  endif()
-  if(COMMAND alamo_shaderxlat_copy_dxc)
-    alamo_shaderxlat_copy_dxc(alamo_ui_draw_tests)
-  endif()
-  add_test(NAME alamo_ui_draw_tests COMMAND alamo_ui_draw_tests)
-  set_tests_properties(alamo_ui_draw_tests PROPERTIES TIMEOUT 600)
-
-  # P4 GUI frames on the GPU: main menu, campaign selection, load screen, galactic HUD (synthetic, and real data with
-  # ALAMO_FOC_DATA) -> logs/ui_gui_*.png, 0 validation messages.
-  add_executable(alamo_ui_gui_draw_tests tests/test_gui_draw.cpp)
-  target_link_libraries(alamo_ui_gui_draw_tests PRIVATE alamo_core alamo_ui_draw alamo_data alamo_engine_flags alamo_render_test_support)
-  target_compile_definitions(alamo_ui_gui_draw_tests PRIVATE "ALAMO_UI_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\"")
-  if(TARGET alamo_vfs AND TARGET alamo_jobs)
-    target_link_libraries(alamo_ui_gui_draw_tests PRIVATE alamo_vfs alamo_jobs)
-    target_compile_definitions(alamo_ui_gui_draw_tests PRIVATE ALAMO_UI_HAVE_VFS=1)
-  endif()
-  if(COMMAND alamo_shaderxlat_copy_dxc)
-    alamo_shaderxlat_copy_dxc(alamo_ui_gui_draw_tests)
-  endif()
-  add_test(NAME alamo_ui_gui_draw_tests COMMAND alamo_ui_gui_draw_tests)
-  set_tests_properties(alamo_ui_gui_draw_tests PROPERTIES TIMEOUT 600)
 endif()
 
-add_executable(alamo_ui_tests tests/test_ui.cpp)
-target_link_libraries(alamo_ui_tests PRIVATE alamo_ui alamo_data alamo_test_support)
-add_test(NAME alamo_ui_tests COMMAND alamo_ui_tests)
-set_tests_properties(alamo_ui_tests PROPERTIES TIMEOUT 60)
-
-add_executable(alamo_ui_camera_rework_tests tests/test_camera_rework.cpp)
-target_link_libraries(alamo_ui_camera_rework_tests PRIVATE alamo_ui_hud alamo_data alamo_test_support)
-add_test(NAME alamo_ui_camera_rework_tests COMMAND alamo_ui_camera_rework_tests)
-set_tests_properties(alamo_ui_camera_rework_tests PROPERTIES TIMEOUT 60)
-
-# CameraParams must give the renderer's exact view (render_bridge.hpp); checked when render is configured.
+# Consolidated render/GPU unit-test runner for engine/ui (3 cases -> 1 executable when render + rhi are configured).
 if(TARGET alamo_render)
-  add_executable(alamo_ui_render_bridge_tests tests/test_render_bridge.cpp)
-  target_link_libraries(alamo_ui_render_bridge_tests PRIVATE alamo_ui alamo_render alamo_test_support)
+  add_executable(alamo_ui_draw_unit_tests tests/test_render_bridge.cpp)
+  target_link_libraries(alamo_ui_draw_unit_tests PRIVATE alamo_core alamo_ui alamo_render alamo_test_runner)
   if(TARGET alamo_ui_rhi)
-    target_link_libraries(alamo_ui_render_bridge_tests PRIVATE alamo_ui_rhi)
+    target_link_libraries(alamo_ui_draw_unit_tests PRIVATE alamo_ui_rhi)
   endif()
-  add_test(NAME alamo_ui_render_bridge_tests COMMAND alamo_ui_render_bridge_tests)
+  # CameraParams must give the renderer's exact view (render_bridge.hpp); checked when render is configured.
+  alamo_add_test_case(alamo_ui_draw_unit_tests alamo_ui_render_bridge_tests)
   set_tests_properties(alamo_ui_render_bridge_tests PROPERTIES TIMEOUT 60)
-endif()
 
-# p4ui t04 (CPU, synthetic data): which fleet fills which of the three organiser panes (legacy docs/re/UI.md §7).
-add_executable(alamo_ui_organizer_tests tests/test_gui_organizer.cpp)
-target_link_libraries(alamo_ui_organizer_tests PRIVATE alamo_ui_hud alamo_data alamo_test_support)
-if(TARGET alamo_vfs)
-  target_link_libraries(alamo_ui_organizer_tests PRIVATE alamo_vfs)
-  target_compile_definitions(alamo_ui_organizer_tests PRIVATE ALAMO_UI_HAVE_VFS=1)
+  if(TARGET alamo_rhi)
+    target_sources(alamo_ui_draw_unit_tests PRIVATE tests/test_hud_draw.cpp tests/test_gui_draw.cpp)
+    target_link_libraries(alamo_ui_draw_unit_tests PRIVATE alamo_ui_draw alamo_data alamo_engine_flags alamo_render_test_support)
+    target_compile_definitions(alamo_ui_draw_unit_tests PRIVATE "ALAMO_UI_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\"")
+    if(TARGET alamo_objects)  # hud_sim_bridge.hpp (header-only) needs the object-store headers of sim_snapshot.hpp
+      target_link_libraries(alamo_ui_draw_unit_tests PRIVATE alamo_objects)
+      target_compile_definitions(alamo_ui_draw_unit_tests PRIVATE ALAMO_UI_HAVE_OBJECTS=1)
+    endif()
+    if(TARGET alamo_vfs AND TARGET alamo_jobs)  # real-data HUD/GUI frames (shell .alo, atlas, text) with ALAMO_FOC_DATA
+      target_link_libraries(alamo_ui_draw_unit_tests PRIVATE alamo_vfs alamo_jobs)
+      target_compile_definitions(alamo_ui_draw_unit_tests PRIVATE ALAMO_UI_HAVE_VFS=1)
+    endif()
+    if(COMMAND alamo_shaderxlat_copy_dxc)
+      alamo_shaderxlat_copy_dxc(alamo_ui_draw_unit_tests)
+    endif()
+    alamo_add_test_case(alamo_ui_draw_unit_tests alamo_ui_draw_tests)
+    set_tests_properties(alamo_ui_draw_tests PROPERTIES TIMEOUT 600)
+    # P4 GUI frames on the GPU: main menu, campaign selection, load screen, galactic HUD (synthetic, and real data with
+    # ALAMO_FOC_DATA) -> logs/ui_gui_*.png, 0 validation messages.
+    alamo_add_test_case(alamo_ui_draw_unit_tests alamo_ui_gui_draw_tests)
+    set_tests_properties(alamo_ui_gui_draw_tests PROPERTIES TIMEOUT 600)
+  endif()
 endif()
-add_test(NAME alamo_ui_organizer_tests COMMAND alamo_ui_organizer_tests)
-set_tests_properties(alamo_ui_organizer_tests PROPERTIES TIMEOUT 60)

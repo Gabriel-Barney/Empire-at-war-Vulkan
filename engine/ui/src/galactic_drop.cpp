@@ -1,5 +1,5 @@
-// The orders a galactic drop issues (galactic_hud.hpp, "Drop rules" and "Fleet-slot drops").
-#include "alamo/ui/galactic_hud.hpp"
+// The orders a galactic drop issues (galactic_organiser.hpp, "Drop rules" and "Fleet-slot drops").
+#include "alamo/ui/galactic_organiser.hpp"
 
 #include <utility>
 #include <vector>
@@ -12,7 +12,7 @@ static commands::EventData with_slot_request(commands::EventData e, int32_t slot
     return e;
 }
 
-// The order a drop on a fleet slot issues (rules: galactic_hud.hpp, "Fleet-slot drops"); out = nullptr only tests it.
+// The order a drop on a fleet slot issues (rules: galactic_organiser.hpp, "Fleet-slot drops"); out = nullptr only tests it.
 bool galactic_slot_drop(const GalacticOrganiserDrag& d, const GalacticDropTarget& sh, uint32_t selected,
                         std::vector<commands::EventData>* out) {
     constexpr uint32_t kNone = commands::kNoObject;

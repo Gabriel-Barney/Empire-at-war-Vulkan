@@ -102,7 +102,7 @@ SimAttachStats sync_sim_frame(ProxyAttachments& attach, const InterpolatedFrame&
     }
     // Int-B: effects the sim attached to objects (damaged smoke): one system per (object, percent) at the object's
     // transform [port: the attachment bone of 0x3ab890 is not traced; unit centre], same fade / detail / culling gates.
-    for (const SnapshotEffect& e : frame.effects) {
+    for (const SnapshotEffect& e : frame.current().effects) {
         const auto it = std::lower_bound(frame.objects.begin(), frame.objects.end(), e.id,
                                          [](const SnapshotObject& o, objects::ObjectId v) { return o.id < v; });
         if (it == frame.objects.end() || it->id != e.id) continue;

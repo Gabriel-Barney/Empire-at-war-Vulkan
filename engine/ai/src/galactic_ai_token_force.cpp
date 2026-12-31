@@ -229,7 +229,8 @@ bool GalacticSimTokenResolver::Impl::resolve_force(size_t p, bool enemy, std::st
     };
     auto units_bitfield = [&](bool space) {
         return cached_path(TokenScope::Force, k, enemy, static_cast<int32_t>(p), params, [&](double& v) {
-            const ParamResolved& pr = param_resolved_memo(params, rules, uid_for(params));
+            const ParamResolvedRef pr_ref = param_resolved(params);
+            const ParamResolved& pr = *pr_ref;
             const size_t n_types = std::min<size_t>(pr.type_ids_ordered.size(), 52);
             uint64_t bits = 0;
             auto mark = [&](uint32_t t) {

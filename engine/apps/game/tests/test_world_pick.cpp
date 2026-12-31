@@ -2,7 +2,7 @@
 // game::tactical_pick_tests on a SpaceMode with hand-built model collision data (TacticalMode::set_model_source):
 // a hit on a collision mesh, a miss inside the model's bound box but outside its meshes (the box-only pick hits there),
 // the Mouse_Collide_Override_Sphere_Radius sphere when the precise test misses, the nearest hit over the candidates
-// (not the nearest box), equal t -> lower id, the tree box for a type without model data, and mouse_sphere_radii.
+// (not the nearest box), equal t -> lower id, the tree box for a type without model data, and mouse_spheres.
 // Also #1021: the radar blip filter on types built from XML (ui::build_hud_type_table + ui::radar_blip_shown).
 #include <cmath>
 #include <cstdio>
@@ -12,7 +12,9 @@
 #include <vector>
 
 #include "alamo/core/file_provider.hpp"
+#include "alamo/game/battle_input.hpp"
 #include "alamo/game/battle_observers.hpp"
+#include "alamo/game/hud_feeds.hpp"
 #include "alamo/game/tactical_hud_state.hpp"
 #include "alamo/game/world_pick.hpp"
 #include "alamo/objects/game_object_types.hpp"
@@ -22,6 +24,7 @@
 #include "alamo/tactical/movement/passability.hpp"
 #include "alamo/tactical/movement/space_avoid.hpp"
 #include "alamo/test/stub_battle_view.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/ui/hud_world.hpp"
 #include "alamo/ui/tactical_hud.hpp"
@@ -57,6 +60,7 @@ const char* kTypes = R"(<?xml version="1.0"?>
  <SpaceUnit Name="Pick_Fighter"><Behavior>SELECTABLE</Behavior><Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living>
   <Mouse_Collide_Override_Sphere_Radius>60.0</Mouse_Collide_Override_Sphere_Radius></SpaceUnit>
  <SpaceUnit Name="Pick_Box"><Behavior>SELECTABLE</Behavior><Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living><Custom_Hard_XExtent>30</Custom_Hard_XExtent></SpaceUnit>
+ <Marker Name="Pick_Marker"><Is_Marker>Yes</Is_Marker><Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living></Marker>
 </Pick>
 )";
 
@@ -64,9 +68,9 @@ struct World {
     std::unique_ptr<MemoryProvider> files;
     objects::ObjectTypeDatabase raw;
     objects::GameObjectTypes types;
-    objects::TypeIndex station = objects::kNone, fighter = objects::kNone, box = objects::kNone;
-    mv::AvoidModel station_model, fighter_model;
-    std::vector<float> radii;
+    objects::TypeIndex station = objects::kNone, fighter = objects::kNone, box = objects::kNone, marker = objects::kNone;
+    std::shared_ptr<const mv::AvoidModel> station_model, fighter_model;
+    std::vector<game::MouseSphere> spheres;
 };
 
 void add_quad(mv::AvoidModel::Mesh& m, mv::F3 a, mv::F3 b, mv::F3 c, mv::F3 d) {
@@ -125,10 +129,11 @@ std::unique_ptr<World> make_world() {
     w->station = w->types.resolve_name("Pick_Station");
     w->fighter = w->types.resolve_name("Pick_Fighter");
     w->box = w->types.resolve_name("Pick_Box");
+    w->marker = w->types.resolve_name("Pick_Marker");
     CHECK(w->station != objects::kNone && w->fighter != objects::kNone && w->box != objects::kNone);
-    w->station_model = make_station_model();
-    w->fighter_model = make_cube_model();
-    w->radii = game::mouse_sphere_radii(w->types);
+    w->station_model = std::make_shared<mv::AvoidModel>(make_station_model());
+    w->fighter_model = std::make_shared<mv::AvoidModel>(make_cube_model());
+    w->spheres = game::mouse_spheres(w->types);
     return w;
 }
 
@@ -143,19 +148,19 @@ std::unique_ptr<Battle> make_battle(const World& w) {
     const World* wp = &w;
     b->mode->set_model_source([wp](objects::TypeIndex t) {
         sim::TacticalMode::ModelRef r;
-        if (t == wp->station) r.model = &wp->station_model;
-        if (t == wp->fighter) r.model = &wp->fighter_model;
+        if (t == wp->station || t == wp->marker) r.model = wp->station_model;
+        if (t == wp->fighter) r.model = wp->fighter_model;
         r.known = r.model != nullptr;
         return r;
     });
     return b;
 }
-uint32_t spawn(Battle& b, objects::TypeIndex type, alamo::Vec3 pos) {
+uint32_t spawn(Battle& b, objects::TypeIndex type, alamo::Vec3 pos, alamo::Vec3 facing = {0.0f, 1.0f, 0.0f}) {
     objects::SpawnParams p;
     p.type = type;
     p.owner = 1;
     p.position = pos;
-    p.facing = {0.0f, 1.0f, 0.0f};  // model y -> world -y: the station plate lies in the world x-z plane
+    p.facing = facing;  // the default: model y -> world -y, so the station plate lies in the world x-z plane
     const objects::ObjectHandle h = b.mode->spawn(p);
     return static_cast<uint32_t>(b.mode->primary().id(h));
 }
@@ -177,7 +182,7 @@ void test_mesh_hit_and_box_miss() {
     const auto b = make_battle(*w);
     const uint32_t s = spawn(*b, w->station, {0.0f, 0.0f, 0.0f});
     const ui::View v = make_test_view();
-    const ui::WorldPickTests tests = game::tactical_pick_tests(*b->mode, nullptr, w->radii);
+    const ui::WorldPickTests tests = game::tactical_pick_tests(*b->mode, nullptr, w->spheres);
     tactical::QueryContext qc;
     const tactical::SpatialTree& all = b->mode->trees().all();
     // The tree box is the model collision bound: 400 x 20 x 400.
@@ -201,12 +206,12 @@ void test_mesh_hit_and_box_miss() {
 
 void test_sphere_override() {
     const auto w = make_world();
-    CHECK(w->radii.size() == w->types.size() && near(w->radii[w->fighter], 60.0f, 0.0f) && w->radii[w->station] == 0.0f);
+    CHECK(w->spheres.size() == w->types.size() && near(w->spheres[w->fighter].radius, 60.0f, 0.0f) && w->spheres[w->station].radius == 0.0f);
     const auto b = make_battle(*w);
     const uint32_t f = spawn(*b, w->fighter, {400.0f, 0.0f, 0.0f});
     const uint32_t s = spawn(*b, w->station, {-400.0f, 0.0f, 0.0f});
     const ui::View v = make_test_view();
-    const ui::WorldPickTests tests = game::tactical_pick_tests(*b->mode, nullptr, w->radii);
+    const ui::WorldPickTests tests = game::tactical_pick_tests(*b->mode, nullptr, w->spheres);
     tactical::QueryContext qc;
     const tactical::SpatialTree& all = b->mode->trees().all();
     // On the hull: the precise hit (the cube face at y = -5).
@@ -220,6 +225,9 @@ void test_sphere_override() {
     hit = ui::pick_world(all, v, ray_y(400.0f, 55.0f), tactical::kSkipDead, qc, &tests);
     CHECK(hit && hit->id == f);
     CHECK(!ui::pick_world(all, v, ray_y(470.0f, 0.0f), tactical::kSkipDead, qc, &tests).has_value());  // beyond 60
+    // #2181 (0x398440): the sphere sits Ranged_Target_Z_Adjust (default 6) above the position.
+    CHECK(ui::pick_world(all, v, ray_y(400.0f, 64.0f), tactical::kSkipDead, qc, &tests).has_value());
+    CHECK(!ui::pick_world(all, v, ray_y(400.0f, -56.0f), tactical::kSkipDead, qc, &tests).has_value());
     // The station has no override sphere: its mesh gap stays a miss.
     CHECK(!ui::pick_world(all, v, ray_y(-400.0f, 0.0f), tactical::kSkipDead, qc, &tests).has_value());
     CHECK(s != f);
@@ -235,7 +243,7 @@ void test_nearest_hit_order() {
         const uint32_t far_id = spawn(*b, w->station, {0.0f, 500.0f, 0.0f});
         const uint32_t near_id = spawn(*b, w->station, {0.0f, -500.0f, 0.0f});
         CHECK(far_id < near_id);
-        const ui::WorldPickTests tests = game::tactical_pick_tests(*b->mode, nullptr, w->radii);
+        const ui::WorldPickTests tests = game::tactical_pick_tests(*b->mode, nullptr, w->spheres);
         const tactical::SpatialTree& all = b->mode->trees().all();
         auto hit = ui::pick_world(all, v, ray_y(0.0f, 175.0f), tactical::kSkipDead, qc, &tests);
         CHECK(hit && hit->id == near_id && near(hit->t, 0.375f, 1e-4f));
@@ -244,8 +252,8 @@ void test_nearest_hit_order() {
         CHECK(hit && hit->id == far_id && near(hit->t, 0.625f, 1e-4f));
         // q6 t19 (OBJECT_SCRIPTS §10.3): a Lua-hidden object is skipped (no pick, no attack cursor): the next hit.
         const ui::WorldPickTests hid = game::tactical_pick_tests(
-            *b->mode, nullptr, w->radii, [near_id](objects::ObjectId id) { return static_cast<uint32_t>(id) == near_id; });
-        CHECK(hid.skip && hid.skip(near_id) && !hid.skip(far_id) && !tests.skip);
+            *b->mode, nullptr, w->spheres, [near_id](objects::ObjectId id) { return static_cast<uint32_t>(id) == near_id; });
+        CHECK(hid.skip && hid.skip(near_id) && !hid.skip(far_id) && !tests.skip(near_id));
         hit = ui::pick_world(all, v, ray_y(0.0f, 175.0f), tactical::kSkipDead, qc, &hid);
         CHECK(hit && hit->id == far_id);
     }
@@ -255,7 +263,7 @@ void test_nearest_hit_order() {
         const auto b = make_battle(*w);
         const uint32_t near_id = spawn(*b, w->station, {0.0f, -500.0f, 0.0f});
         const uint32_t far_id = spawn(*b, w->station, {0.0f, 500.0f, -100.0f});
-        const ui::WorldPickTests tests = game::tactical_pick_tests(*b->mode, nullptr, w->radii);
+        const ui::WorldPickTests tests = game::tactical_pick_tests(*b->mode, nullptr, w->spheres);
         const tactical::SpatialTree& all = b->mode->trees().all();
         const auto boxed = ui::pick(all, ray_y(0.0f, 75.0f), tactical::kSkipDead, qc);
         CHECK(boxed && boxed->id == near_id);
@@ -268,7 +276,7 @@ void test_nearest_hit_order() {
         const uint32_t a = spawn(*b, w->station, {0.0f, 0.0f, 0.0f});
         const uint32_t c = spawn(*b, w->station, {0.0f, 0.0f, 0.0f});
         const uint32_t x = spawn(*b, w->box, {-600.0f, 0.0f, 0.0f});
-        const ui::WorldPickTests tests = game::tactical_pick_tests(*b->mode, nullptr, w->radii);
+        const ui::WorldPickTests tests = game::tactical_pick_tests(*b->mode, nullptr, w->spheres);
         const tactical::SpatialTree& all = b->mode->trees().all();
         auto hit = ui::pick_world(all, v, ray_y(0.0f, 175.0f), tactical::kSkipDead, qc, &tests);
         CHECK(a < c && hit && hit->id == a);
@@ -276,6 +284,55 @@ void test_nearest_hit_order() {
         CHECK(hit && hit->id == x && near(hit->t, (2000.0f - 30.0f) / 4000.0f, 1e-4f));
         CHECK(!ui::pick_world(all, v, ray_y(-640.0f, 0.0f), tactical::kSkipDead, qc, &tests).has_value());
     }
+}
+
+// #2181, #2218: the published pick (the dedicated simulation thread, which has no live battle on the main thread) takes the
+// same object as the live one at every point: a mesh's gap and the corners of its box are open space there too.
+void test_published_pick_matches_live() {
+    const auto w = make_world();
+    const auto b = make_battle(*w);
+    const uint32_t near_id = spawn(*b, w->station, {0.0f, -500.0f, 0.0f});
+    const uint32_t far_id = spawn(*b, w->station, {60.0f, 500.0f, -100.0f}, {0.6f, 0.8f, 0.0f});
+    spawn(*b, w->fighter, {-300.0f, 0.0f, 50.0f});
+    spawn(*b, w->box, {300.0f, 0.0f, 0.0f});
+    const ui::View v = make_test_view();
+    const ui::WorldPickTests live = game::tactical_pick_tests(*b->mode, nullptr, w->spheres);
+    const auto pv = std::make_shared<const game::PublishedPickView>(game::capture_pick_view(*b->mode, nullptr, w->types, w->spheres, 0));
+    const ui::WorldPickTests published = game::displayed_pick_tests(pv, {});
+    tactical::QueryContext qc;
+    const tactical::SpatialTree& all = b->mode->trees().all();
+    uint32_t hits = 0, gaps = 0;
+    for (float x = -400.0f; x <= 400.0f; x += 10.0f)
+        for (float z = -350.0f; z <= 250.0f; z += 10.0f) {
+            const tactical::Ray ray = ray_y(x + 0.5f, z + 0.5f);
+            const auto want = ui::pick_world(all, v, ray, tactical::kSkipDead, qc, &live);
+            const auto direct = game::pick_displayed_world(*pv, {}, v, ray);
+            const auto tested = ui::pick_world(all, v, ray, tactical::kSkipDead, qc, &published);
+            CHECK(want.has_value() == direct.has_value() && want.has_value() == tested.has_value());
+            if (want && direct && tested) CHECK(want->id == direct->id && want->id == tested->id && near(want->t, direct->t, 1e-5f));
+            hits += want ? 1 : 0;
+            gaps += !want && ui::pick(all, ray, tactical::kSkipDead, qc) ? 1 : 0;
+        }
+    CHECK(hits > 500 && gaps > 500);
+    // The published view keeps the mesh after the battle is gone.
+    const auto mesh = std::weak_ptr<const mv::AvoidModel>(w->station_model);
+    b->mode.reset();
+    w->station_model.reset();
+    CHECK(!mesh.expired() && game::pick_displayed_world(*pv, {}, v, ray_y(0.0f, 175.0f))->id == near_id);
+    CHECK(near_id != far_id);
+}
+
+// #2216: an object the caller does not want does not hide the one behind it (the hover wants only objects with an icon).
+void test_published_pick_skip() {
+    const auto w = make_world();
+    const auto b = make_battle(*w);
+    const uint32_t near_id = spawn(*b, w->station, {0.0f, -500.0f, 0.0f});
+    const uint32_t far_id = spawn(*b, w->station, {0.0f, 500.0f, 0.0f});
+    const auto pv = game::capture_pick_view(*b->mode, nullptr, w->types, w->spheres, 0);
+    const ui::View v = make_test_view();
+    const auto first = game::pick_displayed_world(pv, {}, v, ray_y(0.0f, 175.0f));
+    const auto behind = game::pick_displayed_world(pv, {}, v, ray_y(0.0f, 175.0f), [near_id](const auto& o) { return o.id == near_id; });
+    CHECK(first && first->id == near_id && behind && behind->id == far_id);
 }
 
 // #1021 (the radar blip filter 0x35b4d0 and the GameObjectType ctor 0x367100 [H]): a type without Is_Visible_On_Radar has
@@ -292,6 +349,45 @@ const char* kRadarTypes = R"(<?xml version="1.0"?>
  <SpaceUnit Name="Radar_Iconed"><Radar_Icon_Name>i_radar_isd.tga</Radar_Icon_Name><Radar_Icon_Size>0.1 0.08</Radar_Icon_Size></SpaceUnit>
 </Radar>
 )";
+
+// #2281: a station stands on its map marker, whose editor model is not drawn; the cursor finds the station.
+void test_marker_is_never_picked() {
+    const auto w = make_world();
+    CHECK(w->marker != objects::kNone);
+    const auto b = make_battle(*w);
+    spawn(*b, w->marker, {0.0f, -100.0f, 0.0f});  // nearer to the camera
+    const uint32_t s = spawn(*b, w->station, {0.0f, 0.0f, 0.0f});
+    const ui::View v = make_test_view();
+    const auto pv = std::make_shared<const game::PublishedPickView>(game::capture_pick_view(*b->mode, nullptr, w->types, w->spheres, 0));
+    const auto published = game::pick_displayed_world(*pv, {}, v, ray_y(0.0f, 175.0f), {});
+    CHECK(published && published->id == s);
+    tactical::QueryContext qc;
+    for (const ui::WorldPickTests& tests : {game::tactical_pick_tests(*b->mode, nullptr, w->spheres), game::displayed_pick_tests(pv, {})}) {
+        const auto hit = ui::pick_world(b->mode->trees().all(), v, ray_y(0.0f, 175.0f), tactical::kSkipDead, qc, &tests);
+        CHECK(hit && hit->id == s);
+    }
+}
+
+// #2276: a click on a hidden enemy finds nothing, as on the dedicated thread's published view.
+void test_live_pick_skips_hidden_enemies() {
+    const auto w = make_world();
+    const auto b = make_battle(*w);
+    const auto s = static_cast<objects::ObjectId>(spawn(*b, w->station, {0.0f, 0.0f, 0.0f}));  // player 1's
+    const auto battle = std::make_shared<test::StubBattleView>();
+    battle->enemies = {{0, 1}};
+    battle->fog_on = true;
+    const auto found = [&](int32_t player) {
+        const ui::WorldPickTests tests = game::tactical_pick_tests(*b->mode, battle, w->spheres, {}, player);
+        tactical::QueryContext qc;
+        return ui::pick_world(b->mode->trees().all(), make_test_view(), ray_y(0.0f, 175.0f), tactical::kSkipDead, qc, &tests).has_value();
+    };
+    CHECK(found(0));
+    battle->units[s].fog_hidden = true;
+    CHECK(!found(0) && found(1) && found(2));  // its enemy; its owner; a player it is no enemy of
+    battle->units[s].fog_hidden = false;
+    battle->units[s].stealthed = true;
+    CHECK(!found(0) && found(1));
+}
 
 void test_radar_blip_types() {
     MemoryProvider files;
@@ -385,7 +481,9 @@ void test_published_pick_view_and_displayed_pose_1916() {
     battle.fog_on = true;
     battle.enemies.push_back({0, 1});
     battle.unit(mode.primary().id(h_enemy_fog)).fog_hidden = true;
-    battle.unit(mode.primary().id(h_enemy_stealth)).active.insert(tactical::abilities::kStealth);
+    battle.unit(mode.primary().id(h_enemy_stealth)).stealthed = true;
+    battle.unit(mode.primary().id(h_own)).stealthed = true;  // #1841: a cloak hides nothing from its owner
+    battle.unit(mode.primary().id(h_enemy_vis)).active.insert(tactical::abilities::kStealth);  // cloaked, but just detected
     // Squad container linking id_own and id_sq2.
     battle.unit(mode.primary().id(h_own)).container = 999;
     battle.unit(mode.primary().id(h_squad2)).container = 999;
@@ -401,9 +499,9 @@ void test_published_pick_view_and_displayed_pose_1916() {
     std::array<std::vector<uint32_t>, 10> cgroups{};
     cgroups[1] = {id_hero, id_own};
 
-    const std::vector<float> radii = game::mouse_sphere_radii(types);
+    const std::vector<game::MouseSphere> spheres = game::mouse_spheres(types);
     const game::PublishedPickView pv = game::capture_pick_view(
-        mode, &battle, types, radii, 0, [id_hid](objects::ObjectId id) { return static_cast<uint32_t>(id) == id_hid; },
+        mode, &battle, types, spheres, 0, [id_hid](objects::ObjectId id) { return static_cast<uint32_t>(id) == id_hid; },
         /*tick=*/15, /*generation=*/2, /*mode_instance=*/5, &cgroups);
 
     // Verify captured facts: radii, visibility, ownership, target flags, formation facts, control groups.
@@ -414,7 +512,7 @@ void test_published_pick_view_and_displayed_pose_1916() {
     const auto* p_estealth = pv.find(id_estealth);
     const auto* p_hid = pv.find(id_hid);
     const auto* p_nonsel = pv.find(id_nonsel);
-    CHECK(p_own && near(p_own->pick_radius, 45.0f, 1e-4f) && p_own->selectable && p_own->ally_to_local && !p_own->enemy_to_local);
+    CHECK(p_own && near(p_own->sphere.radius, 45.0f, 1e-4f) && p_own->selectable && p_own->ally_to_local && !p_own->enemy_to_local);
     CHECK(p_own && p_own->fleet_group_id == 4 && p_own->fleet_group_locked && near(p_own->formation_offset_x, 100.0f, 1e-3f));
     CHECK(p_hero && p_hero->is_hero && p_hero->fleet_group_id == 4 && near(p_hero->formation_offset_x, -100.0f, 1e-3f));
     CHECK(p_evis && p_evis->is_structure && p_evis->has_hardpoints && p_evis->enemy_to_local && !p_evis->fog_hidden);
@@ -423,6 +521,20 @@ void test_published_pick_view_and_displayed_pose_1916() {
     CHECK(p_hid && p_hid->script_hidden && !pv.pickable_target(*p_hid));
     CHECK(p_nonsel && p_nonsel->not_really_selectable && !pv.selectable_by_local(*p_nonsel));
     CHECK(pv.control_group(1).size() == 2 && pv.control_group(1)[0] == id_own && pv.control_group(1)[1] == id_hero);
+
+    // #2403: the special weapon cursor and confirmation use the same owner decision for this weapon and target.
+    battle.target_allowed = true;
+    auto armed = std::make_shared<const game::PublishedPickView>(
+        game::capture_pick_view(mode, &battle, types, spheres, 0, {}, 16, 2, 5, &cgroups, id_hero));
+    battle.target_allowed = false;
+    CHECK(armed->sw_can_target(id_hero, id_evis));
+    CHECK(!armed->sw_can_target(id_hero, id_efog) && !armed->sw_can_target(id_own, id_evis));
+    CHECK(!game::capture_pick_view(mode, &battle, types, spheres, 0, {}, 17, 2, 5, &cgroups, id_hero)
+               .sw_can_target(id_hero, id_evis));
+    game::BattleInputQueries reads;
+    ui::OrderContext orders;
+    game::populate_published_battle_input(armed, {}, {}, true, 0, {}, {}, orders, reads);
+    CHECK(reads.target.can_target && reads.target.can_target(mode.primary().id(h_hero), mode.primary().id(h_enemy_vis)));
 
     // Move live objects in mode far away after capture: displayed picking must use DisplayedPose, NOT live positions!
     mode.primary().set_position(h_own, {9000.0f, 0.0f, 0.0f});
@@ -500,20 +612,23 @@ void test_published_hardpoint_bars_1839() {
         u.hardpoints[1].disabled = true;
     }
     battle.unit(ship[2]).fog_hidden = true;
-    battle.unit(ship[3]).active.insert(tactical::abilities::kStealth);
+    battle.unit(ship[3]).stealthed = true;
 
     const auto publish = [&](uint64_t tick) { return game::capture_pick_view(mode, &battle, types, {}, 0, {}, tick, 1, 1); };
     game::BattleObservers observers;
-    game::TacticalHudState live, dedicated;
+    game::TacticalHudState hud;
+    ui::TacticalHudFrame frame;  // what the HUD draws
     const auto same = [&](const game::PublishedPickView& pv, objects::ObjectId id, size_t count) {
         const auto s = static_cast<uint32_t>(id);
-        live.hover(&battle, 0, s, -1, observers);
-        dedicated.hover(pv, s, -1, observers);
-        const auto a = live.hardpoints(), b = dedicated.hardpoints();
-        return a.size() == count &&
-               std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const ui::HudHardPoint& x, const ui::HudHardPoint& y) {
-                   return x.type == y.type && x.parent == y.parent && x.health == y.health && x.enemy == y.enemy &&
-                          x.disabled == y.disabled && x.repairing == y.repairing && x.position.x == y.position.x;
+        std::vector<game::ReticleHardpoint> now;
+        game::read_reticle_hardpoints(battle, s, 0, now);
+        hud.hover(pv, s, -1, observers, frame);
+        const auto& shown = frame.hardpoints;
+        return now.size() == count &&
+               std::equal(now.begin(), now.end(), shown.begin(), shown.end(), [&](const game::ReticleHardpoint& x, const ui::HudHardPoint& y) {
+                   return game::hardpoint_type_name(x.kind) == y.type && x.ship == y.parent && x.health == y.health &&
+                          y.enemy == (id != ship[0]) && x.disabled == y.disabled && x.repairing == y.repairing &&
+                          y.position.x == battle.unit(id).position.x + x.offset.x;
                });
     };
     game::PublishedPickView pv = publish(1);
@@ -523,18 +638,18 @@ void test_published_hardpoint_bars_1839() {
     for (const float health : {70.0f, 30.0f, 55.0f}) {  // hit, hit again, repaired
         battle.unit(ship[0]).hardpoints[0].health = health;
         battle.unit(ship[1]).hardpoints[2].health = health;
-        const float shown = dedicated.hardpoints().empty() ? -1.0f : dedicated.hardpoints().back().health;
-        dedicated.hover(pv, static_cast<uint32_t>(ship[1]), -1, observers);
-        CHECK(dedicated.hardpoints().size() == 2 && dedicated.hardpoints().back().health == shown);  // the old tick is unchanged
+        const float shown = hud.hardpoints().empty() ? -1.0f : hud.hardpoints().back().health;
+        hud.hover(pv, static_cast<uint32_t>(ship[1]), -1, observers, frame);
+        CHECK(hud.hardpoints().size() == 2 && hud.hardpoints().back().health == shown);  // the old tick is unchanged
         pv = publish(pv.tick + 1);
         CHECK(same(pv, ship[0], 3) && same(pv, ship[1], 2));
-        CHECK(near(dedicated.hardpoints().back().health, health / 100.0f, 1e-5f));
+        CHECK(near(hud.hardpoints().back().health, health / 100.0f, 1e-5f));
     }
     battle.unit(ship[1]).hardpoints[2].targetable = false;  // destroyed
     pv = publish(9);
     CHECK(same(pv, ship[1], 1));
-    dedicated.hover(pv, 0, -1, observers);
-    CHECK(dedicated.hardpoints().empty() && dedicated.hover_ship() == 0);
+    hud.hover(pv, 0, -1, observers, frame);
+    CHECK(hud.hardpoints().empty() && frame.hardpoints.empty() && hud.hover_ship() == 0);
 }
 
 // #1934: Land terrain-height ray picking, infantry team squad expansion, fog/build-pad visibility,
@@ -605,7 +720,6 @@ void test_land_pick_squad_fog_and_targeting_1934() {
     battle.enemies.push_back({0, 1});
     battle.unit(oid(id_m1)).movable = true;
     battle.unit(oid(id_m1)).movement_mask = mv::kPassClear | mv::kPassInfantryOnly;
-    battle.unit(oid(id_m1)).can_attack = true;
     battle.unit(oid(id_m1)).container = 500;
     battle.unit(oid(id_m2)).movable = true;
     battle.unit(oid(id_m2)).container = 500;
@@ -617,15 +731,15 @@ void test_land_pick_squad_fog_and_targeting_1934() {
     battle.player(0).drop_yaw = 90.0f;
     battle.player(0).reserves.push_back({901, t_trooper});
 
-    const auto radii = game::mouse_sphere_radii(types);
-    game::PublishedPickView pv = game::capture_pick_view(mode, &battle, types, radii, 0, {}, 20, 1, 3);
+    const auto spheres = game::mouse_spheres(types);
+    game::PublishedPickView pv = game::capture_pick_view(mode, &battle, types, spheres, 0, {}, 20, 1, 3);
     CHECK(!pv.space && pv.fog_setup_phase);
     CHECK(pv.land_targeting.bombing_run_available && pv.land_targeting.bombing_run_bomber_type == t_trooper);
     CHECK(pv.land_targeting.bombardment_shown && pv.land_targeting.bombardment_ship_type == t_bunker);
     CHECK(near(pv.land_targeting.player_drop_yaw, 90.0f, 1e-3f));
     {  // #1824: a space battle publishes the entry facing for the drop preview
         battle.space = true;
-        const auto space = game::capture_pick_view(mode, &battle, types, radii, 0, {}, 20, 1, 3);
+        const auto space = game::capture_pick_view(mode, &battle, types, spheres, 0, {}, 20, 1, 3);
         CHECK(space.space && near(space.land_targeting.player_drop_yaw, 90.0f, 1e-3f) && space.find_reserve(901));
         battle.space = false;
     }
@@ -636,7 +750,7 @@ void test_land_pick_squad_fog_and_targeting_1934() {
     const auto* pm1 = pv.find(id_m1);
     const auto* pbunk = pv.find(id_bunker);
     const auto* pefog = pv.find(id_efog);
-    CHECK(pm1 && pm1->has_movement && pm1->can_attack && pm1->can_be_garrisoned && !pm1->sellable);
+    CHECK(pm1 && pm1->has_movement && pm1->can_be_garrisoned && !pm1->sellable);
     CHECK(pbunk && pbunk->is_structure && pbunk->garrison_holder && !pbunk->sellable);
     CHECK(pv.can_garrison(id_m1, id_bunker) && pv.can_garrison(id_m2, id_bunker) && !pv.can_garrison(id_bunker, id_bunker));
     CHECK(pefog && !pv.pickable_target(*pefog));
@@ -690,10 +804,14 @@ void test_land_pick_squad_fog_and_targeting_1934() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_world_pick_tests") {
     test_mesh_hit_and_box_miss();
     test_sphere_override();
     test_nearest_hit_order();
+    test_published_pick_matches_live();
+    test_published_pick_skip();
+    test_marker_is_never_picked();
+    test_live_pick_skips_hidden_enemies();
     test_radar_blip_types();
     test_published_pick_view_and_displayed_pose_1916();  // #1916 (07)
     test_published_hardpoint_bars_1839();

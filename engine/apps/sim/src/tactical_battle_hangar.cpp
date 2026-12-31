@@ -34,9 +34,15 @@
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/sim_crc.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "tactical_battle_common.hpp"
+#include "alamo/sim/battle_tables.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/hangar/hangar_system.hpp"
 #include "alamo/tactical/movement/special_locomotors.hpp"
 #include "alamo/tactical/movement/unit_params.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"  // counter-based streams
@@ -58,16 +64,7 @@ objects::BehaviorTypeId star_base_behavior() {
 bool hg_same(std::string_view a, std::string_view b) {
     return ascii_iequals(ascii_trim(a), ascii_trim(b));
 }
-// Starting / Reserve_Spawned_Units_Tech_0..5, one handle per tech slot.
-constexpr const objects::ListTag* kStartingTech[] = {
-    &objects::tags::Starting_Spawned_Units_Tech_0, &objects::tags::Starting_Spawned_Units_Tech_1,
-    &objects::tags::Starting_Spawned_Units_Tech_2, &objects::tags::Starting_Spawned_Units_Tech_3,
-    &objects::tags::Starting_Spawned_Units_Tech_4, &objects::tags::Starting_Spawned_Units_Tech_5};
-constexpr const objects::ListTag* kReserveTech[] = {
-    &objects::tags::Reserve_Spawned_Units_Tech_0, &objects::tags::Reserve_Spawned_Units_Tech_1,
-    &objects::tags::Reserve_Spawned_Units_Tech_2, &objects::tags::Reserve_Spawned_Units_Tech_3,
-    &objects::tags::Reserve_Spawned_Units_Tech_4, &objects::tags::Reserve_Spawned_Units_Tech_5};
-static_assert(std::size(kStartingTech) == th::kTechSlots && std::size(kReserveTech) == th::kTechSlots);
+static_assert(objects::tags::Starting_Spawned_Units.size() == th::kTechSlots);
 }  // namespace
 
 // #822: the live host of BattleHangarGlue (battle_hangar_glue.hpp): reads through the battle's own members. #882: also
@@ -323,15 +320,9 @@ void TacticalBattle::hg_use_reachable(std::vector<uint32_t>& used, uint32_t type
     const auto ti = static_cast<objects::TypeIndex>(type);
     for (const std::string_view tok : types.get(ti, buildable_list_tag())) hg_use_spawnable(used, types.resolve_name(hg_trim(tok)));
     if (hg_is_spawner(type))
-        for (const auto* slots : {kStartingTech, kReserveTech})
-            for (uint32_t k = 0; k < th::kTechSlots; ++k) {
-                const th::SpawnList list = th::parse_spawn_list(types.get(ti, *slots[k]), [&types](std::string_view n) {
-                    const objects::TypeIndex x = types.resolve_name(n);
-                    return x == objects::kNone ? -1 : static_cast<int32_t>(x);
-                });
-                for (const th::SpawnEntry& e : list)
-                    if (e.type >= 0) hg_use_spawnable(used, static_cast<objects::TypeIndex>(e.type));
-            }
+        for (const auto* slots : {&objects::tags::Starting_Spawned_Units, &objects::tags::Reserve_Spawned_Units})
+            for (const objects::ListTag& tag : *slots)
+                for (const objects::TypeCount& e : types.get_type_counts(ti, tag, objects::CountRule::Signed)) hg_use_spawnable(used, e.type);
     const std::string_view next = hg_trim(types.get(ti, objects::tags::Next_Level_Base));
     if (!next.empty()) hg_use_type(used, types.resolve_name(next));
 }
@@ -385,10 +376,6 @@ std::vector<th::HangarDesc> TacticalBattle::hg_describe(size_t first) {
     const objects::GameObjectTypes& types = catalog_->types();
     std::vector<th::HangarDesc> descs;
     const size_t have = hangar_runtime_.hg_land_bones.size();
-    auto resolve = [&types](std::string_view n) {
-        const objects::TypeIndex x = types.resolve_name(n);
-        return x == objects::kNone ? -1 : static_cast<int32_t>(x);
-    };
     for (size_t i = first; i < tables_state_.types_used.size(); ++i) {
         const uint32_t t = tables_state_.types_used[i];
         if (!hg_is_spawner(t) || hangar_runtime_.hangar_desc[t] >= 0) continue;
@@ -396,8 +383,10 @@ std::vector<th::HangarDesc> TacticalBattle::hg_describe(size_t first) {
         th::HangarDesc d;
         if (t < galaxy_->rules().types.size()) d.name = galaxy_->rules().types[t].name;
         for (uint32_t k = 0; k < th::kTechSlots; ++k) {
-            d.starting[k] = th::parse_spawn_list(types.get(ti, *kStartingTech[k]), resolve);
-            d.reserve[k] = th::parse_spawn_list(types.get(ti, *kReserveTech[k]), resolve);
+            for (const objects::TypeCount& e : types.get_type_counts(ti, objects::tags::Starting_Spawned_Units[k], objects::CountRule::Signed))
+                d.starting[k].push_back({static_cast<int32_t>(e.type), e.count});
+            for (const objects::TypeCount& e : types.get_type_counts(ti, objects::tags::Reserve_Spawned_Units[k], objects::CountRule::Signed))
+                d.reserve[k].push_back({static_cast<int32_t>(e.type), e.count});
         }
         // The schema types it as an int; the value as written (default "5.0") is read as a float.
         const std::string delay(hg_trim(types.get(ti, objects::tags::Spawned_Squadron_Delay_Seconds)));
@@ -531,7 +520,8 @@ bool TacticalBattle::hg_engine_unit(const Unit& u) const {
     if (!space_ || !u.movable || !movement_ || !movement_->has_unit(u.id)) return false;
     if (movement_->locomotor_of(u.id) == mv::LocomotorKind::Fighter) return false;
     if ((u.flags_3a2 & 2u) != 0) return false;
-    return rules_->type(parts_[u.participant].type).members.empty();
+    const Participant& p = parts_[u.participant];
+    return flies_as_transport(p) || rules_->type(p.type).members.empty();
 }
 
 bool TacticalBattle::hg_walk_engine_unit(const Unit& u) const {
@@ -606,31 +596,11 @@ objects::ObjectId TacticalBattle::hg_spawn_squadron(TacticalMode& mode, int32_t 
     std::vector<tc::ObjectId> group;
     for (const objects::ObjectHandle h : hs) {
         const objects::ObjectId id = store.id(h);
-        if (bt_adopt_built(mode, h, owner, 1.0f, &rng, false, ci) == 0xFFFFFFFFu) {
+        if (adopt_unit(mode, h, &rng, {ArrivalCause::Squadron, owner, 1.0f, ci}) == 0xFFFFFFFFu) {
             store.destroy(h);
             continue;
         }
         if (Unit* u = unit_by_id(id)) {
-            // q6 land end chain: a company without a team type (e.g. Boba_Fett_Team_Land_MP, one hero) has no
-            // container, so bt_adopt_built left its members immobile (only map / team members move there). They move
-            // like oi_spawn_unit's single units. Land production no longer comes here (SKIRMISH_SETUP §3.1: it
-            // goes to the pool and lands through deploy, which moves such members); [port] kept for hangar launches.
-            const objects::TypeIndex mt = store.type(h);
-            if (ci == 0xFFFFFFFFu && !u->movable && movement_ && mode.movable(h) &&
-                catalog_->types().has_behavior(mt, objects::BehaviorSet::Union, objects::beh::Locomotor)) {
-                const auto ut = static_cast<uint32_t>(mt);
-                mv::UnitDesc md = mv::unit_desc_from_type(catalog_->types(), ut);
-                md.locomotor = mv::locomotor_kind_from_type(catalog_->types(), ut, space_ ? mv::MoveMode::Space : mv::MoveMode::Land);
-                const Vec3 p = store.position(h), f = store.facing(h);
-                md.id = id;
-                md.pos = {p.x, p.y};
-                md.z = p.z;
-                md.yaw_deg = dmath::atan2(f.y, f.x) * (180.0f / dmath::kPiF);
-                md.owner = owner;
-                mv_type_extents(md, ut);  // s78n t20
-                movement_->add_unit(md);
-                u->movable = true;
-            }
             if (launched) u->flags_3a2 = static_cast<uint8_t>(u->flags_3a2 | 2u);  // hangar spawned (+0x3a2 |= 2)
             if (u->movable) ordered.push_back(id);
         }

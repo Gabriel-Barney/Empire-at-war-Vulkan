@@ -17,13 +17,11 @@ SimSession::SimSession(const objects::GameObjectTypes& types, jobs::JobSystem& j
       }()),
       orders_gen_(spec.seed),
       live_(spec.live_orders) {
-#ifdef ALAMO_SIM_HAVE_ANIM
     // R3: sim-owned animation, attached before the game starts (alamo_headless --battles MODE+anim order).
     if (spec.anim_files) {
         anim_ = std::make_unique<sim::SimAnimation>(types, *spec.anim_files);
         anim_->attach(host_, spec.anim_crc);
     }
-#endif
     host_.start_game(map.is_space() ? sim::ModeKind::Space : sim::ModeKind::Land);
     spawn_ = sim::spawn_map(*host_.tactical(), map, index, host_.parallel_for());
     if (spec.ai)
@@ -32,27 +30,17 @@ SimSession::SimSession(const objects::GameObjectTypes& types, jobs::JobSystem& j
 }
 
 SimSession::~SimSession() {
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (anim_) anim_->detach(host_);
-#endif
 }
 
 bool SimSession::has_animation() const {
-#ifdef ALAMO_SIM_HAVE_ANIM
     return anim_ != nullptr;
-#else
-    return false;
-#endif
 }
 
 const anim::AnimWorld* SimSession::anim_world() const {
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (!anim_) return nullptr;
     const sim::TacticalMode* tm = host_.modes().top_tactical();
     return tm ? anim_->find_world(*tm) : nullptr;
-#else
-    return nullptr;
-#endif
 }
 
 void SimSession::between() {
@@ -91,6 +79,9 @@ std::unique_ptr<SyntheticSimWorld> make_synthetic_sim_world(const std::string& d
     const std::string model = std::string("<Space_Model_Name>") + kSyntheticModel + "</Space_Model_Name>";
     const bool ok =
         write_file(root / "Data/XML/GameObjectFiles.xml", "<GameObjectFiles><File>RenderSimTest.xml</File></GameObjectFiles>\n") &&
+        write_file(root / "Data/XML/HardPointDataFiles.xml", "<List><File>Station.xml</File></List>") &&
+        write_file(root / "Data/XML/Station.xml", "<HardPoints><HardPoint Name=\"HP_A\"/><HardPoint Name=\"HP_B\"/>"
+                                                   "<HardPoint Name=\"HP_C\"/></HardPoints>") &&
         write_file(root / "Data/XML/RenderSimTest.xml",
                    "<RenderSimTest>\n"
                    " <SpaceUnit Name=\"Sim_Frigate\">" + model + "<Scale_Factor>60</Scale_Factor>\n"
@@ -102,7 +93,7 @@ std::unique_ptr<SyntheticSimWorld> make_synthetic_sim_world(const std::string& d
                    " <SpaceUnit Name=\"Sim_Corvette\"><Variant_Of_Existing_Type>Sim_Frigate</Variant_Of_Existing_Type>\n"
                    "  <Scale_Factor>40</Scale_Factor><Max_Speed>6.5</Max_Speed><Tactical_Health>600</Tactical_Health></SpaceUnit>\n"
                    " <SpaceUnit Name=\"Sim_Station\">" + model + "<Scale_Factor>240</Scale_Factor><Tactical_Health>8000</Tactical_Health>\n"
-                   "  <Custom_Hard_XExtent>300</Custom_Hard_XExtent><Behavior>SELECTABLE</Behavior>\n"
+                   "  <HardPoints>HP_A, HP_B, HP_C</HardPoints><Custom_Hard_XExtent>300</Custom_Hard_XExtent><Behavior>SELECTABLE</Behavior>\n"
                    "  <Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living></SpaceUnit>\n"
                    " <SpaceUnit Name=\"Sim_Asteroid\">" + model + "<Tactical_Health>50</Tactical_Health><Scale_Factor>90</Scale_Factor>\n"
                    "  <Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living></SpaceUnit>\n"
@@ -116,7 +107,7 @@ std::unique_ptr<SyntheticSimWorld> make_synthetic_sim_world(const std::string& d
     }
     auto w = std::make_unique<SyntheticSimWorld>();
     w->files = std::make_unique<DirectoryProvider>(dir);
-    if (!w->db.load(*w->files) || !w->types.build(w->db)) {
+    if (!w->db.load(*w->files) || !w->types.build(w->db, w->files.get())) {
         if (error) *error = "synthetic types did not load";
         return nullptr;
     }

@@ -860,6 +860,7 @@ bool TacticalAiWorld::relink() {
     if (!m.saved_types_remapped && (scratch.types.size() != m.saved_type_count || scratch.types_digest() != m.saved_types_digest))
         return false;
     m.w.types = std::move(scratch.types);
+    m.w.story = scratch.story;
     // The callbacks the host installs with the types (its fill() sets them up when the world has no types yet).
     auto take = [](auto& mine, auto& theirs) {
         if (!mine && theirs) mine = std::move(theirs);

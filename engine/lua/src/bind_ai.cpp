@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "alamo/core/dmath.hpp"
 #include "alamo/lua/ai_bridge.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "vm_internal.hpp"
@@ -319,6 +320,18 @@ int m_target_distance(Call& c) {
     if (c.nargs != 1)
         return c.script_error_stop("AITargetLocationWrapper::Get_Distance -- invalid number of parameters. Expceted 1, got %d.", c.nargs);
     AiScriptHost* h = host_of(c);
+    if (const Ud* p = c.userdata(1, detail::cls_position())) {  // 0x60e3f0 takes any position argument
+        Vec3 from{};
+        if (!h || !h->target_valid(c.self->id)) return push_nil(c);
+        if (!h->target_position(c.self->id, from)) {  // a target that is only an object (a planet)
+            const objects::ObjectHandle o = h->target_object(c.self->id);
+            if (!o || !c.vm->host.store) return push_nil(c);
+            from = c.vm->host.store->position(o);
+        }
+        const Vec3 to = detail::position_of(*p);
+        const double dx = static_cast<double>(from.x) - to.x, dy = static_cast<double>(from.y) - to.y, dz = static_cast<double>(from.z) - to.z;
+        return push_num(c, dmath::sqrt(dx * dx + dy * dy + dz * dz));
+    }
     const AiArg other = arg(c, 1);
     if (!other.present) return c.script_error_stop("AITargetLocationWrapper::Get_Distance -- invalid parameter 1.");
     const double d = h ? h->target_distance(c.self->id, other) : -1.0;
@@ -327,34 +340,37 @@ int m_target_distance(Call& c) {
 
 // ---------------------------------------------------------------- Budget (the calling plan's goal)
 
-// The two getters ignore arguments. The flush methods test count != 0 (0x6bcdf0, 0x6bcfb0).
-int budget_query(Call& c, AiBudgetOp op, int expected, const char* name) {
-    if (expected >= 0 && c.nargs != expected)
+// Allocate and the two flush methods (0x6bcdf0, 0x6bcfb0) do not expose the host's numeric result.
+int budget_command(Call& c, AiBudgetOp op, int expected, const char* name) {
+    if (c.nargs != expected)
         return c.script_error_stop("BudgetWrapper::%s -- Invalid number of parameters: %d should be %d.", name, c.nargs, expected);
-    double amount = 0.0;
-    std::string type;
-    if (expected >= 1) {
-        if (!c.is_number(1)) return c.script_error_stop("BudgetWrapper::%s -- invalid type for parameter 1. Expected number.", name);
-        amount = c.number(1);
-    }
-    if (expected == 2) {
-        if (!c.is_string(2)) return c.script_error_stop("BudgetWrapper::%s -- invalid type for parameter 2. Expected string.", name);
-        type = std::string(c.string(2));
-    }
-    AiScriptHost* h = host_of(c);
-    return push_num(c, h ? h->budget_op(c.self->id, op, amount, type) : 0.0);
+    if (expected == 1 && !c.is_number(1))
+        return c.script_error_stop("BudgetWrapper::%s -- invalid type for parameter 1. Expected number.", name);
+    if (AiScriptHost* h = host_of(c)) h->budget_op(c.self->id, op, expected == 1 ? c.number(1) : 0.0, {});
+    return 0;
 }
-int m_budget_allocate(Call& c) { return budget_query(c, AiBudgetOp::Allocate, 1, "Allocate_Resources"); }
-int m_budget_flush_all(Call& c) { return budget_query(c, AiBudgetOp::FlushAll, 0, "Release_Resources"); }
+int m_budget_allocate(Call& c) { return budget_command(c, AiBudgetOp::Allocate, 1, "Allocate_Resources"); }
+int m_budget_flush_all(Call& c) { return budget_command(c, AiBudgetOp::FlushAll, 0, "Release_Resources"); }
 int m_budget_flush_unallocated(Call& c) {
-    return budget_query(c, AiBudgetOp::FlushUnallocated, 0, "Flush_Unallocated_Resources");
+    return budget_command(c, AiBudgetOp::FlushUnallocated, 0, "Flush_Unallocated_Resources");
 }
-int m_budget_spendable(Call& c) { return budget_query(c, AiBudgetOp::Spendable, -1, "Get_Spendable_Resources"); }
-int m_budget_unallocated(Call& c) {
-    return budget_query(c, AiBudgetOp::Unallocated, -1, "Get_Unallocated_Resources");
+// The two getters ignore arguments.
+int budget_query(Call& c, AiBudgetOp op) {
+    AiScriptHost* h = host_of(c);
+    return push_num(c, h ? h->budget_op(c.self->id, op, 0.0, {}) : 0.0);
 }
-int m_budget_give(Call& c) { return budget_query(c, AiBudgetOp::GiveToGoal, 2, "Give_Resources_To_Goal"); }
-int m_budget_take(Call& c) { return budget_query(c, AiBudgetOp::TakeFromGoal, 2, "Take_Resources_From_Goal"); }
+int m_budget_spendable(Call& c) { return budget_query(c, AiBudgetOp::Spendable); }
+int m_budget_unallocated(Call& c) { return budget_query(c, AiBudgetOp::Unallocated); }
+int budget_transfer(Call& c, AiBudgetOp op, const char* name) {
+    if (c.nargs != 2)
+        return c.script_error_stop("BudgetWrapper::%s -- Invalid number of parameters: %d should be 2.", name, c.nargs);
+    if (!c.is_number(1)) return c.script_error_stop("BudgetWrapper::%s -- invalid type for parameter 1. Expected number.", name);
+    if (!c.is_string(2)) return c.script_error_stop("BudgetWrapper::%s -- invalid type for parameter 2. Expected string.", name);
+    AiScriptHost* h = host_of(c);
+    return push_num(c, h ? h->budget_op(c.self->id, op, c.number(1), c.string(2)) : 0.0);
+}
+int m_budget_give(Call& c) { return budget_transfer(c, AiBudgetOp::GiveToGoal, "Give_Resources_To_Goal"); }
+int m_budget_take(Call& c) { return budget_transfer(c, AiBudgetOp::TakeFromGoal, "Take_Resources_From_Goal"); }
 int budget_wait(Call& c, AiBudgetOp op, const char* name) {
     if (c.nargs != 1)
         return c.script_error_stop("BudgetWrapper::%s -- Invalid number of parameters: %d should be 1.", name, c.nargs);

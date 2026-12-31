@@ -49,7 +49,7 @@ using save_io::put_vec3;
 
 namespace {
 
-constexpr uint32_t kCombatSaveVersion = 21;  // 2: refix t02 INFECTION state, refix t03 death clone key; 3: refixf t01 rockets;
+constexpr uint32_t kCombatSaveVersion = 23;  // 2: refix t02 INFECTION state, refix t03 death clone key; 3: refixf t01 rockets;
                                              // 4: refixf t06 attack goal / weapon aim / order lock; 5: refixf t06 scan
                                              // target hardpoint (auto_hp); 6: a1g t03 damage event hull_lost; 7: S8 t04
                                              // grenade flight / sticky state; 8: S8 t06 stuck_offset in the parent's frame
@@ -69,7 +69,8 @@ constexpr uint32_t kCombatSaveVersion = 21;  // 2: refix t02 INFECTION state, re
                                              // and last aim; 19: tru3 t03 Base_Shield_Upgrade entry
                                              // key adds the ability CRC; 20: cmb3 t04 shot event hardpoint +
                                              // projectile serial; 21: #367 hit event travel (the
-                                             // flinch direction). Only the current version is read (cu6).
+                                             // flinch direction); 22: #1841 the relation table holds
+                                             // neutral (2) apart from friendly (0); 23: #2555 hardpoint primary fire flag.
 constexpr uint32_t kWeatherSaveVersion = 1;
 constexpr uint32_t kNoIndex = 0xFFFFFFFFu;
 
@@ -117,7 +118,7 @@ void CombatSystem::write(ByteWriter& w) const {
     w.u32(static_cast<uint32_t>(data_->priority_sets.size()));
     w.u32(frame_).u32(next_serial_);
 
-    for (const uint8_t e : enemy_) w.u8(e);
+    for (const uint8_t e : relation_) w.u8(e);
     for (const uint8_t f : sw_hp_enabled_) w.u8(f);
     for (const ModifierSet& s : player_mods_) s.write(w);
     for (const float m : weather_acc_) w.f32(m);
@@ -173,7 +174,7 @@ void CombatSystem::write(ByteWriter& w) const {
 
     w.u32(static_cast<uint32_t>(hps_.size()));
     for (const Hardpoint& h : hps_) {
-        w.u32(h.desc).f32(h.health).i32(h.cooldown).i32(h.pulses).u8(h.destroyed).u8(h.disabled);
+        w.u32(h.desc).f32(h.health).i32(h.cooldown).i32(h.pulses).u8(h.destroyed).u8(h.disabled).u8(h.primary_in_range);
         w.i32(h.target).i32(h.target_hp).i32(h.opp_target).i32(h.opp_hp).u32(h.opp_next_scan);
         w.f32(h.turret_pitch).f32(h.turret_yaw).f32(h.aim_pitch).f32(h.aim_yaw);  // r1b t10 (version 18)
     }
@@ -277,8 +278,11 @@ bool CombatSystem::read(ByteReader& r) {
     const auto proj_ok = [proj_descs](int32_t p) { return p == -1 || (p >= 0 && static_cast<uint32_t>(p) < proj_descs); };
 
     const uint32_t frame = r.u32(), next_serial = r.u32();
-    std::vector<uint8_t> enemy(static_cast<size_t>(np) * np);
-    for (uint8_t& e : enemy) e = r.u8();
+    std::vector<uint8_t> relation(static_cast<size_t>(np) * np);
+    for (uint8_t& e : relation) {
+        e = r.u8();
+        if (e > 2) return false;
+    }
     std::vector<uint8_t> sw(np);
     for (uint8_t& f : sw) f = r.u8();
     if (!r.ok()) return false;
@@ -421,6 +425,7 @@ bool CombatSystem::read(ByteReader& r) {
         h.pulses = r.i32();
         h.destroyed = r.u8();
         h.disabled = r.u8();
+        h.primary_in_range = r.u8() != 0;
         h.target = r.i32();
         h.target_hp = r.i32();
         h.opp_target = r.i32();
@@ -659,7 +664,7 @@ bool CombatSystem::read(ByteReader& r) {
     // commit
     frame_ = frame;
     next_serial_ = next_serial;
-    enemy_ = std::move(enemy);
+    relation_ = std::move(relation);
     sw_hp_enabled_ = std::move(sw);
     player_mods_ = std::move(pmods);
     weather_acc_ = wacc;

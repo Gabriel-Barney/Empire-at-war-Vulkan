@@ -25,6 +25,7 @@
 #include "alamo/ui/camera.hpp"
 #include "alamo/ui/galactic_hud.hpp"
 #include "alamo/ui/hud_font.hpp"
+#include "alamo/ui/hud_model_draw.hpp"
 #include "alamo/ui/hud_radar.hpp"
 #include "alamo/ui/hud_renderer.hpp"
 #include "alamo/ui/hud_shell.hpp"
@@ -34,6 +35,7 @@
 #include "alamo/ui/selection_blob.hpp"
 #include "alamo/ui/tactical_hud.hpp"
 #include "alamo/test/blob_quad.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/render/test/gpu.hpp"
 #include "hud_test_data.hpp"
@@ -152,26 +154,29 @@ void test_cpu() {
         o.owner = static_cast<int32_t>(i % 2);
         o.position = {static_cast<float>(i), 2.0f, 3.0f};
         o.health_fraction = 0.25f * static_cast<float>(i);
-        o.team_color = {1.0f, 0.5f, 0.0f, 1.0f};
+        o.team_color = {0.0f, 0.0f, 0.0f, 1.0f};  // the hull's: no HUD colour
         if (i == 3) o.flags = render::kSnapDying;
         fr.objects.push_back(o);
     }
     const uint32_t sel[2] = {2, 4};
     std::vector<ui::HudUnit> hu;
+    const auto owner_color = [](const render::SnapshotObject& o) { return materials::float4{1.0f, o.owner == 1 ? 0.5f : 0.0f, 0.0f, 1.0f}; };
     ui::hud_units_from_frame(
-        fr, sel, [](uint32_t oid) { return static_cast<int8_t>(oid == 4 ? 7 : -1); }, 1,
+        fr, owner_color, sel, [](uint32_t oid) { return static_cast<int8_t>(oid == 4 ? 7 : -1); }, 1,
         [](objects::TypeIndex t) { return t == 0 ? 12.0f : 30.0f; }, hu);
     CHECK(hu.size() == 3 && hu[0].id == 1 && hu[0].hovered && !hu[0].selected && hu[1].selected && hu[2].id == 4);
     CHECK(hu.size() == 3 && hu[2].control_group == 7 && hu[2].radius == 12.0f && hu[0].radius == 30.0f &&
           hu[1].health == 0.5f && hu[0].team_color == (ui::Rgba8{255, 128, 0, 255}) && hu[0].shield < 0.0f);
     // R5 sensor jamming: the snapshot's Is_Jammed ids reach HudUnit::jammed (the radar filter's input).
-    fr.jamming.jammed = {2, 4};
-    ui::hud_units_from_frame(fr, sel, {}, 0, [](objects::TypeIndex) { return 1.0f; }, hu);
+    auto captured = std::make_shared<render::SimSnapshot>();
+    fr.held = captured;
+    captured->jamming.jammed = {2, 4};
+    ui::hud_units_from_frame(fr, owner_color, sel, {}, 0, [](objects::TypeIndex) { return 1.0f; }, hu);
     CHECK(hu.size() == 3 && !hu[0].jammed && hu[1].jammed && hu[2].jammed);
     // R5 stealth: the snapshot's hostile-stealthed ids reach HudUnit::stealthed (same radar filter).
     CHECK(!hu[0].stealthed && !hu[1].stealthed && !hu[2].stealthed);
-    fr.jamming.stealthed = {1, 4};
-    ui::hud_units_from_frame(fr, sel, {}, 0, [](objects::TypeIndex) { return 1.0f; }, hu);
+    captured->jamming.stealthed = {1, 4};
+    ui::hud_units_from_frame(fr, owner_color, sel, {}, 0, [](objects::TypeIndex) { return 1.0f; }, hu);
     CHECK(hu.size() == 3 && hu[0].stealthed && !hu[1].stealthed && hu[2].stealthed);
 #endif
 }
@@ -358,6 +363,27 @@ void test_gpu_real(Gpu& g, [[maybe_unused]] const std::string& src_dir, bool str
     const render::TextureSource tex = [&](std::string_view n, assets::TextureRole role) { return cache.texture(n, role); };
     CHECK(drawer.upload(rr, shells, tex, &err));
     drawer.wait_uploads(g.up);
+    {  // #2183: the story arrow plays its idle clip in place; without loop_idle a model keeps its bind pose
+        ui::HudModelDrawer arrows;
+        arrows.set_loader([&](std::string_view n) { return cache.model(n); }, tex, files.get());
+        ui::HudModelDraw d;
+        d.model = "i_tutorial_arrow.alo";
+        d.center = {40, -30};
+        CHECK(arrows.prepare(rr, {&d, 1}, &err));
+        std::vector<render::Instance> bind, start, later;
+        arrows.instances({&d, 1}, bind);
+        CHECK(bind.size() == 1 && bind[0].bone_world.empty());
+        d.loop_idle = true;
+        arrows.instances({&d, 1}, start);
+        CHECK(start.size() == 1 && !start[0].bone_world.empty());
+        const std::vector<render::Mat3x4> first(start[0].bone_world.begin(), start[0].bone_world.end());
+        d.age = 0.5f;
+        arrows.instances({&d, 1}, later);
+        CHECK(later.size() == 1 && later[0].bone_world.size() == first.size() && near(later[0].transform.m[0][3], 40) &&
+              near(later[0].transform.m[1][3], -30));
+        CHECK(std::memcmp(first.data(), later[0].bone_world.data(), first.size() * sizeof(render::Mat3x4)) != 0);
+        arrows.destroy(rr);
+    }
     render::GpuModel box;
     CHECK(rr.upload_model(box_model(), tex, box, nullptr, &err));
 
@@ -371,6 +397,7 @@ void test_gpu_real(Gpu& g, [[maybe_unused]] const std::string& src_dir, bool str
     types[0].gui_bracket_size = 0;
     types[1].icon_name = "I_BUTTON_TIE_FIGHTER.TGA";
     types[1].gui_bracket_size = 2;
+    types[0].ability_slots[0] = types[1].ability_slots[0] = 5;
     std::vector<ui::HudUnit> units;
     std::vector<render::Instance> inst;
     for (uint32_t i = 0; i < 6; ++i) {
@@ -426,7 +453,7 @@ void test_gpu_real(Gpu& g, [[maybe_unused]] const std::string& src_dir, bool str
         hf.credits = 4250;
         hf.faction_alt = 1;  // Empire pads
         hf.shells_loaded = true;
-        hf.radar_image = &radar;
+        hf.radar_pictures.map = &radar;
         hf.radar_events = &pings;
         hf.radar_settings = &rs;
         hf.waypoints = lines;
@@ -483,7 +510,7 @@ void test_gpu_real(Gpu& g, [[maybe_unused]] const std::string& src_dir, bool str
         hud.build(hf, units, types);
         CHECK(hud.stats().pause_banner && !hud.stats().tooltip);
         CHECK(hud.stats().queue_markers == 4 && hud.stats().queue_dots > 20);
-        CHECK(hud.stats().panel_slots == 2 && hud.stats().ability_buttons == 1 && hud.stats().queue_entries == 1 &&
+        CHECK(hud.stats().panel_slots == 5 && hud.stats().ability_buttons == 1 && hud.stats().queue_entries == 1 &&
               hud.stats().buttons > 5 && hud.stats().waypoint_dots > 10);
         const ui::HudCanvas& cv = hud.canvas();
         std::vector<uint8_t> rgba;
@@ -779,6 +806,9 @@ void test_gpu_galactic_faceplate(Gpu&, const std::string&) { std::printf("galact
 #endif
 
 void test_gpu(const std::string& src_dir) {
+    const bool do_vk = alamo::test::run_vulkan_part();
+    const bool do_rvk = alamo::test::run_retail_vulkan_part();
+    if (!do_vk && !do_rvk) return;
     const bool strict = render::setup_validation_env(src_dir);
     {
         rhi::Loader probe;
@@ -802,265 +832,271 @@ void test_gpu(const std::string& src_dir) {
     fd.frames_in_flight = 2;
     fd.uniform_bytes = 16ull << 20;
     CHECK(g.alloc.init(g.ctx) && g.up.init(g.ctx, g.alloc) && g.ring.init(g.ctx, g.alloc, fd));
-    render::RendererDesc rd;
-    rd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
-    rd.depth_format = VK_FORMAT_D32_SFLOAT;
-    const bool rinit = g.renderer.init(g.ctx, g.alloc, g.up, rd);
-    CHECK(rinit);
-    g.renderer.set_frame_ring(&g.ring);
     ui::HudRendererDesc hd;
     hd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
     hd.depth_format = VK_FORMAT_D32_SFLOAT;
-    const bool hinit = rinit && g.hud.init(g.ctx, g.alloc, g.up, hd);
+    const bool hinit = g.hud.init(g.ctx, g.alloc, g.up, hd);
     CHECK(hinit);
-    const std::vector<uint8_t> atlas_px = hud_test::make_atlas_rgba();
-    CHECK(hinit && g.hud.set_atlas_rgba(256, 256, atlas_px));
 
-    // Models: debug box (units + the ortho "shell" stand-in) and the selection blob (space).
-    render::GpuModel box, blob;
-    std::string err;
-    const auto ring = ring_texture();
-    const render::TextureSource tex = [&](std::string_view name, assets::TextureRole) -> std::shared_ptr<const assets::TextureAsset> {
-        return name.find("cutout") != std::string_view::npos ? ring : nullptr;
-    };
-    terrain::ShadowBlobMaterial mat;
-    mat.name = "Selection_Empire_Space";
-    mat.texture = "i_selection_cutout_space.tga";
-    mat.texture2 = "i_selection_empire.tga";
-    mat.shader = "BlobStencilMasked.fx";
-    const bool up_box = hinit && g.renderer.upload_model(box_model(), tex, box, nullptr, &err);
-    const bool up_blob = hinit && g.renderer.upload_model(ui::selection_blob_model(mat), tex, blob, nullptr, &err);
-    CHECK(up_box && up_blob);
+    if (do_vk) {
+        render::RendererDesc rd;
+        rd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
+        rd.depth_format = VK_FORMAT_D32_SFLOAT;
+        const bool rinit = g.renderer.init(g.ctx, g.alloc, g.up, rd);
+        CHECK(rinit);
+        g.renderer.set_frame_ring(&g.ring);
+        const std::vector<uint8_t> atlas_px = hud_test::make_atlas_rgba();
+        CHECK(hinit && rinit && g.hud.set_atlas_rgba(256, 256, atlas_px));
 
-    // HUD data.
-    const ui::ComponentTable table = hud_test::load_table();
-    const ui::TextureAtlas atlas = hud_test::make_atlas();
-    auto raster = ui::make_system_rasterizer();
-    ui::FontCache fonts(*raster);
-    ui::TacticalHud hud;
-    hud.init(table, atlas, fonts);
-    // Stage 2: the shell through ShellSet + ShellDrawer (synthetic .alo), the radar page (terrain + fog).
-    ui::ShellSet shells;
-    const auto shell_asset = shell_model();
-    CHECK(shells.load(table, [&](std::string_view) -> std::shared_ptr<const assets::ModelAsset> { return shell_asset; }) == 1);
-    shells.apply(hud.layout());
-    ui::ShellDrawer shell_drawer;
-    CHECK(hinit && shell_drawer.upload(g.renderer, shells, tex, &err) && shell_drawer.model_count() == 1);
-    shell_drawer.wait_uploads(g.up);
-    ui::RadarImage radar_img;
-    {
-        std::vector<uint8_t> cls(32 * 32), vis(16 * 16);
-        for (uint32_t y = 0; y < 32; ++y)
-            for (uint32_t x = 0; x < 32; ++x)
-                cls[y * 32 + x] = static_cast<uint8_t>((x / 8 + y / 8) % 2 ? ui::Passability::Clear : ui::Passability::Water);
-        for (uint32_t y = 0; y < 16; ++y)
-            for (uint32_t x = 0; x < 16; ++x) vis[y * 16 + x] = x < 8 ? 0 : 255;
-        ui::RadarSettings rs;
-        const auto pal = rs.palette("Temperate");
-        radar_img.build(64, ui::passability_rgba(cls, pal), 32, 32, vis, 16, 16, rs.land_fow);
-    }
-    CHECK(hinit && g.hud.set_dynamic_page(ui::kHudPageRadar, radar_img.width(), radar_img.height(), radar_img.rgba(),
-                                          radar_img.generation()));
-    std::vector<ui::HudTypeInfo> types(3);
-    types[0].gui_bracket_size = 0;
-    types[0].select_box_scale = 30.0f;
-    types[1].gui_bracket_size = 2;
-    types[1].select_box_scale = 70.0f;
-    types[2].gui_bracket_size = 1;
-    struct Spawn {
-        float x, y, size;
-        uint32_t type;
-        int32_t owner;
-        float health, shield;
-        int8_t group;
-        bool selected, hovered;
-    };
-    const Spawn spawns[] = {
-        {-260, 120, 40, 0, 0, 1.0f, -1.0f, 1, true, false},  {-180, 160, 40, 0, 0, 0.6f, -1.0f, 1, true, false},
-        {60, 40, 90, 1, 0, 0.8f, 0.5f, 2, true, false},     {320, 260, 60, 2, 1, 0.3f, 1.0f, -1, false, true},
-        {-40, -260, 40, 0, 0, 0.9f, -1.0f, -1, false, false},
-    };
-    std::vector<ui::HudUnit> units;
-    std::vector<render::Instance> inst;
-    uint32_t id = 100;
-    for (const Spawn& s : spawns) {
-        ui::HudUnit u;
-        u.id = id++;
-        u.type = s.type;
-        u.owner = s.owner;
-        u.position = {s.x, s.y, 0.0f};
-        u.radius = s.size * 0.75f;
-        u.health = s.health;
-        u.shield = s.shield;
-        u.control_group = s.group;
-        u.selected = s.selected;
-        u.hovered = s.hovered;
-        u.team_color = s.owner == 0 ? ui::Rgba8{80, 160, 255, 255} : ui::Rgba8{255, 60, 40, 255};
-        units.push_back(u);
-        render::Instance in;
-        in.model = &box;
-        in.transform.m[0][0] = in.transform.m[1][1] = in.transform.m[2][2] = s.size;
-        in.transform.m[0][3] = s.x;
-        in.transform.m[1][3] = s.y;
-        in.transform.m[2][3] = 0.5f * s.size;
-        in.team_color_override = true;
-        in.team_color = {u.team_color.r / 255.0f, u.team_color.g / 255.0f, u.team_color.b / 255.0f, 1.0f};
-        inst.push_back(in);
-    }
-    ui::FlyTextList fly;
-    ui::FlyText ft;
-    ft.anchor = {320, 260, 60};
-    ft.text = U"+250 Credits";
-    ft.offset_px = {0, -50};
-    fly.add(ft);
-
-    // Camera: Space_Mode pose looking at the origin.
-    ui::TacticalCameraController cam;
-    cam.set_look_at({0, 0, 0});
-    cam.set_distance(900.0f);
-
-    for (auto [w, h] : {std::pair{1024u, 768u}, std::pair{1920u, 1080u}, std::pair{1280u, 1024u}}) {
-        if (!(up_box && up_blob)) break;
-        Offscreen o;
-        CHECK(o.create(g, w, h));
-        const float aspect = static_cast<float>(w) / static_cast<float>(h);
-        const ui::CameraParams cp = cam.params(aspect);
-        const render::ViewMatrices vm = ui::to_view_matrices(cp, w, h);
-        hud.resize(w, h);
-        ui::TacticalHudFrame hf;
-        hf.world.view = ui::make_view(cp, w, h);
-        hf.map_min_x = hf.map_min_y = -600.0f;
-        hf.map_max_x = hf.map_max_y = 600.0f;
-        hf.credits = 4250;
-        hf.shells_loaded = true;
-        hf.radar_image = &radar_img;
-        hud.build(hf, units, types, &fly);
-        CHECK(hud.stats().world.brackets == 4 && hud.stats().world.group_numbers == 3 && hud.stats().world.flytexts == 1);
-        CHECK(hud.selection_blobs().size() == 3 && hud.stats().panel_slots == 2 && hud.stats().radar_blips == 5);
-        std::vector<render::Instance> frame_inst = inst;
-        for (const ui::SelectionBlob& sb : hud.selection_blobs()) frame_inst.push_back(ui::selection_blob_instance(blob, sb));
-        const ui::HudCanvas& cv = hud.canvas();
-        shell_drawer.make_resident(g.renderer);
-        std::vector<render::Instance> shell_inst;
-        shell_drawer.instances(shells, hud.layout(), shell_inst);
-        CHECK(shell_inst.size() == 1 && shell_inst.size() == 1 && std::fabs(shell_inst[0].transform.m[0][3] + 0.5f * cv.width) < 1e-3f &&
-              std::fabs(shell_inst[0].transform.m[1][3] + 0.5f * cv.height) < 1e-3f);
-
-        rhi::Frame* f = g.ring.begin_frame();
-        CHECK(f != nullptr);
-        if (!f) break;
-        VkCommandBuffer cmd = f->cmd();
-        const rhi::DeviceFns& fn = g.ctx.vkd();
-        const rhi::AcquireResult acq = g.up.record_acquires(cmd);
-        g.renderer.make_resident(box);
-        g.renderer.make_resident(blob);
-        render::PassTarget pt;
-        pt.color = o.color.handle;
-        pt.color_view = o.color.view;
-        pt.depth = o.depth.handle;
-        pt.depth_view = o.depth.view;
-        pt.extent = {w, h};
-        pt.clear[0] = 0.02f;
-        pt.clear[1] = 0.03f;
-        pt.clear[2] = 0.08f;
-        pt.color_after = rhi::ImageState::TransferSrc;
-        render::RecordOptions ro;
-        ro.shadows = false;
-        ro.space = true;
-        render::DrawStats ds;
-        CHECK(g.renderer.render(*f, cmd, pt, vm, frame_inst, render::DrawMode::Unlit, ro, &ds));
-        ui::HudTarget ht;
-        ht.color = o.color.handle;
-        ht.color_view = o.color.view;
-        ht.depth = o.depth.handle;
-        ht.depth_view = o.depth.view;
-        ht.extent = {w, h};
-        ht.before = ht.after = rhi::ImageState::TransferSrc;
-        uint32_t shell_draws = 0;
-        ui::HudDrawStats hs;
-        const bool hud_ok = g.hud.record(
-            *f, cmd, ht, cv, hud.draw_list(), &fonts,
-            [&](VkCommandBuffer c, const ui::HudFrameStep& step) {
-                if (step.kind == ui::HudStepKind::ShellModels) {
-                    render::DrawStats ss;
-                    if (shell_drawer.draw(g.renderer, *f, c, cv, shells, hud.layout(), step.first, &ss)) shell_draws += ss.draws;
-                }
-            },
-            &hs);
-        CHECK(hud_ok);
-        VkBufferImageCopy copy{};
-        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        copy.imageExtent = {w, h, 1};
-        fn.vkCmdCopyImageToBuffer(cmd, o.color.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, o.readback.handle, 1, &copy);
-        const VkBufferMemoryBarrier2 hb = rhi::buffer_barrier(o.readback.handle, VK_PIPELINE_STAGE_2_COPY_BIT,
-                                                              VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
-                                                              VK_ACCESS_2_HOST_READ_BIT);
-        rhi::cmd_barrier(fn, cmd, {}, std::span<const VkBufferMemoryBarrier2>(&hb, 1));
-        VkSemaphoreSubmitInfo wait = rhi::semaphore_info(g.up.timeline(), acq.wait_value, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
-        rhi::FrameSubmit fs;
-        if (acq.wait_value) fs.waits = {&wait, 1};
-        CHECK(g.ring.end_frame(*f, fs));
-        g.ring.wait_idle();
-        g.alloc.invalidate(o.readback.alloc);
-        std::printf("gpu %ux%u: world %u draws; hud %u quads, %u batches, %u layers, %u callbacks, %u glyph page uploads, "
-                    "shell draws %u\n",
-                    w, h, ds.draws, hs.quads, hs.batches, hs.layers, hs.callbacks, hs.page_uploads, shell_draws);
-        CHECK(hs.layers == 13 && hs.callbacks == 8 && hs.batches > 0 && shell_draws >= 1);  // 8 non-layer steps
-        if (w == 1024) CHECK(hs.page_uploads >= 2);  // glyph page(s) + the radar page on the first frame
-        CHECK(ds.draws >= 8);  // 5 boxes + 3 selection blobs
-        const auto* px = static_cast<const uint8_t*>(o.readback.mapped());
-        auto pixel = [&](float x, float y) {
-            const auto ix = static_cast<uint32_t>(std::clamp(x, 0.0f, static_cast<float>(w - 1)));
-            const auto iy = static_cast<uint32_t>(std::clamp(y, 0.0f, static_cast<float>(h - 1)));
-            return px + (static_cast<size_t>(iy) * w + ix) * 4;
+        // Models: debug box (units + the ortho "shell" stand-in) and the selection blob (space).
+        render::GpuModel box, blob;
+        std::string err;
+        const auto ring = ring_texture();
+        const render::TextureSource tex = [&](std::string_view name, assets::TextureRole) -> std::shared_ptr<const assets::TextureAsset> {
+            return name.find("cutout") != std::string_view::npos ? ring : nullptr;
         };
-        // The first bracket piece (layer 0, list 0: the selected small unit's left piece) is bright green on screen.
-        const auto q = hud.draw_list().items(0, ui::HudList::Alpha);
-        CHECK(!q.empty());
-        if (!q.empty()) {
-            // Left vertical stroke of the '[' piece: 1 canvas unit in from its left edge, mid height.
-            const ui::Vec2f p = cv.canvas_to_pixel(q[0].min.x + 1.0f, 0.5f * (q[0].min.y + q[0].max.y));
-            const uint8_t* c = pixel(p.x, p.y);
-            std::printf("bracket pixel (%.1f, %.1f) = %u %u %u\n", p.x, p.y, c[0], c[1], c[2]);
-            CHECK(c[1] > 150 && c[0] < 120 && c[2] < 120);
-        }
-        // The synthetic shell bar (unlit, white top face) covers the bottom 120 canvas units from the left edge.
+        terrain::ShadowBlobMaterial mat;
+        mat.name = "Selection_Empire_Space";
+        mat.texture = "i_selection_cutout_space.tga";
+        mat.texture2 = "i_selection_empire.tga";
+        mat.shader = "BlobStencilMasked.fx";
+        const bool up_box = hinit && rinit && g.renderer.upload_model(box_model(), tex, box, nullptr, &err);
+        const bool up_blob = hinit && rinit && g.renderer.upload_model(ui::selection_blob_model(mat), tex, blob, nullptr, &err);
+        CHECK(up_box && up_blob);
+
+        // HUD data.
+        const ui::ComponentTable table = hud_test::load_table();
+        const ui::TextureAtlas atlas = hud_test::make_atlas();
+        auto raster = ui::make_system_rasterizer();
+        ui::FontCache fonts(*raster);
+        ui::TacticalHud hud;
+        hud.init(table, atlas, fonts);
+        // Stage 2: the shell through ShellSet + ShellDrawer (synthetic .alo), the radar page (terrain + fog).
+        ui::ShellSet shells;
+        const auto shell_asset = shell_model();
+        CHECK(shells.load(table, [&](std::string_view) -> std::shared_ptr<const assets::ModelAsset> { return shell_asset; }) == 1);
+        shells.apply(hud.layout());
+        ui::ShellDrawer shell_drawer;
+        CHECK(hinit && rinit && shell_drawer.upload(g.renderer, shells, tex, &err) && shell_drawer.model_count() == 1);
+        shell_drawer.wait_uploads(g.up);
+        ui::RadarImage radar_img;
         {
-            const ui::Vec2f sp = cv.canvas_to_pixel(-0.5f * cv.width + 600.0f, -0.5f * cv.height + 40.0f);
-            const uint8_t* c = pixel(sp.x, sp.y);
-            std::printf("shell pixel (%.1f, %.1f) = %u %u %u\n", sp.x, sp.y, c[0], c[1], c[2]);
-            CHECK(c[0] > 200 && c[1] > 200 && c[2] > 200);
+            std::vector<uint8_t> cls(32 * 32), vis(16 * 16);
+            for (uint32_t y = 0; y < 32; ++y)
+                for (uint32_t x = 0; x < 32; ++x)
+                    cls[y * 32 + x] = static_cast<uint8_t>((x / 8 + y / 8) % 2 ? ui::Passability::Clear : ui::Passability::Water);
+            for (uint32_t y = 0; y < 16; ++y)
+                for (uint32_t x = 0; x < 16; ++x) vis[y * 16 + x] = x < 8 ? 0 : 255;
+            ui::RadarSettings rs;
+            const auto pal = rs.palette("Temperate");
+            radar_img.build(64, ui::passability_rgba(cls, pal), 32, 32, vis, 16, 16, rs.land_fow);
         }
-        uint32_t green = 0;
-        for (size_t i = 0; i < static_cast<size_t>(w) * h; ++i)
-            if (px[i * 4 + 1] > 200 && px[i * 4 + 0] < 100) ++green;
-        CHECK(green > 50);
-        const std::vector<uint8_t> rgba(px, px + static_cast<size_t>(w) * h * 4);
-        char name[64];
-        std::snprintf(name, sizeof name, "/ui_hud_%ux%u.png", w, h);
-        const std::string png = ::alamo::test::artifact_dir() + name;
-        CHECK(render::write_png_rgba(png, w, h, rgba));
-        std::printf("wrote %s\n", png.c_str());
-        o.destroy(g);
+        CHECK(hinit && g.hud.set_dynamic_page(ui::kHudPageRadar, radar_img.width(), radar_img.height(), radar_img.rgba(),
+                                              radar_img.generation()));
+        std::vector<ui::HudTypeInfo> types(3);
+        types[0].gui_bracket_size = 0;
+        types[0].select_box_scale = 30.0f;
+        types[1].gui_bracket_size = 2;
+        types[1].select_box_scale = 70.0f;
+        types[2].gui_bracket_size = 1;
+        struct Spawn {
+            float x, y, size;
+            uint32_t type;
+            int32_t owner;
+            float health, shield;
+            int8_t group;
+            bool selected, hovered;
+        };
+        const Spawn spawns[] = {
+            {-260, 120, 40, 0, 0, 1.0f, -1.0f, 1, true, false},  {-180, 160, 40, 0, 0, 0.6f, -1.0f, 1, true, false},
+            {60, 40, 90, 1, 0, 0.8f, 0.5f, 2, true, false},     {320, 260, 60, 2, 1, 0.3f, 1.0f, -1, false, true},
+            {-40, -260, 40, 0, 0, 0.9f, -1.0f, -1, false, false},
+        };
+        std::vector<ui::HudUnit> units;
+        std::vector<render::Instance> inst;
+        uint32_t id = 100;
+        for (const Spawn& s : spawns) {
+            ui::HudUnit u;
+            u.id = id++;
+            u.type = s.type;
+            u.owner = s.owner;
+            u.position = {s.x, s.y, 0.0f};
+            u.radius = s.size * 0.75f;
+            u.health = s.health;
+            u.shield = s.shield;
+            u.control_group = s.group;
+            u.selected = s.selected;
+            u.hovered = s.hovered;
+            u.team_color = s.owner == 0 ? ui::Rgba8{80, 160, 255, 255} : ui::Rgba8{255, 60, 40, 255};
+            units.push_back(u);
+            render::Instance in;
+            in.model = &box;
+            in.transform.m[0][0] = in.transform.m[1][1] = in.transform.m[2][2] = s.size;
+            in.transform.m[0][3] = s.x;
+            in.transform.m[1][3] = s.y;
+            in.transform.m[2][3] = 0.5f * s.size;
+            in.team_color_override = true;
+            in.team_color = {u.team_color.r / 255.0f, u.team_color.g / 255.0f, u.team_color.b / 255.0f, 1.0f};
+            inst.push_back(in);
+        }
+        ui::FlyTextList fly;
+        ui::FlyText ft;
+        ft.anchor = {320, 260, 60};
+        ft.text = U"+250 Credits";
+        ft.offset_px = {0, -50};
+        fly.add(ft);
+
+        // Camera: Space_Mode pose looking at the origin.
+        ui::TacticalCameraController cam;
+        cam.set_look_at({0, 0, 0});
+        cam.set_distance(900.0f);
+
+        for (auto [w, h] : {std::pair{1024u, 768u}, std::pair{1920u, 1080u}, std::pair{1280u, 1024u}}) {
+            if (!(up_box && up_blob)) break;
+            Offscreen o;
+            CHECK(o.create(g, w, h));
+            const float aspect = static_cast<float>(w) / static_cast<float>(h);
+            const ui::CameraParams cp = cam.params(aspect);
+            const render::ViewMatrices vm = ui::to_view_matrices(cp, w, h);
+            hud.resize(w, h);
+            ui::TacticalHudFrame hf;
+            hf.world.view = ui::make_view(cp, w, h);
+            hf.map_min_x = hf.map_min_y = -600.0f;
+            hf.map_max_x = hf.map_max_y = 600.0f;
+            hf.credits = 4250;
+            hf.shells_loaded = true;
+            hf.radar_pictures.map = &radar_img;
+            hud.build(hf, units, types, &fly);
+            CHECK(hud.stats().world.brackets == 4 && hud.stats().world.group_numbers == 3 && hud.stats().world.flytexts == 1);
+            CHECK(hud.selection_blobs().size() == 3 && hud.stats().panel_slots == 2 && hud.stats().radar_blips == 5);
+            std::vector<render::Instance> frame_inst = inst;
+            for (const ui::SelectionBlob& sb : hud.selection_blobs()) frame_inst.push_back(ui::selection_blob_instance(blob, sb));
+            const ui::HudCanvas& cv = hud.canvas();
+            shell_drawer.make_resident(g.renderer);
+            std::vector<render::Instance> shell_inst;
+            shell_drawer.instances(shells, hud.layout(), shell_inst);
+            CHECK(shell_inst.size() == 1 && shell_inst.size() == 1 && std::fabs(shell_inst[0].transform.m[0][3] + 0.5f * cv.width) < 1e-3f &&
+                  std::fabs(shell_inst[0].transform.m[1][3] + 0.5f * cv.height) < 1e-3f);
+
+            rhi::Frame* f = g.ring.begin_frame();
+            CHECK(f != nullptr);
+            if (!f) break;
+            VkCommandBuffer cmd = f->cmd();
+            const rhi::DeviceFns& fn = g.ctx.vkd();
+            const rhi::AcquireResult acq = g.up.record_acquires(cmd);
+            g.renderer.make_resident(box);
+            g.renderer.make_resident(blob);
+            render::PassTarget pt;
+            pt.color = o.color.handle;
+            pt.color_view = o.color.view;
+            pt.depth = o.depth.handle;
+            pt.depth_view = o.depth.view;
+            pt.extent = {w, h};
+            pt.clear[0] = 0.02f;
+            pt.clear[1] = 0.03f;
+            pt.clear[2] = 0.08f;
+            pt.color_after = rhi::ImageState::TransferSrc;
+            render::RecordOptions ro;
+            ro.shadows = false;
+            ro.space = true;
+            render::DrawStats ds;
+            CHECK(g.renderer.render(*f, cmd, pt, vm, frame_inst, render::DrawMode::Unlit, ro, &ds));
+            ui::HudTarget ht;
+            ht.color = o.color.handle;
+            ht.color_view = o.color.view;
+            ht.depth = o.depth.handle;
+            ht.depth_view = o.depth.view;
+            ht.extent = {w, h};
+            ht.before = ht.after = rhi::ImageState::TransferSrc;
+            uint32_t shell_draws = 0;
+            ui::HudDrawStats hs;
+            const bool hud_ok = g.hud.record(
+                *f, cmd, ht, cv, hud.draw_list(), &fonts,
+                [&](VkCommandBuffer c, const ui::HudFrameStep& step) {
+                    if (step.kind == ui::HudStepKind::ShellModels) {
+                        render::DrawStats ss;
+                        if (shell_drawer.draw(g.renderer, *f, c, cv, shells, hud.layout(), step.first, &ss)) shell_draws += ss.draws;
+                    }
+                },
+                &hs);
+            CHECK(hud_ok);
+            VkBufferImageCopy copy{};
+            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.imageExtent = {w, h, 1};
+            fn.vkCmdCopyImageToBuffer(cmd, o.color.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, o.readback.handle, 1, &copy);
+            const VkBufferMemoryBarrier2 hb = rhi::buffer_barrier(o.readback.handle, VK_PIPELINE_STAGE_2_COPY_BIT,
+                                                                  VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
+                                                                  VK_ACCESS_2_HOST_READ_BIT);
+            rhi::cmd_barrier(fn, cmd, {}, std::span<const VkBufferMemoryBarrier2>(&hb, 1));
+            VkSemaphoreSubmitInfo wait = rhi::semaphore_info(g.up.timeline(), acq.wait_value, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+            rhi::FrameSubmit fs;
+            if (acq.wait_value) fs.waits = {&wait, 1};
+            CHECK(g.ring.end_frame(*f, fs));
+            g.ring.wait_idle();
+            g.alloc.invalidate(o.readback.alloc);
+            std::printf("gpu %ux%u: world %u draws; hud %u quads, %u batches, %u layers, %u callbacks, %u glyph page uploads, "
+                        "shell draws %u\n",
+                        w, h, ds.draws, hs.quads, hs.batches, hs.layers, hs.callbacks, hs.page_uploads, shell_draws);
+            CHECK(hs.layers == 13 && hs.callbacks == 8 && hs.batches > 0 && shell_draws >= 1);  // 8 non-layer steps
+            if (w == 1024) CHECK(hs.page_uploads >= 2);  // glyph page(s) + the radar page on the first frame
+            CHECK(ds.draws >= 8);  // 5 boxes + 3 selection blobs
+            const auto* px = static_cast<const uint8_t*>(o.readback.mapped());
+            auto pixel = [&](float x, float y) {
+                const auto ix = static_cast<uint32_t>(std::clamp(x, 0.0f, static_cast<float>(w - 1)));
+                const auto iy = static_cast<uint32_t>(std::clamp(y, 0.0f, static_cast<float>(h - 1)));
+                return px + (static_cast<size_t>(iy) * w + ix) * 4;
+            };
+            // The first bracket piece (layer 0, list 0: the selected small unit's left piece) is bright green on screen.
+            const auto q = hud.draw_list().items(0, ui::HudList::Alpha);
+            CHECK(!q.empty());
+            if (!q.empty()) {
+                // Left vertical stroke of the '[' piece: 1 canvas unit in from its left edge, mid height.
+                const ui::Vec2f p = cv.canvas_to_pixel(q[0].min.x + 1.0f, 0.5f * (q[0].min.y + q[0].max.y));
+                const uint8_t* c = pixel(p.x, p.y);
+                std::printf("bracket pixel (%.1f, %.1f) = %u %u %u\n", p.x, p.y, c[0], c[1], c[2]);
+                CHECK(c[1] > 150 && c[0] < 120 && c[2] < 120);
+            }
+            // The synthetic shell bar (unlit, white top face) covers the bottom 120 canvas units from the left edge.
+            {
+                const ui::Vec2f sp = cv.canvas_to_pixel(-0.5f * cv.width + 600.0f, -0.5f * cv.height + 40.0f);
+                const uint8_t* c = pixel(sp.x, sp.y);
+                std::printf("shell pixel (%.1f, %.1f) = %u %u %u\n", sp.x, sp.y, c[0], c[1], c[2]);
+                CHECK(c[0] > 200 && c[1] > 200 && c[2] > 200);
+            }
+            uint32_t green = 0;
+            for (size_t i = 0; i < static_cast<size_t>(w) * h; ++i)
+                if (px[i * 4 + 1] > 200 && px[i * 4 + 0] < 100) ++green;
+            CHECK(green > 50);
+            const std::vector<uint8_t> rgba(px, px + static_cast<size_t>(w) * h * 4);
+            char name[64];
+            std::snprintf(name, sizeof name, "/ui_hud_%ux%u.png", w, h);
+            const std::string png = ::alamo::test::artifact_dir() + name;
+            CHECK(render::write_png_rgba(png, w, h, rgba));
+            std::printf("wrote %s\n", png.c_str());
+            o.destroy(g);
+        }
+        g.ring.wait_idle();
+        // _ALT selection: the faction-1 mask hides the ALT0 faceplate -> nothing to draw.
+        shells.set_alt(shells.shells()[0].component, 1);
+        {
+            std::vector<render::Instance> si;
+            shell_drawer.instances(shells, hud.layout(), si);
+            CHECK(si.size() == 1 && si[0].mesh_hidden.size() == 1 && si[0].mesh_hidden[0] == 1);
+            // The instance carries the faction alternate, else the renderer's _ALT test drops every _ALT1 / _ALT2 mesh.
+            CHECK(si.size() == 1 && si[0].alt == 1);
+        }
+        shell_drawer.destroy(g.renderer);
+        if (up_box) g.renderer.destroy_model(box);
+        if (up_blob) g.renderer.destroy_model(blob);
+        g.renderer.collect_released();
+        g.renderer.shutdown();
+    }
+    if (do_rvk && hinit) {
+        test_gpu_real(g, src_dir, strict);
+        test_gpu_galactic_faceplate(g, src_dir);
     }
     g.ring.wait_idle();
-    // _ALT selection: the faction-1 mask hides the ALT0 faceplate -> nothing to draw.
-    shells.set_alt(shells.shells()[0].component, 1);
-    {
-        std::vector<render::Instance> si;
-        shell_drawer.instances(shells, hud.layout(), si);
-        CHECK(si.size() == 1 && si[0].mesh_hidden.size() == 1 && si[0].mesh_hidden[0] == 1);
-        // The instance carries the faction alternate, else the renderer's _ALT test drops every _ALT1 / _ALT2 mesh.
-        CHECK(si.size() == 1 && si[0].alt == 1);
-    }
-    shell_drawer.destroy(g.renderer);
-    test_gpu_real(g, src_dir, strict);
-    test_gpu_galactic_faceplate(g, src_dir);
-    if (up_box) g.renderer.destroy_model(box);
-    if (up_blob) g.renderer.destroy_model(blob);
-    g.renderer.collect_released();
     g.hud.shutdown();
-    g.renderer.shutdown();
     g.ring.shutdown();
     g.up.shutdown();
     g.alloc.shutdown();
@@ -1069,9 +1105,9 @@ void test_gpu(const std::string& src_dir) {
 
 }  // namespace
 
-int main() {
-    test_cpu();
-    test_gpu(ALAMO_UI_SOURCE_DIR);
+ALAMO_TEST_MAIN("alamo_ui_draw_tests") {
+    if (alamo::test::run_synthetic_part()) test_cpu();
+    if (alamo::test::run_vulkan_part() || alamo::test::run_retail_vulkan_part()) test_gpu(ALAMO_UI_SOURCE_DIR);
     if (g_fail) {
         std::printf("alamo_ui_draw_tests: %d failure(s)\n", g_fail);
         return 1;

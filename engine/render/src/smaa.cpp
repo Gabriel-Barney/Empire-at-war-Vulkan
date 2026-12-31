@@ -48,7 +48,7 @@ bool SmaaPass::init(rhi::Context& ctx, rhi::Allocator& alloc, const rhi::Pipelin
     ratios.sampled_images = 9;
     ratios.samplers = 6;
     ratios.max_pools = 1;
-    if (!pool_.init(ctx, ratios) ||
+    if (!pool_.init(ctx, ratios, "smaa") ||
         fn.vkCreateDescriptorSetLayout(ctx.device(), &ci, nullptr, &set_layout_) != VK_SUCCESS) {
         log::errorf("render", "smaa: layout creation failed");
         shutdown();
@@ -121,8 +121,7 @@ VkPipeline SmaaPass::pipeline(int which, VkFormat color_format) {
 }
 
 bool SmaaPass::ensure_targets(VkExtent2D ext) {
-    if (edges_.has_color() && edges_.extent().width == ext.width && edges_.extent().height == ext.height) return true;
-    if (edges_.has_color()) ctx_->wait_idle();  // rare (resize): earlier frames may still use the old images
+    if (!detail::must_create(*ctx_, graph::resize({detail::size_of(edges_)}, ext))) return true;
     edges_.shutdown();
     weights_.shutdown();
     rhi::RenderTargetDesc d;

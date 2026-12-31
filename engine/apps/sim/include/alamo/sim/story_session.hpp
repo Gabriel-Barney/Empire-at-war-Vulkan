@@ -61,9 +61,8 @@
 //
 // Notification mapping (legacy docs/re/STORY.md 5; planets are named by their TYPE name):
 //   PlanetOwnerChanged   STORY_CONQUER (name = planet type, owner = new owner) + STORY_CONQUER_COUNT
-//   ProductionCompleted  STORY_CONSTRUCT (name = built type, owner = producer [M]) + STORY_CONSTRUCT_LEVEL
-//                        for a starbase (category 0, planet starbase level) or ground structure (1, ground
-//                        base level)
+//   ProductionCompleted  STORY_CONSTRUCT (name = built type, owner = the planet's) + STORY_CONSTRUCT_LEVEL for a
+//                        starbase type (its Base_Level)
 //   FleetArrived         STORY_ENTER + STORY_MOVE, stopping arrivals only [port] (units = fleet contents)
 //   FleetBounced         STORY_FLEET_BOUNCED
 //   UnitsLanded          STORY_LAND_ON + STORY_DEPLOY (L1/S4 wave 1; units = the landed units: the last
@@ -91,14 +90,16 @@
 // L1/S4 wave 2a - BATTLES AND THE TACTICAL STORY (the original keeps one story manager per game mode, legacy docs/re/STORY.md 0):
 //   begin_battle (battle host, at the tactical push): snapshot of the battle (planet, kind, attacker / defender,
 //     per-player type names) for the later INVASION_BOUNCED
-//     routing; STORY_SPACE_TACTICAL / STORY_LAND_TACTICAL dispatched at once to the participants' galactic plot
-//     sets (legacy docs/re/STORY.md 4.1: these types are never queued; Param2 planet, StartTactical [inferred]); then the
+//     routing; STORY_SPACE_TACTICAL / STORY_LAND_TACTICAL dispatched at once to every player's galactic
+//     plot set (legacy docs/re/STORY.md 4.1: these types are never queued; Param2 planet, StartTactical [inferred]); then the
 //     tactical plot set is loaded (one StoryModel + one LuaVm per scripted plot, on the battle's store and
-//     ObjectBridge): explicit file, else Param1 of the first STORY_*_TACTICAL event that fired, else the
-//     Param7 plots of a LINK_TACTICAL reward recorded for that planet and kind (linked_tactical()).
+//     ObjectBridge) from every file named, in the original's order (land 0x3b81b0, space 0x4d7820 [H]): Param1 of each
+//     STORY_*_TACTICAL event that fired, for that plot's player, then the battle's own mission for the local
+//     player: the explicit file, or the Param7 plots of a LINK_TACTICAL reward recorded for that planet and kind
+//     (linked_tactical()). A plot file named again replaces the earlier plot.
 //   service() also runs the tactical T9 while a battle is attached, after the galactic one: queued
 //     notify_tactical() notifications (routed to the tactical plot set: "the running mode's story manager"),
-//     STORY_ELAPSED, per plot Lua + timers + FLAG, UNIT_PROXIMITY poll (local-player objects), CHECK_DESTROYED
+//     STORY_ELAPSED, per plot Lua + timers + FLAG, UNIT_PROXIMITY poll (local-player objects and plots), CHECK_DESTROYED
 //     poll, OBJECTIVE_TIMEOUT (legacy docs/re/STORY.md 4.1 steps 2-5). Tactical story time = (float)(frame - begin frame) x
 //     (float)seconds_per_frame, StoryModel::t9_seconds [port].
 //   end_battle (battle host, before the pop): STORY_VICTORY (Param1 = winner faction names) to the tactical
@@ -111,7 +112,7 @@
 // tactical mode runs are routed at once (the galactic sim emits nothing then).
 //
 // Lua bridge families attached to every story VM of the session (L1 stage 3):
-//   * LuaPlayerWorld (players.hpp, when engine/lua is built with the players family): backed by the
+//   * LuaPlayerWorld (players.hpp): backed by the
 //     session's GalacticSim (credits, tech, factions; Find_Player, PlayerWrapper, Suspend_AI, ...);
 //   * ObjectBridge (object_bridge.hpp): orders go through the host's CommandPipeline::execute_direct
 //     (set_command_pipeline; the galactic mode routes them to GalacticSim::handle_command), the
@@ -141,11 +142,11 @@
 #include <utility>
 #include <vector>
 
-#include "alamo/commands/port_subtypes.hpp"
 #include "alamo/core/parallel.hpp"
 #include "alamo/core/sim_rng.hpp"  // mcx6 RANDOM_STORY stream
 #include "alamo/galactic/galactic_events.hpp"
 #include "alamo/galactic/galactic_parts.hpp"  // StoryGates (STY1)
+#include "alamo/sim/story_ui_types.hpp"
 
 namespace alamo {
 class FileProvider;
@@ -175,7 +176,8 @@ class LuaPlayerWorld;
 class GlobalValueStore;  // Int-final
 class ObjectBridge;
 class PresentationLog;
-struct StoryNotification;
+struct StoryEvent;
+struct StoryFleet;
 }  // namespace alamo::lua
 namespace alamo::commands {
 class CommandPipeline;
@@ -209,49 +211,14 @@ struct StoryStart {
 // Host events (not from the galactic stream).
 enum class StoryHostEvent : uint8_t { TacticalStarted = 0, TacticalEnded = 1 };
 
-// the PortExtension subtype of the local player's story Esc (no payload; StorySession::handle_esc). Defined
-// here so every host applies the same command: alamo_game (game story_ui.hpp story_esc_event) and alamo_headless's
-// --story-esc-at.
-inline constexpr uint16_t kStoryEscSubtype = commands::port_subtype::kStoryEsc;  // "SE"
-
-// UI / player-action notifications (StorySession::notify_ui). Story type and evaluator (legacy docs/re/STORY.md 0.1, 5):
-//   SelectUnit       STORY_SELECT_UNIT (SingleObjectName: name = the object's type, filter on its owner)
-//   SelectPlanet     STORY_SELECT_PLANET   } SelectPlanet class: Param1 planet names, compared with the
-//   ZoomIntoPlanet   STORY_ZOOM_INTO_PLANET} planet's type name (generic parameter rule)
-//   ZoomOutPlanet    STORY_ZOOM_OUT_PLANET }
-//   ClickGui         STORY_CLICK_GUI        (String class: Param1 empty or names `name`; same below)
-//   SpeechDone       STORY_SPEECH_DONE      (name = the speech / dialog event name)
-//   MovieDone        STORY_MOVIE_DONE       (MovieDone class; generic rule, Param1 = movie name)
-//   Generic          STORY_GENERIC
-//   MissionLost      STORY_MISSION_LOST
-//   BuyBlackMarket   STORY_BUY_BLACK_MARKET (name = item Name), raised by the host's black-market buy handler at click
-//                      time (L1P4_LUA_GAPS 2); every plot set, not only the buyer's.
-//   GalacticSabotage   ignored by notify_ui: STORY_GALACTIC_SABOTAGE (name = structure type) is routed from the
-//                      galactic stream's GalacticSabotage events to every plot set (L1P4_LUA_GAPS 2.5). Story rewards
-//                      GIVE_BLACK_MARKET (bm_give_item, plot player) and SABOTAGE_STRUCTURE (sabotage_structure_reward;
-//                      Param1 = planet type name, case-insensitive) are applied by the host.
-//   OpenCorruption   STORY_OPEN_CORRUPTION  (name = the planet's type name, or the object's)
-enum class StoryUiEvent : uint8_t {
-    SelectUnit = 0, SelectPlanet, ZoomIntoPlanet, ZoomOutPlanet, ClickGui, SpeechDone, MovieDone, Generic,
-    MissionLost, BuyBlackMarket, GalacticSabotage, OpenCorruption, Count
-};
-std::string_view story_ui_event_name(StoryUiEvent e);  // "SelectUnit", ...
-std::string_view story_ui_event_type(StoryUiEvent e);  // "STORY_SELECT_UNIT", ...
-
-struct StoryUiNotification {
-    StoryUiEvent kind = StoryUiEvent::Count;
-    int32_t player = -1;      // the acting (local) player (event filters; the tactical set); every galactic set hears it
-    int32_t object = 0;       // ObjectId in the galactic store (selected unit, planet, sabotaged object); 0 = none
-    std::string name;         // explicit name (GUI element, speech, movie, tech, type / planet name)
-    // L1/S4 wave 1 (tactical): raised on the battle screen. SelectUnit (object = an ObjectId in the BATTLE's store),
-    // ClickGui (tactical HUD component) and SpeechDone go to the attached tactical plot set as TacticalStoryEvent
-    // SelectUnit / ClickGui / SpeechDone (notify_tactical; only when `player` is -1 or the tactical plot set's player).
-    // SelectUnit / ClickGui never reach the galactic plot sets (dropped without a tactical plot set); SpeechDone and the
-    // other kinds also go the galactic way [inferred: a galactic plot's speech can end after the tactical push].
-    bool tactical = false;
-};
-
 // ---- L1/S4 wave 2a: battles and the tactical story ----
+
+// A file of tactical plots (Story_Plots_*.xml) and the player its plots belong to.
+struct TacticalPlots {
+    int32_t player = -1;
+    std::string file;
+    friend bool operator==(const TacticalPlots&, const TacticalPlots&) = default;
+};
 
 // What the battle host passes at the tactical push (begin_battle).
 struct StoryBattleStart {
@@ -260,8 +227,8 @@ struct StoryBattleStart {
     // The battle's object bridge (orders pipeline, change_owner + TreeSet, abilities, anim, ...); nullptr = a
     // session-owned store-only bridge. Must outlive the battle (end_battle).
     lua::ObjectBridge* bridge = nullptr;
-    int32_t local_player = -1;     // tactical plot owner (FILTER_*, UNIT_PROXIMITY); -1 = see begin_battle
-    std::string plots_file;        // explicit tactical plots (Story_Plots_*.xml); "" = from the story (see above)
+    int32_t local_player = -1;     // the machine's local player; -1 = see begin_battle
+    std::string plots_file;        // the battle's own mission plots (Story_Plots_*.xml); "" = from the story (see above)
     double seconds_per_frame = 1.0 / 30.0;
     // CHECK_DESTROYED DESTROY_ALL / DESTROY_ALL_UNITS override [port]: true when `player` has nothing left. Unset (the
     // battle host leaves it unset): the original's store rule (wave 2b, legacy docs/re/SCRIPT_GAPS.md §4.8) - no live SELECTABLE
@@ -281,28 +248,27 @@ struct StoryBattleStart {
     std::function<bool(int32_t player, int32_t object)> fog_object_visible;
 };
 
-// Tactical notifications the battle host feeds (notify_tactical). Story type (SingleObjectName family unless
-// noted; name = the subject's type name unless `name` is given; filter owner = the subject's owner):
-//   Destroyed          STORY_TACTICAL_DESTROY (Destroy: Param1 type names, empty = any; Param3 count) + a named
-//                      hero (or a team carrying one) STORY_DEFEAT_HERO
+// Tactical notifications the battle host feeds (notify_tactical) and the story type each raises (rules: lua/story_events.hpp;
+// name = the subject's type name unless `name` is given; filter owner = the subject's owner):
+//   Destroyed          STORY_TACTICAL_DESTROY + a named hero (or a team carrying one) STORY_DEFEAT_HERO
 //   HardpointDestroyed STORY_ATTACK_HARDPOINT (name = the hardpoint's name; filter owner = the attacker's: `other`
 //                      object or `player`)  [S9 CombatSystem::hardpoint_events / AbilitySystem hardpoint_offline]
 //   Reinforced         STORY_REINFORCE        UnitArrived  STORY_UNIT_ARRIVED     FullStop  STORY_FULL_STOP
-//   Garrisoned         STORY_GARRISON_UNIT    HeroCaptured STORY_CAPTURE_HERO
-//   StructureCaptured  STORY_CAPTURE_STRUCTURE (generic rule, Param1 = type name)
+//   Garrisoned         STORY_GARRISON_UNIT    HeroCaptured none (no call site in 1.121)
+//   StructureCaptured  STORY_CAPTURE_STRUCTURE
 //   UnitCommanded      STORY_COMMAND_UNIT (name = unit type, target = `other`'s type, distance)
 //   UnitGuarding       STORY_GUARD_UNIT (name = guarding unit type, target = guarded `other`'s type)
-//   BaseDestroyed      STORY_DESTROY_BASE (generic rule, Param1 = type name)
-//   LoadTacticalMap    STORY_LOAD_TACTICAL_MAP (generic rule, Param1 = name)
+//   BaseDestroyed      STORY_DESTROY_BASE
+//   LoadTacticalMap    none (the galactic story hears the map load: load_tactical_map)
 //   SelectUnit         STORY_SELECT_UNIT (L1/S4 wave 1 tactical UI, from notify_ui with `tactical`; filter = its owner)
-//   ClickGui           STORY_CLICK_GUI  } String class: name = the HUD component / speech event; filter owner = the
-//   SpeechDone         STORY_SPEECH_DONE} acting player
+//   ClickGui           STORY_CLICK_GUI    } name = the HUD component / speech event / generic name
+//   SpeechDone         STORY_SPEECH_DONE  }
+//   Generic            STORY_GENERIC      }
 enum class TacticalStoryEvent : uint8_t {
     Destroyed = 0, HardpointDestroyed, Reinforced, UnitArrived, FullStop, Garrisoned, HeroCaptured, StructureCaptured,
     UnitCommanded, UnitGuarding, BaseDestroyed, LoadTacticalMap, SelectUnit, ClickGui, SpeechDone, Generic, Count
 };
 std::string_view tactical_story_event_name(TacticalStoryEvent e);  // "Destroyed", ...
-std::string_view tactical_story_event_type(TacticalStoryEvent e);  // "STORY_TACTICAL_DESTROY", ...
 
 struct TacticalStoryNotification {
     TacticalStoryEvent kind = TacticalStoryEvent::Count;
@@ -379,7 +345,7 @@ struct StoryTutorialState {
     std::vector<int32_t> marked_players;    // TUTORIAL_PLAYER: players whose "tutorial" byte is set (player +0x3c0), mark order
     std::vector<std::string> finished;      // FINISHED_TUTORIAL names (upper-case text as written), first-seen order; the host
                                             // persists them with the profile (retail: options key TutorialsPlayed)
-    bool skirmish_rules = false;            // SKIRMISH_RULES 1 (retail only lifts the credit cap in non-skirmish modes [L])
+    bool skirmish_rules = false;            // SKIRMISH_RULES 1, until a battle ends (battle colours, #2189; retail's credit cap [L])
     uint32_t filter_resets = 0;             // RESET_GALACTIC_FILTERS count (the galaxy GUI resets its four filters)
     uint32_t sandbox_requests = 0;          // SET_SANDBOX_OBJECTIVES count (retail body not decoded [L])
     bool is_default() const {
@@ -452,11 +418,11 @@ public:
 
     // ---- L1/S4 wave 2a: battles and the tactical story (header comment) ----
     // At the tactical push (after the battle's store and bridge exist, before its first tick): battle snapshot,
-    // STORY_SPACE/LAND_TACTICAL to the participants' galactic plot sets (synchronous), tactical plot set + VMs.
+    // STORY_SPACE/LAND_TACTICAL to every galactic plot set (synchronous), tactical plot set + VMs.
     // A battle still attached is ended first (end_battle(-1)). Returns true when a tactical plot set was
     // loaded (false: no plots for this battle, or a plots file that cannot be read - see `diagnostics`).
-    // Tactical plot owner: s.local_player, else the player of the plot set whose STORY_*_TACTICAL event named the
-    // plots, else the first participant with a galactic plot set, else the attacker.
+    // The battle's local player: s.local_player, else the galaxy's, else the player of the last plots file, else the
+    // first participant with a galactic plot set, else the attacker.
     bool begin_battle(const StoryBattleStart& s, uint64_t frame, std::vector<std::string>* diagnostics = nullptr);
     // Before the tactical pop: STORY_VICTORY (n.name = the winner's faction) to the tactical plot set, then the
     // tactical VMs / plot set are released (their log lines stay). No-op without an attached battle.
@@ -489,11 +455,13 @@ public:
     const lua::StoryModel* tactical_model() const;
     lua::StoryModel* tactical_model();
     const std::vector<StoryLinkedTactical>& linked_tactical() const { return linked_; }
-    // S4: the tactical plot set's player (the original's "local player" of COMMAND_UNIT / GUARD_UNIT, legacy docs/re/SCRIPT_GAPS.md
-    // §4.3 / §4.4 [port: the plot owner stands in for the machine's local player]); -1 without a tactical plot set.
+    // S4: the battle's local player (COMMAND_UNIT / GUARD_UNIT, legacy docs/re/SCRIPT_GAPS.md §4.3 / §4.4; UNIT_PROXIMITY, fog
+    // polls); -1 without a tactical plot set.
     int32_t tactical_player() const;
-    // L1/S4 wave 1 (game host): the tactical plot set's plots file ("" without one) - the STORY_MISSION_LOST name the game
-    // host raises when the local player loses that battle (shipped Param1 values are these file names).
+    // The files whose plots the battle runs, in load order, without the sandbox plot (none without a tactical plot set).
+    std::span<const TacticalPlots> tactical_plots() const;
+    // L1/S4 wave 1 (game host): the last of them ("" without one) - the STORY_MISSION_LOST name the game host raises when
+    // the local player loses that battle (0x32f3e0: the story manager's name, which each 0x329aa0 load sets [H]).
     std::string tactical_plots_file() const;
     // Wave 2b (legacy docs/re/SCRIPT_GAPS.md §4.7): a pending corruption mission (the original's GMM +0x1f4 corrupting player /
     // +0x1f8 corruption type), set by whoever starts the mission's battle (no source in the port yet). At the next
@@ -609,7 +577,7 @@ public:
     // --- end STY1 lane B ---
     // --- end OI galactic ---
 
-    // ---- attached Lua families (nullptr in builds without engine/lua / the players family) ----
+    // ---- attached Lua families ----
     lua::PresentationLog* presentation();
     const lua::PresentationLog* presentation() const;
     lua::ObjectBridge* object_bridge();
@@ -625,10 +593,13 @@ public:
     static std::vector<std::string_view> reward_names();
 
     // ---- results ----
-    const std::vector<StoryTrigger>& triggers() const { return triggers_; }
+    const std::vector<StoryTrigger>& triggers() const { return triggers_.entries; }
+    uint32_t triggers_dropped() const { return triggers_.dropped; }
+    uint32_t trigger_total() const { return triggers_.total(); }
     const std::vector<StoryLogEntry>& log() const { return log_; }
     // Lua errors / messages (not part of the checksum or the golden log).
-    const std::vector<std::string>& lua_messages() const { return lua_messages_; }
+    const std::vector<std::string>& lua_messages() const { return lua_messages_.entries; }
+    uint64_t lua_messages_dropped() const { return lua_messages_.dropped; }
     size_t plot_set_count() const { return sets_.size(); }
     const lua::StoryModel& model(size_t set) const;
     lua::StoryModel& model(size_t set);
@@ -692,7 +663,15 @@ private:
     struct Script;
     struct Set;
     void route(const StoryTrigger& t);
-    std::vector<std::pair<std::string, lua::StoryNotification>> notifications(const StoryTrigger& t) const;
+    std::vector<lua::StoryEvent> trigger_events(const StoryTrigger& t) const;  // the story events a trigger raises, in order
+    // the facts trigger_events() gathers
+    bool neutral_owner(int32_t player) const;
+    std::vector<std::string> unit_type_names(std::string_view type) const;
+    std::vector<std::string> dead_heroes(uint32_t type) const;
+    std::vector<objects::ObjectHandle> landed_units(const galactic::GalacticEvent& e) const;
+    lua::StoryFleet arrived_fleet(const galactic::GalacticEvent& e) const;
+    std::vector<std::string> orbit_names(PlanetIndex planet) const;  // the units of every fleet in orbit
+    void raise(const std::vector<lua::StoryEvent>& events, std::string_view via);  // to the galactic sets that hear them, set by set
     std::string planet_type_name(uint32_t planet) const;
     void poll(size_t set);
     // one created object for the load-time CONSTRUCT notifications (starting forces, captured when start() begins;
@@ -708,14 +687,14 @@ private:
     void load_pass(const std::vector<LoadConstruct>& forces);
     // STORY_CONSTRUCT (+ STORY_CONSTRUCT_LEVEL for a starbase type) for `type` created at `planet`, judged by the planet
     // owner `owner` (legacy docs/re/STORY.md §5, 0x326cd0; legacy docs/re/A2K_T07_STORY_LOAD_RE.md §3, §5).
-    void construct_notifications(int32_t owner, PlanetIndex planet, uint32_t type,
-                                 std::vector<std::pair<std::string, lua::StoryNotification>>& out) const;
+    std::vector<lua::StoryEvent> construct_events(int32_t owner, PlanetIndex planet, uint32_t type) const;
     void dispatch_construct(PlanetIndex planet, uint32_t type, int32_t owner);  // every plot set, no log
     void route_load_events();               // drain + route the galactic stream inside the load pass
     void collect_all(std::string_view via);  // collect() for every galactic plot set, set order
     std::shared_ptr<StorySession*> self_;   // the sim's spawn hook reaches this session through it
     void collect(size_t set, std::string_view via);  // log new fired entries, drain script errors
-    void apply_reward(Set& s, const std::string& type, const std::vector<std::string>& params);
+    void apply_reward(Set& s, uint32_t plot, const std::string& type, const std::vector<std::string>& params);
+    void dispatch_reward(Set& s, const std::string& type, const std::vector<std::string>& params);
     void invade_planet_reward(int32_t plot_player, PlanetIndex planet, const std::string& company);  // a1h t04
     void service_script(size_t set, Script& sc, uint64_t frame, double seconds);
     StoryTrigger translate(const galactic::GalacticEvent& e) const;
@@ -735,7 +714,16 @@ private:
     std::unique_ptr<Families> lua_;
     // (the galactic mode's plot table, lua::StoryTable over the galactic sets' models, lives in Families.)
     std::vector<std::unique_ptr<Set>> sets_;
-    std::vector<StoryTrigger> triggers_;
+    struct TriggerLog {
+        std::vector<StoryTrigger> entries;
+        uint32_t dropped = 0;
+        uint32_t total() const { return dropped + static_cast<uint32_t>(entries.size()); }
+    };
+    TriggerLog triggers_;
+    void push_trigger(StoryTrigger t);
+    void push_line(std::string line);
+    void push_log(StoryLogEntry e);
+    void push_lua_message(std::string msg);
     std::vector<StoryTrigger> pending_host_;
     std::vector<StoryTrigger> pending_ui_;
     std::vector<uint8_t> destroyed_seen_;  // per planet row: destroyed flag at the last poll (PLANET_DESTROYED)
@@ -768,9 +756,13 @@ private:
     std::vector<uint8_t> retreat_off_;    // per player: DISABLE_RETREAT (1 = cannot retreat), ui2 t06 (save v5); sized on first write
     std::optional<StoryLoadCampaign> load_campaign_;
     std::function<void(const std::string&, const std::vector<std::string>&)> tactical_reward_;
-    // the planet (type name) of the notification firing the rewarded event (STATISTIC_CHANGE without P3), set by
-    // apply_reward for each reward; definition edits (PICK_PLANET, RANDOM_STORY) and the RANDOM_STORY plot counter.
-    std::string reward_firing_planet_;
+    // The reward being applied (apply_reward).
+    struct RewardSource {
+        int32_t player = -1;  // the player of its plot
+        std::string planet;   // the planet (type name) of the notification that fired its event (STATISTIC_CHANGE without P3)
+    };
+    RewardSource reward_;
+    // definition edits (PICK_PLANET, RANDOM_STORY) and the RANDOM_STORY plot counter.
     std::vector<DefinitionEdit> def_edits_;
     // What each applied edit changed (parallel to def_edits_; not saved: a load rebuilds it as it applies): a PICK_PLANET
     // substitution's previous parameter texts, model = the galactic set's index in sets_ or kTacticalModel.
@@ -806,7 +798,6 @@ private:
         RewardFn fn;
     };
     static std::span<const RewardHandler> reward_handlers();
-    int32_t set_player(const Set& s) const;   // the plot set's player
     bool tactical_set(const Set& s) const;    // `s` is the attached tactical story's set
     void reward_set_tech_level(Set& s, const std::string& type, const std::vector<std::string>& params);
     void reward_credits(Set& s, const std::string& type, const std::vector<std::string>& params);
@@ -877,15 +868,11 @@ private:
     void write_sty1(ByteWriter& w) const;
     static bool read_sty1(ByteReader& r, Sty1Save& out);
     void hash_sty1(StateHasher& h) const;
-    void note(const std::string& text) { lua_messages_.push_back(std::to_string(frame_) + " story: " + text); }
+    void note(const std::string& text) { push_lua_message(std::to_string(frame_) + " story: " + text); }
     bool autoresolve_disabled_ = false;              // OI galactic: story lock global flag (+0x41)
     std::vector<PlanetIndex> autoresolve_planets_;   // OI galactic: story lock planet list (+0x308), insertion order
     std::vector<int32_t> comp_local_, comp_other_;   // the orbit record (+0x90 / +0xa8), Ship_Class values
     std::function<bool(int32_t, const std::vector<objects::ObjectHandle>&)> raid_test_;  // Enter Param7
-    // the Enter-family fleet fields of a notification (legacy docs/re/STORY.md §5 "Enter family match") for `fleets` (the
-    // dispatched fleet, or the owner's fleets in orbit when it merged on arrival) and the P4 orbit names of `planet`.
-    void enter_fleet(lua::StoryNotification& n, const std::vector<uint32_t>& fleets, int32_t owner) const;
-    void orbit_names(PlanetIndex planet, std::vector<std::string>& out) const;
     void route_corruption_mission(int32_t winner, uint64_t frame);
     void collect_set(Set& s, uint32_t number, std::string_view via);  // + the other galactic sets
     void collect_one(Set& s, uint32_t number, std::string_view via);
@@ -897,7 +884,8 @@ private:
     void poll_tactical();
     // number_override: the set number of a resumed battle (N1 stage 2); default = after the galactic sets and headers.
     // from_save (#954): a resumed battle's set - its scripts are made by name and run nothing (read_scripts fills them).
-    bool load_tactical(const std::string& plots, int32_t player, std::vector<std::string>* diagnostics,
+    // Files that add no plot because they do not load are left out; false when none of a non-empty list is kept.
+    bool load_tactical(const std::vector<TacticalPlots>& files, int32_t player, std::vector<std::string>* diagnostics,
                        uint32_t number_override = UINT32_MAX, bool from_save = false);
     // #1214: sandbox_standard.xml joins the tactical plot set (made, owned by `player`, when there is none). False when
     // the data has no such file or it does not load.
@@ -913,7 +901,7 @@ private:
         bool has_set = false;
         int32_t player = -1;
         uint32_t number = 0;
-        std::string file;
+        std::vector<TacticalPlots> files;
         std::string sandbox_plot;  // #1214
         // the sandbox spawner objectives (Tactical::sandbox*)
         bool sandbox = false, sandbox_built = false;
@@ -923,8 +911,12 @@ private:
     };
     std::unique_ptr<TacticalResume> resume_tactical_;
     void attach_tactical(const StoryBattleStart& s, uint64_t frame);  // tactical_ for a battle (begin_battle)
+    struct LuaMessageLog {
+        std::vector<std::string> entries;
+        uint64_t dropped = 0;
+    };
     std::vector<StoryLogEntry> log_;
-    std::vector<std::string> lua_messages_;
+    LuaMessageLog lua_messages_;
     std::vector<std::string> lines_;  // "T ..." / "F ..." lines in happening order (log_text)
     uint64_t frame_ = 0;
     double seconds_ = 0.0;

@@ -12,7 +12,7 @@
 //   behaviour test). S8 t09 (MOVEMENT §1.3 [H]): the footprint type F is the type's Obstacle_Proxy_Type when it names a type,
 //   else the type itself; F supplies the sizes, its Fine_Tune_Occupied_Passability (default true) and the ray model. S8 t13:
 //   each size (Obstacle_Width / _Height / _X_Offset / _Y_Offset) is F's XML value when non-zero, else (OI tactical) from the
-//   model bounding box `hooks.model_half_extents` (2 x |half extent| x F's Scale_Factor, offset -half extent x scale), else 0;
+//   model bounding box `hooks.model_half_extents` (2 x |half extent| x F's Scale_Factor, offset -half extent x scale; width from y, height from x), else 0;
 //   vertical height = model z x scale for the water rule. A zero width or height samples no cell. bits =
 //   land_obstacle_bits(the OBJECT type's OverridePassability, LAND_OBSTACLE, its WALL behaviour), never the proxy's.
 //   Fine-tune: each sample needs the vertical segment (x, y, -1000) -> (x, y, +1000) to hit F's land model placed at the
@@ -28,7 +28,7 @@
 //   radius = first positive Custom_Soft_Footprint_Radius / Space_Obstacle_Radius, else (MOVEMENT §2.2) the larger
 //   x / y half extent of the type's space-model collision bound from `hooks.model_half_extents`, x Scale_Factor
 //   (PROVISIONAL [M]: the retail getter's "2R/20" conversion is unexplained and not applied). Centre = placement position +
-//   Space_Obstacle_Offset (x along the placement facing Rz(yaw) (0, -1), y to its left [M: rotation sense], as the host's
+//   Space_Obstacle_Offset (x along the placement facing, y to its left [M: rotation sense], as the host's
 //   space_obstacles_sync does for units). Entry ids are map_stamp_id(placement) (a host that spawns an object for
 //   the placement moves the entry to the object id, SpaceOccupancy::rekey_static; removed when it is a battle unit that left).
 // space_obstacle_center: that centre for an object at `position` facing the unit XY direction `facing`.
@@ -58,8 +58,8 @@ enum class StampRayModel : uint8_t {
     None,     // the type has no land model
     Model,    // the ray test applies (mesh_ray_hit)
 };
-// Where the fine-tune ray's model sits: the object's position (z = its height), yaw (the footprint frame: model +x along
-// dir_from_deg(yaw_deg), as space_avoid's transform with facing Rz(yaw) (0, -1)) and the model scale.
+// Where the fine-tune ray's model sits: the object's position (z = its height), yaw (the model's nose along
+// dir_from_deg(yaw_deg), as space_avoid's transform with that facing) and the model scale.
 struct StampPose {
     V2 position;
     float z = 0.0f;

@@ -16,6 +16,7 @@
 #include "alamo/ai/tactical/perception_world.hpp"
 #include "alamo/ai/tactical/threat_grid.hpp"
 #include "alamo/core/sim_rng.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -495,7 +496,7 @@ static void test_exclusion_ranges() {
     CHECK(p.x == 1000.0f && p.y == 1000.0f);
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_ai_tactical_readings_tests") {
     test_fow_rounding();
     test_unit_ai_stamps();
     test_destroy_memory();

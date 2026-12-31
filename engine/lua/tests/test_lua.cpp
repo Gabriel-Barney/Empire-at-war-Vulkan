@@ -599,6 +599,109 @@ static void test_objects() {
     remove_all_long(root, ec);
 }
 
+// #2269: LuaVm::clear_diagnostics clears messages() and errors(), and emitting > 8192 messages caps messages() while
+// keeping the newest line at back().
+static void test_diagnostics_cap_and_clear() {
+    LuaHost host;
+    LuaVm vm(host);
+    CHECK(run(vm, "for i = 1, 9000 do print('msg_' .. i) end") == "");
+    CHECK(vm.messages().size() <= 8192u && !vm.messages().empty());
+    CHECK(vm.messages().back() == "[print] msg_9000");
+
+    CHECK(run(vm, "function ErrThread() error('diag_boom') end Create_Thread('ErrThread')") == "");
+    vm.service_threads();
+    CHECK(!vm.errors().empty() && vm.errors().back().find("diag_boom") != std::string::npos);
+
+    vm.clear_diagnostics();
+    CHECK(vm.messages().empty() && vm.errors().empty());
+    CHECK(run(vm, "print('after_clear')") == "");
+    CHECK(vm.messages().size() == 1u && vm.messages().back() == "[print] after_clear");
+}
+
+// #2269: LuaVm::prune_dead_object_wrappers evicts unreferenced destroyed+flushed wrappers from alamo.objcache so GC
+// collects them, while keeping a dead wrapper held in a Lua global usable (Is_Valid() == false).
+static void test_prune_dead_object_wrappers() {
+    const fs::path root = fs::temp_directory_path() / "alamo_lua_prune_wrappers_test";
+    std::error_code ec;
+    remove_all_long(root, ec);
+    write_file(root / "Data/XML/GameObjectFiles.xml", "<L><File>P.xml</File></L>");
+    write_file(root / "Data/XML/P.xml",
+               "<R><GroundInfantry Name=\"Trooper\"><Tactical_Health>40</Tactical_Health></GroundInfantry></R>");
+    DirectoryProvider dp(root.string());
+    objects::ObjectTypeDatabase raw;
+    CHECK(raw.load(dp));
+    objects::GameObjectTypes types;
+    CHECK(types.build(raw));
+    objects::IdCounter ids;
+    objects::ObjectStore store(objects::ModeKind::Land, objects::StoreKind::Primary, types, &ids);
+    objects::SpawnParams sp;
+    sp.type = raw.find("Trooper");
+    sp.owner = 1;
+    std::vector<objects::ObjectHandle> handles;
+    for (int i = 0; i < 40; ++i) handles.push_back(store.create(sp));
+
+    LuaHost host;
+    host.store = &store;
+    host.types = &types;
+    LuaVm vm(host);
+
+    auto objcache_count = [&vm]() -> size_t {
+        lua_State* L = vm.state();
+        lua_pushstring(L, "alamo.objcache");
+        lua_rawget(L, LUA_REGISTRYINDEX);
+        if (lua_type(L, -1) != LUA_TTABLE) {
+            lua_pop(L, 1);
+            return 0;
+        }
+        size_t n = 0;
+        lua_pushnil(L);
+        while (lua_next(L, -2) != 0) {
+            ++n;
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+        return n;
+    };
+
+    // Wrap all 40 objects, track them in a weak-key table, and keep only one strong reference in Lua.
+    CHECK(run(vm, "wk = setmetatable({}, {__mode = 'k'})\n"
+                  "do\n"
+                  "  local all = Find_All_Objects_Of_Type('Trooper')\n"
+                  "  for _, o in ipairs(all) do wk[o] = true end\n"
+                  "  kept = all[1]\n"
+                  "end") == "");
+    CHECK(objcache_count() == 40u);
+
+    // Destroy & flush all 40 objects; prune removes dead entries from alamo.objcache and GC collects unreferenced ones.
+    for (const objects::ObjectHandle h : handles) CHECK(store.destroy(h));
+    store.flush();
+    vm.prune_dead_object_wrappers();
+    vm.collect_garbage();
+    CHECK(objcache_count() == 0u);
+
+    // Kept dead wrapper stays usable in Lua (Is_Valid() == false), and unreferenced dead wrappers were GC'd.
+    CHECK(run(vm, "kept_valid = kept.Is_Valid() and 1 or 0\n"
+                  "kept_str = tostring(kept)\n"
+                  "wk_n = 0 for _ in pairs(wk) do wk_n = wk_n + 1 end") == "");
+    CHECK(gnum(vm, "kept_valid") == 0.0 && gstr(vm, "kept_str").find("[dead]") != std::string::npos);
+    CHECK(gnum(vm, "wk_n") == 1.0);
+
+    // Mixed case: pruning preserves live wrappers while removing destroyed+flushed ones.
+    const objects::ObjectHandle live_h = store.create(sp);
+    const objects::ObjectHandle dead_h = store.create(sp);
+    vm.set_object_global("live_ref", live_h);
+    vm.set_object_global("dead_ref", dead_h);
+    CHECK(objcache_count() == 2u);
+    CHECK(store.destroy(dead_h));
+    store.flush();
+    vm.prune_dead_object_wrappers();
+    vm.collect_garbage();
+    CHECK(objcache_count() == 1u);
+    CHECK(run(vm, "lv = live_ref.Is_Valid() and 1 or 0 dv = dead_ref.Is_Valid() and 1 or 0") == "");
+    CHECK(gnum(vm, "lv") == 1.0 && gnum(vm, "dv") == 0.0);
+    remove_all_long(root, ec);
+}
+
 static std::atomic<int> g_owner_close_calls{0};
 static std::atomic<int> g_owner_close_foreign{0};
 static std::thread::id g_owner_close_expected;
@@ -841,6 +944,24 @@ W(1, a + X(2), obj:Y())
     ScriptScan plain;
     scan_script("A(1)", plain);
     CHECK(plain.sites.empty() && plain.global_calls.at("A") == 1);  // sites only on request
+    ScriptScan inferred;
+    inferred.collect_sites = true;
+    scan_script(R"lua(
+        local p = Find_Player("Empire")
+        p.Get_Name()
+        p = nil
+        p.Get_Name()
+        Find_First_Object("X").Invade(1)
+        local t = Find_Object_Type("X")
+        t.Get_Name()
+        f("ok", -2, nil, {}, false, 2 + 1, x, ...)
+    )lua", inferred);
+    CHECK(inferred.sites.size() == 8);
+    if (inferred.sites.size() == 8) {
+        CHECK(inferred.sites[1].receiver_class == "PlayerWrapper" && inferred.sites[2].receiver_class.empty());
+        CHECK(inferred.sites[4].receiver_class == "GameObjectWrapper" && inferred.sites[6].receiver_class == "GameObjectTypeWrapper");
+        CHECK((inferred.sites[7].literals == std::vector<std::string_view>{"string", "number", "nil", "table", "boolean", "", "", ""}));
+    }
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1137,23 +1258,29 @@ int main(int argc, char** argv) {
 #endif
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Warn);
-    test_vm_basics();
-    test_heap_count_sees_a_block();
-    test_vm_leaves_no_heap_behind();
-    test_registry();
-    test_random_and_math();
-    test_gc_determinism();
-    test_threads();
-    test_get_current_time_frame();
-    test_bindings_blocked();
-    test_objects();
-    test_owner_thread();
-    test_static_scan();
-    test_static_scan_call_sites();
-    test_script_lookup_and_require();
-    test_chunk_cache();
-    test_shipped_scripts("ALAMO_FOC_DATA", "foc");
-    test_shipped_scripts("ALAMO_EAW_DATA", "eaw");
+    if (::alamo::test::run_synthetic_part()) {
+        test_vm_basics();
+        test_heap_count_sees_a_block();
+        test_vm_leaves_no_heap_behind();
+        test_registry();
+        test_random_and_math();
+        test_gc_determinism();
+        test_threads();
+        test_get_current_time_frame();
+        test_bindings_blocked();
+        test_objects();
+        test_diagnostics_cap_and_clear();
+        test_prune_dead_object_wrappers();
+        test_owner_thread();
+        test_static_scan();
+        test_static_scan_call_sites();
+        test_script_lookup_and_require();
+        test_chunk_cache();
+    }
+    if (::alamo::test::run_retail_part()) {
+        test_shipped_scripts("ALAMO_FOC_DATA", "foc");
+        test_shipped_scripts("ALAMO_EAW_DATA", "eaw");
+    }
     if (g_fail) {
         std::printf("alamo_lua_tests: %d FAILED\n", g_fail);
         return 1;

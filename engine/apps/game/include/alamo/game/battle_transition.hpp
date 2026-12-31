@@ -33,7 +33,10 @@ public:
     struct Start {
         bool story_map = false;
         std::string_view map{};
+        // A loaded battle; `autosave`: at its start (GameSession::battle_at_start), as [AutoSave] is.
         bool from_save = false, autosave = false;
+        // #2286 (0x52d10): only [AutoSave] opens a load screen and waits for Begin. Any other battle save goes on at once.
+        bool running() const { return from_save && !autosave; }
         bool linked = false, presentation_a = false, presentation_b = false;
     };
     enum class End { Demo, Skip, Campaign, Skirmish };

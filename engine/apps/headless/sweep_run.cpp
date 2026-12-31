@@ -19,11 +19,12 @@
 #include <vector>
 
 #include "alamo/core/ascii.hpp"
-#include "alamo/core/compat_issue.hpp"
 #include "alamo/core/galaxy.hpp"
 #include "alamo/core/host_fs.hpp"
+#include "alamo/core/json_text.hpp"
 #include "alamo/data/game_database.hpp"
 #include "alamo/data/xml_values.hpp"
+#include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/game/open_game_data.hpp"
@@ -33,17 +34,14 @@
 #include "alamo/sim/battle_script_sweep.hpp"
 #include "alamo/sim/battle_sweep.hpp"
 #include "alamo/sim/campaign_battles.hpp"
-#include "alamo/sim/session_assembly.hpp"
+#include "alamo/sim/battle_recipe.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/sim/story_rewards.hpp"
 #include "alamo/sim/story_session.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/mod_environment.hpp"
 #include "audit_out.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/story_model.hpp"
-#endif
-#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI)
 #include "alamo/ai/ai_definitions.hpp"
 #include "alamo/ai/ai_lua_runtime.hpp"
 #include "alamo/ai/galactic_ai.hpp"
@@ -51,28 +49,20 @@
 #include "alamo/game/difficulty_rules.hpp"
 #include "alamo/sim/galactic_ai_wiring.hpp"
 #include "alamo/vfs/vfs.hpp"
-#endif
 #include "speech_frames.hpp"
 
-namespace {
+#include "sweep_detail.hpp"
+
+namespace alamo_headless::sweep {
 
 using namespace alamo;
 namespace fs = std::filesystem;
 
-// #1858: frames a scripted object is fielded: its script's first resume is the first service after the spawn.
+// Frames per scripted-object phase (idle, combat and death).
 constexpr uint32_t kScriptFrames = 30;
 
-struct Args {
-    std::string kind, game_dir, map, factions, out, exit_at;
-    std::vector<std::string> game_args, types;
-    int32_t workers = 0;
-    uint32_t seed = 1, limit = 0, group = 3, batch = 25;
-    bool resume = false, quiet = false;
-    bool scripts = false;  // --sweep-scripts (#1858): every scripted type of the battle kind, not the unit groups
-};
-
-// ---- synthetic data: a box space map, two sides and eight ship types. Planted: SWP_Dud_Frigate's only weapon is out of
-// reach of any target (Fire_Range_Distance 1), so it never fires; SWP_Stalled_Frigate is too slow to leave its spot; the
+// ---- synthetic data: a box space map, two sides and a mix of units and structures. Planted: SWP_Dud_Frigate's only weapon may
+// fire at no category of target, so it never fires; SWP_Stalled_Frigate is too slow to leave its spot; the
 // unarmed, untargetable SWP_Spawner_Dummy is as slow, but SELF_DESTRUCT is its only ability, so its class skips moving;
 // SWP_Misread_Corvette is a plain corvette whose Max_Speed the sweep reads at half (SweepLimits::misread_type);
 // SWP_Turbo_Corvette's TURBO (x1.5 SPEED for 2 s, 3 s recharge) is measured, and SWP_Misread_Turbo_Corvette's, the same
@@ -97,6 +87,15 @@ const char* kTypes = R"(<SWP>
   <HardPoints>HP_SWP_Laser_B</HardPoints><Custom_Soft_Footprint_Radius>30</Custom_Soft_Footprint_Radius></SpaceUnit>
  <SpaceUnit Name="SWP_Dud_Frigate"><Variant_Of_Existing_Type>SWP_Frigate</Variant_Of_Existing_Type>
   <HardPoints>HP_SWP_Dud</HardPoints></SpaceUnit>
+ <SpaceUnit Name="SWP_Bomber"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type>
+  <CategoryMask>Bomber</CategoryMask><Tactical_Health>300</Tactical_Health></SpaceUnit>
+ <SpaceUnit Name="SWP_Artillery"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type>
+  <HardPoints>HP_SWP_Artillery</HardPoints></SpaceUnit>
+ <GroundUnit Name="SWP_Tank"><Behavior>DUMMY_GROUND_COMPANY, SELECTABLE, DAMAGE_TRACKING</Behavior>
+  <LandBehavior>WALK_LOCOMOTOR</LandBehavior><Custom_Soft_Footprint_Radius>6</Custom_Soft_Footprint_Radius>
+  <MovementClass>Infantry</MovementClass><Max_Speed>1.5</Max_Speed><Max_Rate_Of_Turn>12</Max_Rate_Of_Turn>
+  <Tactical_Health>500</Tactical_Health><CategoryMask>Vehicle</CategoryMask>
+  <Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living></GroundUnit>
  <SpaceUnit Name="SWP_Misread_Corvette"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type></SpaceUnit>
  <SpaceUnit Name="SWP_Turbo_Corvette"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type>
   <Behavior>DUMMY_STARSHIP, SELECTABLE, DAMAGE_TRACKING, ABILITY_COUNTDOWN</Behavior>
@@ -104,8 +103,41 @@ const char* kTypes = R"(<SWP>
    <Recharge_Seconds>3</Recharge_Seconds><Mod_Multiplier>SPEED_MULTIPLIER, 1.5</Mod_Multiplier></Unit_Ability></Unit_Abilities_Data>
  </SpaceUnit>
  <SpaceUnit Name="SWP_Misread_Turbo_Corvette"><Variant_Of_Existing_Type>SWP_Turbo_Corvette</Variant_Of_Existing_Type></SpaceUnit>
+ <SpaceUnit Name="SWP_Dual_Frigate"><Variant_Of_Existing_Type>SWP_Frigate</Variant_Of_Existing_Type>
+  <Behavior>DUMMY_STARSHIP, SELECTABLE, DAMAGE_TRACKING, ABILITY_COUNTDOWN</Behavior>
+  <Unit_Abilities_Data SubObjectList="Yes">
+   <Unit_Ability><Type>TURBO</Type><Expiration_Seconds>2</Expiration_Seconds>
+    <Recharge_Seconds>3</Recharge_Seconds><Mod_Multiplier>SPEED_MULTIPLIER, 1.5</Mod_Multiplier></Unit_Ability>
+   <Unit_Ability><Type>POWER_TO_WEAPONS</Type><Expiration_Seconds>2</Expiration_Seconds>
+    <Recharge_Seconds>3</Recharge_Seconds><Mod_Multiplier>CAUSE_DAMAGE_MULTIPLIER, 1.5</Mod_Multiplier></Unit_Ability>
+  </Unit_Abilities_Data>
+ </SpaceUnit>
  <SpaceUnit Name="SWP_Stalled_Frigate"><Variant_Of_Existing_Type>SWP_Frigate</Variant_Of_Existing_Type>
   <Max_Speed>0.001</Max_Speed></SpaceUnit>
+ <SpaceUnit Name="SWP_Slow_Frigate"><Variant_Of_Existing_Type>SWP_Frigate</Variant_Of_Existing_Type>
+  <Max_Speed>2</Max_Speed><HardPoints>HP_SWP_Slow</HardPoints></SpaceUnit>
+ <StarBase Name="SWP_Station"><Behavior>DUMMY_STAR_BASE, SELECTABLE, DAMAGE_TRACKING, ABILITY_COUNTDOWN</Behavior>
+  <Tactical_Health>2400</Tactical_Health><CategoryMask>Structure</CategoryMask>
+  <HardPoints>HP_SWP_Blast</HardPoints><Targeting_Max_Attack_Distance>1400</Targeting_Max_Attack_Distance>
+  <Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living>
+  <Unit_Abilities_Data SubObjectList="Yes"><Unit_Ability><Type>BLAST</Type><Recharge_Seconds>60</Recharge_Seconds>
+   <GUI_Activated_Ability_Name>SWP_Blast</GUI_Activated_Ability_Name></Unit_Ability></Unit_Abilities_Data>
+  <Abilities SubObjectList="Yes">
+   <Blast_Ability Name="SWP_Blast"><Activation_Style>User_Input</Activation_Style>
+    <Charge_Up_Seconds>0.5</Charge_Up_Seconds><Damage_Multiplier>3</Damage_Multiplier></Blast_Ability>
+   <Combat_Bonus_Ability Name="SWP_Aura"><Activation_Style>Space_Automatic</Activation_Style>
+    <Applicable_Unit_Categories>Structure</Applicable_Unit_Categories>
+    <Damage_Bonus_Percentage>0.25</Damage_Bonus_Percentage></Combat_Bonus_Ability>
+  </Abilities>
+ </StarBase>
+ <SpecialStructure Name="SWP_Turret"><Behavior>DUMMY_GROUND_STRUCTURE, SELECTABLE, DAMAGE_TRACKING</Behavior>
+  <Tactical_Health>1000</Tactical_Health><CategoryMask>Structure</CategoryMask></SpecialStructure>
+ <GroundStructure Name="SWP_Bunker"><Behavior>DUMMY_GROUND_STRUCTURE, SELECTABLE, DAMAGE_TRACKING</Behavior>
+  <Tactical_Health>1000</Tactical_Health><CategoryMask>Structure</CategoryMask></GroundStructure>
+ <SpaceUnit Name="SWP_Lua_Corvette"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type>
+  <Lua_Script>SWP_Four_Errors</Lua_Script></SpaceUnit>
+ <SpaceUnit Name="SWP_Scripted"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type>
+  <Lua_Script>SWP_Lifecycle</Lua_Script></SpaceUnit>
  <SpaceUnit Name="SWP_Spawner_Dummy"><Behavior>DUMMY_STARSHIP</Behavior><Victory_Relevant>No</Victory_Relevant>
   <Tactical_Health>100</Tactical_Health><Max_Speed>0.001</Max_Speed><Max_Rate_Of_Turn>2.0</Max_Rate_Of_Turn>
   <CategoryMask>Corvette</CategoryMask><Armor_Type>Armor_Ship</Armor_Type><Is_Valid_Target>No</Is_Valid_Target>
@@ -171,7 +203,15 @@ const char* kScripts[][2] = {
     {"GameObject/SWP_Base_Error.lua", "function Base_Definitions()\n  local t = nil\n  ServiceRate = t.rate\nend\n"},
     {"GameObject/SWP_Resume_Error.lua",
      "function Base_Definitions()\n  ServiceRate = 1\nend\nfunction main()\n  local t = nil\n  return t.first\nend\n"},
-    {"GameObject/SWP_Clean.lua", "function Base_Definitions()\n  ServiceRate = 1\nend\nfunction main()\nend\n"},
+    {"GameObject/SWP_Clean.lua", "function Base_Definitions()\n  ServiceRate = 1\nend\nfunction main()\n"
+                                 "  Object.Get_AI_Power_Vs_Unit(Object)\nend\n"},
+    {"GameObject/SWP_Lifecycle.lua",
+     "function Base_Definitions() ServiceRate = 0 end\nfunction main() end\n"
+     "function On_Death() error('death handler reached') end\n"},
+    {"GameObject/SWP_Four_Errors.lua",
+     "function Base_Definitions() ServiceRate = 0 end\nfunction Fail(msg) error(msg) end\n"
+     "function main() Create_Thread('Fail', 'a') Create_Thread('Fail', 'b') "
+     "Create_Thread('Fail', 'c') Create_Thread('Fail', string.char(233)) end\n"},
 };
 // #1869: the synthetic story (--sweep story-synthetic): one plot set for player 0, one plot with a script. The events wait
 // on a flag nothing sets, so only the sweep fires them. Planted: SWP_Story_Disabler's reward disables SWP_Story_Disabled
@@ -210,8 +250,19 @@ const char* kHardpoints = R"(<HardPoints>
   <Fire_Pulse_Delay_Seconds>0.2</Fire_Pulse_Delay_Seconds><Fire_Range_Distance>1400</Fire_Range_Distance>
   <Fire_Cone_Width>360</Fire_Cone_Width><Fire_Cone_Height>180</Fire_Cone_Height></HardPoint>
  <HardPoint Name="HP_SWP_Laser_B"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type><Health>100</Health></HardPoint>
+ <HardPoint Name="HP_SWP_Slow"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type>
+  <Fire_Projectile_Type>SWP_Pellet_Proj</Fire_Projectile_Type><Fire_Pulse_Count>2</Fire_Pulse_Count>
+  <Fire_Max_Recharge_Seconds>2.0</Fire_Max_Recharge_Seconds></HardPoint>
+ <HardPoint Name="HP_SWP_Blast"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type>
+  <Type>HARD_POINT_WEAPON_SPECIAL</Type><Fire_Projectile_Type>SWP_Pellet_Proj</Fire_Projectile_Type>
+  <Blast_Ability_Fire_Projectile_Type>SWP_Laser_Proj</Blast_Ability_Fire_Projectile_Type>
+  <Fire_Max_Recharge_Seconds>0.1</Fire_Max_Recharge_Seconds><Fire_Min_Recharge_Seconds>0.1</Fire_Min_Recharge_Seconds>
+  <Fire_Pulse_Count>1</Fire_Pulse_Count></HardPoint>
  <HardPoint Name="HP_SWP_Dud"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type>
-  <Fire_Range_Distance>1</Fire_Range_Distance></HardPoint>
+  <Fire_Category_Restrictions>Frigate | Corvette | Fighter | Bomber</Fire_Category_Restrictions></HardPoint>
+ <HardPoint Name="HP_SWP_Artillery"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type>
+  <Fire_Min_Range_Distance>1200</Fire_Min_Range_Distance>
+  <Fire_Category_Restrictions>Frigate | Corvette | Fighter</Fire_Category_Restrictions></HardPoint>
  <HardPoint Name="HP_SWP_Choosy"><Variant_Of_Existing_Type>HP_SWP_Laser_B</Variant_Of_Existing_Type>
   <Fire_Category_Restrictions>Corvette</Fire_Category_Restrictions></HardPoint>
  <HardPoint Name="HP_SWP_Flak"><Variant_Of_Existing_Type>HP_SWP_Laser_B</Variant_Of_Existing_Type>
@@ -227,34 +278,58 @@ const char* kFactions = R"(<Factions>
 </Factions>
 )";
 
-struct Data {
-    std::unique_ptr<FileProvider> files;
-    data::GameDatabase db;
-    objects::ObjectTypeDatabase raw;
-    objects::GameObjectTypes types;
-    galactic::GalacticRules rules;
-    galactic::ConflictRules crules;
-    std::unique_ptr<sim::BattleCatalog> catalog;
-    galactic::GalacticSetup setup;
-    terrain::MapData map;
-    std::string map_name;
-    bool land = false, synthetic = false;
-    bool story = false;  // #1869: --sweep story / story-synthetic
-    const vfs::Vfs* vfs = nullptr;  // the game data's VFS (null: the synthetic data)
-};
-
 void write_file(const fs::path& p, const std::string& s) {
     fs::create_directories(p.parent_path());
     std::ofstream(p, std::ios::binary) << s;
 }
 
-bool synthetic_files(Data& d) {
+void box_map(terrain::MapData& map) {
+    map.space.present = true;
+    map.playable.present = map.playable.has_outer_box = true;
+    for (int i = 0; i < 3; ++i) {
+        map.space.playable_min[i] = map.playable.outer_min[i] = -4000.0f;
+        map.space.playable_max[i] = map.playable.outer_max[i] = 4000.0f;
+    }
+}
+
+bool synthetic_files(Data& d, const Args& a) {
     const fs::path root = fs::temp_directory_path() / "alamo_sweep_synthetic";
     std::error_code ec;
     remove_all_long(root, ec);
     const fs::path x = root / "Data/XML";
     write_file(x / "GameObjectFiles.xml", "<GameObjectFiles><File>SWPTypes.xml</File><File>SWPScripted.xml</File></GameObjectFiles>\n");
-    write_file(x / "SWPTypes.xml", kTypes);
+    std::string types = kTypes;
+    if (a.production()) {
+        types.insert(types.find("</SWP>"), R"(
+ <Planet Name="SWP_Restricted"><Behavior>PLANET</Behavior>
+  <Planet_Restricted_Unit_Categories>Frigate</Planet_Restricted_Unit_Categories></Planet>
+ <GroundStructure Name="SWP_Factory"><CategoryMask>Frigate</CategoryMask><Behavior>DUMMY_GROUND_STRUCTURE</Behavior><Affiliation>Sweep_Blue</Affiliation>
+  <Build_Cost_Credits>70</Build_Cost_Credits><Build_Time_Seconds>2</Build_Time_Seconds>
+  <Population_Value>2</Population_Value><Build_Limit_Current_Per_Player>1</Build_Limit_Current_Per_Player>
+  <Is_Sellable>Sellable_Always</Is_Sellable></GroundStructure>
+ <GroundStructure Name="SWP_Misread_Factory"><Variant_Of_Existing_Type>SWP_Factory</Variant_Of_Existing_Type>
+  <Is_Sellable>Sellable_Never</Is_Sellable><Build_Limit_Lifetime_Per_Player>2</Build_Limit_Lifetime_Per_Player></GroundStructure>
+ <GroundStructure Name="SWP_Long_Build"><Variant_Of_Existing_Type>SWP_Factory</Variant_Of_Existing_Type>
+  <Build_Time_Seconds>7200</Build_Time_Seconds><Build_Limit_Current_Per_Player>200</Build_Limit_Current_Per_Player></GroundStructure>
+ <SpaceUnit Name="SWP_Probe_Ship"><Variant_Of_Existing_Type>SWP_Frigate</Variant_Of_Existing_Type>
+  <Behavior>DUMMY_STARSHIP</Behavior><Affiliation>Sweep_Blue</Affiliation>
+  <Build_Cost_Credits>90</Build_Cost_Credits><Build_Time_Seconds>1</Build_Time_Seconds>
+  <Required_Ground_Base_Level>1</Required_Ground_Base_Level><Population_Value>3</Population_Value>
+  <Hyperspace>Yes</Hyperspace><Hyperspace_Speed>2</Hyperspace_Speed>
+  <Build_Limit_Current_Per_Player>2</Build_Limit_Current_Per_Player>
+  <Build_Limit_Lifetime_Per_Player>2</Build_Limit_Lifetime_Per_Player></SpaceUnit>
+)");
+    }
+    if (a.perception()) {
+        write_file(x / "AI/PerceptualEquations/Sweep.xml", "<Equations><SWP_Constant>3+4</SWP_Constant>"
+                   "<SWP_Force>Variable_Target.EnemyForce.SpaceTotalUnnormalized</SWP_Force>"
+                   "<SWP_Overflow>1e200*1e200</SWP_Overflow>"
+                   "<SWP_Bad_Type>Variable_Target.Type.IsType {Parameter_Type = \"SWP_Absent\"}</SWP_Bad_Type>"
+                   "<SWP_Target>Variable_Target.Type.IsType {Parameter_Type = \"SWP_Frigate\"}</SWP_Target>"
+                   "<SWP_Bad_Category>Game.ForceUnnormalized {Parameter_Category = GameObjectCategoryType[Missing]}</SWP_Bad_Category>"
+                   "<SWP_Unknown>Variable_Self.SWP_Missing</SWP_Unknown><SWP_Divide>5/0</SWP_Divide></Equations>");
+    }
+    write_file(x / "SWPTypes.xml", types);
     write_file(x / "SWPScripted.xml", kScriptTypes);
     for (const auto& [file, text] : kScripts) write_file(root / "Data/Scripts" / file, text);
     write_file(x / "SWP_Story_Plots.xml", kStoryPlots);
@@ -270,12 +345,7 @@ bool synthetic_files(Data& d) {
                                         " <Armor_Types>Armor_Default, Armor_Ship</Armor_Types>\n"
                                         " <Game_Scoring_Script_Name>SWP_Scoring</Game_Scoring_Script_Name>\n</GameConstants>\n");
     d.files = std::make_unique<DirectoryProvider>(path_to_utf8(root));
-    d.map.space.present = true;
-    d.map.playable.present = d.map.playable.has_outer_box = true;
-    for (int i = 0; i < 3; ++i) {
-        d.map.space.playable_min[i] = d.map.playable.outer_min[i] = -4000.0f;
-        d.map.space.playable_max[i] = d.map.playable.outer_max[i] = 4000.0f;
-    }
+    box_map(d.map);
     d.map_name = "SWP_Space";
     return true;
 }
@@ -334,10 +404,10 @@ bool make_galaxy(Data& d, const Args& a, std::string& err) {
 }
 
 bool load(Data& d, const Args& a, std::string& err, bool& skipped) {
-    d.synthetic = a.kind == "synthetic" || a.kind == "story-synthetic";
+    d.synthetic = a.kind == "synthetic" || a.kind.ends_with("-synthetic");
     d.story = a.kind == "story" || a.kind == "story-synthetic";
-    d.land = a.kind == "land";
-    if (d.synthetic) synthetic_files(d);
+    d.land = a.kind == "land" || a.flat_arena;
+    if (d.synthetic) synthetic_files(d, a);
     else {
         const std::string root = game::game_data_root(a.game_dir);
         std::error_code ec;
@@ -345,8 +415,7 @@ bool load(Data& d, const Args& a, std::string& err, bool& skipped) {
             skipped = true;
             return false;
         }
-        IssueSink issues;
-        game::OpenedGameData opened = game::open_game_data(root, a.game_args, issues);
+        game::OpenedGameData opened = alamo_headless::open_audit_data(root, a.game_args);
         if (!opened.ok()) {
             err = opened.error;
             return false;
@@ -359,8 +428,20 @@ bool load(Data& d, const Args& a, std::string& err, bool& skipped) {
         err = "game data not loaded" + (diag.empty() ? std::string() : ": " + diag.front());
         return false;
     }
+    if (a.production() || a.perception()) {
+        if (a.perception() && !d.synthetic) box_map(d.map);
+        return make_galaxy(d, a, err);
+    }
     if (d.story) return !d.synthetic || make_galaxy(d, a, err);  // a story sweep fights no battle: the campaigns' galaxies
-    if (!d.synthetic) {
+    if (a.flat_arena) {
+        d.map_name = "SWP_Flat_Land";
+        d.map = {};
+        auto& terrain = d.map.terrain;
+        terrain.present = true;
+        terrain.width = terrain.height = 255;
+        terrain.heights.assign(terrain.width * terrain.height, 0);
+        terrain.material.assign(terrain.heights.size(), 0);
+    } else if (!d.synthetic) {
         d.map_name = !a.map.empty() ? a.map : d.land ? "_MP_LAND_UTAPAU" : "_MP_SPACE_KUAT";
         std::string map_err;
         if (!terrain::load_map(*d.files, d.map_name, d.map, &map_err) || d.map.is_space() == d.land) {
@@ -383,10 +464,12 @@ bool pattern_matches(std::string_view p, std::string_view name) {
     return ascii_iequals(name, p);
 }
 
-// A unit type of the battle kind: space the galactic SpaceUnit and Squadron types, land the GroundUnit types.
+// GroundStructure also contains orbital structures in the galactic rules.
 bool unit_fits(const Data& d, uint32_t t) {
     const galactic::UnitKind k = d.rules.types[t].kind;
-    return d.land ? k == galactic::UnitKind::GroundUnit : k == galactic::UnitKind::SpaceUnit || k == galactic::UnitKind::Squadron;
+    if (k == galactic::UnitKind::GroundStructure) return d.land != galactic::is_orbital_structure_type(d.rules.types[t]);
+    return d.land ? k == galactic::UnitKind::GroundUnit
+                  : k == galactic::UnitKind::SpaceUnit || k == galactic::UnitKind::Squadron || k == galactic::UnitKind::StarBase;
 }
 
 // #1858: the Lua_Script of type `t` ("" none), as the object-script host trims it (".lua" optional).
@@ -396,19 +479,14 @@ std::string script_of(const Data& d, uint32_t t) {
     return std::string(n);
 }
 
-// #1858: a scripted type of the battle kind. Land takes the galactic GroundUnit and GroundStructure types and a type with
-// a LandBehavior and no SpaceBehavior; space the SpaceUnit, Squadron and StarBase types and a type with a SpaceBehavior
-// and no LandBehavior; a type that is neither (a marker, a prop, an upgrade) fits both.
+// Scripted props, markers and upgrades can also be spawned. A type without a mode-specific behaviour fits both.
 bool script_fits(const Data& d, uint32_t t) {
-    using galactic::UnitKind;
     if (script_of(d, t).empty()) return false;
-    const UnitKind k = d.rules.types[t].kind;
+    if (d.rules.types[t].kind == galactic::UnitKind::Planet) return true;
+    if (d.rules.types[t].kind != galactic::UnitKind::Other) return unit_fits(d, t);
     const bool land_behavior = !d.types.get(t, objects::tags::LandBehavior).empty();
     const bool space_behavior = !d.types.get(t, objects::tags::SpaceBehavior).empty();
-    const bool land = k == UnitKind::GroundUnit || k == UnitKind::GroundStructure || (k == UnitKind::Other && land_behavior && !space_behavior);
-    const bool space = k == UnitKind::SpaceUnit || k == UnitKind::Squadron || k == UnitKind::StarBase ||
-                       (k == UnitKind::Other && space_behavior && !land_behavior);
-    return !(d.land ? space : land);
+    return land_behavior == space_behavior || d.land == land_behavior;
 }
 
 // The units a company or squadron type fields; empty for a single unit.
@@ -424,18 +502,18 @@ bool is_group(const Data& d, uint32_t t) { return !group_members(d, t).empty(); 
 // The alamo.sweep document's version (docs/MODS.md "Every JSON document the tools write").
 constexpr const char* kSweepVersion = "4";
 
-// SweepLimits::plain_targets: the toughest type whose every unit a shot can hit and hurt and which is no hero and has no ability,
-// one that flies and one that does not.
-std::vector<std::pair<uint32_t, bool>> plain_targets(const Data& d) {
-    std::pair<uint32_t, bool> best[2];
-    float health[2] = {0.0f, 0.0f};
+// Keep the toughest plain group for each target category mask. A company can have different
+// masks on its members: the battle picks the first live member with the requested mask.
+std::vector<sim::SweepTarget> plain_targets(const Data& d, bool scripts) {
+    std::map<uint64_t, sim::SweepTarget> best;
     for (uint32_t t = 0; t < d.rules.types.size() && t < d.types.size(); ++t) {
         if (!unit_fits(d, t)) continue;
         std::vector<objects::TypeIndex> units = group_members(d, t);
         const bool group = !units.empty();
         units.push_back(t);
         const auto plain = [&](objects::TypeIndex u) {
-            return !d.types.get(u, objects::tags::Is_Named_Hero) && d.types.sub_objects(u, objects::tags::Unit_Abilities_Data).empty() &&
+            return (!scripts || script_of(d, u).empty()) && !d.types.get(u, objects::tags::Is_Named_Hero) &&
+                   d.types.sub_objects(u, objects::tags::Unit_Abilities_Data).empty() &&
                    d.types.sub_objects(u, objects::tags::Abilities).empty();
         };
         if (!std::all_of(units.begin(), units.end(), plain)) continue;
@@ -446,20 +524,16 @@ std::vector<std::pair<uint32_t, bool>> plain_targets(const Data& d) {
                    !d.types.get(u, d.land ? objects::tags::LandBehavior : objects::tags::SpaceBehavior).empty();
         };
         if (!std::all_of(units.begin(), units.end(), solid)) continue;
-        const float h = d.types.columns().tactical_health[units.front()];
-        const std::span<const std::string_view> behaviors =
-            d.types.get(units.front(), d.land ? objects::tags::LandBehavior : objects::tags::SpaceBehavior);
-        const size_t air = std::any_of(behaviors.begin(), behaviors.end(), [](std::string_view b) {
-            return ascii_iequals(b, "FLYING_LOCOMOTOR") || ascii_iequals(b, "FIGHTER_LOCOMOTOR");
-        });
-        if (h > health[air]) {
-            health[air] = h;
-            best[air] = {t, group};
+        for (const auto u : units) {
+            const float h = d.types.columns().tactical_health[u];
+            const uint64_t mask = d.types.get(u, objects::tags::CategoryMask);
+            if (h > best[mask].health) best[mask] = {t, group, mask, h};
         }
     }
-    std::vector<std::pair<uint32_t, bool>> out;
-    for (const size_t air : {size_t{0}, size_t{1}})
-        if (health[air] > 0.0f) out.push_back(best[air]);
+    std::vector<sim::SweepTarget> out;
+    for (const auto& [mask, target] : best)
+        if (target.health > 0.0f) out.push_back(target);
+    std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.health > b.health; });
     return out;
 }
 
@@ -487,86 +561,62 @@ std::vector<std::pair<uint32_t, bool>> sweep_types(const Data& d, const Args& a,
     return out;
 }
 
-// One session: the galaxy, then a map battle with no forces held open, the map's units of both sides removed.
-struct Session {
-    std::unique_ptr<sim::SimHost> host;
-    std::unique_ptr<sim::CampaignBattles> battles;
-
-    bool start(Data& d, jobs::JobSystem& js, const Args& a, std::string& err) {
-        battles.reset();
-        host.reset();
-        sim::SessionOptions so;
-        so.config.seed = a.seed;
-        so.config.players = 4;
-        so.config.object_scripts = true;  // object scripts' Lua errors are counted per group
-        so.object_script_files = d.files.get();
-        if (const auto scoring = d.db.constants().get("Game_Scoring_Script_Name")) {  // the mod's GlobalValues (MOD_ID ...)
-            so.scoring_files = d.files.get();
-            so.scoring_script = std::string(*scoring);
-        }
-        sim::CampaignBattleOptions& bo = so.battle;
-        bo.conflict.human_choice = galactic::BattleChoice::Fight;
-        bo.battle.max_frames = 0;
-        bo.battle.order_interval = 0;      // no stand-in orders: the sweep gives every order
-        bo.battle.reinforce_interval = 0;
-        bo.battle.menu_demo = false;
-        bo.battle.settings.space_steering = true;  // as the game plays (GameData::enable_live_play_modes)
-        const terrain::MapData* mp = &d.map;
-        so.map_loader = [mp](const std::string&, terrain::MapData& m) {
-            m = *mp;
-            return true;
-        };
-        sim::SessionHooks hooks;
-        hooks.battle_options = [&d](sim::SimHost&, galactic::GalacticSim&, sim::CampaignBattleOptions& b) {
-            sim::load_tactical_systems(*d.files, d.rules, &d.db.constants(), b, headless::clash_speech_frames(*d.files));
-            return true;
-        };
-        sim::SessionParts parts;
-        parts.host = &host;
-        parts.battles = &battles;
-        sim::SessionInputs in;
-        in.types = &d.types;
-        in.js = &js;
-        in.rules = &d.rules;
-        in.setup = &d.setup;
-        in.crules = &d.crules;
-        in.catalog = d.catalog.get();
-        in.files = d.files.get();
-        std::vector<std::string> diag;
-        if (!sim::assemble_session(parts, in, so, hooks, &diag).ok()) {
-            err = "session not assembled" + (diag.empty() ? std::string() : ": " + diag.front());
-            return false;
-        }
-        galactic::BattleRequest r;
-        r.info.kind = d.land ? galactic::ConflictKind::Land : galactic::ConflictKind::Space;
-        r.info.planet = 1;
-        r.info.defender = 0;
-        r.info.attacker = 1;
-        r.info.map = r.map = d.map_name;
-        if (!battles->start_map_battle(std::move(r))) {
-            err = "map battle on " + d.map_name + " not started";
-            return false;
-        }
-        for (int i = 0; i < 10 && !battles->battle(); ++i) host->tick_once();
-        if (!battles->battle() || !sim::sweep_prepare_battle(*host, *battles)) {
-            err = "map battle on " + d.map_name + " did not start";
-            return false;
-        }
-        return true;
+bool Session::start(Data& d, jobs::JobSystem& js, const Args& a, std::string& err) {
+    battles.reset();
+    host.reset();
+    sim::SessionOptions so;
+    so.config.seed = a.seed;
+    so.config.players = 4;
+    so.config.object_scripts = true;  // object scripts' Lua errors are counted per group
+    so.object_script_files = d.files.get();
+    if (const auto scoring = d.db.constants().get("Game_Scoring_Script_Name")) {  // the mod's GlobalValues (MOD_ID ...)
+        so.scoring_files = d.files.get();
+        so.scoring_script = std::string(*scoring);
     }
-};
+    sim::sweep_battle(so, d.map);
+    sim::SessionHooks hooks;
+    hooks.battle_options = [&d](sim::SimHost&, galactic::GalacticSim&, sim::CampaignBattleOptions& b) {
+        sim::load_battle_data(b, *d.files, d.rules, d.db.constants(), nullptr, headless::clash_speech_frames(*d.files));
+        return true;
+    };
+    sim::SessionParts parts;
+    parts.host = &host;
+    parts.battles = &battles;
+    sim::SessionInputs in;
+    in.types = &d.types;
+    in.js = &js;
+    in.rules = &d.rules;
+    in.setup = &d.setup;
+    in.crules = &d.crules;
+    in.catalog = d.catalog.get();
+    in.files = d.files.get();
+    std::vector<std::string> diag;
+    if (!sim::assemble_session(parts, in, so, hooks, &diag).ok()) {
+        err = "session not assembled" + (diag.empty() ? std::string() : ": " + diag.front());
+        return false;
+    }
+    galactic::BattleRequest r;
+    r.info.kind = d.land ? galactic::ConflictKind::Land : galactic::ConflictKind::Space;
+    r.info.planet = 1;
+    r.info.defender = 0;
+    r.info.attacker = 1;
+    r.info.map = r.map = d.map_name;
+    if (!battles->start_map_battle(std::move(r))) {
+        err = "map battle on " + d.map_name + " not started";
+        return false;
+    }
+    for (int i = 0; i < 10 && !battles->battle(); ++i) host->tick_once();
+    if (!battles->battle() || !sim::sweep_prepare_battle(*host, *battles)) {
+        err = "map battle on " + d.map_name + " did not start";
+        return false;
+    }
+    return true;
+}
 
 std::string json_string(std::string_view s) {
-    std::string o = "\"";
-    for (const char c : s) {
-        if (c == '"' || c == '\\') o += '\\';
-        if (static_cast<unsigned char>(c) < 0x20) {
-            char buf[8];
-            std::snprintf(buf, sizeof buf, "\\u%04x", static_cast<unsigned>(c));
-            o += buf;
-        } else o += c;
-    }
-    return o + "\"";
+    std::string o;
+    json_text::json_str(o, s);
+    return o;
 }
 
 std::string json_strings(const std::vector<std::string>& v) {
@@ -596,12 +646,16 @@ std::string result_json(const sim::SweepResult& r) {
                     measure_json(r.speed) + ", \"weapons\": [";
     for (size_t i = 0; i < r.weapons.size(); ++i)
         o += (i ? ", " : "") + std::string("{\"type\": ") + json_string(r.weapons[i].type) + ", \"weapon\": " + json_string(r.weapons[i].weapon) +
-             ", \"shots\": " + std::to_string(r.weapons[i].shots) + ", \"shot_damage\": " + measure_json(r.weapons[i].damage) +
-             ", \"interval\": " + measure_json(r.weapons[i].interval) + ", \"range\": " + measure_json(r.weapons[i].range) + "}";
+             ", \"shots\": " + std::to_string(r.weapons[i].shots) + ", \"silence_reason\": " + json_string(r.weapons[i].silence_reason) +
+             ", \"shot_damage\": " + measure_json(r.weapons[i].damage) +
+             ", \"interval\": " + measure_json(r.weapons[i].interval) +
+             ", \"sustained_interval\": " + measure_json(r.weapons[i].sustained_interval) +
+             ", \"range\": " + measure_json(r.weapons[i].range) + "}";
     o += "], \"abilities\": [";
     for (size_t i = 0; i < r.abilities.size(); ++i) {
         const sim::SweepAbility& a = r.abilities[i];
         o += (i ? ", " : "") + std::string("{\"ability\": ") + json_string(a.ability) + ", \"used\": " + (a.used ? "true" : "false") +
+             ", \"reject_reason\": " + json_string(a.reject_reason) +
              ", \"duration\": " + measure_json(a.duration) + ", \"recharge\": " + measure_json(a.recharge) + ", \"stats\": [";
         for (size_t k = 0; k < a.stats.size(); ++k)
             o += (k ? ", " : "") + std::string("{\"stat\": ") + json_string(a.stats[k].stat) + ", \"change\": " + measure_json(a.stats[k].change) + "}";
@@ -626,7 +680,9 @@ std::string crash_json(const std::string& type) {
 // #1858: one scripted type's entry of the document's `scripts`, on one line.
 std::string script_json(const sim::ScriptSweepResult& r) {
     return "{\"type\": " + json_string(r.type) + ", \"script\": " + json_string(r.script) + ", \"created\": " +
-           (r.created ? "true" : "false") + ", \"attached\": " + (r.attached ? "true" : "false") + ", \"errors\": " +
+           (r.created ? "true" : "false") + ", \"attached\": " + (r.attached ? "true" : "false") +
+           ", \"combat\": " + (r.combat ? "true" : "false") + ", \"damaged\": " + (r.damaged ? "true" : "false") +
+           ", \"killed\": " + (r.killed ? "true" : "false") + ", \"on_death\": " + (r.on_death ? "true" : "false") + ", \"errors\": " +
            json_strings(r.errors) + ", \"error\": " + json_string(r.error) + ", \"failed\": " + json_strings(r.failed) + "}";
 }
 
@@ -661,7 +717,6 @@ struct Progress {
     }
 };
 
-#ifdef ALAMO_SIM_HAVE_STORY
 // ---- #1869 the story sweep ----
 
 // Frames ticked after each fire: past the plot scripts' default ServiceRate (0.2 s, 6 frames at 30 a second), so the
@@ -723,20 +778,17 @@ std::string plot_base(std::string_view plot) {
 
 // The galactic AI's data, loaded once: the sweep's campaigns run their AI players, as alamo_headless --galactic-ai --story
 // does, because the plot scripts read it (EvaluatePerception: Thrawn's Revenge's VictoryHandler every service). Data
-// without AI definitions (the synthetic story), or a build without the galactic AI, runs without one.
+// without AI definitions (the synthetic story) runs without one.
 struct StoryAi {
     bool loaded = false;
-#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI)
     ai::AiDefinitions defs;
     ai::EquationSet equations;
     std::vector<std::string> plan_files;
     std::vector<ai::GalacticAiDifficulty> difficulties;
     std::vector<ai::GalacticAiTypeInfo> type_info;
     std::map<std::string, std::string> basic_ai;
-#endif
 
     void load(const Data& d) {
-#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI)
         if (!d.vfs) return;
         const vfs::Vfs* files = d.vfs;
         const auto lister = [files](std::string_view g) { return files->list(g); };
@@ -746,9 +798,6 @@ struct StoryAi {
         difficulties = ai::load_ai_difficulties(*files);
         type_info = ai::make_galactic_ai_type_info(d.types);
         basic_ai = ai::load_faction_basic_ai(d.rules.factions);
-#else
-        (void)d;
-#endif
     }
 };
 
@@ -756,9 +805,7 @@ struct StoryAi {
 // players at Normal (every faction the campaign gives an AI type, the open slot its faction's Basic_AI, as
 // --galactic-ai) and the battles glue resolving every conflict; started with sim::assemble_session.
 struct StorySweepSession {
-#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI)
     sim::GalacticAiWiring galactic_ai;  // before the host: the host's CRC registry captures the AI world
-#endif
     std::unique_ptr<sim::SimHost> host;
     std::unique_ptr<sim::CampaignBattles> battles;
     std::vector<sim::StoryPlotSet> sets;
@@ -766,9 +813,7 @@ struct StorySweepSession {
     bool start(Data& d, jobs::JobSystem& js, const Args& a, const data::CampaignDef* c, const StoryAi& story_ai, std::string& err) {
         battles.reset();
         host.reset();
-#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI)
         galactic_ai.reset();  // after the host that read it
-#endif
         std::vector<std::string> diag;
         if (c) d.setup = galactic::build_campaign_setup(d.db, d.rules, c->name, {}, &diag);
         sim::SessionOptions so;
@@ -781,10 +826,7 @@ struct StorySweepSession {
         so.scoring_campaign = c ? c->name : std::string("SWP_Story");
         so.story = true;
         so.story_before_battles = true;
-        so.battle.conflict.human_choice = galactic::BattleChoice::AutoResolve;
-        so.battle.tactical = false;
-        so.map_loader = [](const std::string&, terrain::MapData&) { return false; };
-#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI)
+        sim::story_sweep(so);
         if (const StoryAi* ai_in = &story_ai; ai_in->loaded) {
             constexpr int32_t kNormal = 1;
             sim::GalacticAiStart& ga = so.galactic_ai_start;
@@ -817,9 +859,6 @@ struct StorySweepSession {
             ga.story_perception = true;
             so.galactic_ai = true;
         }
-#else
-        (void)story_ai;
-#endif
         sim::SessionHooks hooks;
         hooks.story = [&](galactic::GalacticSim& g, sim::StoryStart& st) {
             st.plot_sets = c ? sim::campaign_plot_sets(*c, g) : std::vector<sim::StoryPlotSet>{{0, "SWP_Story_Plots.xml"}};
@@ -829,9 +868,7 @@ struct StorySweepSession {
         sim::SessionParts parts;
         parts.host = &host;
         parts.battles = &battles;
-#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI)
         parts.galactic_ai = &galactic_ai;
-#endif
         sim::SessionInputs in;
         in.types = &d.types;
         in.js = &js;
@@ -858,11 +895,16 @@ struct StorySweepSession {
     }
 };
 
-// The new story messages since `from`, without their frame.
-std::vector<std::string> story_messages(const sim::StorySession* story, size_t from) {
+// The new story messages since `from` (monotonic total: dropped + size), without their frame.
+std::vector<std::string> story_messages(const sim::StorySession* story, uint64_t from) {
     std::vector<std::string> out;
-    for (size_t i = from; story && i < story->lua_messages().size(); ++i) {
-        std::string_view m = story->lua_messages()[i];
+    if (!story) return out;
+    const auto& msgs = story->lua_messages();
+    const uint64_t base = story->lua_messages_dropped();
+    const uint64_t total = base + static_cast<uint64_t>(msgs.size());
+    if (from < base) from = base;
+    for (uint64_t pos = from; pos < total; ++pos) {
+        std::string_view m = msgs[static_cast<size_t>(pos - base)];
         const size_t space = m.find(' ');
         if (space != std::string_view::npos && m.substr(0, space).find_first_not_of("0123456789") == std::string_view::npos) m.remove_prefix(space + 1);
         out.emplace_back(m);
@@ -873,7 +915,7 @@ std::vector<std::string> story_messages(const sim::StorySession* story, size_t f
 // --sweep story / story-synthetic: every event of every plot of the campaigns' plot sets fired once (StorySession::
 // sweep_fire), each followed by kStoryTicks frames; an event already swept in an earlier campaign (the same plot file
 // name and event name) is not fired again.
-int story_sweep(Data& d, const Args& a) {
+int story_sweep(Data& d, const Args& a, alamo_headless::AuditOut& coverage) {
     std::vector<const data::CampaignDef*> campaigns;
     if (d.synthetic) campaigns.push_back(nullptr);
     for (const data::CampaignDef& c : d.db.campaigns())
@@ -921,7 +963,7 @@ int story_sweep(Data& d, const Args& a) {
     };
     // #1865 --audit-out: what this process fired and ran, as the alamo.run_coverage document (written when it goes)
     const std::string run_name = "sweep " + a.kind + (a.map.empty() ? std::string() : " " + a.map);
-    const alamo_headless::AuditOut coverage(run_name);
+    coverage.set_run_name(run_name);
     jobs::JobSystem js(jobs::JobSystemConfig{a.workers});
     StoryAi story_ai;
     story_ai.load(d);
@@ -970,7 +1012,7 @@ int story_sweep(Data& d, const Args& a) {
             entry.effect = reward_effect(def.reward_type);
             const lua::StoryEventState& st = plot.state[ev.event];
             const bool disabled = !st.enabled;
-            const size_t before = story.lua_messages().size();
+            const uint64_t before = story.lua_messages_dropped() + static_cast<uint64_t>(story.lua_messages().size());
             progress.note("begin\t" + key);
             if (ascii_iequals(def.name, a.exit_at)) std::_Exit(70);  // --sweep-exit-at: as a crash while the event fires
             try {
@@ -988,6 +1030,7 @@ int story_sweep(Data& d, const Args& a) {
                                          : def.inactive_delay > 0.0 ? "has an Inactive_Delay: fires only after that long without input"
                                                                     : "did not fire";
             if (!entry.failed.empty() || !after) live = false;
+            if (!coverage.checkpoint()) return 2;
             record(key, story_event_json(entry));
             if (!a.quiet && (!entry.errors.empty() || !entry.failed.empty()))
                 std::printf("  %s / %s: %zu message(s)%s\n", plot.name.c_str(), def.name.c_str(), entry.errors.size(),
@@ -1015,8 +1058,9 @@ int story_sweep(Data& d, const Args& a) {
         return o + (v.empty() ? "]" : "\n  ]");
     };
     const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": " + std::string(kSweepVersion) + ",\n  \"run\": " + json_string(run_name) + ",\n  \"kind\": " +
-                            json_string(a.kind) + ",\n  \"map\": " + json_string(a.map) + ",\n  \"types\": [],\n  \"scripts\": [],\n  \"campaigns\": " +
-                            list(campaign_entries) + ",\n  \"events\": " + list(events) + "\n}\n";
+                            json_string(a.kind) + coverage.sweep_fields() + ",\n  \"map\": " + json_string(a.map) +
+                            ",\n  \"types\": [],\n  \"scripts\": [],\n  \"campaigns\": " + list(campaign_entries) +
+                            ",\n  \"events\": " + list(events) + "\n}\n";
     std::ofstream out(path_from_host_string(a.out), std::ios::binary);
     out << doc;
     if (!out.flush()) {
@@ -1029,9 +1073,40 @@ int story_sweep(Data& d, const Args& a) {
     std::printf("wrote %s\n", a.out.c_str());
     return 0;
 }
-#endif
+
+int strategy_sweep(Data& d, const Args& a, const AuditOut& coverage) {
+    std::vector<std::string> entries;
+    if (a.perception()) {
+        std::string err;
+        if (!perception_probes(d, a, entries, err)) {
+            std::fprintf(stderr, "sweep perception: %s\n", err.c_str());
+            return 2;
+        }
+    } else {
+        for (auto& f : d.rules.factions) f.base_population_capacity = 1000000;  // limit: probe headroom
+        for (auto& t : d.rules.types)
+            if (t.kind == galactic::UnitKind::Planet) t.retains_residual_influence = true;
+        for (uint32_t i = 0; i < d.rules.types.size() && (!a.limit || entries.size() < a.limit); ++i) {
+            const auto& t = d.rules.types[i];
+            if (t.cinematic_only || t.build_cost < 1 || t.build_time_seconds < 0 || t.affiliation.empty() ||
+                t.dummy == galactic::kDummyGroundBase || t.company_member || t.squadron_member || t.transport_behavior) continue;
+            if (t.required_ground_base || t.required_star_base || galactic::is_ground_structure_type(t) ||
+                (galactic::is_star_base_type(t) && t.base_level == 1))
+                entries.push_back(production_probe(d, a, i));
+        }
+    }
+    std::printf("sweep %s: %zu probes\n", a.kind.c_str(), entries.size());
+    if (a.out.empty()) return 0;
+    std::ofstream out(path_from_host_string(a.out), std::ios::binary);
+    out << "{\"schema\": \"alamo.sweep\", \"version\": " << kSweepVersion << ", \"kind\": " << json_string(a.kind) << coverage.sweep_fields()
+        << ", \"run\": " << json_string("sweep " + a.kind) << ", \"types\": [";
+    for (size_t i = 0; i < entries.size(); ++i) out << (i ? ",\n" : "\n") << entries[i];
+    out << "], \"scripts\": [], \"campaigns\": [], \"events\": []}\n";
+    return out.flush() ? 0 : 2;
+}
 
 int run(const Args& a) {
+    alamo_headless::AuditOut coverage("sweep " + a.kind, !a.out.empty());
     auto data = std::make_unique<Data>();
     Data& d = *data;
     std::string err;
@@ -1044,13 +1119,9 @@ int run(const Args& a) {
         std::fprintf(stderr, "sweep %s: %s\n", a.kind.c_str(), err.c_str());
         return 2;
     }
+    if (a.production() || a.perception()) return strategy_sweep(d, a, coverage);
     if (d.story) {
-#ifdef ALAMO_SIM_HAVE_STORY
-        return story_sweep(d, a);
-#else
-        std::fprintf(stderr, "sweep %s: this build has no story session (engine/lua)\n", a.kind.c_str());
-        return 2;
-#endif
+        return story_sweep(d, a, coverage);
     }
     const std::vector<std::pair<uint32_t, bool>> types = sweep_types(d, a, err);
     if (!err.empty()) {
@@ -1075,16 +1146,17 @@ int run(const Args& a) {
             if (entry.find("\"crash\"") != std::string::npos) progress.note("done\t" + type + "\t" + entry);
     }
     // #1865 --audit-out: what this process's groups ran, as the alamo.run_coverage document (written when it goes)
-    const alamo_headless::AuditOut coverage("sweep " + a.kind + (a.scripts ? " scripts " : " ") + d.map_name);
+    coverage.set_run_name("sweep " + a.kind + (a.scripts ? " scripts " : " ") + d.map_name);
     jobs::JobSystem js(jobs::JobSystemConfig{a.workers});
     Session session;
     bool live = false;
     uint32_t in_battle = 0;  // groups fielded in the current battle
     sim::SweepLimits lim;
     lim.group = a.group;
-    if (!a.scripts) lim.plain_targets = plain_targets(d);
+    lim.plain_targets = plain_targets(d, a.scripts);
     if (d.synthetic) {  // the planted misreads (SweepLimits::misread_type): the sweep reads their data at half
         lim.misread_type = "SWP_Misread_Corvette";
+        lim.slow_type = "SWP_Slow_Frigate";
         lim.misread_ability_type = "SWP_Misread_Turbo_Corvette";
         lim.misread_scale = 0.5f;
     }
@@ -1110,7 +1182,8 @@ int run(const Args& a) {
         std::string entry, error;
         std::vector<std::string> failures;
         if (a.scripts) {
-            sim::ScriptSweepResult r = sim::sweep_script(*session.host, *session.battles, type, company, kScriptFrames);
+            const auto target = lim.plain_targets.empty() ? sim::SweepTarget{objects::kNone} : lim.plain_targets.front();
+            sim::ScriptSweepResult r = sim::sweep_script(*session.host, *session.battles, type, company, kScriptFrames, target);
             r.type = name;
             r.script = script_of(d, type);
             entry = script_json(r);
@@ -1118,12 +1191,15 @@ int run(const Args& a) {
             failures = r.failed;
         } else {
             sim::SweepResult r = sim::sweep_group(*session.host, *session.battles, type, company, type, company, lim);
+            if (auto* rec = alamo::coverage::recorder())
+                for (const auto& invariant : r.skipped) rec->count(alamo::coverage::Table::InvariantSkips, name, invariant);
             r.type = name;
             entry = result_json(r);
             error = r.error;
             failures = r.failed;
         }
         if (!error.empty() || !session.battles->battle()) live = false;  // the next group starts a fresh battle
+        if (!coverage.checkpoint()) return 2;
         progress.note("done\t" + name + "\t" + entry);
         entries.push_back(entry);
         failed += !failures.empty();
@@ -1143,8 +1219,9 @@ int run(const Args& a) {
     };
     const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": " + std::string(kSweepVersion) + ",\n  \"run\": " +
                             json_string("sweep " + a.kind + (a.scripts ? " scripts " : " ") + d.map_name) + ",\n  \"kind\": " +
-                            json_string(a.kind) + ",\n  \"map\": " + json_string(d.map_name) + ",\n  \"types\": " + list(!a.scripts) +
-                            ",\n  \"scripts\": " + list(a.scripts) + ",\n  \"campaigns\": [],\n  \"events\": []\n}\n";
+                            json_string(a.kind) + coverage.sweep_fields() + ",\n  \"map\": " + json_string(d.map_name) +
+                            ",\n  \"types\": " + list(!a.scripts) + ",\n  \"scripts\": " + list(a.scripts) +
+                            ",\n  \"campaigns\": [],\n  \"events\": []\n}\n";
     std::ofstream out(path_from_host_string(a.out), std::ios::binary);
     out << doc;
     if (!out.flush()) {
@@ -1158,9 +1235,10 @@ int run(const Args& a) {
     return 0;
 }
 
-}  // namespace
+}  // namespace alamo_headless::sweep
 
 int sweep_main(int argc, char** argv) {
+    using namespace alamo_headless::sweep;
     Args a;
     for (int i = 1; i < argc; ++i) {
         const std::string s = argv[i];
@@ -1178,6 +1256,7 @@ int sweep_main(int argc, char** argv) {
         else if (s == "--sweep-exit-at") a.exit_at = next();
         else if (s == "--sweep-resume") a.resume = true;
         else if (s == "--sweep-scripts") a.scripts = true;
+        else if (s == "--flat-arena") a.flat_arena = true;
         else if (s == "--audit-out") alamo_headless::audit_out_path() = next();
         else if (s == "--quiet") a.quiet = true;
         else if (s == "--sweep-types") {
@@ -1190,12 +1269,21 @@ int sweep_main(int argc, char** argv) {
             return 2;
         }
     }
-    if (a.kind != "space" && a.kind != "land" && a.kind != "synthetic" && a.kind != "story" && a.kind != "story-synthetic") {
-        std::fprintf(stderr, "--sweep space|land|synthetic|story|story-synthetic (sweep_run.hpp)\n");
+    if (a.kind != "space" && a.kind != "land" && a.kind != "synthetic" && a.kind != "story" && a.kind != "story-synthetic" &&
+        !a.production() && !a.perception()) {
+        std::fprintf(stderr, "--sweep space|land|synthetic|story|story-synthetic|galactic|galactic-synthetic|perception|perception-synthetic (sweep_run.hpp)\n");
+        return 2;
+    }
+    if ((a.production() || a.perception()) && (a.scripts || !a.types.empty() || !a.map.empty())) {
+        std::fprintf(stderr, "--sweep %s takes no --sweep-scripts, --sweep-types or --map\n", a.kind.c_str());
         return 2;
     }
     if ((a.kind == "story" || a.kind == "story-synthetic") && (a.scripts || !a.types.empty())) {
         std::fprintf(stderr, "--sweep %s takes no --sweep-scripts or --sweep-types (--map CAMPAIGN picks one campaign)\n", a.kind.c_str());
+        return 2;
+    }
+    if (a.flat_arena && ((a.kind != "land" && a.kind != "synthetic") || !a.map.empty())) {
+        std::fprintf(stderr, "--flat-arena needs --sweep land or synthetic without --map\n");
         return 2;
     }
     if (a.resume && a.out.empty()) {

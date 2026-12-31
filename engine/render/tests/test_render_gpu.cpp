@@ -1,10 +1,12 @@
 // test_render: tests split from test_render.cpp.
 #include "test_render_common.hpp"
 #include "alamo/test/support.hpp"
-#include "gamma.hpp"
+#include "output_pass.hpp"
 #include "frame_fade_pass.hpp"
 #include "renderer_core.hpp"  // RendererCore inspection points (src/, target alamo_render_internal)
 #include "alamo/core/host_fs.hpp"
+
+#include <latch>
 
 namespace test_render_t {
 
@@ -31,7 +33,211 @@ void test_pass_init(Gpu& g) {
     CHECK(pass.init(g.ctx, g.alloc, cache));
 }
 
+// Where the pixels of an alpha-tested, depth-writing draw end up is not repeatable on every GPU: on an RX 9070 XT
+// (driver 26.11.2) a farther triangle of one draw call covers a nearer one in about 1 of 100 frames of the same tree, with
+// equal draw lists, constants and textures. No barrier applies inside a draw, and the triangles are drawn in the same order
+// with the depth test off (#2297). A test of equal pixels leaves these objects out.
+std::vector<render::Instance> repeatable_instances(std::span<const render::Instance> all) {
+    std::vector<render::Instance> out;
+    for (const render::Instance& in : all) {
+        const auto unrepeatable = [](const materials::PsoKey& k) { return k.depth_write && k.alpha_test != materials::CompareOp::Always; };
+        bool keep = true;
+        for (const render::GpuSubmesh& s : in.model->submeshes)
+            for (const render::GpuPass& p : s.passes) keep = keep && !unrepeatable(p.pass->pso[0]) && !unrepeatable(p.pass->pso[1]);
+        if (keep) out.push_back(in);
+    }
+    return out;
+}
+
+struct NamedFrame {
+    const char* name;
+    std::vector<uint8_t> px;  // RGBA8
+};
+
+// Bytes that differ between two frames of `view`. When there are any: how many pixels, their rectangle, and the first few
+// with the objects whose bounding sphere covers them.
+size_t compare_frames(const NamedFrame& a, const NamedFrame& b, const render::ViewMatrices& view, std::span<const render::Instance> instances) {
+    CHECK(a.px.size() == b.px.size() && a.px.size() == size_t{view.width} * view.height * 4);
+    if (a.px.size() != b.px.size()) return std::max(a.px.size(), b.px.size());
+    size_t bytes = 0;
+    std::vector<uint32_t> pixels;
+    uint32_t x0 = view.width, y0 = view.height, x1 = 0, y1 = 0;
+    for (uint32_t i = 0; i < a.px.size() / 4; ++i) {
+        size_t here = 0;
+        for (size_t c = 0; c < 4; ++c) here += a.px[i * 4 + c] != b.px[i * 4 + c];
+        if (!here) continue;
+        bytes += here;
+        pixels.push_back(i);
+        x0 = std::min(x0, i % view.width), x1 = std::max(x1, i % view.width);
+        y0 = std::min(y0, i / view.width), y1 = std::max(y1, i / view.width);
+    }
+    if (pixels.empty()) return 0;
+    std::printf("  %s vs %s: %zu pixels (%zu bytes) differ inside (%u,%u)-(%u,%u)\n", a.name, b.name, pixels.size(), bytes, x0, y0, x1, y1);
+    for (size_t n = 0; n < std::min<size_t>(pixels.size(), 4); ++n) {
+        const uint32_t x = pixels[n] % view.width, y = pixels[n] / view.width;
+        const uint8_t *pa = &a.px[size_t{pixels[n]} * 4], *pb = &b.px[size_t{pixels[n]} * 4];
+        std::printf("    (%u,%u) %u,%u,%u,%u -> %u,%u,%u,%u under", x, y, pa[0], pa[1], pa[2], pa[3], pb[0], pb[1], pb[2], pb[3]);
+        size_t covering = 0;
+        for (const render::Instance& in : instances) {
+            const assets::Sphere& s = in.model->asset->sphere;
+            const Float3 centre = in.transform.transform_point(s.center);
+            const Float3 rim = in.transform.transform_dir({s.radius, 0, 0});
+            const float radius = std::hypot(rim.x, rim.y, rim.z);
+            const render::Float4 c = project(view.view_proj, centre);
+            if (c.w <= radius) continue;
+            const float w = static_cast<float>(view.width), h = static_cast<float>(view.height);
+            const float dx = (c.x * 0.5f + 0.5f) * w - static_cast<float>(x), dy = (0.5f - c.y * 0.5f) * h - static_cast<float>(y);
+            if (std::hypot(dx, dy) > radius / c.w * view.proj.m[0][0] * 0.5f * w) continue;
+            if (++covering > 4) continue;
+            std::printf(" %s", in.model->asset->name.c_str());
+            for (const render::GpuSubmesh& g : in.model->submeshes) std::printf("/%s", g.effect_name.c_str());
+        }
+        std::printf(" (%zu objects%s)\n", covering, covering ? "" : ": sky, terrain, decorations, water or post");
+    }
+    return bytes;
+}
+
+// #1997 Ambient occlusion on known geometry, in every anti-aliasing mode: a floor meeting a wall is dark along the corner and
+// open away from it, on the floor and up to the edges of a screen the floor fills; the background keeps its colour.
+void test_ambient_occlusion_corner(Gpu& g, render::Renderer& r) {
+    auto quad = std::make_shared<assets::ModelAsset>();  // the wall: 8 x 8 at y = 0, facing -y
+    quad->name = "WALL";
+    quad->skeleton.names = {"ROOT"};
+    quad->skeleton.parents = {-1};
+    quad->skeleton.visible = {1};
+    quad->skeleton.billboard_mode = {0};
+    quad->skeleton.bind_local = {Mat3x4{}};
+    quad->skeleton.finalize();
+    const uint8_t grey[4] = {200, 200, 200, 255};
+    add_quad(*quad, "WALL", 0, -4.0f, 4.0f, -4.0f, 4.0f, 0.0f, grey, nullptr);
+    quad->bounds = {{-4, 0, -4}, {4, 0, 4}};
+    quad->sphere = {{0, 0, 0}, 6.0f};
+    render::GpuModel gm;
+    CHECK(r.upload_model(quad, synthetic_texture, gm));
+    for (const auto& t : gm.buffer_tickets) CHECK(g.up.wait(t));
+    for (const auto& t : gm.textures) CHECK(g.up.wait(t.ticket));
+    render::Instance scene[2];  // the wall stands on the floor z = 0, which reaches from it to y = -8
+    scene[0].model = scene[1].model = &gm;
+    scene[0].transform.m[2][3] = 4.0f;
+    Mat3x4& floor = scene[1].transform;
+    floor.m[1][1] = floor.m[2][2] = 0.0f;
+    floor.m[1][2] = 1.0f;
+    floor.m[2][1] = -1.0f;
+    floor.m[1][3] = -4.0f;
+    const auto view = [](float y, float distance, float turn = 0.0f, float pitch = 0.8f, float z = 0.0f, uint32_t size = 256) {
+        render::OrbitCamera cam;
+        cam.target = {0.0f, y, z};
+        cam.yaw = -1.5707963f + turn;
+        cam.pitch = pitch;
+        cam.distance = distance;
+        cam.fov_x = 0.5f;
+        return render::make_view(cam, size, size, distance / 45.0f, distance * 15.0f);  // the tactical camera's proportions
+    };
+    Offscreen even, scaled;  // 996: 1080 at a Render Scale of 85 %, where 0.5 / 498 * 996 can round to below 1
+    CHECK(even.create(g, 256, 256) && scaled.create(g, 996, 996));
+    const auto image = [&](const render::ViewMatrices& vm, std::span<const render::Instance> inst, const render::RecordOptions& ro) {
+        Offscreen& o = vm.width == even.w ? even : scaled;
+        for (int k = 0; k < (ro.taa ? 24 : 1); ++k) {
+            render::DrawStats st;
+            CHECK(render_settled(g, r, o, vm, inst, &gm, st, render::DrawMode::Lit, ro));
+            CHECK(st.ssao == ro.ambient_occlusion);
+        }
+        r.reset_taa_history();
+        return std::vector<uint8_t>(o.px(0, 0), o.px(0, 0) + size_t{o.w} * o.h * 4);
+    };
+    struct Mode {
+        const char* name;
+        bool taa, smaa;
+        uint32_t msaa;
+    };
+    for (const Mode& mode : {Mode{"off", false, false, 1}, Mode{"smaa", false, true, 1}, Mode{"taa", true, false, 1}, Mode{"msaa4", false, false, 4}}) {
+        render::RecordOptions off;
+        off.taa = mode.taa;
+        off.smaa = mode.smaa;
+        off.msaa = r.msaa_samples(mode.msaa);
+        render::RecordOptions ao = off;
+        ao.ambient_occlusion = true;
+        ao.ao_strength = 1.0f;
+        ao.ao_radius = 1.0f;
+        const render::ViewMatrices corner = view(-1.0f, 12.0f);
+        const std::vector<uint8_t> plain = image(corner, scene, off), dark = image(corner, scene, ao);
+        const auto visibility = [&](const Float3& at) {  // over 9 pixels round a world position
+            const render::Float4 c = project(corner.view_proj, at);
+            const int x = static_cast<int>((c.x * 0.5f + 0.5f) * 256.0f), y = static_cast<int>((0.5f - c.y * 0.5f) * 256.0f);
+            int lit = 0, seen = 0;
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const size_t i = (static_cast<size_t>(y + dy) * 256 + static_cast<size_t>(x + dx)) * 4;
+                    lit += plain[i];
+                    seen += dark[i];
+                }
+            return static_cast<float>(seen) / static_cast<float>(lit);
+        };
+        const float near_wall = visibility({0, -0.08f, 0}), half_way = visibility({0, -0.45f, 0}), open = visibility({0, -1.6f, 0});
+        const float foot = visibility({0, 0, 0.08f});
+        std::printf("  ambient occlusion corner, aa %s: floor at the wall %.3f, 0.45 radii off %.3f, open %.3f; foot of the wall %.3f\n", mode.name,
+                    near_wall, half_way, open, foot);
+        CHECK(near_wall > 0.3f && near_wall < 0.8f && foot > 0.3f && foot < 0.8f);  // a right angle: half the sky, less the falloff
+        CHECK(half_way > near_wall + 0.1f && open > half_way && open > 0.99f);
+        // The background round the wall and the floor from further off (the clear colour, blue only).
+        const render::ViewMatrices wide = view(-1.0f, 40.0f);
+        const std::vector<uint8_t> wide_plain = image(wide, scene, off), wide_dark = image(wide, scene, ao);
+        size_t sky = 0, sky_changed = 0;
+        for (size_t i = 0; i < wide_plain.size(); i += 4)
+            if (wide_plain[i] == 0) {
+                ++sky;
+                sky_changed += std::memcmp(&wide_plain[i], &wide_dark[i], 4) != 0;
+            }
+        CHECK(sky > 10000 && sky_changed == 0);
+        // The floor, and the wall slanted to either side and up, fill the screen: open everywhere, the screen's edges included.
+        int worst = 0;
+        bool filled = true;
+        const auto open_plane = [&](const render::ViewMatrices& vm, const render::Instance& plane) {
+            const std::vector<uint8_t> flat = image(vm, {&plane, 1}, off), flat_ao = image(vm, {&plane, 1}, ao);
+            for (size_t i = 0; i < flat.size(); ++i) {
+                worst = std::max(worst, std::abs(int{flat[i]} - int{flat_ao[i]}));
+                filled = filled && (i % 4 != 0 || flat[i] > 0);
+            }
+        };
+        for (const uint32_t size : {even.w, scaled.w}) {
+            open_plane(view(-4.0f, 6.0f, 0.0f, 0.8f, 0.0f, size), scene[1]);
+            for (const float turn : {-0.7f, 0.7f}) open_plane(view(0.0f, 6.0f, turn, 0.0f, 4.0f, size), scene[0]);
+            for (const float pitch : {-0.5f, 0.7f}) open_plane(view(0.0f, 6.0f, 0.0f, pitch, 4.0f, size), scene[0]);
+        }
+        std::printf("    background %zu pixels, %zu changed; screen filled by a plane: at most %d of 255 darker\n", sky, sky_changed, worst);
+        CHECK(filled && worst <= 2);
+    }
+    g.ring.wait_idle();
+    even.destroy(g);
+    scaled.destroy(g);
+    r.destroy_model(gm);
+}
+
+// #2162: the process-wide allocation counter also sees late worker startup (CPU pinning and scratch arena).
+// Hold one job on each foreground worker before sending jobs that only the background workers can then take.
+static void warm_render_workers(jobs::JobSystem& js) {
+    std::latch foreground(js.worker_count()), background(js.background_worker_count()), release(1);
+    jobs::JobCounter pending;
+    try {
+        for (uint32_t i = 0; i < js.worker_count(); ++i)
+            js.spawn(pending, [&] { foreground.count_down(); release.wait(); });
+        foreground.wait();
+        for (uint32_t i = 0; i < js.background_worker_count(); ++i)
+            js.spawn(pending, [&] { background.count_down(); release.wait(); }, jobs::Priority::Background);
+        background.wait();
+    } catch (...) {
+        release.count_down();
+        js.wait(pending);
+        throw;
+    }
+    release.count_down();
+    js.wait(pending);
+}
+
 int run_gpu(const std::string& src_dir) {
+    const bool do_vk = alamo::test::run_vulkan_part();
+    const bool do_rvk = alamo::test::run_retail_vulkan_part();
+    if (!do_vk && !do_rvk) return 0;
     const bool strict = render::setup_validation_env(src_dir);
     {
         rhi::Loader probe;
@@ -66,14 +272,17 @@ int run_gpu(const std::string& src_dir) {
     fd.uniform_bytes = 64ull << 20;
     fd.recording_threads = jobs::JobSystem::default_worker_count() + 1;  // one pool per job-system slot
     CHECK(g.alloc.init(g.ctx) && g.up.init(g.ctx, g.alloc) && g.ring.init(g.ctx, g.alloc, fd));
-    std::printf("testing expected layout creation failures for gamma and frame fade\n");
-    test_pass_init<render::GammaPass>(g);
-    test_pass_init<render::FrameFadePass>(g);
-    render::RendererDesc rd;
-    rd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
-    rd.depth_format = VK_FORMAT_D32_SFLOAT;
-    const bool rinit = g.renderer.init(g.ctx, g.alloc, g.up, rd);
-    CHECK(rinit);
+    bool rinit = false;
+    if (do_vk) {
+        std::printf("testing expected layout creation failures for the output pass and frame fade\n");
+        test_pass_init<render::OutputPass>(g);
+        test_pass_init<render::FrameFadePass>(g);
+        render::RendererDesc rd;
+        rd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
+        rd.depth_format = VK_FORMAT_D32_SFLOAT;
+        rinit = g.renderer.init(g.ctx, g.alloc, g.up, rd);
+        CHECK(rinit);
+    }
 
     if (rinit) {
         // ---- synthetic model, 128x128, camera on -Y at distance 5 seeing x,z in [-1, 1] at y = 0.
@@ -162,7 +371,7 @@ int run_gpu(const std::string& src_dir) {
             {
                 render::test::PassLog log(g.ctx);
                 CHECK(render_frame(g, g.renderer, o, fvm, ai, &gm, nullptr, render::DrawMode::Lit, ao));
-                CHECK(log.not_loaded() == 3);  // #1952: the AO pass and both blurs write every pixel
+                CHECK(log.not_loaded() == 4);  // #1952: the AO pass, both blurs and the output write every pixel
             }
             const std::vector<uint8_t> on(o.px(0, 0), o.px(0, 0) + 128 * 128 * 4);
             int brighter = 0, darker = 0, bg_changed = 0;
@@ -206,6 +415,7 @@ int run_gpu(const std::string& src_dir) {
         g.ring.wait_idle();
         o.destroy(g);
         g.renderer.destroy_model(gm);
+        test_ambient_occlusion_corner(g, g.renderer);
     }
 
     // ---- lit hot-set path on synthetic data: injected effects (MeshBumpColorize program, Tree program with
@@ -430,6 +640,94 @@ int run_gpu(const std::string& src_dir) {
             o.destroy(g);
             r.shutdown();
         }
+        {   // #2400: RendererCore::BuildCache drops memos on destroy_model(), clears them on
+            // retire_scene_generation(), and stays bounded across repeated create/draw/destroy cycles.
+            jobs::JobSystemConfig jc;
+            jc.workers = 2;
+            jobs::JobSystem js(jc);
+            render::EffectCache effects(nullptr);
+            effects.add("TestBump.fx", make_effect("TESTBUMP", "MeshBumpColorize", materials::CompareOp::Always, 0));
+            effects.add("TestTree.fx", make_effect("TESTTREE", "Tree", materials::CompareOp::Greater, 128));
+            render::Renderer r;
+            render::RendererDesc brd;
+            brd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
+            brd.effects = &effects;
+            brd.js = &js;
+            CHECK(r.init(g.ctx, g.alloc, g.up, brd));
+            r.set_frame_ring(&g.ring);
+            const render::RendererCore& core = render::renderer_core(r);
+            CHECK(core.build_cache_memo_count() == 0);
+            Offscreen o;
+            CHECK(o.create(g, 64, 64));
+            render::OrbitCamera cam;
+            cam.distance = 5.0f;
+            cam.radius = 2.0f;
+            const render::ViewMatrices vm = render::make_view(cam, 64, 64);
+            auto upload_sync = [&](render::GpuModel& m) {
+                if (!r.upload_model(lit_model(), lit_textures, m, &js)) return false;
+                for (const auto& t : m.buffer_tickets)
+                    if (!g.up.wait(t)) return false;
+                for (const auto& t : m.textures)
+                    if (!g.up.wait(t.ticket)) return false;
+                r.wait_pipelines();
+                return true;
+            };
+            auto draw_models = [&](std::span<render::GpuModel* const> models) {
+                std::vector<render::Instance> insts(models.size());
+                for (size_t i = 0; i < models.size(); ++i) insts[i].model = models[i];
+                rhi::Frame* f = g.ring.begin_frame();
+                if (!f) return false;
+                VkCommandBuffer cmd = f->cmd();
+                const rhi::AcquireResult acq = g.up.record_acquires(cmd);
+                for (render::GpuModel* m : models) r.make_resident(*m);
+                render::PassTarget pt;
+                pt.color = o.color.handle;
+                pt.color_view = o.color.view;
+                pt.depth = o.depth.handle;
+                pt.depth_view = o.depth.view;
+                pt.extent = {o.w, o.h};
+                std::memcpy(pt.clear, kClear, sizeof kClear);
+                pt.color_after = rhi::ImageState::TransferSrc;
+                const bool drawn = r.render(*f, cmd, pt, vm, insts, render::DrawMode::Lit, {});
+                VkSemaphoreSubmitInfo wait = rhi::semaphore_info(g.up.timeline(), acq.wait_value, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+                rhi::FrameSubmit fs;
+                if (acq.wait_value) fs.waits = {&wait, 1};
+                return g.ring.end_frame(*f, fs) && drawn;
+            };
+            render::GpuModel gm1, gm2;
+            CHECK(upload_sync(gm1) && upload_sync(gm2));
+            render::GpuModel* one_list[1] = {&gm1};
+            CHECK(draw_models(one_list));
+            const size_t one_memos = core.build_cache_memo_count();
+            CHECK(one_memos >= 1);
+            render::GpuModel* two_list[2] = {&gm1, &gm2};
+            CHECK(draw_models(two_list));
+            CHECK(core.build_cache_memo_count() == one_memos * 2);
+            r.destroy_model(gm1);
+            CHECK(core.build_cache_memo_count() == one_memos);
+            (void)r.retire_scene_generation();
+            CHECK(core.build_cache_memo_count() == 0);
+            r.destroy_model(gm2);
+            CHECK(core.build_cache_memo_count() == 0);
+
+            // Repeated create/draw/destroy with distinct GpuModel addresses must reuse slots instead of growing.
+            std::array<render::GpuModel, 8> cycle_models{};
+            for (render::GpuModel& cm : cycle_models) {
+                CHECK(upload_sync(cm));
+                render::GpuModel* single[1] = {&cm};
+                CHECK(draw_models(single));
+                CHECK(core.build_cache_memo_count() == one_memos);
+                r.destroy_model(cm);
+                CHECK(core.build_cache_memo_count() == 0);
+            }
+            // destroy_model() stamps buffers with retire_value() (current + 1); one empty frame advances the timeline past it.
+            CHECK(draw_models({}));
+            g.ring.wait_idle();
+            r.collect_released();
+            CHECK(render::renderer_core(r).buffers_pending() == 0);
+            o.destroy(g);
+            r.shutdown();
+        }
         // Invalidation: a different programs fingerprint in the .keys header discards both files.
         for (const std::filesystem::path& kp : alamo::list_directory(cache_dir, ec)) {
             if (kp.extension() != ".keys") continue;
@@ -486,7 +784,7 @@ int run_gpu(const std::string& src_dir) {
             CHECK(alamo::remove_all_long(root, lec) > 0 && !lec);
         }
         // ---- #1887 built-in pass pipelines: built on the job system at init, so the first frame with TAA, SMAA, SSAO,
-        //      frame fade and gamma compiles none on the render thread; their cache is saved and reloaded.
+        //      frame fade and the output pass compiles none on the render thread; their cache is saved and reloaded.
         {
             const std::filesystem::path dir = std::filesystem::temp_directory_path() / "alamo_render_builtin_pso";
             std::error_code dec;
@@ -507,7 +805,7 @@ int run_gpu(const std::string& src_dir) {
                 Offscreen o;
                 CHECK(o.create(g, 64, 64));
                 render::Offscreen swap;  // as rhi::Swapchain's images
-                CHECK(swap.create(g.alloc, 64, 64, VK_FORMAT_B8G8R8A8_UNORM, "test.swapchain"));
+                CHECK(swap.create(g.alloc, 64, 64, {.format = rhi::Format::RGB10A2, .name = "test.swapchain"}));
                 render::OrbitCamera cam;
                 cam.distance = 5.0f;
                 const render::ViewMatrices vm = render::make_view(cam, 64, 64);
@@ -537,9 +835,9 @@ int run_gpu(const std::string& src_dir) {
                     shown.before = rhi::ImageState::TransferSrc;
                     rhi::CopyImage presented = shown;
                     presented.image = swap.color.handle;
-                    presented.format = VK_FORMAT_B8G8R8A8_UNORM;
+                    presented.format = swap.color.vk_format();
                     presented.before = rhi::ImageState::Undefined;
-                    CHECK(r.draw_gamma(*f, cmd, shown, o.color.view, presented, swap.color.view, 2.2f));
+                    CHECK(r.draw_output(*f, cmd, shown, o.color.view, presented, swap.color.view, 2.2f));
                     CHECK(g.ring.end_frame(*f, {}));
                     g.ring.wait_idle();
                 }
@@ -550,6 +848,16 @@ int run_gpu(const std::string& src_dir) {
                             static_cast<unsigned long long>(after - warmed), loaded ? "loaded" : "empty");
                 CHECK(st.taa && st.smaa && st.ssao);
                 CHECK(warmed > 0 && after == warmed);
+                // #1997 Under MSAA too, the first frame with AO builds none.
+                for (const uint32_t samples : {2u, 4u, 8u}) {
+                    render::RecordOptions ms;
+                    ms.msaa = samples;
+                    CHECK(render_frame(g, r, o, vm, {}, nullptr, &st, render::DrawMode::Lit, ms));
+                    const uint64_t without_ao = r.builtin_pipelines().stats().created;
+                    ms.ambient_occlusion = true;
+                    CHECK(render_frame(g, r, o, vm, {}, nullptr, &st, render::DrawMode::Lit, ms));
+                    CHECK(st.ssao && r.builtin_pipelines().stats().created == without_ao);
+                }
                 o.destroy(g);
                 swap.destroy(g.alloc);
                 r.shutdown();  // saves the built-in VkPipelineCache next to the material one
@@ -724,8 +1032,8 @@ int run_gpu(const std::string& src_dir) {
             std::printf("sky: %u sky draws; centre (%d,%d,%d) corner (%d,%d,%d)\n", st.sky_draws, o.px(64, 64)[0], o.px(64, 64)[1],
                         o.px(64, 64)[2], o.px(4, 4)[0], o.px(4, 4)[1], o.px(4, 4)[2]);
             CHECK(st.sky_draws == 1 && rgb_close(o.px(64, 64), 255, 0, 255, 2) && rgb_close(o.px(4, 4), 0, 255, 0, 2));
-            {   // #2005 The background scene is dithered: a flat colour between two levels averages to its true value, exact
-                // levels stay exact, and the same quad in the main scene still rounds every pixel the same way.
+            {   // #2005 #1955 A flat colour between two levels averages to its true value in the image shown, in the background and
+                // in the main scene, and exact levels stay exact.
                 si.light_scale = {0.3f, 40.3f / 255.0f, 0.0f, 1.0f};  // green 40.3 / 255; red and blue exactly 0
                 struct Flat {
                     double mean = 0;
@@ -746,10 +1054,9 @@ int run_gpu(const std::string& src_dir) {
                     return result;
                 };
                 const Flat bg = flat({}, {&si, 1}), scene = flat({&si, 1}, {});
-                std::printf("backdrop dither: background %.3f (%d..%d), main scene %.3f (%d..%d), want 40.3\n", bg.mean, bg.lo, bg.hi,
+                std::printf("dither: background %.3f (%d..%d), main scene %.3f (%d..%d), want 40.3\n", bg.mean, bg.lo, bg.hi,
                             scene.mean, scene.lo, scene.hi);
-                CHECK(bg.lo == 40 && bg.hi == 41 && std::fabs(bg.mean - 40.3) < 0.1 && bg.other == 0);
-                CHECK(scene.lo == 40 && scene.hi == 40 && scene.other == 0);
+                for (const Flat& f : {bg, scene}) CHECK(f.lo == 40 && f.hi == 41 && std::fabs(f.mean - 40.3) < 0.1 && f.other == 0);
                 si.light_scale = {1.0f, 1.0f, 1.0f, 1.0f};
                 const Flat full = flat({}, {&si, 1});
                 CHECK(full.lo == 255 && full.other == 0);  // an exact level stays exact
@@ -835,6 +1142,7 @@ int run_gpu(const std::string& src_dir) {
         // ---- C5: multithreaded recording must equal single-threaded recording (draw list and pixels).
         {
             jobs::JobSystem js;
+            warm_render_workers(js);
             render::EffectCache effects(nullptr);
             effects.add("TestBump.fx", make_effect("TESTBUMP", "MeshBumpColorize", materials::CompareOp::Always, 0));
             effects.add("TestTree.fx", make_effect("TESTTREE", "Tree", materials::CompareOp::Greater, 128));
@@ -961,8 +1269,9 @@ int run_gpu(const std::string& src_dir) {
     }
 
     // ---- real data (ALAMO_FOC_DATA): lit + unlit captures
-    const char* root = std::getenv("ALAMO_FOC_DATA");
-    if (rinit && root && *root) {
+    if (do_rvk) {
+        const char* root = std::getenv("ALAMO_FOC_DATA");
+        if (root && *root) {
         vfs::VfsConfig cfg;
         cfg.foc_root = root;
         std::string err;
@@ -972,6 +1281,7 @@ int run_gpu(const std::string& src_dir) {
             render::EffectCache effects(files.get());
             assets::AssetCache cache(*files, effects.model_load_options());  // effect vertex-type overrides (D.2)
             jobs::JobSystem js;
+            warm_render_workers(js);
             render::Renderer rr;
             render::RendererDesc rrd;
             rrd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
@@ -1228,70 +1538,6 @@ int run_gpu(const std::string& src_dir) {
                 CHECK(sh_subs > 0 && unlit_standins == 0);
                 CHECK(unlit.stats.draws == 3 && unlit.stats.triangles == 4017);
                 save("render_thrawn_sd.png", unlit);
-                // #1607. A ship leaves a 55 degree view (half width 52 at depth 100)
-                // before its 200-unit shadow. The hull itself should stay culled.
-                {
-                    const render::Lighting saved = rr.lighting();
-                    render::Lighting side = saved;
-                    side.sun.direction = {0, 1, 0};
-                    rr.set_lighting(side);
-                    render::OrbitCamera camera;
-                    camera.yaw = camera.pitch = 0;
-                    const auto view = render::make_view(camera, 512, 512, 1, 500);
-                    const auto hull = gm->drawn_sphere();
-                    const float scale = 4.0f / hull.radius;
-                    render::RecordOptions options;
-                    options.space = true;
-                    options.dynamic_lod = false;
-                    auto ship_at = [&](float y) {
-                        render::Instance ship;
-                        ship.model = gm;
-                        ship.transform = Mat3x4::from_trs({-scale * hull.center.x, y - scale * hull.center.y, -scale * hull.center.z},
-                                                          {}, {scale, scale, scale});
-                        return ship;
-                    };
-                    auto at = [&](float y, bool casts = true) {
-                        auto ship = ship_at(y);
-                        ship.no_shadow = !casts;
-                        render::DrawStats stats;
-                        CHECK(render_settled(g, rr, o, view, {&ship, 1}, gm, stats, render::DrawMode::Lit, options));
-                        return stats;
-                    };
-                    const auto visible = at(48);
-                    CHECK(visible.shadow_volumes > 0);
-                    const auto edge = at(65);
-                    CHECK(edge.shadow_volumes == visible.shadow_volumes);
-                    CHECK(edge.draws == edge.shadow_volumes);
-                    CHECK(at(-65).draws == 0);
-                    CHECK(at(265).draws == 0);
-                    CHECK(at(65, false).draws == 0);
-                    options.shadows = false;
-                    CHECK(at(65).culled == 1);
-                    options.shadows = true;
-                    options.shader_detail = 0;
-                    CHECK(at(65).culled == 1);
-
-                    // A second ship sits in the shadow. Its pixels must match the
-                    // reference with culling disabled, including across the screen edge.
-                    options.shader_detail = 3;
-                    options.bloom_strength = 0;
-                    auto receive = [&](float y, bool cull, bool casts) {
-                        render::Instance pair[] = {ship_at(0), ship_at(y)};
-                        pair[1].no_shadow = !casts;
-                        options.frustum_cull = cull;
-                        render::DrawStats stats;
-                        CHECK(render_settled(g, rr, o, view, pair, gm, stats, render::DrawMode::Lit, options));
-                        std::vector<uint8_t> pixels;
-                        for (uint32_t row = 224; row < 288; ++row)
-                            pixels.insert(pixels.end(), o.px(224, row), o.px(288, row));
-                        return pixels;
-                    };
-                    const auto reference = receive(65, false, true);
-                    CHECK(reference != receive(65, false, false));
-                    for (float y : {52.0f, 56.0f, 60.0f, 65.0f})
-                        CHECK(receive(y, true, true) == receive(y, false, true));
-                    rr.set_lighting(saved);
-                }
                 render::Instance inst;
                 inst.model = gm;
                 const auto f0 = std::chrono::steady_clock::now();
@@ -2155,6 +2401,111 @@ int run_gpu(const std::string& src_dir) {
                 CHECK(space.proj.m[2][2] == -1.0f);
                 check_shadow(space, ShadowMode::Hard);
                 check_shadow(space, ShadowMode::Soft);
+                {   // #2263: the volume reaches 200 units of the caster. A box 300 units up and outside the view shades the
+                    // ground at scale 3 and not at scale 1.
+                    auto ground = empty_model("SHADOW_GROUND"), box = empty_model("SHADOW_CASTER");
+                    add_plane(*ground, 6.0f);
+                    ground->bounds = {{-6, -6, 0}, {6, 6, 0}};
+                    ground->sphere = {{0, 0, 0}, 8.5f};
+                    const float blo[3] = {-0.5f, -0.5f, -0.5f}, bhi[3] = {0.5f, 0.5f, 0.5f};
+                    add_box_volume(*box, blo, bhi);
+                    box->bounds = {{-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}};
+                    box->sphere = {{0, 0, 0}, 0.9f};
+                    render::GpuModel ground_gpu, box_gpu;
+                    upload_wait(ground, none_tex, ground_gpu);
+                    upload_wait(box, none_tex, box_gpu);
+                    render::Instance pair[2];
+                    pair[0].model = &ground_gpu;
+                    pair[1].model = &box_gpu;
+                    render::RecordOptions r2;
+                    r2.bloom_strength = 0.0f;
+                    for (const float scale : {3.0f, 1.0f}) {
+                        pair[1].transform = assets::Mat3x4::from_trs({300.0f - 1.2f, 0.0f, 300.0f}, {0, 0, 0, 1}, {scale, scale, scale});
+                        settle(v, pair, ground_gpu, r2);
+                        settle(v, pair, box_gpu, r2);
+                        render::DrawStats st;
+                        CHECK(render_settled(g, rr, o, v, pair, nullptr, st, render::DrawMode::Lit, r2));
+                        const int shade = o.px(sp[0], sp[1])[0];
+                        std::printf("shadow of a caster at scale %.0f, 300 units up: %u volumes, ground %d\n", scale, st.shadow_volumes, shade);
+                        CHECK(st.shadow_volumes == (scale > 1.0f ? 1u : 0u) && std::abs(shade - (scale > 1.0f ? 100 : 200)) <= 3);
+                    }
+                    g.ring.wait_idle();
+                    rr.destroy_model(ground_gpu);
+                    rr.destroy_model(box_gpu);
+                }
+                g.ring.wait_idle();
+                rr.destroy_model(sg);
+                rr.set_lighting(kuat_light);
+            }
+            {   // (a1) #1607: a caster leaves a 55 degree view (half width 52 at depth 100) before its 200-unit shadow, while its
+                // hull stays culled.
+                auto m = empty_model("SHADOW_CASTER_SHIP");
+                const float h = 2.3f, face = h + 0.05f;  // the hull's side towards the camera, just outside its own volume
+                add_mesh(*m, "HULL", {vtx(face, -h, -h, 1, 0, 0, 200), vtx(face, h, -h, 1, 0, 0, 200), vtx(face, h, h, 1, 0, 0, 200),
+                                      vtx(face, -h, h, 1, 0, 0, 200)},
+                         {0, 1, 2, 0, 2, 3}, nullptr, "alD3dVertNU2C", 0);
+                const float lo[3] = {-h, -h, -h}, hi[3] = {h, h, h};
+                add_box_volume(*m, lo, hi);
+                m->bounds = {{-h, -h, -h}, {face, h, h}};
+                m->sphere = {{0, 0, 0}, 4.1f};
+                render::GpuModel sg;
+                upload_wait(m, none_tex, sg);
+                render::Lighting side = render::Lighting::land_default();
+                side.sun.direction = {0, 1, 0};
+                side.fog_enabled = false;
+                side.shadow_color = {0.5f, 0.5f, 0.5f};
+                rr.set_lighting(side);
+                render::OrbitCamera camera;
+                camera.yaw = camera.pitch = 0;
+                const auto view = render::make_view(camera, 512, 512, 1, 500);
+                render::RecordOptions options;
+                options.space = true;
+                options.dynamic_lod = false;
+                options.bloom_strength = 0;
+                auto ship_at = [&](float y, float x = 0.0f) {
+                    render::Instance ship;
+                    ship.model = &sg;
+                    ship.transform.m[0][3] = x;
+                    ship.transform.m[1][3] = y;
+                    return ship;
+                };
+                auto at = [&](float y, bool casts = true) {
+                    auto ship = ship_at(y);
+                    ship.no_shadow = !casts;
+                    render::DrawStats stats;
+                    CHECK(render_settled(g, rr, o, view, {&ship, 1}, &sg, stats, render::DrawMode::Lit, options));
+                    return stats;
+                };
+                const auto visible = at(48);
+                CHECK(visible.shadow_volumes > 0);
+                const auto edge = at(65);
+                CHECK(edge.shadow_volumes == visible.shadow_volumes);
+                CHECK(edge.draws == edge.shadow_volumes);
+                CHECK(at(-65).draws == 0);
+                CHECK(at(265).draws == 0);
+                CHECK(at(65, false).draws == 0);
+                options.shadows = false;
+                CHECK(at(65).culled == 1);
+                options.shadows = true;
+                options.shader_detail = 0;
+                CHECK(at(65).culled == 1);
+                options.shader_detail = 3;
+
+                // A second ship sits in the shadow. Its pixels must match the reference with culling disabled, including across
+                // the screen edge.
+                auto receive = [&](float y, bool cull, bool casts) {
+                    render::Instance pair[] = {ship_at(0), ship_at(y, 1.0f)};
+                    pair[1].no_shadow = !casts;
+                    options.frustum_cull = cull;
+                    render::DrawStats stats;
+                    CHECK(render_settled(g, rr, o, view, pair, &sg, stats, render::DrawMode::Lit, options));
+                    std::vector<uint8_t> pixels;
+                    for (uint32_t row = 224; row < 288; ++row) pixels.insert(pixels.end(), o.px(224, row), o.px(288, row));
+                    return pixels;
+                };
+                const auto reference = receive(65, false, true);
+                CHECK(reference != receive(65, false, false));
+                for (float y : {52.0f, 56.0f, 60.0f, 65.0f}) CHECK(receive(y, true, true) == receive(y, false, true));
                 g.ring.wait_idle();
                 rr.destroy_model(sg);
                 rr.set_lighting(kuat_light);
@@ -2507,7 +2858,7 @@ int run_gpu(const std::string& src_dir) {
                         std::printf("  MSAA 4x: %zu rendering scopes, %d resolve, %d of them without a draw, %d do not load\n",
                                     log.passes().size(), log.resolves(), log.empty_resolves(), log.not_loaded());
                         CHECK(log.resolves() == 2 && log.empty_resolves() == 0);
-                        CHECK(log.not_loaded() == 6);  // #1952: the heat composite, the bright filter and four bloom blurs
+                        CHECK(log.not_loaded() == 7);  // #1952: the heat composite, the bright filter, four bloom blurs and the output
                     }
                 }
             }
@@ -3230,16 +3581,25 @@ int run_gpu(const std::string& src_dir) {
                         CHECK(ws.water_draws > 0 && ws.reflection && ws.refraction);
                         CHECK(ws.reflection_baked_draws > 0 && ws.refraction_baked_draws > 0);
                     }
-                    // Thread-count identity on Endor: 1 vs N recording threads, pixel-identical.
+                    const std::vector<render::Instance> repeatable = repeatable_instances(scene.instances());
+                    std::printf("  %zu of %zu instances in the comparisons of equal pixels\n", repeatable.size(), scene.instances().size());
+                    const auto shoot = [&](const char* name, const render::RecordOptions& opts) {
+                        CHECK(render_frame(g, rr, o2, v, repeatable, nullptr, &st, render::DrawMode::Lit, opts, nullptr, scene.sky()));
+                        const auto* p = static_cast<const uint8_t*>(o2.readback.mapped());
+                        return NamedFrame{name, {p, p + size_t{v.width} * v.height * 4}};
+                    };
+                    // Thread-count identity on Endor: 1 vs N recording threads, pixel-identical, and the same draw list with
+                    // every instance.
                     if (std::string(ms.name) == "_MP_LAND_ENDOR") {
                         render::RecordOptions r1 = ro;
                         r1.threads = 1;
-                        CHECK(render_frame(g, rr, o2, v, scene.instances(), nullptr, &st, render::DrawMode::Lit, r1, nullptr, scene.sky()));
-                        const uint8_t* p1 = static_cast<const uint8_t*>(o2.readback.mapped());
-                        size_t diff = 0;
-                        for (size_t i = 0; i < shot.size(); ++i) diff += p1[i] != shot[i];
+                        const size_t diff = compare_frames(shoot("N threads", ro), shoot("1 thread", r1), v, repeatable);
                         std::printf("  Endor thread identity: 1 vs %u recording threads differ in %zu bytes\n", ro.threads, diff);
                         CHECK(diff == 0);
+                        CHECK(render_frame(g, rr, o2, v, scene.instances(), nullptr, &st, render::DrawMode::Lit, ro, nullptr, scene.sky()));
+                        const auto list = render::renderer_core(rr).last_draw_list();
+                        CHECK(render_frame(g, rr, o2, v, scene.instances(), nullptr, &st, render::DrawMode::Lit, r1, nullptr, scene.sky()));
+                        CHECK(render::renderer_core(rr).last_draw_list() == list);
                         // D.1: inside every non-sorted bucket the (non-translated) lit draws follow the effect
                         // creation order (GpuSubmesh::effect_order), names outside the list last.
                         uint32_t groups_seen = 0, inversions = 0;
@@ -3265,16 +3625,16 @@ int run_gpu(const std::string& src_dir) {
                     // Batched terrain / water draws vs the reference path (one post_translated call per draw):
                     // pixel-identical, with one pipeline / buffer bind per call and no per-draw descriptor work.
                     {
+                        const NamedFrame before = shoot("batched", ro);
                         const render::WorldBindStats bb = ws.binds;
                         scene.world().set_batch_draws(false);
-                        CHECK(render_frame(g, rr, o2, v, scene.instances(), nullptr, &st, render::DrawMode::Lit, ro, nullptr, scene.sky()));
-                        const render::WorldBindStats ub = scene.world().stats().binds;
-                        const uint8_t* pu = static_cast<const uint8_t*>(o2.readback.mapped());
-                        size_t diff = 0;
-                        for (size_t i = 0; i < shot.size(); ++i) diff += pu[i] != shot[i];
+                        const NamedFrame unbatched = shoot("unbatched", ro);
+                        const render::WorldBindStats ub = ws.binds;
                         scene.world().set_batch_draws(true);
-                        CHECK(render_frame(g, rr, o2, v, scene.instances(), nullptr, &st, render::DrawMode::Lit, ro, nullptr, scene.sky()));
-                        const render::WorldBindStats b2 = scene.world().stats().binds;
+                        const NamedFrame after = shoot("batched again", ro);
+                        const render::WorldBindStats b2 = ws.binds;
+                        const size_t diff = compare_frames(before, unbatched, v, repeatable) + compare_frames(unbatched, after, v, repeatable);
+                        const size_t repeat_diff = compare_frames(before, after, v, repeatable);
                         std::printf("  batched vs unbatched world draws: %zu bytes differ; batched %u draws / %u pipeline binds / %u set binds / "
                                     "%u buffer binds / %u set allocs / %u uniform allocs, unbatched %u / %u / %u / %u / %u / %u; "
                                     "cloud texture bindless slot %u\n",
@@ -3286,6 +3646,7 @@ int run_gpu(const std::string& src_dir) {
                                     static_cast<double>(b2.constant_bytes) / std::max(b2.draws, 1u));
                         CHECK(b2.constant_bytes > 0 && b2.constant_bytes < uint64_t{b2.draws} * 4608 / 4);
                         CHECK(diff == 0);
+                        CHECK(repeat_diff == 0);
                         CHECK(bb.draws == ub.draws && b2.draws == ub.draws && ub.draws > 0);
                         CHECK(b2.pipeline_binds <= 4 && b2.buffer_binds <= 8 && b2.uniform_allocs == 0 && b2.set_allocs <= 1);
                         CHECK(ub.pipeline_binds == ub.draws && ub.uniform_allocs >= 2 * ub.draws);
@@ -3309,24 +3670,16 @@ int run_gpu(const std::string& src_dir) {
                             render::RecordOptions wo = ro;
                             wo.water_detail = detail;
                             const render::ViewMatrices cv = render::make_view(c, 1280, 720, render::MapScene::kNear, render::MapScene::kFar);
-                            auto shoot = [&](bool crop, std::vector<uint8_t>& out) {
+                            auto shoot_settled = [&](bool crop, NamedFrame& out) {
                                 scene.world().set_crop_water_views(crop);
-                                CHECK(settle_world(scene.world(), o2, cv, scene.instances(), nullptr, st, wo, scene.sky()));
+                                CHECK(settle_world(scene.world(), o2, cv, repeatable, nullptr, st, wo, scene.sky()));
                                 const auto* p = static_cast<const uint8_t*>(o2.readback.mapped());
-                                out.assign(p, p + static_cast<size_t>(1280) * 720 * 4);
+                                out.px.assign(p, p + static_cast<size_t>(1280) * 720 * 4);
                                 return scene.world().stats();
                             };
-                            std::vector<uint8_t> whole_px, crop_px;
-                            render::WorldStats whole, cropped;
-                            size_t diff = 0;
-                            // An Endor pixel flips in about 1 of 200 shots of the same view, cropped or not; a crop fault is
-                            // in every pair.
-                            for (int pair = 0; pair < 3 && (pair == 0 || diff != 0); ++pair) {
-                                whole = shoot(false, whole_px);
-                                cropped = shoot(true, crop_px);
-                                diff = 0;
-                                for (size_t i = 0; i < whole_px.size(); ++i) diff += whole_px[i] != crop_px[i];
-                            }
+                            NamedFrame whole_px{"whole water views", {}}, crop_px{"cropped water views", {}};
+                            const render::WorldStats whole = shoot_settled(false, whole_px), cropped = shoot_settled(true, crop_px);
+                            const size_t diff = compare_frames(whole_px, crop_px, cv, repeatable);
                             std::printf("  water views %s, Water Detail %d: reflection %u -> %u draws, refraction %u -> %u, %zu bytes differ\n", what,
                                         detail, whole.reflection_draws, cropped.reflection_draws, whole.refraction_draws,
                                         cropped.refraction_draws, diff);
@@ -3946,12 +4299,13 @@ int run_gpu(const std::string& src_dir) {
             CHECK(render::renderer_core(rr).frame_cb_violations() == 0);
             rr.shutdown();
         }
-    } else if (!root || !*root) {
-        std::printf("real data: ALAMO_FOC_DATA not set, ship renders skipped\n");
+        } else if (!root || !*root) {
+            std::printf("real data: ALAMO_FOC_DATA not set, ship renders skipped\n");
+        }
     }
 
     g.ring.wait_idle();
-    g.renderer.shutdown();
+    if (do_vk) g.renderer.shutdown();
     g.ring.shutdown();
     g.up.shutdown();
     g.alloc.shutdown();

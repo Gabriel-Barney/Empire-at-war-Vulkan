@@ -15,6 +15,7 @@
 #include "alamo/vfs/install_locations.hpp"
 #include "alamo/vfs/steam_workshop.hpp"
 #include "alamo/vfs/vfs.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 namespace fs = std::filesystem;
@@ -215,8 +216,6 @@ void test_layout() {
     fs::remove_all(T, ec);
 }
 
-}  // namespace
-
 // #342: the bounded last-resort scan (scan_for_foc) on a temp tree, the shared fixed folders, the drive list, and a fixed
 // folder that names the EaW folder above "corruption".
 void test_scan() {
@@ -294,7 +293,9 @@ void test_scan() {
     fs::remove_all(T, ec);
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_vfs_steam_tests") {
     test_parse();
     test_layout();
     test_scan();

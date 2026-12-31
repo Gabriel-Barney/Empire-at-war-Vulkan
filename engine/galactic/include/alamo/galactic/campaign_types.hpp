@@ -22,6 +22,7 @@
 #include "alamo/galactic/economy.hpp"
 #include "alamo/galactic/fleet_path.hpp"
 #include "alamo/galactic/galactic_events.hpp"
+#include "alamo/galactic/galactic_ids.hpp"
 #include "alamo/galactic/galactic_parts.hpp"  // #829 domain parts
 #include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/galactic/planet_graph.hpp"
@@ -39,9 +40,6 @@ namespace alamo::galactic {
 
 using objects::ObjectHandle;
 using commands::RejectReason;
-
-inline constexpr int32_t kNoPlayer = -1;
-inline constexpr uint32_t kNoFleet = 0xFFFFFFFFu;
 
 enum QueueKind : uint8_t { kGroundQueue = 0, kSpaceQueue = 1 };
 // Income breakdown entry kinds (GE 1.4 step 3). Ability entries (Planet_Income_Bonus_Ability,
@@ -118,6 +116,13 @@ GalacticSetup build_campaign_setup(const data::GameDatabase& db, const GalacticR
                                    const CampaignOptions& options = {}, std::vector<std::string>* diagnostics = nullptr);
 
 // ---- state ------------------------------------------------------------------------------------------------
+// Read-only contribution to the current credit preview. No expiry, script or owner state.
+struct IncomeLine {
+    uint8_t kind;
+    float value;
+    uint32_t tag = 0;
+};
+
 struct IncomeEntry {
     uint8_t kind = kIncomeBase;
     float value = 0.0f;
@@ -197,30 +202,7 @@ struct BuildCheck {
 };
 
 // VictoryClaim and StoryGates: galactic_parts.hpp.
-
-// Player relation (player +0x370 table; L1_S4_REMAINING "Relations": 0 = allied incl. self, 1 = enemy). The values
-// match lua::PlayerRelation so the Lua bridge can cast. Defaults [inferred, = the former stand-in]: Self on the
-// diagonal, Neutral when either faction Is_Neutral, else Enemy.
-enum class Relation : uint8_t { Self = 0, Ally = 1, Neutral = 2, Enemy = 3 };
-
-// AI_GALACTIC_TOKENS §9.4: one persisted tactical built object (PersistentTacticalBuiltObjectStruct, planet data D+0x10
-// record, 0x18 bytes). Written by the tactical battle host (sim TacticalBattle: add at a pad's construction completion,
-// remove at the child's death / sale, recreate at pad setup), filtered by the land results (ConflictManager), read by the
-// galactic AI's contrast term (0x4b8000).
-struct PersistedBuiltObject {
-    uint32_t type = kNoIndex;            // +0x00 the FINISHED type (type index; the original keys by its name CRC)
-    float x = 0.0f, y = 0.0f, z = 0.0f;  // +0x04 the finished object's position at creation (pad build point + 0.1 z)
-    int32_t base_level = 0;              // +0x10 the pad's base level (map mini 0x0B, 0..5); saved, never read [M]
-    int32_t owner = kNoPlayer;           // +0x14 the pad's owner at completion
-};
-
-// #459 (docs/re/HOLOCRON_SUMMARY_SORT.md "Key 8 and the Upgrades icons" [H]): one persistent upgrade object of a planet,
-// a 16-byte record {type, owner, frame} of the vector at planet data +0xb8 / +0x20.
-struct PersistedUpgradeObject {
-    uint32_t type = kNoIndex;   // the DUMMY_UPGRADE type
-    int32_t owner = kNoPlayer;  // the player whose production finished it
-    int32_t frame = 0;          // the record's third field, read as the galactic frame of the add [L] (nothing reads it)
-};
+// Relation, PersistedBuiltObject, and PersistedUpgradeObject: galactic_ids.hpp.
 
 struct PlanetState {
     bool is_planet = false;  // row has a planet object (scenery rows stay inert)
@@ -431,6 +413,9 @@ public:
     // before the owner change: `player`'s orbit objects get the battle retreat's move (0x2ba6c0) and its surface units
     // retreat into a fleet (0x2ba850, flag clear). Without hooks nothing leaves.
     virtual void evacuate_owner_change(PlanetIndex /*planet*/, int32_t /*player*/) {}
+    // #1841: `a`'s relation entry for `b` was written (GalacticSim::set_relation). Retail has one table for the galaxy and
+    // the battle, so the running battle's table follows.
+    virtual void on_relation(int32_t /*a*/, int32_t /*b*/, Relation /*r*/) {}
 };
 
 }  // namespace alamo::galactic

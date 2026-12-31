@@ -27,6 +27,11 @@ namespace alamo_game_app {
 using namespace alamo;
 using namespace alamo::game;
 
+// Clicks the battle load screen's Begin until the load screen is gone (app_script.cpp).
+ScriptStep step_load_begin();
+// #46: ALAMO_SMOKE_STORY_SHOTS: a story campaign's first mission in pictures. True when the steps were added (app_script.cpp).
+bool add_story_mission_shots(std::vector<ScriptStep>& s);
+
 namespace script {
 // A click as three frames: move, press, release (InputState: a click without a drag); true once done.
 struct ClickState {
@@ -70,6 +75,8 @@ void add_camera_playtest_steps(std::vector<ScriptStep>& s, const std::string& pr
 
 // --smoke saveload (app_script_saveload.cpp): the steps after the main menu is shown.
 void add_saveload_steps(std::vector<ScriptStep>& s);
+// #2286: the battle saves that smoke left in --saves-dir, loaded from the main menu in either thread mode.
+void add_battle_save_steps(std::vector<ScriptStep>& s);
 void add_dedicated_steps(std::vector<ScriptStep>& s);  // #2046: --smoke dedicated (app_script_dedicated.cpp)
 
 bool staging_has_game_types(AppProbe& a);
@@ -81,6 +88,9 @@ ScriptStep step_unit_tooltip(std::string file);
 ScriptStep step_victory_screen(std::string file);
 void add_fleet_group_steps(std::vector<ScriptStep>& s, const std::string& prefix);
 void add_control_group_steps(std::vector<ScriptStep>& s);
+void add_card_click_steps(std::vector<ScriptStep>& s);
+// The buy screen: one unit of the first affordable row with `part` in its type's name (upper case), else of row 0.
+void add_buy_steps(std::vector<ScriptStep>& s, std::string part);
 ScriptStep step_skirmish_faction();
 // #2176: the campaign staging dialog opens on the last playable faction, which can have no campaign in the selected set:
 // picks the faction of the set's first campaign.
@@ -97,6 +107,10 @@ ScriptStep step_voice_playtest(uint32_t frames);
 ScriptStep step_reinforce();
 ScriptStep step_reinforce_hover(std::string file);
 ScriptStep step_ability_pick();
+// ALAMO_SMOKE_BUILDER_ROW=N with a custom campaign that opens in a battle (#1841; --smoke campaign, or dedicated for the
+// simulation's own thread): a builder with at least N options clicked in the world, its options in the command bar row, the
+// first ones bought (up to 5) and hovered.
+void add_builder_row_steps(std::vector<ScriptStep>& s, uint32_t options);
 ScriptStep step_zoom_light(std::string file);
 ScriptStep step_fleet_slots(std::string sel_file, std::string drag_file);
 ScriptStep step_galactic_invade(std::shared_ptr<bool> skip);

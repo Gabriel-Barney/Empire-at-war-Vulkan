@@ -1,6 +1,6 @@
 # ADR Format
 
-In this repository an ADR is a `## Title` section of `docs/DECISIONS.md` (`docs/DECISIONS.md` "Decisions live in DECISIONS.md"), in the format its introduction gives: who decided and when, the rule, then why. There is no `docs/adr/` directory. Only Gabriel adds or changes a decision, so offer the section and write it once they agree.
+In this repository an ADR is a `## Title` section of `docs/decisions/<topic>.md` with a line in the index, `docs/DECISIONS.md` (`docs/DECISIONS.md` "Decisions live in DECISIONS.md"), in the format the index's introduction gives: who decided and when, the rule, then why. There is no `docs/adr/` directory. Only Gabriel adds or changes a decision, so offer the section and write it once they agree.
 
 ## Template
 

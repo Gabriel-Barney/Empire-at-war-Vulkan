@@ -776,6 +776,34 @@ void test_voices() {
         a.update(0.0);
         CHECK(voice_of(a, l4) != 0 && last_op(a, LogOp::SfxSteal)->handle == l2);
     }
+    {  // #2260: a loop without a voice asks for one once per update and is logged once.
+        MemoryProvider tree = make_tree();
+        AudioDatabase db;
+        db.load(tree);
+        int loads = 0;
+        NullBackend nb{[&loads](const SampleRef& r) {
+            ++loads;
+            return test_duration(r);
+        }};
+        SimRng rng{1};
+        AudioConfig cfg;
+        cfg.max_voices_3d = 1;
+        AudioSystem a(db, nb, rng, cfg);
+        const uint32_t heard = a.play_sfx("Engine_Loop", at(10.0f));
+        const uint32_t waiting = a.play_sfx("Engine_Loop", at(500.0f));
+        a.update(0.0);
+        CHECK(heard && waiting && voice_of(a, heard) != 0 && voice_of(a, waiting) == 0);
+        CHECK(count_op(a, LogOp::SfxNoVoice) == 1);
+        const size_t entries = a.log().size();
+        loads = 0;
+        for (int i = 0; i < 100; ++i) a.update(0.001);
+        CHECK(loads == 100);
+        CHECK(a.log().size() == entries);
+        a.stop_sfx(heard);
+        a.update(0.001);
+        a.update(0.001);
+        CHECK(voice_of(a, waiting) != 0 && a.sfx_live(waiting));  // the voice is free: taken by the next try
+    }
     {  // Distance model (§1.7), listener (§1.8), pan.
         Rig rig;
         AudioSystem& a = *rig.a;
@@ -1172,8 +1200,10 @@ void test_decode_backend() {
     }
     VoiceParams vp;
     vp.gain = 0.5f;
+    CHECK(be->last_error().empty());
     CHECK(be->start(1, SampleRef{Bus::Sfx2D, "tone.wav"}, vp));
     CHECK(!be->start(2, SampleRef{Bus::Sfx2D, "none.wav"}, vp));
+    CHECK(be->last_error() == "missing sample none.wav");
     CHECK(be->playing(1) && be->cached_samples() == 1);
     std::vector<float> mix(4410 * 2);
     CHECK(be->read_mix(mix.data(), 4410) == 4410);
@@ -1199,6 +1229,7 @@ void test_decode_backend() {
     for (const Bus bus : {Bus::Music, Bus::Speech}) {
         for (const char* name : {"hang_cb.wav", "hang_size.wav", "empty.wav"}) {
             CHECK(!be->start(3, SampleRef{bus, name}, vp));
+            CHECK(be->last_error() == std::string("cannot decode ") + name);
             CHECK(!be->playing(3));
         }
     }
@@ -1850,26 +1881,30 @@ void test_log_limit() {
 }
 
 int main() {
-    test_parse();
-    test_draws();
-    test_gates();
-    test_log_limit();
-    test_state_machine();
-    test_voices();
-    test_music();
-    test_music_end_rules();
-    test_speech();
-    test_speech_file();  // #62 t01
-    test_determinism();
-    test_decode_backend();
-    test_speech_frames();  // #655
-    test_streams();
-    test_aud2_mixer();
-    test_aud2_sfx_lookup();
-    const std::string foc = env_or_empty("ALAMO_FOC_DATA"), eaw = env_or_empty("ALAMO_EAW_DATA");
-    if (foc.empty() && eaw.empty()) std::printf("real data: ALAMO_FOC_DATA / ALAMO_EAW_DATA not set, skipped\n");
-    if (!foc.empty()) test_real("foc", foc, false);
-    if (!eaw.empty()) test_real("eaw", eaw, true);
+    if (::alamo::test::run_synthetic_part()) {
+        test_parse();
+        test_draws();
+        test_gates();
+        test_log_limit();
+        test_state_machine();
+        test_voices();
+        test_music();
+        test_music_end_rules();
+        test_speech();
+        test_speech_file();  // #62 t01
+        test_determinism();
+        test_decode_backend();
+        test_speech_frames();  // #655
+        test_streams();
+        test_aud2_mixer();
+        test_aud2_sfx_lookup();
+    }
+    if (::alamo::test::run_retail_part()) {
+        const std::string foc = env_or_empty("ALAMO_FOC_DATA"), eaw = env_or_empty("ALAMO_EAW_DATA");
+        if (foc.empty() && eaw.empty()) std::printf("real data: ALAMO_FOC_DATA / ALAMO_EAW_DATA not set, skipped\n");
+        if (!foc.empty()) test_real("foc", foc, false);
+        if (!eaw.empty()) test_real("eaw", eaw, true);
+    }
     if (g_fail) {
         std::printf("%d check(s) FAILED\n", g_fail);
         return 1;

@@ -29,6 +29,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #if ALAMO_LUA_HAVE_COMMANDS
 #include "alamo/commands/pipeline.hpp"
@@ -44,6 +45,8 @@ using namespace alamo::lua;
 namespace fs = std::filesystem;
 
 using ::alamo::test::g_fail;
+
+namespace {
 
 static std::string run(LuaVm& vm, const std::string& code) {
     std::string err;
@@ -1154,14 +1157,15 @@ static void test_orders(const Db& db) {
     // S7 t36 (AI_TACTICAL §5.6): a current target keeps Has_Active_Orders true after the order flag has been cleared.
     s.bridge.state(1).has_orders = false;
     CHECK(run(vm, "ao3 = t1.Has_Active_Orders() and 1 or 0") == "" && gnum(vm, "ao3") == 1.0);
-    CHECK(run(vm, "t1.Attack_Move(t2) t1.Guard_Target(Create_Position(1, 1, 0)) t1.Hyperspace_Away(true)") == "");
+    CHECK(run(vm, "function no_results(...) assert(arg.n == 0) end "
+                  "t1.Attack_Move(t2) t1.Guard_Target(Create_Position(1, 1, 0)) no_results(t1.Hyperspace_Away(true))") == "");
     CHECK(rec.cmds.size() == 6);
     CHECK(rec.cmds[3].payload.u("subtype") == kLuaOrderSubtype + static_cast<uint32_t>(LuaOrder::AttackMove) &&
           u32_at(rec.cmds[3].payload.bytes_view("data"), 4) == 2);
     CHECK(rec.cmds[4].payload.u("subtype") == kLuaOrderSubtype + static_cast<uint32_t>(LuaOrder::Guard));
     CHECK(rec.cmds[5].payload.u("subtype") == kLuaOrderSubtype + static_cast<uint32_t>(LuaOrder::HyperspaceAway) &&
           u32_at(rec.cmds[5].payload.bytes_view("data"), 20) == 1);
-    CHECK(run(vm, "t1.Stop() ao2 = t1.Has_Active_Orders() and 1 or 0 hat2 = t1.Has_Attack_Target() and 1 or 0") == "");
+    CHECK(run(vm, "no_results(t1.Stop()) ao2 = t1.Has_Active_Orders() and 1 or 0 hat2 = t1.Has_Attack_Target() and 1 or 0") == "");
     CHECK(rec.cmds.back().payload.u("subtype") == kLuaOrderSubtype + static_cast<uint32_t>(LuaOrder::Stop) &&
           gnum(vm, "ao2") == 0.0 && gnum(vm, "hat2") == 0.0);
     // Turn_To_Face: Facing event with the heading (atan2 convention) quantized.
@@ -1196,7 +1200,9 @@ static void test_orders(const Db& db) {
           gnum(vm, "af") == 1.0);
     CHECK(contains(run_stop(vm, "t1.Set_Single_Ability_Autofire('STEALTH')"), "Expected 2, got 1."));
     // Garrison / Leave_Garrison / Sell.
-    CHECK(run(vm, "t1.Garrison(tank) t1.Leave_Garrison() tank.Sell()") == "");
+    CHECK(run(vm, "no_results(t1.Garrison(tank))") == "");
+    CHECK(run(vm, "no_results(t1.Leave_Garrison())") == "");
+    CHECK(run(vm, "no_results(tank.Sell())") == "");
     const size_t n = rec.cmds.size();
     CHECK(rec.cmds[n - 3].payload.type() == EventType::Garrison && rec.cmds[n - 3].payload.u("garrison") == 3);
     CHECK(rec.cmds[n - 2].payload.u("garrison") == commands::kNoObject);
@@ -1739,7 +1745,9 @@ static void test_mcx8_garrison(const Db& db) {
     CHECK(run(vm, "B.Eject_Garrison()") == "" && s.bridge.orders_issued == before + 3);
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_lua_objects_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Warn);
     Db db;

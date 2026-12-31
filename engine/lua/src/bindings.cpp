@@ -10,6 +10,9 @@
 #include "alamo/lua/object_bridge.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "vm_internal.hpp"
+#ifdef ALAMO_DEV_TOOLS
+#include "debugger.hpp"
+#endif
 
 #include "lobject.h"
 #include "lstate.h"
@@ -178,12 +181,11 @@ struct Registry {
                 for (const auto& [name, slot] : methods_by_class[c]) resolved_by_class[cls].emplace(name, slot);  // nearest first
         pinned_class.assign(classes.size(), 0);
         // Pin only low-cardinality / singleton wrapper classes in the strong method cache (upvalue 3). High-cardinality
-        // wrappers (GameObjectWrapper, GameObjectTypeWrapper, AITargetLocationWrapper, StoryEventWrapper) stay in the
-        // weak ("kv") cache (upvalue 2) so transient wrappers do not inflate Lua 5.0's stop-the-world GC mark graph.
+        // or transient wrappers (GameObjectWrapper, GameObjectTypeWrapper, AITargetLocationWrapper, StoryEventWrapper,
+        // TaskForceClass subclasses, BudgetWrapper) stay in the weak ("kv") cache (upvalue 2) so transient wrappers do
+        // not inflate Lua 5.0's stop-the-world GC mark graph.
         static constexpr std::string_view kPinnedClasses[] = {
-            "PlayerWrapper",          "LuaScriptClass",         "StoryPlotWrapper",      "TaskForceClass",
-            "GalacticTaskForceClass", "SpaceTaskForceClass",    "LandTaskForceClass",    "GalacticFreeStoreClass",
-            "AIFreeStoreClass",       "BudgetWrapper"};
+            "PlayerWrapper", "LuaScriptClass", "StoryPlotWrapper", "GalacticFreeStoreClass", "AIFreeStoreClass"};
         for (const std::string_view pc : kPinnedClasses)
             if (const uint32_t cid = id(pc); cid != detail::kNoClass) pinned_class[cid] = 1;
     }
@@ -369,18 +371,24 @@ int Call::script_error_stop(const char* fmt, ...) {
     va_start(ap, fmt);
     std::vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
+#ifdef ALAMO_DEV_TOOLS
+    if (debug::attached()) debug::script_stopped(buf);
+#endif
     vm->message(std::string("SCRIPT ERROR: ") + buf);
+    if (vm->coverage_recorder) vm->coverage_recorder->count(coverage::Table::BindingRejections, label, buf);
     vm->exit_requested = true;
     return 0;
 }
 
-int Call::script_warning(const char* fmt, ...) {
+int Call::script_warning(Warning kind, const char* fmt, ...) {
     char buf[640];
     va_list ap;
     va_start(ap, fmt);
     std::vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
     vm->message(std::string("SCRIPT WARNING: ") + buf);
+    if (kind == Warning::InvalidArgument && vm->coverage_recorder)
+        vm->coverage_recorder->count(coverage::Table::BindingRejections, label, buf);
     return 0;
 }
 
@@ -516,7 +524,7 @@ int invoke(lua_State* L, const Invocation& inv, char* err, size_t cap) noexcept 
         else ++cov->extra[inv.label];
     }
     const StoreSwap swap(inv.vm, inv.self);
-    Call c{L, inv.vm, inv.self, inv.first, inv.nargs};
+    Call c{L, inv.vm, inv.self, inv.first, inv.nargs, inv.label};
     if (gate_fails(*inv.vm, inv.gate)) {
         for (const auto& [name, text] : kGateTexts)
             if (name == inv.method) return c.script_error_stop("%s", text);
@@ -676,7 +684,7 @@ int mt_eq(lua_State* L) {
         uvalue(L->base)->uv.len == sizeof(Ud) && uvalue(L->base + 1)->uv.len == sizeof(Ud)) {
         const auto* a = static_cast<const Ud*>(static_cast<const void*>(uvalue(L->base) + 1));
         const auto* b = static_cast<const Ud*>(static_cast<const void*>(uvalue(L->base + 1) + 1));
-        eq = a->cls == b->cls && a->binding == b->binding && a->value == b->value && a->id == b->id && a->reserved == b->reserved;
+        eq = same_userdata(*a, *b);
     }
     setbvalue(L->top, eq ? 1 : 0);
     L->top++;
@@ -684,38 +692,8 @@ int mt_eq(lua_State* L) {
 }
 
 int mt_tostring(lua_State* L) {
-    char buf[320];
-    LuaVm::Impl* vm = vm_of(L);
-    const auto* ud = static_cast<const Ud*>(lua_touserdata(L, 1));
-    if (!ud) {
-        lua_pushstring(L, "userdata");
-        return 1;
-    }
-    const auto* types = vm->host.types;
-    if (ud->cls == cls_game_object()) {
-        const objects::ObjectStore* st = wrapper_store(*vm, *ud);
-        const bool alive = alive_in(st, *ud);
-        std::string_view type_name = "?";
-        if (alive && types) {
-            const uint32_t mt = member_view_type(*vm, *ud);  // a member view prints its member type
-            const objects::TypeIndex t = mt != objects::kNone ? mt : st->type(object_handle(*ud));
-            if (t < types->raw().type_count()) type_name = types->name(t);
-        }
-        std::snprintf(buf, sizeof buf, "GameObject %.*s (id %d)%s", static_cast<int>(type_name.size()),
-                      type_name.data(), ud->id, alive ? "" : " [dead]");
-    } else if (ud->cls == cls_type()) {
-        std::string_view n = "?";
-        if (types && ud->value < types->raw().type_count()) n = types->name(static_cast<objects::TypeIndex>(ud->value));
-        std::snprintf(buf, sizeof buf, "GameObjectType %.*s", static_cast<int>(n.size()), n.data());
-    } else if (ud->cls == cls_player()) {
-        std::snprintf(buf, sizeof buf, "Player %d", ud->id);
-    } else if (ud->cls == cls_script()) {
-        std::snprintf(buf, sizeof buf, "%s", vm->options.script_name.c_str());
-    } else if (ud->binding != kNoBinding) {
-        std::snprintf(buf, sizeof buf, "%s", binding_table()[ud->binding].name);
-    } else {
-        std::snprintf(buf, sizeof buf, "%s", class_names()[ud->cls].c_str());
-    }
+    char buf[320] = "userdata";
+    if (const auto* ud = static_cast<const Ud*>(lua_touserdata(L, 1))) describe_userdata(*vm_of(L), *ud, buf, sizeof buf);
     lua_pushstring(L, buf);
     return 1;
 }
@@ -725,7 +703,82 @@ void push_registry_table(lua_State* L, const char* key) {
     lua_rawget(L, LUA_REGISTRYINDEX);
 }
 
+// Non-allocating interned string lookup in G(L)->strt (matches luaS_newlstr / vm_persist.cpp).
+::TString* find_string_noalloc(lua_State* L, std::string_view s) {
+    ::lu_hash h = static_cast<::lu_hash>(s.size());
+    const size_t step = (s.size() >> 5) + 1;
+    for (size_t l1 = s.size(); l1 >= step; l1 -= step)
+        h = h ^ ((h << 5) + (h >> 2) + static_cast<::lu_hash>(static_cast<unsigned char>(s[l1 - 1])));
+    const ::stringtable& tb = G(L)->strt;
+    for (::GCObject* o = tb.hash[h & static_cast<::lu_hash>(tb.size - 1)]; o != nullptr; o = o->gch.next) {
+        ::TString* ts = gcotots(o);
+        if (ts->tsv.len == s.size() && std::memcmp(s.data(), getstr(ts), s.size()) == 0) return ts;
+    }
+    return nullptr;
+}
+
+::Table* registry_table_noalloc(lua_State* L, std::string_view key) {
+    ::TString* k = find_string_noalloc(L, key);
+    if (!k) return nullptr;
+    const ::TObject* v = luaH_getstr(hvalue(registry(L)), k);
+    return ttistable(v) ? hvalue(v) : nullptr;
+}
+
+void prune_obj_cache_table(::Table* t, const objects::ObjectStore* st) {
+    if (!t) return;
+    const uint32_t obj_cls = cls_game_object();
+    auto prune_val = [st, obj_cls](::TObject* val) {
+        if (!ttisuserdata(val) || uvalue(val)->uv.len != sizeof(Ud)) return;
+        const auto* ud = static_cast<const Ud*>(static_cast<const void*>(uvalue(val) + 1));
+        if (ud->cls == obj_cls && (!st || !st->exists(object_handle(*ud)))) setnilvalue(val);
+    };
+    for (int i = 0; i < t->sizearray; ++i) prune_val(&t->array[i]);
+    if (t->lsizenode > 0) {
+        const int n = sizenode(t);
+        for (int i = 0; i < n; ++i) prune_val(gval(gnode(t, i)));
+    }
+}
+
 }  // namespace
+
+void clear_registry_entry_noalloc(lua_State* L, std::string_view key) {
+    ::TString* k = find_string_noalloc(L, key);
+    if (!k) return;
+    const ::TObject* v = luaH_getstr(hvalue(registry(L)), k);
+    if (!ttisnil(v)) setnilvalue(const_cast<::TObject*>(v));
+}
+
+bool same_userdata(const Ud& a, const Ud& b) {
+    return a.cls == b.cls && a.binding == b.binding && a.value == b.value && a.id == b.id && a.reserved == b.reserved;
+}
+
+void describe_userdata(LuaVm::Impl& vm, const Ud& ud, char* buf, size_t cap) {
+    const auto* types = vm.host.types;
+    if (ud.cls == cls_game_object()) {
+        const objects::ObjectStore* st = wrapper_store(vm, ud);
+        const bool alive = alive_in(st, ud);
+        std::string_view type_name = "?";
+        if (alive && types) {
+            const uint32_t mt = member_view_type(vm, ud);  // a member view prints its member type
+            const objects::TypeIndex t = mt != objects::kNone ? mt : st->type(object_handle(ud));
+            if (t < types->raw().type_count()) type_name = types->name(t);
+        }
+        std::snprintf(buf, cap, "GameObject %.*s (id %d)%s", static_cast<int>(type_name.size()),
+                      type_name.data(), ud.id, alive ? "" : " [dead]");
+    } else if (ud.cls == cls_type()) {
+        std::string_view n = "?";
+        if (types && ud.value < types->raw().type_count()) n = types->name(static_cast<objects::TypeIndex>(ud.value));
+        std::snprintf(buf, cap, "GameObjectType %.*s", static_cast<int>(n.size()), n.data());
+    } else if (ud.cls == cls_player()) {
+        std::snprintf(buf, cap, "Player %d", ud.id);
+    } else if (ud.cls == cls_script()) {
+        std::snprintf(buf, cap, "%s", vm.options.script_name.c_str());
+    } else if (ud.binding != kNoBinding) {
+        std::snprintf(buf, cap, "%s", binding_table()[ud.binding].name);
+    } else {
+        std::snprintf(buf, cap, "%s", class_names()[ud.cls].c_str());
+    }
+}
 
 void install_metatable(lua_State* L, LuaVm::Impl& vm) {
     lua_newtable(L);
@@ -1085,6 +1138,29 @@ void LuaVm::rebind_host(const LuaHost& host_in) {
         lua_pushstring(L, key);
         lua_newtable(L);
         lua_rawset(L, LUA_REGISTRYINDEX);
+    }
+}
+
+void LuaVm::prune_dead_object_wrappers() {
+    check_owner();
+    lua_State* L = impl_->L;
+    detail::prune_obj_cache_table(detail::registry_table_noalloc(L, detail::kObjCacheKey), impl_->host.store);
+    detail::prune_obj_cache_table(detail::registry_table_noalloc(L, detail::kObjCacheParentKey),
+                                  detail::parent_store_of(*impl_));
+}
+
+void LuaVm::clear_transient_ai_caches() {
+    check_owner();
+    ::Table* wrap = detail::registry_table_noalloc(impl_->L, detail::kWrapCacheKey);
+    if (!wrap) return;
+    static constexpr std::string_view kTransientClasses[] = {
+        "TaskForceClass", "GalacticTaskForceClass", "SpaceTaskForceClass", "LandTaskForceClass",
+        "AITargetLocationWrapper"};
+    for (const std::string_view name : kTransientClasses) {
+        const uint32_t cid = detail::class_id(name);
+        if (cid == detail::kNoClass) continue;
+        const ::TObject* v = luaH_getnum(wrap, static_cast<int>(cid));
+        if (!ttisnil(v)) setnilvalue(const_cast<::TObject*>(v));
     }
 }
 

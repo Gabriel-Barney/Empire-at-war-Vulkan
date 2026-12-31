@@ -1,5 +1,10 @@
 // alamo_headless N1 save / load (owner: n1-host): see save_run.hpp.
 #include "save_run.hpp"
+#include "bench_run.hpp"
+#include "alamo/core/visual_log.hpp"
+#ifdef ALAMO_DEV_TOOLS
+#include "replay_diagnostics.hpp"
+#endif
 #include "crc_out.hpp"
 #include "speech_frames.hpp"  // #655
 
@@ -14,12 +19,13 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "alamo/commands/recording.hpp"
 #include "alamo/core/file_provider.hpp"
-#include "alamo/core/host_fs.hpp"
+#include "alamo/core/profile.hpp"
 #include "alamo/core/save_compare.hpp"  // #963: the check's saves compared chunk by chunk
 #include "alamo/core/save_file.hpp"
 #include "alamo/core/sim_crc.hpp"
@@ -31,23 +37,15 @@
 #include "alamo/sim/save_session.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "skirmish_run.hpp"  // N1 stage 2: the skirmish session
-#ifdef ALAMO_SIM_HAVE_BATTLES
-#include "alamo/sim/campaign_battles.hpp"
-#endif
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"
-#endif
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/sim/story_session.hpp"
-#endif
 
-#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_BATTLES)
-#define ALAMO_SAVE_RUN_GALACTIC 1
+#ifdef ALAMO_SIM_HAVE_BATTLES
 #include "alamo/ai/ai_definitions.hpp"
 #include "alamo/ai/ai_lua_runtime.hpp"
 #include "alamo/ai/galactic_ai.hpp"
 #include "alamo/sim/galactic_ai_wiring.hpp"
-#include "alamo/sim/session_assembly.hpp"
+#include "alamo/sim/battle_recipe.hpp"
 #include "alamo/ai/perception_equations.hpp"
 #include "alamo/core/compat_issue.hpp"
 #include "alamo/data/game_database.hpp"
@@ -57,9 +55,7 @@
 #include "alamo/sim/campaign_battles.hpp"
 #include "alamo/vfs/mod_environment.hpp"
 #include "alamo/vfs/vfs.hpp"
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include "alamo/sim/battle_ai.hpp"  // N1 stage 2: TacticalAiSetup (--battles fight-all)
-#endif
 #endif
 
 namespace {
@@ -109,13 +105,11 @@ private:
 // registry and controllers capture it), the battles glue detaches from the host before the host dies.
 struct Session {
     std::unique_ptr<jobs::JobSystem> js;
-#ifdef ALAMO_SAVE_RUN_GALACTIC
+#ifdef ALAMO_SIM_HAVE_BATTLES
     sim::GalacticAiWiring world;  // the galactic AI (and its battle hooks' land-battle budget rows)
 #endif
     std::unique_ptr<sim::SimHost> host;
-#ifdef ALAMO_SIM_HAVE_ANIM
     std::unique_ptr<sim::SimAnimation> anim;  // N1 stage 2: --battles ...+anim (before the battles glue that points at it)
-#endif
 #ifdef ALAMO_SIM_HAVE_BATTLES
     std::unique_ptr<sim::CampaignBattles> battles;
 #endif
@@ -127,10 +121,8 @@ struct Session {
     // AI lane job counts as one, and the battle AI's world is not read while it runs).
     size_t ai_jobs_in_flight() const {
         size_t n = 0;
-#ifdef ALAMO_SAVE_RUN_GALACTIC
+#ifdef ALAMO_SIM_HAVE_BATTLES
         if (world) n += world->background_jobs_in_flight();
-#endif
-#if defined(ALAMO_SIM_HAVE_BATTLES) && defined(ALAMO_SIM_HAVE_AI_TACTICAL)
         const sim::CampaignBattles* b = battles.get();
         if (const sim::BattleAi* a = b ? b->tactical_ai() : nullptr)
             n += a->world().background_jobs_in_flight();  // after sync_ai_lane: no lane job runs
@@ -139,7 +131,7 @@ struct Session {
     }
     // #636: a scheduled save's in-flight check joins the AI lane's job first (else one is in flight at almost every tick).
     void sync_ai_lane() {
-#if defined(ALAMO_SIM_HAVE_BATTLES) && defined(ALAMO_SIM_HAVE_AI_TACTICAL)
+#ifdef ALAMO_SIM_HAVE_BATTLES
         sim::CampaignBattles* b = battles.get();
         if (sim::BattleAi* a = b ? b->tactical_ai() : nullptr) a->lane_sync();
 #endif
@@ -158,14 +150,12 @@ struct Session {
 };
 
 // an AI-lane session (--ai-lane) records it (options "ai_lane", "k_ai"; absent = off, so other descriptors are unchanged).
-void record_ai_lane([[maybe_unused]] sim::SessionDescriptor& d, [[maybe_unused]] const BattleFlags& flags) {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+void record_ai_lane(sim::SessionDescriptor& d, const BattleFlags& flags) {
     if (!flags.ai_lane) return;
     sim::TacticalAiSetup s;
     flags.apply_ai(s);
     d.set_option("ai_lane", "1");
     d.set_option("k_ai", std::to_string(s.k_ai));
-#endif
 }
 
 // N1 stage 2: what a harness builds beyond its kind (recorded in the descriptor's options; --load reads them back).
@@ -439,7 +429,7 @@ void underworld_orders(sim::SimHost& h, uint8_t player, uint64_t frame) {
 
 class SyntheticHarness final : public Harness {
 public:
-    explicit SyntheticHarness(bool story) : story_(story && sim::SimHost::story_supported()) {}
+    explicit SyntheticHarness(bool story) : story_(story) {}
     bool init(std::string& err) {
         files_.add("Data\\XML\\GameObjectFiles.xml", "<GameObjectFiles><File>SaveTest.xml</File></GameObjectFiles>\n");
         files_.add("Data\\XML\\SaveTest.xml", syn::kTypesXml);
@@ -512,7 +502,7 @@ private:
 };
 
 // ------------------------------------------------------------------------------------------- galactic (FoC data)
-#ifdef ALAMO_SAVE_RUN_GALACTIC
+#ifdef ALAMO_SIM_HAVE_BATTLES
 class GalacticHarness final : public Harness {
 public:
     // 1 = loaded, 0 = no data (skip), -1 = error.
@@ -521,16 +511,6 @@ public:
         ho_ = ho;
         if (ho_.battles != "auto" && ho_.battles != "fight" && ho_.battles != "fight-all") {
             err = "galactic: --battles " + ho_.battles + " (auto | fight | fight-all[+anim])";
-            return -1;
-        }
-#ifndef ALAMO_SIM_HAVE_ANIM
-        if (ho_.anim) {
-            err = "galactic: this build has no animation (engine/anim)";
-            return -1;
-        }
-#endif
-        if (ho_.story && !sim::SimHost::story_supported()) {
-            err = "galactic: --story needs engine/lua";
             return -1;
         }
         args_ = game_args;
@@ -593,7 +573,6 @@ public:
             gcfg_.players.push_back({static_cast<int32_t>(p), type, kNormal});
             ai_types_[p] = type;
         }
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
         if (ho_.battles != "auto") {  // N1 stage 2: the tactical AI of fought battles (as skirmish_run.cpp foc_session)
             tai_ = std::make_shared<sim::TacticalAiSetup>();
             sim::load_tactical_ai_data(*tai_, *files_, &db_.constants(), lister);  // plans, difficulties, GameConstants
@@ -603,7 +582,6 @@ public:
             tai_->files = files_.get();
             ho_.flags.apply_ai(*tai_);  // #1515
         }
-#endif
         if (ho_.story && !cdef) {
             err = "galactic: --story: campaign '" + campaign_ + "' has no definition";
             return -1;
@@ -635,19 +613,10 @@ public:
         so.story = ho_.story;  // N1 stage 2: the campaign's story plot sets (as map_run.cpp story_run), before the battles
         so.story_before_battles = true;
         so.story_required = true;
-#ifdef ALAMO_SIM_HAVE_ANIM
         so.animation = ho_.anim;
         so.animation_crc = true;
-#endif
-        sim::CampaignBattleOptions& bo = so.battle;
-        bo.conflict.human_choice = ho_.battles == "auto" ? galactic::BattleChoice::AutoResolve : galactic::BattleChoice::Fight;
-        bo.conflict.fight_ai_battles = ho_.battles == "fight-all";
-        bo.tactical = ho_.battles != "auto";
-        bo.battle.settings = ho_.flags.battle;  // #1515
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+        sim::campaign_run(so, *files_, ho_.battles, ho_.flags.battle);
         so.tactical_ai = tai_;
-#endif
-        so.map_loader = sim::CampaignBattles::file_map_loader(*files_);
         so.galactic_resolver = false;
         so.galactic_ai = true;
         sim::GalacticAiStart& ga = so.galactic_ai_start;
@@ -667,19 +636,13 @@ public:
             return true;
         };
         hooks.battle_options = [this](sim::SimHost&, galactic::GalacticSim&, sim::CampaignBattleOptions& b) {
-            sim::load_tactical_systems(*files_, rules_, &db_.constants(), b, alamo::headless::clash_speech_frames(*files_));
-            // the random map picker's candidate table (CU8F_T03_T05_RE §1.1), built on the first pick [port].
-            b.map_candidate_source = sim::map_candidate_source(*files_, [v = &files_->vfs()](std::string_view g, bool mod) {
-                return v->list(g, mod ? vfs::Vfs::kLayerMod : vfs::Vfs::kLayerBase | vfs::Vfs::kLayerMeg);
-            });
+            sim::load_battle_data(b, *files_, rules_, db_.constants(), &files_->vfs(), alamo::headless::clash_speech_frames(*files_));
             return true;
         };
         sim::SessionParts parts;
         parts.host = &s->host;
         parts.battles = &s->battles;
-#ifdef ALAMO_SIM_HAVE_ANIM
         parts.animation = &s->anim;
-#endif
         parts.galactic_ai = &s->world;
         sim::SessionInputs in;
         in.types = &types_;
@@ -729,9 +692,7 @@ public:
 
 private:
     HarnessOptions ho_;
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     std::shared_ptr<sim::TacticalAiSetup> tai_;
-#endif
     std::string root_, campaign_;
     std::vector<std::string> args_;
     std::unique_ptr<vfs::ModEnvironment> files_;
@@ -774,9 +735,7 @@ public:
         sim::SessionParts parts;  // skirmish_save_start builds the session into the session's slots
         parts.host = &s->host;
         parts.battles = &s->battles;
-#ifdef ALAMO_SIM_HAVE_ANIM
         parts.animation = &s->anim;
-#endif
         if (!skirmish_save_start(*data_, parts, *s->js, cfg, ho_.anim, ho_.flags, s->skirmish, err)) return nullptr;
         s->after_tick = s->skirmish.after_tick;
         if (sim::GalacticMode* g = s->host->galactic_mode()) s->gs = g->sim();
@@ -822,7 +781,7 @@ std::unique_ptr<Harness> make_harness(std::string_view kind, const HarnessOption
         return h;
     }
     if (kind == "hotm" || kind == "galactic") {
-#ifdef ALAMO_SAVE_RUN_GALACTIC
+#ifdef ALAMO_SIM_HAVE_BATTLES
         auto h = std::make_unique<GalacticHarness>();
         const int r = h->init(ho.game_dir, ho.game_args, kind == "hotm" ? std::string() : ho.campaign, ho, err);
         if (r == 0) {
@@ -834,7 +793,7 @@ std::unique_ptr<Harness> make_harness(std::string_view kind, const HarnessOption
         return h;
 #else
         skip = true;
-        err = "this build has no galactic AI (engine/ai + engine/lua) or no S10 battles";
+        err = "this build has no S10 battles";
         return nullptr;
 #endif
     }
@@ -1006,65 +965,73 @@ std::unique_ptr<Harness> harness_for_save(const sim::SessionDescriptor& d, const
     }
     ho.anim = d.option("anim") == "1";
     if (d.kind == "skirmish") ho.map = d.option("map");
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (d.option("ai_lane") == "1") {  // a save of an AI-lane session loads into one (its worlds keep the saved k_ai)
         ho.flags.ai_lane = true;
         if (const std::string k = d.option("k_ai"); !k.empty()) ho.flags.k_ai = static_cast<uint32_t>(std::stoul(k));
     }
-#endif
     return make_harness(kind, ho, skip, err);
 }
 
 // --load FILE [--ticks K] [--crc-out F] [--replay F] [--record-orders F]
 int load_mode(const SaveRunOptions& opt) {
     std::string err;
-    SaveFile save;
-    if (!SaveFile::read_file(opt.load_file, save, &err)) {
-        std::fprintf(stderr, "load: %s\n", err.c_str());
+    std::unique_ptr<SaveSessionSource> src;
+    const int opened = open_save_source(opt.load_file, opt.game_dir, opt.game_args, opt.flags, src, err);
+    if (opened != 1) {
+        std::fprintf(stderr, "load: %s%s\n", err.c_str(), opened == 0 ? ": skipped" : "");
+#ifdef ALAMO_DEV_TOOLS
+        if (!opt.diagnostics.visual_log.empty() || !opt.diagnostics.divergence.empty()) return 1;
+#endif
+        return opened == 0 ? 0 : 1;
+    }
+    std::printf("load: %s (tick %" PRIu64 "): %s\n", opt.load_file.c_str(), src->save_tick(), src->describe().c_str());
+    commands::CommandRecording replay, record;
+    if (!opt.replay.empty() && !commands::CommandRecording::load(opt.replay, replay, &err)) {
+        std::fprintf(stderr, "replay: %s\n", err.c_str());
         return 1;
     }
-    sim::SessionDescriptor d;
-    if (!sim::read_session(save, d, &err)) {
-        std::fprintf(stderr, "load: %s\n", err.c_str());
-        return 1;
+    const auto* orders = opt.replay.empty() ? nullptr : &replay;
+#ifdef ALAMO_DEV_TOOLS
+    if (!opt.diagnostics.divergence.empty()) {
+        return compare_sessions(opt, [&](bool right, std::string& why) {
+            return src->load(right ? opt.diagnostics.against_workers : opt.workers, orders, nullptr, why);
+        });
     }
-    std::printf("load: %s (tick %" PRIu64 "): %s session '%s', seed %u, written by %s\n", opt.load_file.c_str(), save.tick, d.kind.c_str(),
-                d.campaign.c_str(), d.seed, d.writer.c_str());
-    bool skip = false;
-    auto hz = harness_for_save(d, opt.game_dir, opt.game_args, opt.flags, skip, err);
-    if (!hz) {
-        std::printf("load: %s%s\n", err.c_str(), skip ? ": skipped" : "");
-        return skip ? 0 : 1;
-    }
-    auto s = hz->build(d.seed, opt.workers, err);
+    visual_log::Capture capture;
+#endif
+    auto s = src->load(opt.workers, orders, opt.record_orders.empty() ? nullptr : &record, err);
     if (!s) {
         std::fprintf(stderr, "load: %s\n", err.c_str());
         return 1;
     }
-    sim::LoadReport rep;
-    const bool ok = s->host->load(save, &err, &rep);
-    std::printf("load: %s\n", rep.text().c_str());
-    if (!ok) return 1;
-    const commands::SavePoint at = save_point(save);
-    commands::CommandRecording replay, record;
-    if (!opt.replay.empty()) {
-        if (!commands::CommandRecording::load(opt.replay, replay, &err) || !s->host->replay_after_load(&replay, at, &err)) {
-            std::fprintf(stderr, "replay: %s\n", err.c_str());
+    if (orders)
+        std::printf("replaying %s (%zu commands%s)\n", opt.replay.c_str(), replay.command_count(), replay.from_save ? ", from this save" : "");
+#ifdef ALAMO_DEV_TOOLS
+    if (!opt.diagnostics.visual_log.empty()) capture.start(replay_settings(opt.flags));
+#endif
+    for (uint64_t i = 0; i < opt.ticks; ++i) {
+        ALAMO_VISUAL_LOG(visual_log::set_tick(s->frame() + 1));
+        if (!s->tick(err)) {
+            std::fprintf(stderr, "load: %s\n", err.c_str());
             return 1;
         }
-        std::printf("replaying %s (%zu commands%s)\n", opt.replay.c_str(), replay.command_count(), replay.from_save ? ", from this save" : "");
     }
-    if (!opt.record_orders.empty()) s->host->record_after_load(&record, at);
-    if (!run_ticks(*s, opt.ticks, err)) {
-        std::fprintf(stderr, "load: %s\n", err.c_str());
+    std::printf("load: ran %" PRIu64 " ticks to %" PRIu64 ", final CRC %016" PRIx64 "\n", opt.ticks, s->frame(),
+                final_crc(s->crc_log()));
+    if (s->replay_failures()) {
+        std::fprintf(stderr, "replay: %zu recorded commands failed to insert\n", s->replay_failures());
         return 1;
     }
-    std::printf("load: ran %" PRIu64 " ticks to %" PRIu64 ", final CRC %016" PRIx64 "\n", opt.ticks, s->host->frame(),
-                final_crc(s->host->crc_log()));
-    if (!opt.replay.empty() && s->host->pipeline().replay_failures() != 0) {
-        std::fprintf(stderr, "replay: %zu recorded commands failed to insert\n", s->host->pipeline().replay_failures());
-        return 1;
+    if (!write_crc(s->crc_log(), opt.crc_out, "loaded " + opt.load_file + " at tick " + std::to_string(src->save_tick()))) return 1;
+#ifdef ALAMO_DEV_TOOLS
+    if (!opt.diagnostics.visual_log.empty()) {
+        s.reset();  // join background AI before sealing the log
+        if (!capture.save(opt.diagnostics.visual_log, src->save_digest(), replay.to_bytes(), err)) {
+            std::fprintf(stderr, "visual-log: %s\n", err.c_str());
+            return 1;
+        }
     }
+#endif
     if (!opt.record_orders.empty()) {
         if (!record.save(opt.record_orders, &err)) {
             std::fprintf(stderr, "record-orders: %s\n", err.c_str());
@@ -1072,30 +1039,28 @@ int load_mode(const SaveRunOptions& opt) {
         }
         std::printf("wrote %s (%zu commands, continues the save)\n", opt.record_orders.c_str(), record.command_count());
     }
-    return write_crc(s->host->crc_log(), opt.crc_out, "loaded " + opt.load_file + " at tick " + std::to_string(save.tick)) ? 0 : 1;
+    return 0;
 }
 
 std::string quoted(const std::string& s) {
     return "\"" + s + "\"";
 }
 
-// Runs `self --load FILE ...` in a new process; its CRC log goes to crc_path.
-int run_child(const SaveRunOptions& opt, const std::string& crc_path) {
+// Runs `self --load FILE ...` in a new process, capturing its combined output; its CRC log goes to crc_path.
+int run_child(const SaveRunOptions& opt, const std::string& crc_path, std::string& output) {
+    output.clear();
     std::string cmd = quoted(opt.self) + " --load " + quoted(opt.save_file) + " --ticks " + std::to_string(opt.ticks) + " --crc-out " +
                       quoted(crc_path) + " --workers " + std::to_string(opt.workers) + " --quiet";
     if (!opt.game_dir.empty()) cmd += " --game " + quoted(opt.game_dir);
     for (const std::string& a : opt.game_args) cmd += " " + quoted(a);
-#ifdef _WIN32
+    cmd += " 2>&1";
     cmd = "\"" + cmd + "\"";  // cmd.exe /c strips one outer pair of quotes
-#endif
-    std::fflush(stdout);
-    std::fflush(stderr);
-#ifdef _WIN32
-    // #338: the paths are UTF-8 (main reads the arguments wide); the narrow std::system would read them in the ANSI code page
-    return _wsystem(alamo::host_wide(cmd).c_str());
-#else
-    return std::system(cmd.c_str());
-#endif
+    // #338: the paths are UTF-8 (main reads the arguments wide); narrow _popen would read them in the ANSI code page
+    FILE* pipe = _wpopen(alamo::host_wide(cmd).c_str(), L"rt");
+    if (!pipe) return -1;
+    char buf[4096];
+    for (size_t n; (n = std::fread(buf, 1, sizeof buf, pipe)) > 0;) output.append(buf, n);
+    return _pclose(pipe);
 }
 
 // #963: the known differences of the check's chunk comparisons, each filed as a sub-issue of #909: printed, not failed.
@@ -1160,192 +1125,237 @@ struct SaveDiffs {
     }
 };
 
-// --save-session KIND --save-check --save-at T FILE --ticks K
+// --save-session KIND --save-check / --save-check-fast --save-at T FILE --ticks K
 int check_mode(Harness& hz, const SaveRunOptions& opt) {
     std::string err;
     bool ok = true;
-    auto fail = [&ok](const std::string& m) {
-        std::printf("FAIL %s\n", m.c_str());
-        ok = false;
-    };
-    // A: the original run, recording its scheduled commands from tick 0.
+    auto fail = [&ok](const std::string& m) { std::printf("FAIL %s\n", m.c_str()); ok = false; };
+    // Serial prefix: build A, run 0..T, write opt.save_file, and check the seed+1 descriptor refusal.
     commands::CommandRecording rec_a;
     SaveFile save;
-    CrcRecord at_save;
-    CrcLog log_a;
-    SimRng rng_save, rng_end;  // N1 stage 2: the synced RNG at the save tick / at T+K
-    std::map<uint64_t, SaveFile> later;            // #963: the original's saves at the checkpoints after T
-    std::map<uint64_t, std::string> later_refused;  // #963: and why saving was refused at the others
     const std::string fixture = save_fixture(opt.save_file);
-    {
-        auto a = hz.build(opt.seed, opt.workers, err);
-        if (!a) {
-            std::fprintf(stderr, "check: %s\n", err.c_str());
-            return 1;
-        }
-        a->host->record_to(&rec_a);
-        if (!run_to_save(*a, opt.save_at, opt.save_when, save, err) || !save.write_file(opt.save_file, &err)) {
-            std::fprintf(stderr, "check: %s\n", err.c_str());
-            return 1;
-        }
-        at_save = a->host->crc_log().records.back();
-        rng_save = a->host->random().synced();
-        // #963: the original never loads; its saves at the later checkpoints are what the loaded run's must equal (saving
-        // changes nothing: C, D and E, which do not save, compare their CRCs with this run's).
-        for (const uint64_t c : compare_ticks(save.tick, opt.ticks)) {
-            if (!run_ticks(*a, c - a->host->frame(), err)) {
-                std::fprintf(stderr, "check: %s\n", err.c_str());
-                return 1;
-            }
-            SaveFile f;
-            std::string why;
-            if (save_now(*a, f, why)) later.emplace(c, std::move(f));
-            else later_refused.emplace(c, why);
-        }
-        log_a = records_from(a->host->crc_log(), save.tick);
-        rng_end = a->host->random().synced();
-        std::printf("A original: saved tick %" PRIu64 " (%zu chunks, %zu bytes, CRC %016" PRIx64 "), ran to %" PRIu64 ", %zu scheduled "
-                    "commands, final CRC %016" PRIx64 "\n",
-                    save.tick, save.chunks().size(), save_bytes(save), at_save.combined, a->host->frame(), rec_a.command_count(),
-                    final_crc(log_a));
-        if (a->gs) {  // what the session did (planets / credits per player at the end)
-            std::string line = "  end state: frame " + std::to_string(a->gs->frame()) + ", planets/credits";
-            for (size_t p = 0; p < a->gs->players().size(); ++p)
-                line += " p" + std::to_string(p) + "=" + std::to_string(a->gs->planets_owned(static_cast<int32_t>(p))) + "/" +
-                        std::to_string(static_cast<int64_t>(a->gs->credits(static_cast<int32_t>(p))));
-            std::printf("%s\n", line.c_str());
-        }
+    auto a = hz.build(opt.seed, opt.workers, err);
+    if (!a) { std::printf("check: %s\n", err.c_str()); return 1; }
+    const bool check_fast = opt.check_mode == SaveCheckMode::Fast;
+    if (!check_fast) a->host->record_to(&rec_a);
+    if (!run_to_save(*a, opt.save_at, opt.save_when, save, err) || !save.write_file(opt.save_file, &err)) {
+        std::printf("check: %s\n", err.c_str());
+        return 1;
     }
+    const CrcRecord at_save = a->host->crc_log().records.back();
+    const SimRng rng_save = a->host->random().synced();
     const uint64_t T = save.tick;
-    const commands::SavePoint at = save_point(save);
+    const commands::SavePoint at = check_fast ? commands::SavePoint{} : save_point(save);
+    const std::vector<uint64_t> checkpoints = compare_ticks(T, opt.ticks);
 
     // A session with another seed must refuse the save (descriptor check, nothing read).
+    std::string seed_out;
+    bool seed_ok = true;
     {
-        auto r = hz.build(opt.seed + 1u, opt.workers, err);
+        std::string serr, e;
+        auto r = hz.build(opt.seed + 1u, opt.workers, serr);
         sim::LoadReport rep;
-        std::string e;
-        if (!r) fail("check: " + err);
-        else if (r->host->load(save, &e, &rep) || rep.descriptor_error.empty()) fail("a session with seed+1 accepted the save");
-        else std::printf("seed+1 session: refused (%s)\n", rep.descriptor_error.c_str());
+        if (!r) { seed_out = "FAIL check: " + serr + "\n"; seed_ok = false; }
+        else if (r->host->load(save, &e, &rep) || rep.descriptor_error.empty()) {
+            seed_out = "FAIL a session with seed+1 accepted the save\n";
+            seed_ok = false;
+        } else seed_out = "seed+1 session: refused (" + rep.descriptor_error + ")\n";
     }
 
-    // B: load into a fresh session in this process.
-    auto b = hz.build(opt.seed, opt.workers, err);
-    if (!b) {
-        std::fprintf(stderr, "check: %s\n", err.c_str());
-        return 1;
+    auto run_checkpoints = [&](Session& s, std::map<uint64_t, SaveFile>& out, std::map<uint64_t, std::string>& refused,
+                               std::string& terr) -> bool {
+        for (const uint64_t c : checkpoints) {
+            if (!run_ticks(s, c - s.host->frame(), terr)) return false;
+            SaveFile f;
+            std::string why;
+            if (save_now(s, f, why)) out.emplace(c, std::move(f));
+            else refused.emplace(c, why);
+        }
+        return true;
+    };
+    struct ReplayRun {
+        std::string err, tick_err;
+        CrcLog log;
+        size_t commands = 0, replay_failures = 0;
+    };
+    auto run_replay = [&](const commands::CommandRecording& rec) -> ReplayRun {
+        ReplayRun r;
+        r.commands = rec.command_count();
+        std::string e;
+        auto s = hz.build(opt.seed, opt.workers, e);
+        if (!s || !s->host->load(save, &e)) { r.err = e; return r; }
+        if (!s->host->replay_after_load(&rec, at, &e)) { r.err = "replay_from_save refused: " + e; return r; }
+        if (!run_ticks(*s, opt.ticks, e)) r.tick_err = e;
+        r.log = s->host->crc_log();
+        r.replay_failures = s->host->pipeline().replay_failures();
+        return r;
+    };
+
+    // #2439: 3 concurrent post-save lanes (each Session built, ticked and destroyed on its own thread for LuaVm):
+    // Lane 1 (main): A T..T+K + E; Lane 2: B load + resave + T..T+K + D; Lane 3: C fresh process --load (--save-check-fast skips C, D, E).
+    // Serial fallback when profiling is enabled; C stays serial for synthetic skirmish (shared %TEMP% data folder).
+    std::string a_err, a_end_state;
+    uint64_t a_end_frame = T;
+    CrcLog log_a;
+    SimRng rng_end;
+    std::map<uint64_t, SaveFile> later;
+    std::map<uint64_t, std::string> later_refused;
+    ReplayRun re;
+    auto run_lane_a_e = [&] {
+        if (!run_checkpoints(*a, later, later_refused, a_err)) { a.reset(); return; }
+        log_a = records_from(a->host->crc_log(), T);
+        rng_end = a->host->random().synced();
+        a_end_frame = a->host->frame();
+        if (a->gs) {
+            a_end_state = "  end state: frame " + std::to_string(a->gs->frame()) + ", planets/credits";
+            for (size_t p = 0; p < a->gs->players().size(); ++p)
+                a_end_state += " p" + std::to_string(p) + "=" + std::to_string(a->gs->planets_owned(static_cast<int32_t>(p))) + "/" +
+                               std::to_string(static_cast<int64_t>(a->gs->credits(static_cast<int32_t>(p))));
+        }
+        a.reset();
+        if (!check_fast) re = run_replay(rec_a);
+    };
+
+    struct {
+        std::string build_err, load_err, resave_read_err, tick_err;
+        bool rng_save_ok = false, loaded = false;
+        sim::LoadReport rep;
+        std::vector<std::string> differing;
+        SaveDiffs resave;
+        std::map<uint64_t, SaveFile> later;
+        std::map<uint64_t, std::string> later_refused;
+        CrcLog log;
+        SimRng rng_end;
+        ReplayRun d;
+    } rb;
+    auto run_lane_b = [&] {
+        auto b = hz.build(opt.seed, opt.workers, rb.build_err);
+        if (!b) return;
+        rb.loaded = b->host->load(save, &rb.load_err, &rb.rep);
+        rb.rng_save_ok = (b->host->random().synced() == rng_save);
+        if (!rb.rep.descriptor_error.empty()) return;
+        if (!rb.loaded) {
+            const CrcRegistry& reg = b->host->crc_registry();
+            for (CrcRegistry::SystemId i = 0; i < reg.size() && i < at_save.systems.size(); ++i)
+                if (reg.hash_system(i) != at_save.systems[i]) rb.differing.push_back(reg.name(i));
+            return;
+        }
+        // #963: B saved again before any tick must equal the file it loaded from, chunk by chunk.
+        SaveFile file, again;
+        std::string why;
+        if (!SaveFile::read_file(opt.save_file, file, &why)) rb.resave_read_err = why;
+        else if (!save_now(*b, again, why)) { ++rb.resave.compared; rb.resave.note(T, {"(save)", "refused: " + why}); }
+        else rb.resave.add(T, file, again);
+        commands::CommandRecording rec_b;
+        if (!check_fast) b->host->record_after_load(&rec_b, at);
+        (void)run_checkpoints(*b, rb.later, rb.later_refused, rb.tick_err);
+        rb.log = b->host->crc_log();
+        rb.rng_end = b->host->random().synced();
+        b.reset();
+        if (!check_fast) rb.d = run_replay(rec_b);
+    };
+
+    struct {
+        int rc = -1;
+        bool log_ok = false;
+        std::string child_out, log_err;
+        CrcLog log;
+    } rc;
+    auto run_lane_c = [&] {
+        const std::string crc_c = opt.save_file + ".load.crc";
+        rc.rc = run_child(opt, crc_c, rc.child_out);
+        if (rc.rc == 0) rc.log_ok = CrcLog::load(crc_c, rc.log, &rc.log_err);
+    };
+
+    const bool parallel = !profile::enabled();
+    const bool parallel_c = !check_fast && parallel && !(opt.session == "skirmish" && opt.campaign == "synthetic");
+    std::fflush(stdout);
+    {
+        std::jthread tb, tc;
+        if (parallel) {
+            tb = std::jthread(run_lane_b);
+            if (parallel_c) tc = std::jthread(run_lane_c);
+        }
+        run_lane_a_e();
     }
-    sim::LoadReport rep;
-    std::string load_err;
-    const bool loaded = b->host->load(save, &load_err, &rep);
-    if (!(b->host->random().synced() == rng_save)) fail("B: the synced RNG after the load differs from the original's at the save tick");
+    if (!parallel && a_err.empty()) run_lane_b();
+    if (!check_fast && !parallel_c && a_err.empty() && rb.build_err.empty() && rb.rep.descriptor_error.empty() && rb.loaded) run_lane_c();
+
+    // Flush diagnostics and check results in deterministic order: A, seed+1, B, C, D, E.
+    if (!a_err.empty()) { std::printf("check: %s\n", a_err.c_str()); return 1; }
+    std::printf("A original: saved tick %" PRIu64 " (%zu chunks, %zu bytes, CRC %016" PRIx64 "), ran to %" PRIu64 ", %zu scheduled "
+                "commands, final CRC %016" PRIx64 "\n",
+                T, save.chunks().size(), save_bytes(save), at_save.combined, a_end_frame, rec_a.command_count(), final_crc(log_a));
+    if (!a_end_state.empty()) std::printf("%s\n", a_end_state.c_str());
+    std::printf("%s", seed_out.c_str());
+    if (!seed_ok) ok = false;
+
+    if (!rb.build_err.empty()) { std::printf("check: %s\n", rb.build_err.c_str()); return 1; }
+    if (!rb.rng_save_ok) fail("B: the synced RNG after the load differs from the original's at the save tick");
     else std::printf("B load: synced RNG equals the original's at the save tick (state %08x, %" PRIu64 " draws)\n", rng_save.state(),
                      rng_save.draws());
-    std::printf("B load: %s\n", rep.text().c_str());
-    if (!rep.descriptor_error.empty()) {
-        fail("load refused its own save: " + rep.descriptor_error);
-        return 1;
-    }
-    std::vector<std::string> failing = rep.failed;
-    failing.insert(failing.end(), rep.missing.begin(), rep.missing.end());
-    failing.insert(failing.end(), rep.unexpected.begin(), rep.unexpected.end());
+    std::printf("B load: %s\n", rb.rep.text().c_str());
+    if (!rb.rep.descriptor_error.empty()) { fail("load refused its own save: " + rb.rep.descriptor_error); return 1; }
+    std::vector<std::string> failing = rb.rep.failed;
+    failing.insert(failing.end(), rb.rep.missing.begin(), rb.rep.missing.end());
+    failing.insert(failing.end(), rb.rep.unexpected.begin(), rb.rep.unexpected.end());
     if (!failing.empty()) fail("chunks failed to load: " + join(failing));
-
-    if (!loaded) {
-        fail("load failed: " + load_err);
-        // Diagnostic: the CRC systems whose loaded state already differs from the original's at the save tick.
-        const CrcRegistry& reg = b->host->crc_registry();
-        std::vector<std::string> differing;
-        for (CrcRegistry::SystemId i = 0; i < reg.size() && i < at_save.systems.size(); ++i)
-            if (reg.hash_system(i) != at_save.systems[i]) differing.push_back(reg.name(i));
-        std::printf("tick %" PRIu64 " CRC systems differing from the save: %s\n", T, differing.empty() ? "(none)" : join(differing, " ").c_str());
+    if (!rb.loaded) {
+        fail("load failed: " + rb.load_err);
+        std::printf("tick %" PRIu64 " CRC systems differing from the save: %s\n", T,
+                    rb.differing.empty() ? "(none)" : join(rb.differing, " ").c_str());
         std::printf("save check (%s): FAILED\n", opt.session.c_str());
         return 1;
     }
-
-    // #963: B saved again before any tick is the file it was loaded from, chunk by chunk (catches what a load leaves of the
-    // rebuild's setup and a read that does not match its write).
-    {
-        SaveDiffs resave;
-        SaveFile file, again;
-        std::string why;
-        if (!SaveFile::read_file(opt.save_file, file, &why)) fail("B: reading back " + opt.save_file + ": " + why);
-        else if (!save_now(*b, again, why)) {
-            ++resave.compared;
-            resave.note(T, {"(save)", "refused: " + why});
-        } else resave.add(T, file, again);
-        for (const std::string& c : resave.report(fixture, "B re-saved before a tick vs the file"))
-            fail("B re-save: chunk '" + c + "' differs (not a known difference)");
-    }
-
-    // Every chunk loaded: B continues to T+K recording its orders as a stream continuing the save. #963: at each of the
-    // original's later checkpoints B saves too, and its save equals the original's chunk by chunk (catches unsaved state
-    // that drives the simulation, hashed or not).
-    commands::CommandRecording rec_b;
-    b->host->record_after_load(&rec_b, at);
+    if (!rb.resave_read_err.empty()) fail("B: reading back " + opt.save_file + ": " + rb.resave_read_err);
+    for (const std::string& c : rb.resave.report(fixture, "B re-saved before a tick vs the file"))
+        fail("B re-save: chunk '" + c + "' differs (not a known difference)");
+    if (!rb.tick_err.empty()) fail("B: " + rb.tick_err);
     {
         SaveDiffs delayed;
-        for (const uint64_t c : compare_ticks(T, opt.ticks)) {
-            if (!run_ticks(*b, c - b->host->frame(), err)) {
-                fail("B: " + err);
-                break;
-            }
-            SaveFile f;
-            std::string why;
-            const bool saved = save_now(*b, f, why);
-            const auto it = later.find(c);
-            if (saved && it != later.end()) delayed.add(c, it->second, f);
-            else if (saved || it != later.end()) {
+        for (const uint64_t c : checkpoints) {
+            const auto bit = rb.later.find(c);
+            const auto brit = rb.later_refused.find(c);
+            if (bit == rb.later.end() && brit == rb.later_refused.end()) break;
+            const auto ait = later.find(c);
+            if (bit != rb.later.end() && ait != later.end()) delayed.add(c, ait->second, bit->second);
+            else if (bit != rb.later.end() || ait != later.end()) {
                 ++delayed.compared;
-                delayed.note(c, {"(save)", saved ? "allowed, refused in the original (" + later_refused[c] + ")"
-                                                 : "refused (" + why + "), allowed in the original"});
+                delayed.note(c, {"(save)", bit != rb.later.end() ? "allowed, refused in the original (" + later_refused[c] + ")"
+                                                                 : "refused (" + brit->second + "), allowed in the original"});
             }
         }
         for (const std::string& c : delayed.report(fixture, "B saves after the load vs the original's (never loaded)"))
             fail("B later save: chunk '" + c + "' differs (not a known difference)");
     }
     {
-        const auto d = first_divergence(log_a, b->host->crc_log());
+        const auto d = first_divergence(log_a, rb.log);
         std::printf("B in-process load vs original, ticks %" PRIu64 "..%" PRIu64 ": %s\n", T, T + opt.ticks, d.message.c_str());
         if (d.diverged) fail("B diverged");
-        if (!(b->host->random().synced() == rng_end)) fail("B: the synced RNG at T+K differs from the original's");
+        if (!(rb.rng_end == rng_end)) fail("B: the synced RNG at T+K differs from the original's");
     }
-    b.reset();
 
-    // C: a fresh process loads the file.
-    {
-        const std::string crc_c = opt.save_file + ".load.crc";
-        const int rc = run_child(opt, crc_c);
-        CrcLog log_c;
-        if (rc != 0) fail("fresh process exited with " + std::to_string(rc));
-        else if (!CrcLog::load(crc_c, log_c, &err)) fail("fresh process CRC log: " + err);
+    if (!check_fast) {
+        if (!rc.child_out.empty()) std::printf("%s", rc.child_out.c_str());
+        if (rc.rc != 0) fail("fresh process exited with " + std::to_string(rc.rc));
+        else if (!rc.log_ok) fail("fresh process CRC log: " + rc.log_err);
         else {
-            const auto d = first_divergence(log_a, log_c);
+            const auto d = first_divergence(log_a, rc.log);
             std::printf("C fresh process load vs original: %s\n", d.message.c_str());
             if (d.diverged) fail("C diverged");
         }
-    }
 
-    // D / E: replay from the save, a stream recorded after the load (B) and the original's full tick-0 stream (A).
-    auto replay_check = [&](const char* label, const commands::CommandRecording& rec) {
-        std::string e;
-        auto s = hz.build(opt.seed, opt.workers, e);
-        if (!s || !s->host->load(save, &e)) {
-            fail(std::string(label) + ": " + e);
-            return;
-        }
-        if (!s->host->replay_after_load(&rec, at, &e)) {
-            fail(std::string(label) + ": replay_from_save refused: " + e);
-            return;
-        }
-        if (!run_ticks(*s, opt.ticks, e)) fail(std::string(label) + ": " + e);
-        const auto d = first_divergence(log_a, s->host->crc_log());
-        std::printf("%s (%zu commands): %s\n", label, rec.command_count(), d.message.c_str());
-        if (d.diverged) fail(std::string(label) + " diverged");
-        if (s->host->pipeline().replay_failures() != 0) fail(std::string(label) + ": recorded commands failed to insert");
-    };
-    replay_check("D load + replay of the stream recorded after the load", rec_b);
-    replay_check("E load + replay of the original's tick-0 stream", rec_a);
+        auto report_replay = [&](const char* label, const ReplayRun& rr) {
+            if (!rr.err.empty()) { fail(std::string(label) + ": " + rr.err); return; }
+            if (!rr.tick_err.empty()) fail(std::string(label) + ": " + rr.tick_err);
+            const auto d = first_divergence(log_a, rr.log);
+            std::printf("%s (%zu commands): %s\n", label, rr.commands, d.message.c_str());
+            if (d.diverged) fail(std::string(label) + " diverged");
+            if (rr.replay_failures != 0) fail(std::string(label) + ": recorded commands failed to insert");
+        };
+        report_replay("D load + replay of the stream recorded after the load", rb.d);
+        report_replay("E load + replay of the original's tick-0 stream", re);
+    }
 
     std::printf("save check (%s, save at %" PRIu64 ", +%" PRIu64 " ticks): %s\n", opt.session.c_str(), T, opt.ticks, ok ? "OK" : "FAILED");
     return ok ? 0 : 1;
@@ -1359,6 +1369,7 @@ namespace {
 class LoadedSessionImpl final : public LoadedSession {
 public:
     explicit LoadedSessionImpl(std::unique_ptr<Session> s) : s_(std::move(s)) {}
+    sim::SimHost& host() override { return *s_->host; }
     bool tick(std::string& err) override { return run_ticks(*s_, 1, err); }
     const CrcLog& crc_log() const override { return s_->host->crc_log(); }
     uint64_t frame() const override { return s_->host->frame(); }
@@ -1378,6 +1389,7 @@ public:
     commands::SavePoint at;
 
     uint64_t save_tick() const override { return save.tick; }
+    uint64_t save_digest() const override { return at.digest; }
     std::string describe() const override {
         const std::string map = d.option("map");
         return d.kind + " '" + d.campaign + "' seed " + std::to_string(d.seed) + (map.empty() ? std::string() : " map " + map);
@@ -1407,6 +1419,10 @@ int open_save_source(const std::string& save_path, const std::string& game_dir, 
     auto src = std::make_unique<SaveSessionSourceImpl>();
     if (!SaveFile::read_file(save_path, src->save, &err) || !sim::read_session(src->save, src->d, &err)) return -1;
     bool skip = false;
+#ifdef ALAMO_HEADLESS_HAVE_GAME_CORE
+    if (src->d.kind.starts_with("game."))
+        return open_game_save_source(save_path, game_dir, game_args, flags, out, err);
+#endif
     src->hz = harness_for_save(src->d, game_dir, game_args, flags, skip, err);
     if (!src->hz) return skip ? 0 : -1;
     src->at = save_point(src->save);
@@ -1432,7 +1448,11 @@ int make_save(const SaveRunOptions& opt, uint64_t& saved_tick, std::string& err)
 }
 
 int save_run(const SaveRunOptions& opt) {
-    if (!opt.load_file.empty() && !opt.check) return load_mode(opt);
+#ifdef ALAMO_DEV_TOOLS
+    if (!valid_diagnostic_paths(opt)) return 2;
+#endif
+    const bool checking = opt.check_mode != SaveCheckMode::Off;
+    if (!opt.load_file.empty() && !checking) return load_mode(opt);
     if (opt.session.empty() || !opt.save_at_set || opt.save_file.empty()) {
         std::fprintf(stderr, "save: --save-session KIND needs --save-at TICK FILE (or use --load FILE)\n");
         return 2;
@@ -1442,7 +1462,26 @@ int save_run(const SaveRunOptions& opt) {
     auto hz = make_harness(opt.session, harness_options(opt), skip, err);
     if (!hz) {
         std::printf("save-session %s: %s%s\n", opt.session.c_str(), err.c_str(), skip ? ": skipped" : "");
+#ifdef ALAMO_DEV_TOOLS
+        if (!opt.diagnostics.divergence.empty()) return 1;
+#endif
         return skip ? 0 : 1;
     }
-    return opt.check ? check_mode(*hz, opt) : save_mode(*hz, opt);
+#ifdef ALAMO_DEV_TOOLS
+    if (!opt.diagnostics.divergence.empty()) {
+        SaveFile save;
+        return compare_sessions(opt, [&](bool reload, std::string& why) -> std::unique_ptr<LoadedSession> {
+            auto s = hz->build(opt.seed, opt.workers, why);
+            if (!s) return nullptr;
+            if (reload) {
+                if (!s->host->load(save, &why)) return nullptr;
+            } else {
+                if (!run_to_save(*s, opt.save_at, opt.save_when, save, why) || !save.write_file(opt.save_file, &why)) return nullptr;
+                s->host->crc_log() = records_from(s->host->crc_log(), save.tick);
+            }
+            return std::make_unique<LoadedSessionImpl>(std::move(s));
+        });
+    }
+#endif
+    return checking ? check_mode(*hz, opt) : save_mode(*hz, opt);
 }

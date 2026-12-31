@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include "alamo/core/ascii.hpp"
+#include "alamo/objects/ability_element.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #ifdef ALAMO_GAME_HAVE_AUDIO
 #include "alamo/audio/audio_system.hpp"
@@ -15,25 +16,9 @@ namespace alamo::game {
 
 namespace {
 
-// The trimmed text of the last direct child `tag` of sub-object field `f` ("" if none).
+// A later empty element clears a line here, where retail would keep the earlier one.
 std::string_view child_text(const objects::ObjectTypeDatabase& db, objects::FieldIndex f, std::string_view tag) {
-    const objects::FieldColumns& fc = db.fields();
-    if (f >= fc.size()) return {};
-    const objects::FieldIndex end = db.types().field_end[fc.type[f]];
-    std::string_view out;
-    for (objects::FieldIndex g = f + 1; g < end && fc.depth[g] > fc.depth[f]; ++g)
-        if (fc.parent[g] == f && ascii_iequals(db.tag_name(g), tag)) out = fc.text[g];
-    return out;
-}
-
-std::string_view name_attr(const objects::ObjectTypeDatabase& db, objects::FieldIndex f) {
-    const objects::FieldColumns& fc = db.fields();
-    if (f >= fc.size()) return {};
-    for (uint32_t a = 0; a < fc.attr_count[f]; ++a) {
-        const objects::XmlAttr& at = db.attributes()[fc.attr_begin[f] + a];
-        if (ascii_iequals(at.name, "Name")) return ascii_trim(at.value);
-    }
-    return {};
+    return objects::ability_text(db, f, tag, objects::AbilityValues::Every);
 }
 
 }  // namespace
@@ -48,16 +33,16 @@ GameAudioHost::AbilitySfx GameAudioHost::ability_sfx(const objects::GameObjectTy
     std::string_view special;
     if (ability_type != 0)
         for (const objects::FieldIndex f : types.get_sub_objects(t, "Unit_Abilities_Data")) {
-            if (tactical::abilities::ability_type_from_name(ascii_trim(child_text(db, f, "Type"))) != ability_type) continue;
+            if (tactical::abilities::ability_type_from_name(child_text(db, f, "Type")) != ability_type) continue;
             have_record = true;
-            special = ascii_trim(child_text(db, f, "GUI_Activated_Ability_Name"));
+            special = child_text(db, f, "GUI_Activated_Ability_Name");
             break;
         }
     const std::span<const objects::FieldIndex> entries = types.get_sub_objects(t, "Abilities");
     objects::FieldIndex pick = objects::kNone;
     if (!special.empty()) {
         for (const objects::FieldIndex f : entries)
-            if (ascii_iequals(name_attr(db, f), special)) {
+            if (ascii_iequals(objects::ability_name(db, f), special)) {
                 pick = f;
                 break;
             }
@@ -65,8 +50,8 @@ GameAudioHost::AbilitySfx GameAudioHost::ability_sfx(const objects::GameObjectTy
         pick = entries[0];  // [port] an auto-style special without a forwarding Unit_Ability: the type's only entry
     }
     if (pick == objects::kNone) return out;
-    out.activate = std::string(ascii_trim(child_text(db, pick, "SFXEvent_Activate")));
-    out.target_affected = std::string(ascii_trim(child_text(db, pick, "SFXEvent_Target_Affected")));
+    out.activate = std::string(child_text(db, pick, "SFXEvent_Activate"));
+    out.target_affected = std::string(child_text(db, pick, "SFXEvent_Target_Affected"));
     return out;
 }
 
@@ -76,9 +61,9 @@ GameAudioHost::AbilitySfx GameAudioHost::ability_sfx_named(const objects::GameOb
     if (t >= types.size() || ability.empty()) return out;
     const objects::ObjectTypeDatabase& db = types.raw();
     for (const objects::FieldIndex f : types.get_sub_objects(t, "Abilities"))
-        if (ascii_iequals(name_attr(db, f), ability)) {
-            out.activate = std::string(ascii_trim(child_text(db, f, "SFXEvent_Activate")));
-            out.target_affected = std::string(ascii_trim(child_text(db, f, "SFXEvent_Target_Affected")));
+        if (ascii_iequals(objects::ability_name(db, f), ability)) {
+            out.activate = std::string(child_text(db, f, "SFXEvent_Activate"));
+            out.target_affected = std::string(child_text(db, f, "SFXEvent_Target_Affected"));
             break;
         }
     return out;
@@ -122,7 +107,7 @@ bool GameAudioHost::non_hero_variant_active(const objects::GameObjectTypes& type
     const objects::ObjectTypeDatabase& db = types.raw();
     const std::span<const objects::FieldIndex> recs = types.get_sub_objects(member_type, "Unit_Abilities_Data");
     for (size_t i = 0; i < recs.size() && i < 2; ++i) {
-        const uint8_t t = tactical::abilities::ability_type_from_name(ascii_trim(child_text(db, recs[i], "Type")));
+        const uint8_t t = tactical::abilities::ability_type_from_name(child_text(db, recs[i], "Type"));
         if (t != 0 && active(t)) return true;
     }
     return false;
@@ -202,9 +187,9 @@ std::string_view GameAudioHost::unit_ability_line(const objects::GameObjectTypes
     const objects::ObjectTypeDatabase& db = types.raw();
     const std::span<const objects::FieldIndex> recs = types.get_sub_objects(t, "Unit_Abilities_Data");
     for (size_t i = 0; i < recs.size(); ++i) {
-        if (tactical::abilities::ability_type_from_name(ascii_trim(child_text(db, recs[i], "Type"))) != ability_type) continue;
+        if (tactical::abilities::ability_type_from_name(child_text(db, recs[i], "Type")) != ability_type) continue;
         const size_t pick = i == 0 ? 0 : 1;  // 0x374b90(type, 0 or 1): ability #0 -> record 0, any other -> record 1
-        return pick < recs.size() ? ascii_trim(child_text(db, recs[pick], tag)) : std::string_view();
+        return pick < recs.size() ? child_text(db, recs[pick], tag) : std::string_view();
     }
     return {};
 }
@@ -214,8 +199,8 @@ std::string_view GameAudioHost::ability_record_line(const objects::GameObjectTyp
     if (t >= types.size() || ability_type == 0) return {};
     const objects::ObjectTypeDatabase& db = types.raw();
     for (const objects::FieldIndex r : types.get_sub_objects(t, "Unit_Abilities_Data"))
-        if (tactical::abilities::ability_type_from_name(ascii_trim(child_text(db, r, "Type"))) == ability_type)
-            return ascii_trim(child_text(db, r, tag));
+        if (tactical::abilities::ability_type_from_name(child_text(db, r, "Type")) == ability_type)
+            return child_text(db, r, tag);
     return {};
 }
 
@@ -228,7 +213,7 @@ std::string_view GameAudioHost::special_line(const objects::GameObjectTypes& typ
     if (t >= types.size()) return {};
     const objects::ObjectTypeDatabase& db = types.raw();
     for (const objects::FieldIndex f : types.get_sub_objects(t, "Abilities"))
-        if (ascii_iequals(db.tag_name(f), element)) return ascii_trim(child_text(db, f, field));
+        if (ascii_iequals(db.tag_name(f), element)) return child_text(db, f, field);
     return {};
 }
 

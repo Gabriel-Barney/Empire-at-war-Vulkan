@@ -5,7 +5,7 @@
 // legacy docs/re/TERRAIN_WATER_POST.md 4.3).
 //   GPU (skips without a Vulkan 1.3 device): a plane under a shadow volume whose pass leaves alpha < 1 outside the shadow
 //     (an alpha-writing overlay quad): the soft frame must equal the hard frame outside the shadow and darken the shadow.
-//   Detail options [port] (t11): output gamma over a flat frame (identity at 1, c^(1/g) otherwise, alpha kept; dithered,
+//   Detail options [port] (t11): output gamma over a flat frame (as it is at 1, c^(1/g) otherwise, alpha kept; dithered,
 //     so the frame's mean keeps the fraction of a step; stretched into a wider image), Shader detail 0 (no shadow volumes, hard darken) and Water detail
 //     (reflection / refraction targets recorded: 2 both, 1 reflection, 0 none).
 //   Real data (ALAMO_FOC_DATA): _MP_LAND_ENDOR, shadows off / hard / soft at the same camera -> logs/render_shadow_*.png; the
@@ -35,6 +35,7 @@
 #include "alamo/render/world.hpp"
 #include "alamo/rhi/rhi.hpp"
 #include "alamo/vfs/vfs.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/render/test/gpu.hpp"
 #include "alamo/render/test/pass_log.hpp"
@@ -51,7 +52,7 @@ using Offscreen = render::test::OffscreenColorOnly;  // alamo/render/offscreen.h
 
 bool frame(Gpu& g, render::Renderer& r, Offscreen& o, const render::ViewMatrices& vm, std::span<const render::Instance> inst,
            const render::RecordOptions& ro, render::DrawStats& st, const float (&clear)[4], std::span<const render::Instance> sky = {},
-           float gamma = 1.0f, bool* gamma_ok = nullptr, const render::FrameFade::Step* fade = nullptr, bool* fade_ok = nullptr) {
+           float gamma = 1.0f, const render::FrameFade::Step* fade = nullptr, bool* fade_ok = nullptr) {
     rhi::Frame* f = g.ring.begin_frame();
     if (!f) return false;
     VkCommandBuffer cmd = f->cmd();
@@ -65,7 +66,7 @@ bool frame(Gpu& g, render::Renderer& r, Offscreen& o, const render::ViewMatrices
     pt.color_after = rhi::ImageState::TransferSrc;
     const bool drawn = r.render(*f, cmd, pt, vm, inst, render::DrawMode::Lit, ro, &st, nullptr, sky);
     if (fade) {  // #66 the game's order: world, frame fade, HUD, gamma
-        const bool fok = r.apply_frame_fade(*f, cmd, o.color.handle, o.color.view, VK_FORMAT_R8G8B8A8_UNORM, {o.w, o.h},
+        const bool fok = r.apply_frame_fade(*f, cmd, o.color.handle, o.color.view, o.color.vk_format(), {o.w, o.h},
                                             rhi::ImageState::TransferSrc, rhi::ImageState::TransferSrc, fade->alpha, fade->capture);
         if (fade_ok) *fade_ok = fok;
     }
@@ -79,13 +80,13 @@ bool frame(Gpu& g, render::Renderer& r, Offscreen& o, const render::ViewMatrices
     src.before = src.after = rhi::ImageState::TransferSrc;
     rhi::CopyImage dst = src;
     dst.image = shown.color.handle;
+    dst.format = shown.color.vk_format();
     dst.before = rhi::ImageState::Undefined;
-    const bool gok = r.draw_gamma(*f, cmd, src, o.color.view, dst, shown.color.view, gamma);
-    if (gamma_ok) *gamma_ok = gok;
+    CHECK(r.draw_output(*f, cmd, src, o.color.view, dst, shown.color.view, gamma));
     VkBufferImageCopy copy{};
     copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     copy.imageExtent = {o.w, o.h, 1};
-    fn.vkCmdCopyImageToBuffer(cmd, gok ? shown.color.handle : o.color.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, o.readback.handle, 1,
+    fn.vkCmdCopyImageToBuffer(cmd, shown.color.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, o.readback.handle, 1,
                               &copy);
     const VkBufferMemoryBarrier2 hb = rhi::buffer_barrier(o.readback.handle, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                                                           VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
@@ -100,21 +101,23 @@ bool frame(Gpu& g, render::Renderer& r, Offscreen& o, const render::ViewMatrices
     return drawn;
 }
 
-// #1950 The game's present: an RGBA8 frame through gamma 2 into a BGRA8 image (rhi::Swapchain's format) of its own size and
-// of other ones (a 4:3 frame on a wide window). Every pixel is the linear blit of the gammaed frame, within the rounding and
-// the dither, and no image copy is recorded.
-void present_gamma(Gpu& g, render::Renderer& r) {
+// #1950 #1955 The game's present: a 16-bit frame through `gamma` into a swapchain image (rhi::kSwapchainFormats) of its own size
+// and of other ones (a 4:3 frame on a wide window). Every pixel is the linear blit of the gammaed frame, within the rounding and
+// the dither, and no image copy is recorded. At gamma 1 and its own size an 8-bit image gets the frame's 8-bit levels unchanged.
+void present_gamma(Gpu& g, render::Renderer& r, float gamma, rhi::Format format) {
     constexpr uint32_t kW = 8, kH = 6;
-    std::vector<uint8_t> px(static_cast<size_t>(kW) * kH * 4);
-    for (size_t i = 0; i < px.size(); ++i) px[i] = static_cast<uint8_t>(i % 4 == 3 ? 255 : (i * 97 + i * i * 13) % 256);
+    const bool ten = format == rhi::Format::RGB10A2;
+    std::vector<uint16_t> px(static_cast<size_t>(kW) * kH * 4);  // 8-bit levels
+    for (size_t i = 0; i < px.size(); ++i) px[i] = static_cast<uint16_t>(257 * (i % 4 == 3 ? 255 : (i * 97 + i * i * 13) % 256));
     rhi::Buffer staging;
-    CHECK(g.alloc.create_buffer(px.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, rhi::MemoryUsage::Upload, staging, "test.gamma_frame"));
-    std::memcpy(staging.mapped(), px.data(), px.size());
+    CHECK(g.alloc.create_buffer(px.size() * sizeof px[0], VK_BUFFER_USAGE_TRANSFER_SRC_BIT, rhi::MemoryUsage::Upload, staging, "test.gamma_frame"));
+    std::memcpy(staging.mapped(), px.data(), px.size() * sizeof px[0]);
     g.alloc.flush(staging.alloc);
     const rhi::DeviceFns& fn = g.ctx.vkd();
     for (const auto& [width, height] : {std::pair{kW, kH}, std::pair{kW * 2 + 4, kH}, std::pair{kW + 3, kH * 2 + 1}}) {
         render::Offscreen frame_image, swap;
-        CHECK(frame_image.create(g.alloc, kW, kH) && swap.create(g.alloc, width, height, VK_FORMAT_B8G8R8A8_UNORM, "test.swapchain"));
+        CHECK(frame_image.create(g.alloc, kW, kH, {.format = rhi::Format::RGBA16}) &&
+              swap.create(g.alloc, width, height, {.format = format, .name = "test.swapchain"}));
         rhi::Frame* f = g.ring.begin_frame();
         CHECK(f != nullptr);
         if (!f) return;
@@ -135,8 +138,7 @@ void present_gamma(Gpu& g, render::Renderer& r) {
         dst.format = swap.color.vk_format();
         dst.after = rhi::ImageState::TransferSrc;
         render::test::ImageCopyCounter copies(g.ctx);
-        CHECK(!r.draw_gamma(*f, cmd, src, frame_image.color.view, dst, swap.color.view, 1.0f));  // identity: left to a blit
-        CHECK(r.draw_gamma(*f, cmd, src, frame_image.color.view, dst, swap.color.view, 2.0f));
+        CHECK(r.draw_output(*f, cmd, src, frame_image.color.view, dst, swap.color.view, gamma));
         CHECK(copies.take() == 0);
         copy.imageExtent = {width, height, 1};
         fn.vkCmdCopyImageToBuffer(cmd, swap.color.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, swap.readback.handle, 1, &copy);
@@ -146,10 +148,16 @@ void present_gamma(Gpu& g, render::Renderer& r) {
         CHECK(g.ring.end_frame(*f, {}));
         g.ring.wait_idle();
         g.alloc.invalidate(swap.readback.alloc);
-        const std::vector<uint8_t> got = swap.rgba_opaque();
+        const double levels = ten ? 1023.0 : 255.0;
+        const auto got = [&](uint32_t x, uint32_t y, uint32_t c) {
+            const uint8_t* p = swap.px(x, y);
+            uint32_t word = 0;
+            std::memcpy(&word, p, sizeof word);
+            return static_cast<double>(ten ? word >> (10 * c) & 1023u : p[2 - c]);  // R in the low bits; bytes B, G, R, A
+        };
         const auto gammaed = [&](double x, double y, uint32_t c) {  // the nearest texel, clamped to the edge
             const size_t column = static_cast<size_t>(std::clamp(x, 0.0, kW - 1.0)), row = static_cast<size_t>(std::clamp(y, 0.0, kH - 1.0));
-            return 255.0 * std::sqrt(px[(row * kW + column) * 4 + c] / 255.0);
+            return levels * std::pow(px[(row * kW + column) * 4 + c] / 65535.0, 1.0 / gamma);
         };
         double worst = 0;
         for (uint32_t y = 0; y < height; ++y)
@@ -159,10 +167,10 @@ void present_gamma(Gpu& g, render::Renderer& r) {
                     const double left = std::floor(u), top = std::floor(v);
                     const double upper = std::lerp(gammaed(left, top, c), gammaed(left + 1, top, c), u - left);
                     const double lower = std::lerp(gammaed(left, top + 1, c), gammaed(left + 1, top + 1, c), u - left);
-                    worst = std::max(worst, std::fabs(got[(static_cast<size_t>(y) * width + x) * 4 + c] - std::lerp(upper, lower, v - top)));
+                    worst = std::max(worst, std::fabs(got(x, y, c) - std::lerp(upper, lower, v - top)));
                 }
-        std::printf("present gamma 2, %ux%u -> %ux%u: worst %.3f levels off the blit of the gammaed frame\n", kW, kH, width, height, worst);
-        CHECK(worst < 1.1);  // 0.5 rounding + 0.45 dither + the GPU's own rounding
+        std::printf("present gamma %.0f, %.0f levels, %ux%u -> %ux%u: worst %.3f levels off the blit of the gammaed frame\n", gamma, levels, kW, kH, width, height, worst);
+        CHECK(worst < (gamma == 1.0f && !ten && width == kW && height == kH ? 1e-9 : 1.1));  // 0.5 rounding + 0.45 dither + the GPU's own rounding
         frame_image.destroy(g.alloc);
         swap.destroy(g.alloc);
     }
@@ -359,6 +367,9 @@ void land_map(Gpu& g, [[maybe_unused]] const std::string& src_dir, const char* r
 }
 
 int run_gpu(const std::string& src_dir) {
+    const bool do_vk = alamo::test::run_vulkan_part();
+    const bool do_rvk = alamo::test::run_retail_vulkan_part();
+    if (!do_vk && !do_rvk) return 0;
     const bool strict = render::setup_validation_env(src_dir);
     {
         rhi::Loader probe;
@@ -382,15 +393,16 @@ int run_gpu(const std::string& src_dir) {
     fd.uniform_bytes = 64ull << 20;
     fd.recording_threads = jobs::JobSystem::default_worker_count() + 1;
     CHECK(g.alloc.init(g.ctx) && g.up.init(g.ctx, g.alloc) && g.ring.init(g.ctx, g.alloc, fd));
-    {   // ---- output gamma over a flat frame
+    if (do_vk) {   // ---- output gamma over a flat frame
         render::Renderer r;
         render::RendererDesc rd;
-        rd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
+        rd.color_format = render::scene_color_format(g.ctx);  // as the game: the frame stays in it until draw_output
         rd.translated = false;
         const bool ok = r.init(g.ctx, g.alloc, g.up, rd);
         CHECK(ok);
         Offscreen o;
-        CHECK(o.create(g, 64, 48));
+        const rhi::Format format = rhi::from_vk(rd.color_format);
+        CHECK(o.create(g, 64, 48, format));
         if (ok) {
             r.set_frame_ring(&g.ring);
             render::OrbitCamera cam;
@@ -398,19 +410,12 @@ int run_gpu(const std::string& src_dir) {
             const float clear[4] = {0.25f, 0.5f, 1.0f, 1.0f};
             render::RecordOptions ro;
             render::DrawStats st;
-            auto mid = [&](float gamma, bool* gok) {
-                CHECK(frame(g, r, o, v, {}, ro, st, clear, {}, gamma, gok));
+            auto mid = [&](float gamma) {
+                CHECK(frame(g, r, o, v, {}, ro, st, clear, {}, gamma));
                 return o.data() + (static_cast<size_t>(24) * 64 + 32) * 4;
             };
-            bool gok = false;
-            const uint8_t* p = mid(1.0f, &gok);
-            CHECK(!gok && std::abs(p[0] - 64) <= 1 && std::abs(p[1] - 128) <= 1 && p[2] == 255);  // identity: nothing drawn
-            p = mid(2.0f, &gok);  // brighter: c^(1/2)
-            std::printf("gamma 2: (%d,%d,%d) alpha %d\n", p[0], p[1], p[2], p[3]);
-            CHECK(render::write_png_rgba(::alamo::test::artifact_dir() + "/gamma.png", o.w, o.h,
-                                         {o.data(), static_cast<size_t>(o.w) * o.h * 4}));
-            CHECK(gok && std::abs(p[0] - 128) <= 2 && std::abs(p[1] - 180) <= 2 && p[2] == 255);
-            {   // Dithered: the frame's mean keeps the fraction of a step that one rounded value would lose (no banding).
+            // Dithered: the frame's mean keeps the fraction of a step that one rounded value would lose (no banding).
+            const auto check_mean = [&](double want0, double want1) {
                 double sum[2] = {0, 0};
                 bool two_levels = false;
                 const uint32_t n = o.w * o.h;
@@ -421,24 +426,33 @@ int run_gpu(const std::string& src_dir) {
                     two_levels = two_levels || q[0] != o.data()[0];
                     CHECK(q[2] == 255);  // an exact level (1^x) stays exact
                 }
-                const double want0 = 255.0 * std::sqrt(64.0 / 255.0), want1 = 255.0 * std::sqrt(128.0 / 255.0);  // 127.75, 180.67
-                std::printf("gamma 2 mean: %.3f (want %.3f), %.3f (want %.3f)\n", sum[0] / n, want0, sum[1] / n, want1);
-                CHECK(two_levels && std::fabs(sum[0] / n - want0) < 0.1 && std::fabs(sum[1] / n - want1) < 0.1);  // undithered: 0.25, 0.33
-            }
-            p = mid(0.5f, &gok);  // darker: c^2
-            CHECK(gok && std::abs(p[0] - 16) <= 2 && std::abs(p[1] - 64) <= 2 && p[2] == 255);
+                std::printf("mean: %.3f (want %.3f), %.3f (want %.3f)\n", sum[0] / n, want0, sum[1] / n, want1);
+                CHECK(two_levels && std::fabs(sum[0] / n - want0) < 0.1 && std::fabs(sum[1] / n - want1) < 0.1);
+            };
+            const uint8_t* p = mid(1.0f);
+            CHECK(std::abs(p[0] - 64) <= 1 && std::abs(p[1] - 128) <= 1 && p[2] == 255);
+            check_mean(63.75, 127.5);  // the frame keeps the fraction of a step
+            p = mid(2.0f);  // brighter: c^(1/2)
+            std::printf("gamma 2: (%d,%d,%d) alpha %d\n", p[0], p[1], p[2], p[3]);
+            CHECK(render::write_png_rgba(::alamo::test::artifact_dir() + "/gamma.png", o.w, o.h,
+                                         {o.data(), static_cast<size_t>(o.w) * o.h * 4}));
+            CHECK(std::abs(p[0] - 128) <= 2 && std::abs(p[1] - 180) <= 2 && p[2] == 255);
+            check_mean(255.0 * std::sqrt(0.25), 255.0 * std::sqrt(0.5));
+            p = mid(0.5f);  // darker: c^2
+            CHECK(std::abs(p[0] - 16) <= 2 && std::abs(p[1] - 64) <= 2 && p[2] == 255);
             const uint8_t alpha = p[3];
             CHECK(alpha == 255);
-            p = mid(1.0f, &gok);  // back to identity: the frame itself was never changed
+            p = mid(1.0f);  // back to identity: the frame itself was never changed
             CHECK(std::abs(p[0] - 64) <= 1);
-            present_gamma(g, r);
+            for (const rhi::Format format : {rhi::Format::BGRA8, rhi::Format::RGB10A2})
+                for (const float gamma : {1.0f, 2.0f}) present_gamma(g, r, gamma, format);
             // #66 FrameEffectAlpha: a request captures the frame it is made in (red); the next frames (blue) get the
             // capture blended over them with alpha 0.6, then 0.2; then the fade is over.
             render::FrameFade fade;
             const float red[4] = {1.0f, 0.0f, 0.0f, 1.0f}, blue[4] = {0.0f, 0.0f, 1.0f, 1.0f};
             auto faded = [&](const float (&c)[4], bool* fok) {
                 const render::FrameFade::Step s = fade.frame(1.0f / 15);  // t += 0.1
-                CHECK(frame(g, r, o, v, {}, ro, st, c, {}, 1.0f, nullptr, &s, fok));
+                CHECK(frame(g, r, o, v, {}, ro, st, c, {}, 1.0f, &s, fok));
                 if (s.capture && !*fok) fade.capture_failed();
                 return o.data() + (static_cast<size_t>(24) * 64 + 32) * 4;
             };
@@ -462,17 +476,17 @@ int run_gpu(const std::string& src_dir) {
             for (const uint32_t width : {48u, 64u}) {
                 g.ring.wait_idle();
                 o.destroy(g);
-                if (!o.create(g, width, 48)) {
+                if (!o.create(g, width, 48, format)) {
                     CHECK(false);
                     break;
                 }
                 const auto resized = render::make_view(cam, width, 48);
                 const render::FrameFade::Step blend{.alpha = 0.5f};
-                CHECK(frame(g, r, o, resized, {}, ro, st, clear, {}, 2.0f, &gok, &blend, &fok));
-                CHECK(gok && fok && std::abs(o.data()[0] - 128) <= 2 && o.data()[2] == 255);
+                CHECK(frame(g, r, o, resized, {}, ro, st, clear, {}, 2.0f, &blend, &fok));
+                CHECK(fok && std::abs(o.data()[0] - 128) <= 2 && o.data()[2] == 255);
                 const render::FrameFade::Step capture{.capture = true};
-                CHECK(frame(g, r, o, resized, {}, ro, st, red, {}, 1.0f, nullptr, &capture, &fok) && fok);
-                CHECK(frame(g, r, o, resized, {}, ro, st, blue, {}, 1.0f, nullptr, &blend, &fok) && fok);
+                CHECK(frame(g, r, o, resized, {}, ro, st, red, {}, 1.0f, &capture, &fok) && fok);
+                CHECK(frame(g, r, o, resized, {}, ro, st, blue, {}, 1.0f, &blend, &fok) && fok);
                 CHECK(std::abs(o.data()[0] - 128) <= 1 && std::abs(o.data()[2] - 128) <= 1);
             }
             g.ring.wait_idle();
@@ -480,11 +494,13 @@ int run_gpu(const std::string& src_dir) {
         o.destroy(g);
         r.shutdown();
     }
-    const char* root = std::getenv("ALAMO_FOC_DATA");
-    if (root && *root) {
-        land_map(g, src_dir, root);
-    } else {
-        std::printf("real data: ALAMO_FOC_DATA not set, land map skipped\n");
+    if (do_rvk) {
+        const char* root = std::getenv("ALAMO_FOC_DATA");
+        if (root && *root) {
+            land_map(g, src_dir, root);
+        } else {
+            std::printf("real data: ALAMO_FOC_DATA not set, land map skipped\n");
+        }
     }
     g.ring.wait_idle();
     g.ring.shutdown();
@@ -496,7 +512,7 @@ int run_gpu(const std::string& src_dir) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_render_shadow_tests") {
     if (run_gpu(ALAMO_RENDER_SOURCE_DIR) != 0) ++g_fail;  // a GPU failure (e.g. no context with validation required)
     std::printf("%s (%d failures)\n", g_fail ? "FAILED" : "PASSED", g_fail);
     return g_fail ? 1 : 0;

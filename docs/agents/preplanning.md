@@ -44,5 +44,5 @@ when there is no issue yet, post it on the first issue the skill publishes (the 
 
 When **Open decisions** is not "None", do not plan around them. Bring them to the maintainer, with `/eaw-grill-with-docs`
 or, when they span several sessions, `/eaw-wayfinder`. Plan once they are settled, and update the record. A durable,
-consequential trade-off becomes a `docs/DECISIONS.md` section (`docs/agents/domain.md` "Record decisions in
-DECISIONS.md").
+consequential trade-off becomes a section of a `docs/decisions/<topic>.md` file (`docs/agents/domain.md` "Record
+decisions in DECISIONS.md").

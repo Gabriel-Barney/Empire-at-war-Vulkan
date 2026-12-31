@@ -78,8 +78,9 @@ bool land_obstacle_footprint(const objects::GameObjectTypes& types, uint32_t t, 
     // S8 t13 (§1.3 "A type without Land_Model_Name"): fine-tune on, no proxy, no land model -> the stamper returns before
     // its loop and "stamped" stays clear (retried every service; the port's model data is const: never stamped).
     if (fine && rm == StampRayModel::None && !proxied) return false;
-    // OI tactical: model-bbox footprint (§1.3). Each size getter (0x372d80 ... 0x372f60) uses its XML value when it
-    // is non-zero, else the model box (0 without a model).
+    // OI tactical: model-bbox footprint (§1.3). Each size getter (0x372d80 ... 0x372f60 [H]) uses its XML value when it
+    // is non-zero, else the model box (0 without a model). The rectangle's x runs along the object's yaw, which is the
+    // model's y (nose -Y): width and x offset come from the box's half y, height and y offset from its half x.
     float hx = 0.0f, hy = 0.0f, hz = 0.0f;
     const bool have_model = hooks && hooks->model_half_extents && hooks->model_half_extents(f, hx, hy, hz);
     if (!have_model) {
@@ -102,10 +103,10 @@ bool land_obstacle_footprint(const objects::GameObjectTypes& types, uint32_t t, 
     out = ObstacleFootprint{};
     out.position = position;
     out.yaw_deg = yaw_deg;
-    out.width = w != 0.0f ? w : 2.0f * ax;
-    out.height = hgt != 0.0f ? hgt : 2.0f * ay;
-    out.x_offset = xo != 0.0f ? xo : -ax;
-    out.y_offset = yo != 0.0f ? yo : -ay;
+    out.width = w != 0.0f ? w : 2.0f * ay;
+    out.height = hgt != 0.0f ? hgt : 2.0f * ax;
+    out.x_offset = xo != 0.0f ? xo : -ay;
+    out.y_offset = yo != 0.0f ? yo : -ax;
     // The bits come from the object's own type / behaviours, never from the proxy (hosts with live behaviour lists
     // recompute them with land_obstacle_bits).
     out.bits = land_obstacle_bits(static_cast<uint32_t>(types.get(t, objects::tags::OverridePassability)), true,
@@ -158,8 +159,8 @@ uint32_t space_from_map(SpaceOccupancy& occ, const terrain::MapData& map, const 
         float r = 0.0f;
         uint32_t bits = 0;
         if (!space_obstacle_footprint(*types, it->second, r, bits, hooks)) continue;
-        const V2 d = dir_from_deg(o.rotation_deg[2]);  // (cos, sin): the placement facing Rz(yaw) (0, -1) = (sin, -cos)
-        occ.add_static(map_stamp_id(i), space_obstacle_center(*types, it->second, {o.position[0], o.position[1]}, {d.y, -d.x}), r, bits);
+        const V2 facing = dir_from_deg(o.rotation_deg[2]);
+        occ.add_static(map_stamp_id(i), space_obstacle_center(*types, it->second, {o.position[0], o.position[1]}, facing), r, bits);
         ++n;
     }
     return n;
@@ -172,8 +173,12 @@ bool space_obstacle_footprint(const objects::GameObjectTypes& types, uint32_t t,
     const float r = space_type_radius(types, t, hooks);
     if (!(r > 0.0f)) return false;
     radius = r;
-    bits = kSpaceStatic;
-    if (types.get(t, objects::tags::Is_Impassable_Asteroid)) bits |= kSpaceImpassableAsteroid;
+    // 0x6b3b00: an entry has one bit. A field or a storm is not solid, so a ship that does not avoid it flies through.
+    if (types.get(t, objects::tags::Is_Asteroid_Field)) bits = kSpaceAsteroid;
+    else if (types.get(t, objects::tags::Is_Ion_Storm)) bits = kSpaceIonStorm;
+    else if (types.get(t, objects::tags::Is_Nebula)) bits = kSpaceNebula;
+    else if (types.get(t, objects::tags::Is_Impassable_Asteroid)) bits = kSpaceImpassableAsteroid;
+    else bits = kSpaceStatic;
     return true;
 }
 

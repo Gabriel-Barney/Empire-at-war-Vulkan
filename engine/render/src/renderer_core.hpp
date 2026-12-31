@@ -4,7 +4,7 @@
 // RendererCore it owns (src/renderer_api.cpp); renderer_core() below reaches the core of a Renderer.
 //
 // What lives here and not in the public header: the frame graph state and its internal passes (SSAO, SMAA, TAA,
-// gamma, FSR, XeSS), track B translation and its register images, the bindless slot bookkeeping, the frame-constant
+// output pass, FSR, XeSS), track B translation and its register images, the bindless slot bookkeeping, the frame-constant
 // (SH lighting) contract, the per-frame draw lists and the inspection points the tests use (draw keys, translated
 // register images, last draw list, laser / beam geometry).
 #pragma once
@@ -32,7 +32,7 @@ class WorldRenderer;    // world.hpp: terrain + water of a land map
 class SsaoPass;         // ssao.hpp: [port] screen-space ambient occlusion
 class SmaaPass;         // smaa.hpp: [port] SMAA 1x
 class TaaPass;          // taa.hpp: [port] temporal anti-aliasing
-class GammaPass;        // gamma.hpp: [port] output gamma
+class OutputPass;       // output_pass.hpp: [port] the frame's last pass
 class FrameFadePass;    // frame_fade_pass.hpp: #66 FrameEffectAlpha
 class FsrPass;          // fsr.hpp: [port] FSR upscaling
 class XessPass;         // xess.hpp: [port] XeSS upscaling
@@ -46,10 +46,10 @@ struct WarmPass {
     std::unique_ptr<Pass> take() { return job.done() ? std::move(pass) : nullptr; }
 };
 
-// #1887 RendererCore's gamma, frame fade, TAA, SMAA and SSAO passes, built at init on the job system at the renderer's
+// #1887 RendererCore's output, frame fade, TAA, SMAA and SSAO passes, built at init on the job system at the renderer's
 // formats; each is taken on first use when its job has finished, else built there as before.
 struct WarmPasses {
-    WarmPass<GammaPass> gamma;
+    WarmPass<OutputPass> output;
     WarmPass<FrameFadePass> frame_fade;
     WarmPass<TaaPass> taa;
     WarmPass<SmaaPass> smaa;
@@ -57,7 +57,7 @@ struct WarmPasses {
     void wait(jobs::JobSystem& js);  // every job finished (shutdown, wait_pipelines)
 };
 
-// #1887 What RendererCore keeps for its built-in passes (unlit, gamma, frame fade, TAA, SMAA, SSAO): one VkPipelineCache,
+// #1887 What RendererCore keeps for its built-in passes (unlit, output, frame fade, TAA, SMAA, SSAO): one VkPipelineCache,
 // saved as builtin_pipeline_cache_path() in RendererDesc::pipeline_cache_dir, and the passes warmed at init.
 struct BuiltinPipelines {
     rhi::PipelineCache cache;
@@ -123,13 +123,13 @@ public:
     // HUD, post or prim samplers). A texture with fewer levels samples its last one.
     void set_texture_reduction(uint32_t mips) { mip_skip_request_ = mips < 3u ? mips : 3u; }
     uint32_t texture_reduction() const { return mip_skip_request_; }
-    // [port] Output gamma (Options > Video > Gamma; the original sets the device gamma ramp): draws the finished frame
-    // `src` (after the HUD; view `src_view`, SAMPLED usage) over the whole of `dst`, every colour channel raised to
-    // 1 / gamma, stretched as a linear blit when the sizes differ. Both images go from their `before` to their `after`
-    // state. True when `dst` was written; false with nothing recorded at gamma 1 (or outside 0.25..4), or when a pipeline
-    // or descriptor is missing: a plain copy does the frame then.
-    bool draw_gamma(rhi::Frame& frame, VkCommandBuffer cmd, const rhi::CopyImage& src, VkImageView src_view, const rhi::CopyImage& dst,
-                    VkImageView dst_view, float gamma);
+    // [port] The frame's last pass: draws the finished frame `src` (scene_color_format, after the HUD; view `src_view`,
+    // SAMPLED usage) over the whole of `dst`, dithered to the steps of dst's format and stretched as a linear blit when the
+    // sizes differ. Every colour channel is raised to 1 / gamma (Options > Video > Gamma; the original sets the device gamma
+    // ramp; outside 0.25..4: 1). Both images go from their `before` to their `after` state. False with nothing recorded
+    // when a pipeline or descriptor is missing: a plain blit does the frame then.
+    bool draw_output(rhi::Frame& frame, VkCommandBuffer cmd, const rhi::CopyImage& src, VkImageView src_view, const rhi::CopyImage& dst,
+                     VkImageView dst_view, float gamma);
     // #66 FrameEffectAlpha (FrameFade, frame_fade.hpp): over the drawn world, before the HUD. alpha > 0 draws the
     // captured previous scene over `color` (in `state`) with that alpha; capture then copies the frame into the captured
     // scene. `color` is left in `after`. Nothing requested records nothing and returns true; false when a requested part
@@ -145,6 +145,7 @@ public:
     // (Uploader::finish), so the next make_resident(m) succeeds. False when an upload failed.
     bool finish_uploads(const GpuModel& m);
     void destroy_model(GpuModel& m);
+    size_t build_cache_memo_count() const;
     // Requests the pipelines `m` needs (so they start compiling before the first draw).
     void prepare_pipelines(const GpuModel& m, float light_scale_w = 1.0f);
 
@@ -415,7 +416,7 @@ private:
     // last written with, and the frame number of the last draw()/render() (that set may be bound in it).
     uint32_t aniso_request_ = 0, aniso_ = 0, aniso_engine_ = 0;  // aniso_ / aniso_engine_: level | mip skip << 8 (convert.hpp)
     uint32_t mip_skip_request_ = 0;                              // set_texture_reduction
-    std::unique_ptr<GammaPass> gamma_;                           // [port] created on first draw_gamma
+    std::unique_ptr<OutputPass> output_;                         // [port] created on first draw_output
     std::unique_ptr<FrameFadePass> frame_fade_;                  // #66 created on first apply_frame_fade
     uint64_t aniso_frame_ = ~0ull;
     uint32_t aniso_cap() const;                    // device limit (1 without samplerAnisotropy)
@@ -464,8 +465,9 @@ private:
     std::unique_ptr<XessPass> xess_;  // [port] created on first use (RecordOptions::upscaler = Upscaler::Xess)
     // FSR / XeSS hooks in taa.cpp: true when this frame is drawn at `render` and upscaled by opts.upscaler.
     bool fsr_begin(VkExtent2D display, const RecordOptions& opts, VkExtent2D& render);
-    VkFormat ds_format_ = VK_FORMAT_UNDEFINED;        // scene depth-stencil (D32FS8 here)
-    uint8_t rp_scene_ = 0, rp_external_ = 0, rp_post_ = 0;
+    VkFormat ds_format_ = VK_FORMAT_UNDEFINED;     // scene depth-stencil (D32FS8 here)
+    VkFormat scene_format_ = VK_FORMAT_UNDEFINED;  // scene_color_format()
+    uint8_t rp_scene_ = 0, rp_post_ = 0;
     // [port] MSAA: rp_main_ = the main scene's render pass (rp_scene_ with msaa_ samples; == rp_scene_ at 1 sample), the
     // class render_pass_ holds outside the single-sample world prepass and draw(); rp_world_ = the class the world passes
     // (terrain, decorations, water) build their pipelines for: rp_scene_ in the prepass, rp_main_ in the main scene.

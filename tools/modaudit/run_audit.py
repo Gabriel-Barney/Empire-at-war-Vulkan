@@ -5,8 +5,8 @@
       run alamo_mod_check on the mod (MODPATH= / STEAMMOD= arguments, as the game takes them) and audit its report
   python -I tools/modaudit/run_audit.py --setup KEY [--game DIR] [--out DIR] [--corpus-root DIR]
       the same for one corpus setup (a key of `run_corpus.py --list`, e.g. 1125571106 or 2083545253:subA): its stack is
-      resolved as the corpus runner resolves it (alamo_mod_check --resolve), and the run coverage documents of the
-      setup's newest corpus sweep (<corpus-root>/<date>/<setup>/, default logs/modcorpus) give the run coverage family
+      resolved as the corpus runner resolves it (alamo_mod_check --resolve). Coverage combines the newest corpus runs
+      and directed sweeps (<corpus-root>/<date>/<setup>/, default logs/modcorpus), even on different dates
   python -I tools/modaudit/run_audit.py --report REPORT.json [--out DIR] [--name NAME]
       audit an alamo.mod_report document that already exists
   --coverage FILE|DIR (repeatable) gives the run coverage documents (alamo_headless --audit-out; a folder is searched for
@@ -16,6 +16,7 @@
       every installed setup (alamo_mod_check --list-mods, as the corpus runner finds them), each audited as --setup
       into build/modaudit/<name>/, then build/modaudit/corpus.md and corpus.json: per root-cause signature the setups
       that have it, leads several mods share first; a setup whose audit fails is listed with the reason
+  --diff FILE compares the new audit or corpus against a saved baseline, writing diff.json and diff.md
   python -I tools/modaudit/run_audit.py --selftest [--mod-check EXE --fixture DIR --out DIR]
       the ranking on a canned report; with the exe, also the synthetic mod fixture end to end
 
@@ -40,8 +41,10 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
+import comparison  # noqa: E402
 import run_coverage  # noqa: E402
 import sweep  # noqa: E402
+from sweep import installed_setups, norm_text, setup_argument  # noqa: E402
 
 CORPUS = os.path.join(ROOT, "tools", "modcorpus", "corpus.json")
 READER_TABLE = os.path.join(ROOT, "docs", "re", "field_reader_sites.tsv")
@@ -60,7 +63,7 @@ UNLOADED_SCALE = 0.1
 
 class Context:
     """What the families read besides the load report, loaded on first use: retail's reader table and the port's
-    consumer files per (class, tag lower) (the tag ledger's scan of the engine source). Tests pass their own."""
+    consumer sites per (class, tag lower) (the tag ledger's scan of the engine source). Tests pass their own."""
 
     def __init__(self, reader_table: str = READER_TABLE, consumers: dict | None = None,
                  coverage: run_coverage.Coverage | None = None, sweeps: sweep.Sweeps | None = None,
@@ -88,7 +91,7 @@ class Context:
             sys.path.insert(0, OBJECT_TOOLS)
             import gen_tag_ledger  # noqa: E402
             settled = frozenset(gen_tag_ledger.retail_unused_keys()) | frozenset(gen_tag_ledger.out_of_scope_keys())
-            self._consumers = gen_tag_ledger.find_consumers(gen_tag_ledger.schema_rows(), settled)[0]
+            self._consumers = gen_tag_ledger.find_consumers(gen_tag_ledger.schema_rows(), settled, by_site=True)[0]
         return self._consumers
 
 
@@ -101,7 +104,9 @@ def quirk_family(report: dict, ctx: Context) -> dict:
     findings = []
     for q in audit.get("quirk_comments", []):
         loaded = run_coverage.norm(q["file"]) not in unloaded
-        findings.append({"weight": QUIRK_WEIGHT.get(q["kind"], 1) * (1 if loaded else UNLOADED_SCALE), "file": q["file"],
+        weight = QUIRK_WEIGHT.get(q["kind"], 1) + (0.5 if q.get("context") else 0)
+        findings.append({"weight": weight * (1 if loaded else UNLOADED_SCALE), "file": q["file"],
+                         "context": q.get("context", ""), "reachable": q.get("reachable", True),
                          "line": q["line"], "kind": q["kind"], "phrase": q["phrase"], "loaded": loaded,
                          "text": q["text"] if loaded else "(script nothing loads) " + q["text"]})
     findings.sort(key=lambda f: -f["weight"])  # stable: the report's file and line order within a weight
@@ -113,9 +118,10 @@ def quirk_family(report: dict, ctx: Context) -> dict:
 
 
 def unloaded_scripts(report: dict, ctx: Context) -> set[str]:
-    """The scripts (run_coverage.norm) nothing loads: the load report's lua.unused_scripts (the main chunk fails on a
-    require no layer has, and no data names the script) that no run loaded (the run coverage documents)."""
+    """Unreferenced scripts with missing dependencies and orphan scripts with comments, unless a run loaded them."""
     unused = {run_coverage.norm(e["path"]) for e in (report.get("lua") or {}).get("unused_scripts", [])}
+    unused.update(run_coverage.norm(q["file"]) for q in (report.get("audit") or {}).get("quirk_comments", [])
+                  if not q.get("reachable", True))
     return unused - run_coverage.Reached(ctx.coverage.docs).lines.keys()
 
 
@@ -125,6 +131,7 @@ def unloaded_scripts(report: dict, ctx: Context) -> set[str]:
 # port returns where retail's nil stops the script; then an indexed nil with no retail count, a count retail rejects too
 # and a used value retail lacks; last a used nil with no retail count and a binding whose ranges differ.
 CALL_SHAPE_WEIGHT = {("rejected", "accepts"): 5, ("retail_rejects", "rejects"): 5, ("ignored", "accepts"): 4,
+                     ("literal_type", "rejects"): 4,
                      ("rejected", "unknown"): 3, ("rejected", "rejects"): 2, ("range_differs", "differs"): 1}
 RESULT_WEIGHT = {("no_result", "returns", "indexed"): 5, ("no_result", "returns", "used"): 4,
                  ("extra_result", "none", "indexed"): 4, ("no_result", "unknown", "indexed"): 3,
@@ -153,7 +160,7 @@ def call_shapes_family(report: dict, ctx: Context | None = None) -> dict:
 
 # Value census: a tag the base game never sets that the port consumes first (the port's code for it has never run on
 # data), then how far the value is from anything the base game exercises; within a weight, the larger factor first.
-CENSUS_WEIGHT = {"overflow": 4, "shape": 3, "sign": 3, "zero": 2, "list_length": 2, "range": 2}
+CENSUS_WEIGHT = {"overflow": 4, "base_unused_token": 4, "shape": 3, "sign": 3, "zero": 2, "list_length": 2, "range": 2}
 CONSUMED = ("consumed", "verified")
 
 
@@ -167,6 +174,8 @@ def census_text(v: dict) -> str:
     where = f'{v["class"]}.{v["tag"]} = {v["mod_value"]} on {v["type"]}'
     if v["kind"] == "base_unused":
         base = "the base game never sets it"
+    elif v["kind"] == "base_unused_token":
+        base = "the base game never uses this token for the field"
     elif v["kind"] == "list_length":
         base = f'{v["mod_items"]} items, the base game at most {v["base_max_items"]} (x{v["factor"]:.3g})'
     elif v["base_numbers"]:
@@ -185,22 +194,23 @@ def census_family(report: dict, ctx: Context | None = None) -> dict:
         return {"family": "value_census", "title": "Value census", "measured": False,
                 "summary": "not measured: the report has no value census for a mounted mod", "findings": []}
     findings = [{"weight": census_weight(v), "file": v["file"], "line": v["line"], "kind": v["kind"], "text": census_text(v),
-                 "class": v["class"], "tag": v["tag"], "state": v["state"], "factor": v["factor"]}
+                 "class": v["class"], "tag": v["tag"], "state": v["state"], "factor": v["factor"],
+                 "type": v["type"], "values": v["values"]}
                 for v in audit["value_census"]]
     findings.sort(key=lambda f: (-f["weight"], -f["factor"]))  # stable: the report's class and tag order last
     unused = sum(1 for f in findings if f["kind"] == "base_unused" and f["state"] in CONSUMED)
     return {"family": "value_census", "title": "Value census", "measured": True,
-            "summary": f"{len(findings)} tags whose mod values leave the base game's; {unused} of them the base game "
+            "summary": f"{len(findings)} findings on values outside the base game's usage; {unused} of them the base game "
                        "never sets and the port consumes",
             "findings": findings}
 
 
-READS_MORE = 3   # retail reader functions (H: gen_reader_sites.py) from which a gap to the port's consumer files is worth a look
+READS_MORE = 3   # retail reader functions (H: gen_reader_sites.py) from which a gap to the port's consumer sites is worth a look
 GAPS = ("unread", "stored")
 
 
 def reader_family(report: dict, ctx: Context) -> dict:
-    """The tags the mod sets, against retail's reader table (gen_reader_sites.py) and the port's consumer files."""
+    """The tags the mod sets, against retail's reader table (gen_reader_sites.py) and the port's consumer sites."""
     audit = report.get("audit") or {}
     family = {"family": "reader_sites", "title": "Retail reader sites", "measured": False, "findings": []}
     if not audit.get("ran") or "tags_set" not in audit:
@@ -216,20 +226,22 @@ def reader_family(report: dict, ctx: Context) -> dict:
         if not row or row["attribution"] != "attributable":
             continue
         attributable += 1
-        readers, files = row["readers"], len(consumers.get((t["class"], t["tag"].lower()), ()))
+        ports = consumers.get((t["class"], t["tag"].lower()), ())
+        readers, count = row["readers"], len(ports)
         name, sites = f'{t["class"]}.{t["tag"]}', ", ".join(row["reader_rvas"][:4]) or "none"
-        base = {"file": t["first_file"], "line": 0, "tag": name, "retail_readers": readers, "port_files": files}
+        base = {"file": t["first_file"], "line": 0, "tag": name, "retail_readers": readers,
+                "port_files": len({path for path, _ in ports}), "port_sites": count}
         if t["state"] == "retail_unused" and row["h"]:
             findings.append({**base, "weight": 8, "kind": "re_conflict",
                              "text": f"{name} is settled as retail-unused, yet {row['h']} retail functions read it with high "
                                      f"confidence ({sites}): check the docs/re answer"})
-        elif t["state"] in CONSUMED and readers >= READS_MORE and readers >= 2 * max(files, 1):
-            findings.append({**base, "weight": 3 + min(readers / max(files, 1), 20) / 4, "kind": "retail_reads_more",
-                             "text": f"{name}: retail reads it in {readers} functions with high confidence ({sites}), the port in {files} files; "
+        elif t["state"] in CONSUMED and readers >= READS_MORE and readers >= 2 * max(count, 1):
+            findings.append({**base, "weight": 3 + min(readers / max(count, 1), 20) / 4, "kind": "retail_reads_more",
+                             "text": f"{name}: retail reads it in {readers} functions with high confidence ({sites}), the port in {count} sites; "
                                      f"set {t['uses']} times (base and mod files)"})
         elif t["state"] in CONSUMED and readers == 0 and row["m"] == 0 and row["l"] == 0 and row["addr"] == 0 and row["absence"] == "ok":
             findings.append({**base, "weight": 2, "kind": "port_reads_unread",
-                             "text": f"{name}: the port reads it ({files} files) but no retail function reads it or takes its "
+                             "text": f"{name}: the port reads it ({count} sites) but no retail function reads it or takes its "
                                      f"address outside the parser, constructor and copy: an effect retail may not have"})
         elif t["state"] in GAPS and readers == 0 and row["m"] == 0 and row["l"] == 0 and row["addr"] == 0 and row["absence"] == "ok":
             findings.append({**base, "weight": 1, "kind": "gap_retail_unread",
@@ -250,22 +262,56 @@ def sweep_family(report: dict, ctx: Context) -> dict:
     return sweep.sweep_family(report, ctx.sweeps)
 
 
+def runtime_family(report: dict, ctx: Context) -> dict:
+    """Aggregate live observations independently of the static inventory, including standalone sweeps."""
+    tables = {"binding_gaps": ("binding_gap", 4), "binding_rejections": ("binding_rejection", 4),
+              "perception_failures": ("perception_failure", 3), "command_rejections": ("command_rejection", 2),
+              "invariant_skips": ("invariant_skip", 1)}
+    groups = {}
+    measured = 0
+    for doc in ctx.coverage.docs + ctx.sweeps.docs:
+        if not ("compat_issues" in doc or any(key in doc for key in tables)):
+            continue
+        measured += 1
+        for table, (kind, weight) in tables.items():
+            for row in doc.get(table, []):
+                reason = row.get("effect") or row.get("reason", "")
+                if row.get("ability"):
+                    reason += " (ability " + row["ability"] + ")"
+                key = kind, row["name"], reason
+                finding = groups.setdefault(key, dict(kind=kind, name=row["name"], reason=reason, hits=0,
+                                                      weight=weight, file="", line=0))
+                finding["hits"] += row["count"]
+        for issue in doc.get("compat_issues", []):
+            key = issue["kind"], issue["subject"], issue["source"]
+            weight = 5 if issue["kind"] in ("script_error", "script_runaway") or issue["severity"] == "error" else 3
+            if issue.get("retail_equivalent") or issue["severity"] == "info":
+                weight = 1
+            finding = groups.setdefault(key, dict(kind=issue["kind"], name=issue["subject"], file=issue["source"],
+                                                  reason=issue["detail"], line=0, weight=weight, hits=0))
+            finding["weight"] = max(finding["weight"], weight)
+            finding["hits"] += issue["count"]
+    findings = sorted(groups.values(), key=lambda x: (-x["weight"], -x["hits"], x["kind"], x["name"], x["file"], x["reason"]))
+    for x in findings:
+        why = f' ({x["reason"]})' if x["reason"] and x["reason"] != x["name"] else ""
+        x["text"] = f'{x["name"]}{why}, {x["hits"]} occurrence(s)'
+    summary = f"{len(findings)} live leads in {measured} run(s)" if measured else "not measured: no runtime telemetry"
+    return dict(family="runtime_telemetry", title="Runtime telemetry", measured=bool(measured), findings=findings, summary=summary)
+
+
 # One function per family: (report, Context) -> {family, title, measured, summary, findings [{weight, file, line, kind,
 # text, ...}]}; line 0 = the finding names a file, not a line. In the order audit.json and audit.md list them: the
 # families that ran the mod first (the directed sweep found the one real bug of #1857's TR audit), then the static ones,
 # the call shapes (a call site whose result or count differs from retail's) before the value census, the reader sites
 # and the quirk comments (none of whose TR findings was a port bug).
-FAMILIES = (sweep_family, coverage_family, call_shapes_family, census_family, reader_family, quirk_family)
+FAMILIES = {"sweep": sweep_family, "runtime_telemetry": runtime_family, "run_coverage": coverage_family,
+            "call_shapes": call_shapes_family, "value_census": census_family, "reader_sites": reader_family,
+            "quirk_comments": quirk_family}
 
 # The directed sweep's tiers (#1860): Lua and load errors, then a type that crashed, threw, was not created or left the
 # map, then the other invariants.
-SWEEP_TIER = {"lua": 0, "script": 0, "crash": 1, "exception": 1, "created": 1, "finite": 1}
+SWEEP_TIER = {"lua": 0, "script": 0, "story_lua": 0, "story_start": 1, "crash": 1, "exception": 1, "created": 1, "finite": 1}
 SHOWN_SUBJECTS = 8  # limit: subjects a grouped finding's text names (audit.json lists them all)
-
-
-def norm_text(text: str) -> str:
-    """Error or comment text with addresses and spacing that vary between occurrences folded."""
-    return " ".join(re.sub(r"0x[0-9a-fA-F]+", "0x#", text).split())
 
 
 def split_lua(x: dict) -> list[dict]:
@@ -281,11 +327,12 @@ def split_lua(x: dict) -> list[dict]:
         out.append({"weight": sweep.SCRIPT_WEIGHT.get(stage, sweep.WEIGHT["lua"]), "kind": "lua", "file": where[1] if where else x["file"],
                     "line": int(where[2]) if where else x["line"], "name": x["name"], "sweep": x.get("sweep", ""),
                     "error": text, "text": f'{text} ({stage}): {x["name"]} ({x.get("sweep", "")}, script {script})'})
-    rest = [f for f in x.get("failed", []) if sweep.invariant(f) != "lua"]
-    if rest:
+    remaining = [(f, text) for f, text in zip(x["failed"], x["diagnostics"]) if sweep.invariant(f) != "lua"]
+    if remaining:
+        rest, details = map(list, zip(*remaining))
         names = sorted({sweep.invariant(f) for f in rest}, key=lambda k: sweep.ORDER.get(k, len(sweep.ORDER)))
-        out.append(dict(x, weight=max(sweep.WEIGHT.get(k, 1) for k in names), kind=names[0], failed=rest, lua=[],
-                        text=f'{x["name"]} ({x.get("sweep", "")}): ' + "; ".join(rest)
+        out.append(dict(x, weight=max(sweep.WEIGHT.get(k, 1) for k in names), kind=names[0], failed=rest, diagnostics=details, lua=[],
+                        text=f'{x["name"]} ({x.get("sweep", "")}): ' + "; ".join(details)
                         + (f' ({x["error"]})' if x.get("error") else "")))
     return out
 
@@ -336,8 +383,8 @@ def group_findings(family: dict) -> dict:
             out.append(g)
             if key is not None:
                 groups[key] = g
-        g["count"] += 1
-        for name in x.get("types") or [subject(x)]:  # a sweep script finding names its types
+        g["count"] += x.get("count", 1)
+        for name in x.get("types") or x.get("events") or x.get("campaigns") or [subject(x)]:
             if name not in g["subjects"]:
                 g["subjects"].append(name)
     for g in out:
@@ -357,14 +404,13 @@ def load_settled(path: str) -> list[dict]:
         doc = json.load(f)
     if doc.get("schema") != SETTLED_SCHEMA or doc.get("version") != 1:
         raise ValueError(f"{path}: not an {SETTLED_SCHEMA} version 1 document")
-    known = ("sweep", "run_coverage", "call_shapes", "value_census", "reader_sites", "quirk_comments")  # FAMILIES' names
     for i, e in enumerate(doc.get("entries", [])):
         where = f'{path}: entry {i + 1} ({e.get("subject", "?")})'
         missing = [k for k in ("family", "subject", "verdict", "evidence", "date") if not e.get(k)]
         if missing:
             raise ValueError(f"{where}: no {', '.join(missing)}")
-        if e["family"] not in known:
-            raise ValueError(f'{where}: family {e["family"]} is not one of {", ".join(known)}')
+        if e["family"] not in FAMILIES:
+            raise ValueError(f'{where}: family {e["family"]} is not one of {", ".join(FAMILIES)}')
         if e["verdict"] not in VERDICTS:
             raise ValueError(f'{where}: verdict {e["verdict"]} is not one of {", ".join(VERDICTS)}')
         if (e["verdict"] == "port_bug") != isinstance(e.get("issue"), int):
@@ -387,7 +433,11 @@ def finding_subject(family: str, x: dict) -> str:
         return x["binding"]
     if family == "sweep":
         return x.get("error") or x.get("name", "")
+    if family == "runtime_telemetry":
+        return x["name"] + (f' ({x["reason"]})' if x["kind"] == "command_rejection" else "")
     if family == "run_coverage":
+        if x["kind"] == "ability" and x.get("type"):
+            return f'{x["type"]}.{x["name"]}'
         return x.get("name") or x["file"]
     return x.get("lead_text", x["text"]).removeprefix("(script nothing loads) ")  # the comment, as the mod wrote it
 
@@ -436,10 +486,33 @@ def family_of(audit: dict, name: str) -> dict:
     return next(f for f in audit["families"] if f["family"] == name)
 
 
+def stale_inputs(report: dict, ctx: Context) -> list[dict]:
+    """Warn on known mismatches only. Older documents without provenance remain usable."""
+    warnings = []
+    for family, docs in (("run_coverage", ctx.coverage.docs), ("sweep", ctx.sweeps.docs)):
+        for doc in docs:
+            mismatch = []
+            for field, expected in (("build_id", report.get("build_id")),
+                                    ("stack_fingerprint", (report.get("stack") or {}).get("fingerprint"))):
+                if expected and doc.get(field) and expected != doc[field]:
+                    mismatch.append(field)
+            if "mods" in report and "mods" in doc:
+                if [m["key"] for m in report["mods"]] != [m["key"] for m in doc["mods"]]:
+                    mismatch.append("mod order or keys")
+                else:
+                    for current, saved in zip(report["mods"], doc["mods"]):
+                        if (current.get("content_hash") and saved.get("content_hash")
+                                and current["content_hash"] != saved["content_hash"]):
+                            mismatch.append(f'{current["key"]} content_hash')
+            if mismatch:
+                warnings.append({"family": family, "run": doc.get("run", ""), "mismatches": mismatch})
+    return warnings
+
+
 def build_audit(report: dict, name: str, ctx: Context | None = None, setup: str | None = None) -> dict:
     """`setup`: the corpus key audited, for the ledger's stale entries (None: none is reported stale)."""
     ctx = ctx or Context()
-    families = [group_findings(family(report, ctx)) for family in FAMILIES]
+    families = [group_findings(family(report, ctx)) for family in FAMILIES.values()]
     stale = apply_settled(families, ctx.settled(), setup)
     return {"schema": SCHEMA, "version": VERSION, "name": name, "game": report.get("game", ""), "args": report.get("args", []),
             "mods": [{"key": m.get("key", ""), "name": m.get("name", ""), "version": m.get("version", "")}
@@ -447,7 +520,11 @@ def build_audit(report: dict, name: str, ctx: Context | None = None, setup: str 
             "finding_count": sum(len(f["findings"]) for f in families),
             "subject_count": sum(f["subject_count"] for f in families),
             "settled_count": sum(len(f["settled"]) for f in families),
+            "correlated_leads": comparison.leads(report, families, ctx.coverage.docs),
+            "sweep_scope": comparison.sweep_scope(ctx.sweeps.docs),
+            "measurements": comparison.measurements(ctx.sweeps.docs),
             "stale_verdicts": stale,
+            "stale_inputs": stale_inputs(report, ctx),
             "check_errors": (report.get("audit") or {}).get("check_errors", []),
             "families": families}
 
@@ -455,19 +532,30 @@ def build_audit(report: dict, name: str, ctx: Context | None = None, setup: str 
 def markdown(audit: dict) -> str:
     lines = [f'# Mod audit: {audit["name"]}', "",
              "Leads where the port may differ from retail in meaning. They change no grade (docs/MODS.md \"Audit\").", "",
-             "| Family | Findings | Summary |", "|---|---|---|"]
+             "## Correlated leads", ""]
+    for lead in audit["correlated_leads"][:MD_FINDINGS]:
+        lines.append(f'- `{lead["subject"]}` — {", ".join(lead["signals"])} ({lead["hits"]} live hits)')
+    if not audit["correlated_leads"]:
+        lines.append("No overlapping signals.")
+    lines += ["", "| Family | Findings | Summary |", "|---|---|---|"]
     for f in audit["families"]:
         n = len(f["findings"])
         shown = (f"{n} ({f['subject_count']} before grouping)" if f["subject_count"] != n else str(n)) if f["measured"] else "not measured"
         lines.append(f'| {f["title"]} | {shown} | {f["summary"]} |')
     if audit["check_errors"]:
         lines += ["", "**Audit checks that failed:** " + "; ".join(audit["check_errors"])]
+    if audit["stale_inputs"]:
+        lines += ["", "## Stale inputs", "", "These runs were included but differ from the load report.", ""]
+        for warning in audit["stale_inputs"]:
+            lines.append(f'- {warning["family"]} `{warning["run"]}` differs in {", ".join(warning["mismatches"])}')
     for f in audit["families"]:
         if not f["findings"]:
             continue
         lines += ["", f'## {f["title"]}', ""]
         for x in f["findings"][:MD_FINDINGS]:
             where = f'{x["file"]}({x["line"]})' if x["line"] else x["file"]
+            if x.get("context"):
+                where += f' ({x["context"]})'
             lines.append(f'- **{x["kind"]}** `{where}`: {x["text"]}')
         if len(f["findings"]) > MD_FINDINGS:
             lines.append(f'- ... {len(f["findings"]) - MD_FINDINGS} more in audit.json')
@@ -525,22 +613,6 @@ CORPUS_SCHEMA = "alamo.mod_audit_corpus"
 CORPUS_MD_SIGNATURES = 60  # limit: signatures corpus.md lists (corpus.json holds all)
 
 
-def installed_setups(exe: str, game: str, out: str) -> list[dict]:
-    """The installed setups with data, as run_corpus.py discovers them: [{key, arg, name}]."""
-    listed = os.path.join(out, "mod_list.json")
-    if os.path.exists(listed):
-        os.remove(listed)
-    with open(os.path.join(out, "mod_list.txt"), "w", encoding="utf-8", errors="replace") as log:
-        code = subprocess.run([os.path.abspath(exe), "--game", game, "--list-mods", "--json", listed], stdout=log,
-                              stderr=subprocess.STDOUT).returncode
-    if code != 0 or not os.path.isfile(listed):
-        raise RuntimeError(f"alamo_mod_check --list-mods failed (exit {code}); see {os.path.join(out, 'mod_list.txt')}")
-    with open(listed, encoding="utf-8") as f:
-        mods = json.load(f)["mods"]
-    return [{"key": m["key"], "arg": "STEAMMOD=" + m["key"] if m["kind"] == "workshop" else m["arg"], "name": m.get("name") or m["key"]}
-            for m in mods if m.get("has_data")]
-
-
 def audit_setup(setup: dict, exe: str, game: str, corpus_root: str, root: str, settled: list[dict]) -> dict:
     """One setup of --all: its audit written to <root>/<name>/, as --setup writes it (an earlier audit there is removed
     first, so a failure leaves none). Raises on failure."""
@@ -549,7 +621,7 @@ def audit_setup(setup: dict, exe: str, game: str, corpus_root: str, root: str, s
     for f in ("audit.json", "audit.md"):
         if os.path.exists(os.path.join(out, f)):
             os.remove(os.path.join(out, f))
-    report = run_mod_check(exe, game, ["--resolve", setup["arg"]], out)
+    report = run_mod_check(exe, game, ["--resolve", setup["arg"], "--corpus-cache", os.path.join(root, ".cache")], out)
     if report is None:
         raise RuntimeError(f"alamo_mod_check wrote no report (see {os.path.join(out, 'check.txt')})")
     folder = sweep.setup_folder(setup["key"])
@@ -572,7 +644,7 @@ def corpus_summary(results: list[dict]) -> dict:
             setups.append(dict(entry, why=r["why"]))
             continue
         setups.append(dict(entry, finding_count=audit["finding_count"], settled_count=audit["settled_count"],
-                           stale=len(audit["stale_verdicts"])))
+                           stale=len(audit["stale_verdicts"]), **comparison.metrics(audit)))
         for f in audit["families"]:
             for x in f["findings"]:
                 key = (f["family"], x["kind"], norm_text(finding_subject(f["family"], x)))
@@ -583,7 +655,7 @@ def corpus_summary(results: list[dict]) -> dict:
                 if r["key"] not in g["setups"]:
                     g["setups"].append(r["key"])
                     g["example"] = g["example"] or f'{r["name"]}: {x["text"]}'
-    order = {f: i for i, f in enumerate(("sweep", "run_coverage", "call_shapes", "value_census", "reader_sites", "quirk_comments"))}
+    order = {f: i for i, f in enumerate(FAMILIES)}
     ranked = sorted(sigs.values(), key=lambda g: (-len(g["setups"]), order[g["family"]], -g["weight"], -g["findings"], g["subject"]))
     return {"schema": CORPUS_SCHEMA, "version": 1, "setups": setups, "signatures": ranked}
 
@@ -614,7 +686,7 @@ def corpus_markdown(doc: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def run_all(exe: str, game: str, corpus_root: str, root: str) -> int:
+def run_all(exe: str, game: str, corpus_root: str, root: str, previous: dict | None = None) -> int:
     os.makedirs(root, exist_ok=True)
     try:  # a malformed ledger or no mod list stops the run: every setup would fail the same way
         settled = load_settled(SETTLED)
@@ -630,6 +702,8 @@ def run_all(exe: str, game: str, corpus_root: str, root: str) -> int:
         except Exception as e:  # noqa: BLE001 - one setup's failure (an odd report included) is listed; the rest go on
             results.append(dict(setup, why=f"{type(e).__name__}: {e}"))
     doc = corpus_summary(results)
+    if previous:
+        comparison.write_diff(previous, doc, root, finding_subject)
     with open(os.path.join(root, "corpus.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(doc, f, indent=2, ensure_ascii=False)
         f.write("\n")
@@ -661,6 +735,13 @@ def census_selftest() -> dict:
         row("Shield_Points", "base_unused", "consumed"), row("Tactical_Health", "range", "consumed", 2, 9)]}}
     family = census_family(report)
     assert family["measured"] and "1 of them the base game never sets and the port consumes" in family["summary"], family
+    report["audit"]["value_census"] += [
+        dict(row("Behavior", "base_unused_token", "consumed"), mod_value="UNIT_AI"),
+        row("Fire_Range_Distance", "shape", "consumed") | {"class": "HardPoint"},
+        row("Fire_Range_Distance", "sign", "consumed") | {"class": "HardPoint", "values": 4}]
+    expanded = census_family(report)["findings"]
+    assert expanded[1]["kind"] == "base_unused_token" and "UNIT_AI" in expanded[1]["text"], expanded
+    assert [(v["kind"], v["values"]) for v in expanded if v["class"] == "HardPoint"] == [("shape", 1), ("sign", 4)]
     assert not census_family({"audit": {"ran": True}})["measured"]  # a report from before the family
     return family
 
@@ -679,8 +760,10 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
     assert "| Quirk comments | 3 |" in markdown(audit) and "**engine** `B.LUA(9)`: engine bug here" in markdown(audit)
     selftest_quirks(report, no_tables)
     selftest_grouping()
+    selftest_story_groups()
     selftest_settled()
     selftest_corpus()
+    selftest_comparison()
     unmeasured = build_audit({"audit": {"ran": False}}, "base", no_tables)["families"]
     assert not any(f["measured"] for f in unmeasured) and "not measured" in markdown(build_audit({}, "base", no_tables))
     assert "lists no tags" in family_of(audit, "reader_sites")["summary"] and not family_of(audit, "reader_sites")["measured"]
@@ -691,6 +774,7 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
     assert "**Audit checks that failed:** quirk comments: exception: x" in markdown(failed)
     assert setup_name("1125571106") == "Thrawn_s_Revenge" and setup_name("no such setup") is None
     selftest_coverage()
+    selftest_telemetry()
     sweep.selftest(None, None)
     census = census_selftest()
     assert [(x["tag"], x["weight"]) for x in census["findings"]] == [
@@ -707,14 +791,31 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
     shapes = family_of(shaped, "call_shapes")
     assert shapes["measured"] and [x["binding"] for x in shapes["findings"]] == ["Z", "R", "N", "Y", "E", "X"], shapes
     assert "| Call shapes | 6 | 6 of 9 engine calls in 2 mod scripts" in markdown(shaped)
+    cases = [{"file": "PROBE.LUA", "line": i, "kind": k, "binding": b, "retail": "rejects", "use": "dropped",
+              "args": n, "text": message} for i, (k, b, n, message) in enumerate([
+                  ("rejected", "Add_Objective", 3, "at least 3 arguments"),
+                  ("literal_type", "Find_Player", 1, "expected string"),
+                  ("rejected", "GameObjectWrapper.Invade", 1, "expected no arguments")], 1)]
+    checked = call_shapes_family({"audit": {"call_shapes": {"ran": True, "findings": cases}}})
+    assert [(x["binding"], x["args"]) for x in checked["findings"]] == [
+        ("Find_Player", 1), ("Add_Objective", 3), ("GameObjectWrapper.Invade", 1)]
     if exe:
         assert fixture and out, "--selftest with --mod-check needs --fixture and --out"
         game = os.path.join(os.path.abspath(fixture), "corruption")  # a relative MODPATH is relative to the game folder
-        report = run_mod_check(exe, game, ["MODPATH=" + os.path.join(game, "Mods", "FixtureMod")], out)
+        os.makedirs(out, exist_ok=True)
+        local = setup_argument("FixtureMod", installed_setups(exe, game, out))
+        assert local.startswith("MODPATH="), local
+        assert sweep.check_report(exe, game, "FixtureMod")["stack"]["args"] == [local]
+        report = run_mod_check(exe, game, ["--resolve", local], out)
         assert report is not None
+        with tempfile.TemporaryDirectory(dir=out) as cache:
+            for _ in range(2):  # first the miss, then the hit
+                again = run_mod_check(exe, game, ["MODPATH=Mods\\FixtureMod", "--corpus-cache", cache], os.path.join(cache, "run"))
+                assert again and again["audit"]["value_census"] == report["audit"]["value_census"]
+            assert any(name.startswith("base_census_") for name in os.listdir(cache))
         fixture_table = os.path.join(HERE, "testdata", "reader_sites_fixture.tsv")
-        # the port's consumer files pinned (the real scan changes with the port): Tactical_Health in one file
-        consumers = {("GameObjectType", "tactical_health"): {"engine/objects/src/game_object_types.cpp"}}
+        # the port's consumer sites pinned (the real scan changes with the port): Tactical_Health at one site
+        consumers = {("GameObjectType", "tactical_health"): {("engine/objects/src/game_object_types.cpp", 1)}}
         canned = run_coverage.Coverage.from_paths([os.path.join(HERE, "testdata", "fixture.coverage.json")])
         write_audit(build_audit(report, default_name(report), Context(reader_table=fixture_table, consumers=consumers,
                                                                        coverage=canned)), out)
@@ -725,7 +826,7 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
         assert [x["kind"] for x in found] == ["workaround", "constraint"], found  # the fixture's two, heaviest first
         census = by_name["value_census"]["findings"]
         assert [(x["tag"], x["kind"]) for x in census] == [("Walker_Acceleration_Magic_Number", "base_unused")], census
-        # the fixture's test table: Tactical_Health read in 3 retail functions and 1 port file, Walker_Acceleration_Magic_Number
+        # the fixture's test table: Tactical_Health read in 3 retail functions and 1 port site, Walker_Acceleration_Magic_Number
         # (stored) in none; Build_Cost_Credits not attributable.
         readers = {x["tag"]: x["kind"] for x in by_name["reader_sites"]["findings"]}
         assert readers == {"GameObjectType.Tactical_Health": "retail_reads_more",
@@ -748,8 +849,7 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
         assert checks is not None
         found = family_of(build_audit(checks, default_name(checks), no_tables), "call_shapes")["findings"]
         assert [(x["kind"], x["binding"], x["line"]) for x in found] == [
-            ("no_result", "GameObjectWrapper.Event_Object_In_Range", 19), ("rejected", "Add_Objective", 17),
-            ("extra_result", "GameObjectWrapper.Stop", 20)], found
+            ("no_result", "GameObjectWrapper.Event_Object_In_Range", 19), ("rejected", "Add_Objective", 17)], found
         assert not by_name["sweep"]["measured"] and "no sweep document" in by_name["sweep"]["summary"], by_name["sweep"]
         assert "functions run 1 / 2" in md and "unit types fielded 1 / 2" in md and "## Run coverage" in md, md
     print("run_audit selftest: OK")
@@ -772,10 +872,14 @@ def selftest_grouping() -> None:
             {"file": "B.LUA", "line": 5, "kind": "no_result", "binding": "S", "args": 0, "retail": "unknown", "use": "indexed", "text": "s"}]}}}
     ctx = Context(reader_table=os.path.join(ROOT, "no such table.tsv"), consumers={}, sweeps=sweep.Sweeps([doc], "canned"))
     audit = build_audit(report, "grouped", ctx)
-    assert [f["family"] for f in audit["families"]] == ["sweep", "run_coverage", "call_shapes", "value_census", "reader_sites",
+    assert [f["family"] for f in audit["families"]] == ["sweep", "runtime_telemetry", "run_coverage", "call_shapes", "value_census", "reader_sites",
                                                         "quirk_comments"], [f["family"] for f in audit["families"]]
     md = markdown(audit)
     assert md.index("| Directed sweep |") < md.index("| Run coverage |") < md.index("| Call shapes |") < md.index("| Quirk comments |")
+    mixed = {"kind": "space", "types": [{"type": "D", "failed": ["lua", "fired:D/HP_1"],
+             "lua_texts": [f"Script_One: load: {lua}"],
+             "weapons": [{"type": "D", "weapon": "HP_1", "silence_reason": "out_of_arc"}]}]}
+    assert "out_of_arc" in markdown(build_audit({}, "mixed", Context(sweeps=sweep.Sweeps([mixed]))))
     swept = family_of(audit, "sweep")
     # the Lua error of two scripts is one finding naming both types, ahead of the crash; B's other invariant stays B's
     assert [(x["kind"], x["count"], x["subjects"]) for x in swept["findings"]] == [
@@ -788,6 +892,28 @@ def selftest_grouping() -> None:
     assert [(x["binding"], x["count"], x["weight"]) for x in shapes["findings"]] == [("S", 2, 3)], shapes  # the indexed one leads
     assert [(x["file"], x["count"], x["subjects"]) for x in quirks["findings"]] == [("A.LUA", 2, ["A.LUA(4)", "B.LUA(8)"])], quirks
     assert audit["finding_count"] == 6 and audit["subject_count"] == 9, (audit["finding_count"], audit["subject_count"])
+
+
+def selftest_story_groups() -> None:
+    docs = [{"kind": "story", "campaigns": [{"campaign": n, "error": "cannot start"} for n in ("C1", "C2")],
+             "events": [{"event": n, "plot": "P", "campaign": "C", "fired": True,
+                         "errors": ["story: missing planet", "bad  call at 0x1234"]} for n in ("E1", "E2")]},
+            {"kind": "space", "scripts": [{"type": n, "errors": ["A: load: bad script"]} for n in ("U", "V")],
+             "types": [{"type": "W", "failed": ["moved"]}]}]
+    family = group_findings(sweep.sweep_family({}, sweep.Sweeps(docs, "canned")))
+    groups = {x["kind"]: x for x in family["findings"]}
+    assert family["subject_count"] == 9, groups
+    for k, members in (("script", ["U", "V"]), ("story_start", ["C1", "C2"]), ("story_lua", ["E1", "E2"]),
+                       ("story_reward", ["E1", "E2"])):
+        assert groups[k]["count"] == 2 and groups[k]["subjects"] == members, groups[k]
+    kinds = list(groups)
+    assert max(kinds.index(k) for k in ("story_lua", "story_start")) < kinds.index("moved")
+    for match, text in (("exact", "bad call at 0x#"), ("contains", "bad call")):
+        assert settles(dict(family="sweep", verdict="matches_retail", subject=text, match=match), "sweep", groups["story_lua"], None)
+    audits = [{"key": k, "name": k, "audit": dict(families=[family], finding_count=5, settled_count=0, stale_verdicts=[])}
+              for k, family in (("one", family), ("two", dict(family, findings=[dict(groups["story_lua"], name="Other")])))]
+    assert corpus_summary(audits)["signatures"][0]["subject"] == "bad call at 0x#"
+    assert setup_argument("Local", [{"key": "Local", "arg": r"MODPATH=Mods\Local"}]) == r"MODPATH=Mods\Local"
 
 
 def selftest_settled() -> None:
@@ -840,6 +966,63 @@ def selftest_settled() -> None:
     assert load_settled(SETTLED), "the checked-in ledger has entries"
 
 
+def selftest_comparison() -> None:
+    report = {"audit": {"ran": True, "call_shapes": {"ran": True, "findings": [
+        dict(file="A.lua", line=1, kind="no_result", binding="Foo", args=0, retail="returns", use="used", text="bad")]},
+        "run_inventory": {"ran": True, "types": [dict(kind="unit", name="A", element="Ship", file="A.xml", line=1, refs=1)]}},
+        "bindings": {"unconsumed": [dict(name="Object.Foo", first_script="A.lua"), dict(name="Bar", first_script="B.lua")]}}
+    def example(name, speed, reached):
+        doc = {"kind": "space", "types": [{"type": "A", "speed": {"measured": speed, "expected": 3}, "failed": [name]}]}
+        cov = {"bindings": [{"name": "Object.Foo", "count": 1000}], "objects_created": [{"type": "A"}] if reached else []}
+        ctx = Context(consumers={}, sweeps=sweep.Sweeps([doc]), coverage=run_coverage.Coverage([cov]), settled=[])
+        return build_audit(report, "demo", ctx, "s")
+    old, new = example("speed", 7, True), example("moved", 2, False)
+    values = comparison.measurements([{"kind": "space", "map": m, "types": [{"type": "A", "speed": {"measured": i}}]}
+                                      for i, m in enumerate(("arena", "skirmish"))])
+    assert values == {"space/arena/A/speed": 0, "space/skirmish/A/speed": 1}
+    absent = build_audit(report, "demo", Context(consumers={}, settled=[]))
+    with tempfile.TemporaryDirectory() as folder:
+        comparison.write_diff(old, absent, folder, finding_subject)
+        with open(os.path.join(folder, "diff.json"), encoding="utf-8") as f:
+            assert not json.load(f)["resolved"]
+    for mode, unit in (("land", "A"), ("space", "B")):
+        run = sweep.Sweeps([{"kind": mode, "types": [{"type": unit, "failed": []}]}])
+        other = build_audit(report, "demo", Context(sweeps=run, settled=[]))
+        with tempfile.TemporaryDirectory() as folder:
+            comparison.write_diff(old, other, folder, finding_subject)
+            with open(os.path.join(folder, "diff.json"), encoding="utf-8") as f:
+                assert not json.load(f)["resolved"], (mode, unit)
+    assert new["correlated_leads"][0]["hits"] == 1000
+    assert not any(x["subject"] == "Foo" for x in new["correlated_leads"]), new["correlated_leads"]
+    shots = comparison.measurements([{"kind": "land", "types": [
+        {"type": "A", "speed": {"measured": 3, "least": 1}, "weapons": [
+            {"type": "A", "weapon": "W", "sustained_interval": {"measured": 13}}]}]}])
+    assert shots == {"land/A/speed": 3, "land/A/speed/least": 1, "land/A/A/W/sustained_interval": 13}, shots
+    assert any(x["subject"] == "A" for x in new["correlated_leads"])
+    assert "## Correlated leads" in markdown(new)
+    gap = {"class": "Unit", "tag": "Speed", "type": "A"}
+    sources = comparison.leads({"honour_gaps": [gap], "audit": {"value_census": [gap]}}, [
+        {"family": "reader_sites", "findings": [dict(tag="Unit.Speed", subjects=[], weight=2)]},
+        {"family": "runtime_telemetry", "findings": [dict(name="A", weight=4)]}],
+        [{"objects_created": [{"type": "a", "count": 3}]}])
+    assert {x["subject"]: x["hits"] for x in sources} == {"A": 3, "Unit.Speed": 3}
+    assert any("runtime_telemetry" in x["signals"] for x in sources)
+    new["stale_verdicts"].append(dict(family="sweep", subject="B"))
+    for previous, current in ((old, new), (corpus_summary([dict(key="s", name="demo", audit=old)]),
+                                          corpus_summary([dict(key="s", name="demo", audit=new)]))):
+        with tempfile.TemporaryDirectory() as folder:
+            comparison.write_diff(previous, current, folder, finding_subject)
+            with open(os.path.join(folder, "diff.json"), encoding="utf-8") as f:
+                delta = json.load(f)
+            assert any(x["kind"] == "moved" for x in delta["new"])
+            assert [x["kind"] for x in delta["resolved"]] == ["speed"]
+            assert delta["coverage"][0]["reached"] == -1, delta
+            assert delta["shifts"][0]["before"] == 7 and delta["shifts"][0]["after"] == 2
+            assert delta["newly_stale"][0]["subject"] == "B"
+            with open(os.path.join(folder, "diff.md"), encoding="utf-8") as f:
+                assert "speed" in f.read()
+
+
 def selftest_corpus() -> None:
     """#1870: a signature two setups share ranks above one setup's, and a failed setup is listed with its reason."""
     def audit(*findings):
@@ -853,6 +1036,8 @@ def selftest_corpus() -> None:
                           {"key": "3", "name": "Three", "why": "RuntimeError: alamo_mod_check wrote no report"}])
     assert [(g["subject"], g["setups"], g["weight"]) for g in doc["signatures"]] == [
         ("C.Shared", ["1", "2"], 3), ("C.Heavy", ["1"], 5)], doc["signatures"]
+    import track_shared
+    track_shared.selftest()
     md = corpus_markdown(doc)
     assert "2 setups audited, 1 failed" in md and "- Three (`3`): RuntimeError: alamo_mod_check wrote no report" in md, md
     assert md.index("C.Shared") < md.index("C.Heavy") and "| One \\| HD (`1`) | 2 |" in md, md
@@ -867,6 +1052,29 @@ def selftest_quirks(report: dict, ctx: Context) -> None:
     ran = Context(reader_table=ctx.reader_table_path, consumers={}, coverage=run_coverage.Coverage(
         [{"schema": run_coverage.COVERAGE_SCHEMA, "scripts": [{"path": "b.lua", "lines": [1]}]}]))
     assert quirk_family(unused, ran)["findings"][0]["file"] == "B.LUA"  # a run loaded it
+    comments = [dict(file="a.lua", line=1, kind="failure", phrase="bug", text="bug one"),
+                dict(file="b.lua", line=2, kind="failure", phrase="bug", text="bug two", reachable=False, context="Find_Player")]
+    backup = {"audit": {"ran": True, "quirk_comments": comments}}
+    assert not quirk_family(backup, ctx)["findings"][1]["loaded"]
+    assert quirk_family(backup, ran)["findings"][0]["context"] == "Find_Player"
+
+
+def selftest_telemetry() -> None:
+    doc = {"compat_issues": [{"kind": "script_runaway", "subject": "Loop", "severity": "warning", "source": "A.lua",
+                              "detail": "budget exceeded", "count": 2}],
+           "binding_gaps": [{"name": "Wrapper.Fire", "count": 8, "effect": "partial"}],
+           "binding_rejections": [{"name": "Find_Player", "count": 1, "reason": "expected string"}],
+           "perception_failures": [{"name": "Missing", "reason": "nil", "count": 3}]}
+    swept = {"command_rejections": [{"name": "SetUnitAbilityMode", "reason": "not allowed", "ability": "7", "count": 1}]}
+    ctx = Context(coverage=run_coverage.Coverage([doc, doc]), sweeps=sweep.Sweeps([swept]))
+    audit = build_audit({}, "live", ctx)
+    family = family_of(audit, "runtime_telemetry")
+    assert family["measured"] and len(family["findings"]) == 5, family
+    assert family["findings"][0]["kind"] == "script_runaway", family
+    assert next(x for x in family["findings"] if x["name"] == "Wrapper.Fire")["hits"] == 16
+    md = markdown(audit)
+    assert "## Runtime telemetry" in md and "expected string" in md and "not allowed" in md, md
+    assert not family_of(build_audit({}, "legacy", Context(coverage=run_coverage.Coverage([{}]))), "runtime_telemetry")["measured"]
 
 
 def selftest_coverage() -> None:
@@ -894,19 +1102,27 @@ def selftest_coverage() -> None:
                          {"plot": "STORY_A.XML", "event": "Never", "file": "S.XML", "line": 5}]}
     doc = {"schema": run_coverage.COVERAGE_SCHEMA, "scripts": [{"path": "Data\\Scripts\\a.lua", "lines": [1, 3, 4, 6, 8]}],
            "bindings": [{"name": "Find_First_Object", "count": 9}], "objects_created": [{"mode": "space", "type": "FIELDED", "count": 1}],
-           "ability_events": [{"type": "FIELDED", "ability": "SPOILER", "event": "Ready", "count": 1}],
+           "ability_events": [{"type": "FIELDED", "ability": "SPOILER", "event": "Activated", "count": 1}],
            "weapon_fires": [{"type": "FIELDED", "weapon": "HP_A", "count": 5}], "projectiles": [{"type": "Bolt", "count": 5}],
            "story_events": [{"plot": "Story_A.xml", "event": "Start", "event_type": "STORY_ELAPSED", "count": 1}]}
     report = {"audit": {"ran": True, "run_inventory": inv}}
     family = run_coverage.coverage_family(report, run_coverage.Coverage([doc], "canned"))
     figures = {k: (v["reached"], v["total"]) for k, v in family["figures"].items()}
     assert figures == {"script": (1, 2), "function": (2, 4), "lines": (5, 9), "binding": (1, 2), "unit_type": (1, 2),
-                       "projectile": (1, 1), "ability": (0, 1), "hardpoint": (1, 1), "story_event": (1, 2)}, figures
+                       "projectile": (1, 1), "ability": (1, 2), "hardpoint": (1, 1), "story_event": (1, 2)}, figures
     found = [(x["kind"], x.get("name")) for x in family["findings"]]
     assert found == [("script", None), ("unit_type", "Idle"), ("function", "OneLine"), ("ability", "SPOILER"),
                      ("binding", "Activate_Ability"), ("lines", "Partly"), ("story_event", "Never")], found
     assert family["findings"][5]["text"] == "lines 7-7 of Partly never ran (1 code lines)", family["findings"][5]
     assert "functions run 2 / 4" in family["summary"] and family["summary"].startswith("1 run(s) from canned: "), family
+    assert finding_subject("run_coverage", family["findings"][3]) == "Idle.SPOILER"
+    inv["scripts"].append(dict(file="Backup.lua", reachable=False, functions=[]))
+    inv["calls"] += [dict(name=f"{cls}.Get_Name", method=True, file="a.lua", line=1, sites=1)
+                     for cls in ("PlayerWrapper", "GameObjectWrapper")]
+    doc["bindings"].append({"name": "PlayerWrapper.Get_Name", "count": 1})
+    grouped = run_coverage.coverage_family(report, run_coverage.Coverage([doc]))
+    assert grouped["orphan_scripts"] == ["Backup.lua"] and grouped["figures"]["script"]["total"] == 2
+    assert [x["name"] for x in grouped["findings"] if x["kind"] == "binding"] == ["Activate_Ability", "GameObjectWrapper.Get_Name"]
     # not measured, never zero: no inventory, no documents, a sweep without the runs stage
     assert not run_coverage.coverage_family({"audit": {"ran": True}}, run_coverage.Coverage([doc]))["measured"]
     with tempfile.TemporaryDirectory() as d:
@@ -915,6 +1131,21 @@ def selftest_coverage() -> None:
             f.write("{}")
         checked_only = run_coverage.coverage_family(report, run_coverage.Coverage.from_corpus(d, "KEY"))
         never_swept = run_coverage.coverage_family(report, run_coverage.Coverage.from_corpus(d, "OTHER"))
+        for day, run in ((2, "check"), (1, "sweep space"), (1, "old"), (0, "sweep old")):
+            folder = os.path.join(d, f"1999-12-{28 + day}", "KEY")
+            os.makedirs(folder, exist_ok=True)
+            with open(os.path.join(folder, run + ".coverage.json"), "w", encoding="utf-8") as f:
+                json.dump({"schema": run_coverage.COVERAGE_SCHEMA, "run": run}, f)
+        merged = run_coverage.Coverage.from_corpus(d, "KEY")
+        assert [r["run"] for r in merged.docs] == ["check", "sweep space"], merged.docs
+        before = {"mods": [{"key": "KEY", "content_hash": "abcd"}], "build_id": "a1"}
+        after = {"mods": [{"key": "KEY", "content_hash": "dcba"}], "build_id": "a2"}
+        ctx = Context(coverage=run_coverage.Coverage([doc, dict(before, run="skirmish-ai"), after]),
+                      sweeps=sweep.Sweeps([dict(after, run="sweep space", build_id="a1")]))
+        audit = build_audit(dict(report, **after), "changed", ctx)
+        assert len(audit["stale_inputs"]) == 2, audit["stale_inputs"]
+        md = markdown(audit)
+        assert "Stale inputs" in md and "sweep space" in md and "skirmish-ai" in md and "content_hash" in md, md
     for fam in (checked_only, never_swept):
         assert not fam["measured"] and fam["summary"].startswith("not measured: ") and "figures" not in fam, fam
     assert "without the runs stage" in checked_only["summary"] and "no corpus sweep" in never_swept["summary"]
@@ -935,7 +1166,12 @@ def selftest_readers() -> None:
                 attribution = "shared" if t == "Shared" else "attributable"
                 m = 2 if t == "MidOnly" else 0  # medium-confidence readers: listed, not counted, yet not "no reader"
                 f.write(f"C\t{t}\t0x1000\t{attribution}\t{readers}\t{readers}\t{m}\t0\t0\t0\tok\t{'0x10H' if readers else ''}\n")
-        ctx = Context(reader_table=path, consumers={("C", t.lower()): {f"f{i}" for i in range(n)} for t, _, _, n in tags})
+        sys.path.insert(0, OBJECT_TOOLS)
+        import gen_tag_ledger
+        sources = [("engine/file.cpp", '\n'.join(f'read("{tag}");' for tag, _, _, n in tags for _ in range(n)))]
+        consumers, _, _ = gen_tag_ledger.find_consumers([("C", t, 0) for t, _, _, _ in tags], sources=sources, by_site=True)
+        assert consumers["C", "close"] == {("engine/file.cpp", 2), ("engine/file.cpp", 3)}
+        ctx = Context(reader_table=path, consumers=consumers)
         family = reader_family(report, ctx)
     kinds = {x["tag"]: x["kind"] for x in family["findings"]}
     assert kinds == {"C.Three": "retail_reads_more", "C.Unused": "re_conflict", "C.Nobody": "port_reads_unread",
@@ -949,12 +1185,13 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--mod-check", help="alamo_mod_check executable (default: build/bin)")
     ap.add_argument("--game", default=os.environ.get("ALAMO_FOC_DATA", ""), help="the FoC folder (default: ALAMO_FOC_DATA)")
+    ap.add_argument("--diff", help="previous audit.json or (with --all) corpus.json")
     ap.add_argument("--setup", help="a corpus setup key (run_corpus.py --list): its stack, resolved")
     ap.add_argument("--all", action="store_true", help="every installed setup, and build/modaudit/corpus.md")
     ap.add_argument("--report", help="an existing alamo.mod_report JSON document")
     ap.add_argument("--coverage", action="append", default=[],
                     help="an alamo.run_coverage document or a folder of *.coverage.json (repeatable; default with --setup: "
-                         "the setup's newest corpus sweep)")
+                         "the newest corpus runs and newest directed sweeps)")
     ap.add_argument("--sweep", action="append", default=[],
                     help="an alamo.sweep document or a folder of *.sweep.json (repeatable; default with --setup: the "
                          "setup's newest corpus folder that has one)")
@@ -968,27 +1205,50 @@ def main() -> int:
     a = ap.parse_args()
     if a.selftest:
         return selftest(a.mod_check, a.fixture, a.out)
+    previous = None
+    if a.diff:
+        try:
+            with open(a.diff, encoding="utf-8") as f:
+                previous = json.load(f)
+        except (OSError, ValueError) as e:
+            ap.error(str(e))
+        allowed = {CORPUS_SCHEMA} if a.all else {SCHEMA}
+        if a.report:
+            allowed.add(CORPUS_SCHEMA)
+        if not isinstance(previous, dict) or previous.get("schema") not in allowed or previous.get("version") != 1:
+            ap.error("--diff requires version 1 of " + " or ".join(sorted(allowed)))
     if a.all:
         if not a.game:
             print("run_audit: --all needs --game (or ALAMO_FOC_DATA)", file=sys.stderr)
             return 2
         return run_all(a.mod_check or os.path.join(ROOT, "build", "bin", "alamo_mod_check.exe"), a.game, a.corpus_root,
-                       a.out or os.path.join(ROOT, "build", "modaudit"))
+                       a.out or os.path.join(ROOT, "build", "modaudit"), previous)
     if a.report:
         with open(a.report, encoding="utf-8") as f:
             report = json.load(f)
+        if previous and report.get("schema") in (SCHEMA, CORPUS_SCHEMA):
+            if report["schema"] != previous["schema"] or report.get("version") != 1:
+                ap.error("the two reports must use the same schema and version")
+            comparison.write_diff(previous, report, a.out or os.path.join(ROOT, "build", "modaudit"), finding_subject)
+            return 0
+        if previous and previous["schema"] != SCHEMA:
+            ap.error("a load report requires an audit.json baseline")
         name = a.name or default_name(report)
         out = a.out or os.path.join(ROOT, "build", "modaudit", name)
     else:
         mod_args = list(a.mod_args)
-        if a.setup:  # as run_corpus.py's check stage: the setup's own argument, its stack resolved by the check
-            mod_args = ["--resolve", "STEAMMOD=" + a.setup] + mod_args
-        if not a.game or not mod_args:
+        if not a.game or not (a.setup or mod_args):
             ap.print_usage(sys.stderr)
             print("run_audit: needs --report, or --game (or ALAMO_FOC_DATA) and --setup or the mod arguments", file=sys.stderr)
             return 2
         exe = a.mod_check or os.path.join(ROOT, "build", "bin", "alamo_mod_check.exe")
         staging = a.out or tempfile.mkdtemp(prefix="run_audit_", dir=os.path.join(ROOT, "build"))
+        if a.setup:
+            os.makedirs(staging, exist_ok=True)
+            try:
+                mod_args = ["--resolve", setup_argument(a.setup, installed_setups(exe, a.game, staging))] + mod_args
+            except RuntimeError as e:
+                ap.error(str(e))
         report = run_mod_check(exe, a.game, mod_args, staging)
         if report is None:
             return 2
@@ -996,7 +1256,7 @@ def main() -> int:
         out = a.out or os.path.join(ROOT, "build", "modaudit", name)
         if staging != out:  # the name is known only now: the report and the check's output join the audit
             os.makedirs(out, exist_ok=True)
-            for f in ("report.json", "check.txt"):
+            for f in os.listdir(staging):
                 shutil.move(os.path.join(staging, f), os.path.join(out, f))
             os.rmdir(staging)
     if a.coverage:
@@ -1016,6 +1276,8 @@ def main() -> int:
     except ValueError as e:  # a malformed ledger entry
         print(f"run_audit: {e}", file=sys.stderr)
         return 2
+    if previous:
+        comparison.write_diff(previous, audit, out, finding_subject)
     write_audit(audit, out)
     for f in audit["families"]:
         print(f'{f["title"]}: {f["summary"]}')

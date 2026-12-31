@@ -38,6 +38,19 @@ organiser pad (115 rows each).
 **Port:** `GalacticHud::drag_icon_position`. The port's placement centre of a component is its bone position
 (`ComponentPlacement::center`).
 
+## Free fleet slots and the end of a drag
+
+- **Free slots** [H]. The planet stack update `0x3eb680` shows them only while the grabbed component (+0x2160) is a
+  `g_planet_fleet` (id 0x1f2) or `g_planet_land_forces` (0x202), on every planet the route search `0x3f0010` allows, in one
+  constant colour (25, 85, 151), whatever the player's faction. A selected fleet shows none.
+- **Selection** [H]. The planet selection `0x3de570` has no caller in a fleet button's path: a planet, a radar blip, a hero,
+  the next / previous / home planet keys and the zoom select a planet, a fleet does not.
+- **A dialog ends the drag** [H]. The dialog manager's create `0x1c1570` calls the callback `0x37840`, which drops the grabbed
+  component (`0x2e7780` -> `0x3def00(hud, 0)`) with no order. The in-game menu that Esc opens is such a dialog.
+
+**Port:** `GalacticHud::slots_shown_`, `kFreeSlotColor`, and `GalacticHud::cancel_drag` from `App::frame` while a dialog has the
+focus. [port] A right click with a selected fleet still orders it to a fleet button of a planet in reach.
+
 ## Ctrl-drag of a stack (Stackable, Can_Drag_Stack)
 
 **Ctrl state.** HUD +0x21a9 is Ctrl held [H]:

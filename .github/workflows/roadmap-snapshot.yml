@@ -1,0 +1,66 @@
+# Publishes a compact snapshot of the roadmap chart and all issues (no PRs, no issue bodies) to the orphan branch
+# roadmap-data, so docs/roadmap/index.html loads in one CDN request (~50 KB gzipped) instead of 26+ serial GitHub API
+# pages (docs/DEVELOPMENT.md "Roadmap"). The page still reads a one-request live delta for changes since the snapshot.
+name: roadmap-snapshot
+
+on:
+  issues:
+    types: [opened, edited, deleted, transferred, closed, reopened, labeled, unlabeled]
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/roadmap-snapshot.yml
+      - tools/roadmap_flow.py
+  schedule:
+    - cron: "13 * * * *"  # hourly safety net in case an event run is missed
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: read
+
+# Debounce bursts of issue edits: keep only the latest snapshot run in flight.
+concurrency:
+  group: roadmap-snapshot
+  cancel-in-progress: true
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: tools
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - name: Build compact roadmap snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -I tools/roadmap_flow.py snapshot "$RUNNER_TEMP/snapshot.json"
+      - name: Publish to orphan branch roadmap-data
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/roadmap-data"
+          mkdir -p "$work"
+          cd "$work"
+          git init -q -b roadmap-data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          if git ls-remote --exit-code --heads "$remote" roadmap-data >/dev/null 2>&1; then
+            git fetch -q --depth=1 "$remote" roadmap-data
+            if git show FETCH_HEAD:snapshot.json > "$RUNNER_TEMP/prev.json" 2>/dev/null \
+               && cmp -s "$RUNNER_TEMP/prev.json" "$RUNNER_TEMP/snapshot.json"; then
+              echo "snapshot unchanged; skipping push"
+              exit 0
+            fi
+          fi
+          cp "$RUNNER_TEMP/snapshot.json" snapshot.json
+          git add snapshot.json
+          git commit -q -m "Update roadmap snapshot"
+          git push -q --force "$remote" roadmap-data

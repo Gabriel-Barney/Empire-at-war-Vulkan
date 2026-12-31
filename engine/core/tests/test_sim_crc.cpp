@@ -12,8 +12,10 @@
 
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/hash.hpp"
+#include "alamo/core/crc_dump.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using ::alamo::test::g_fail;
@@ -552,7 +554,61 @@ static void test_hash_parts() {
     CHECK(expect.digest() == serial);
 }
 
-int main() {
+static void test_dump() {
+    float health = 45.5f;
+    alamo::CrcBlockCache cache;
+    alamo::CrcRegistry registry;
+    registry.add("objects", [&](alamo::StateHasher& h) {
+        alamo::hash_parts(h, [&](alamo::StateHasher& part) {
+            alamo::hash_blocks(part, 300, [&](alamo::StateHasher& bh, uint32_t first, uint32_t end) {
+                alamo::crc_fields(bh, [&](auto fields) {
+                    for (uint32_t id = first; id < end; ++id) {
+                        fields.item("object", id);
+                        fields.u32("id", id);
+                        fields.f32("health", id == 271 ? health : 1.0f);
+                    }
+                });
+            }, &cache);
+        });
+    });
+    const auto normal = registry.hash_system(0);
+    const auto a = registry.dump_system("objects");
+    CHECK(a.digest == normal && cache.reused() == 0);
+    CHECK(a.text().find("object 271 health=45.5 id=271") != std::string::npos);
+    health = -0.0f;
+    cache.mark(271);
+    const auto b = registry.dump_system("objects");
+    CHECK(a.digest != b.digest);
+    CHECK(alamo::compare_dumps(a, b) == "object 271 health: 45.5 -> -0\n");
+    health = 0.0f;
+    cache.mark(271);
+    CHECK(alamo::compare_dumps(b, registry.dump_system("objects")) == "object 271 health: -0 -> 0\n");
+    // The item order is part of the CRC even when all fields on each item agree.
+    std::array<int32_t, 2> ids{17, 19};
+    uint32_t missing = 0;
+    registry.add("ordered", [&](alamo::StateHasher& h) {
+        alamo::crc_fields(h, [&](auto fields) {
+            for (const auto id : ids) {
+                fields.item("unit", id);
+                fields.i32("id", id);
+            }
+        });
+        h.u32(missing);  // deliberately left out of the dump
+    });
+    const auto original = registry.dump_system("ordered");
+    std::swap(ids[0], ids[1]);
+    const auto reordered = registry.dump_system("ordered");
+    CHECK(original.digest != reordered.digest && original.text() != reordered.text());
+    CHECK(alamo::compare_dumps(original, reordered) == "item order at 0: unit 17 -> unit 19\n");
+    ++missing;
+    const auto incomplete = registry.dump_system("ordered");
+    CHECK(reordered.digest != incomplete.digest && reordered.text() == incomplete.text());
+    CHECK(alamo::compare_dumps(reordered, incomplete).find("gap") != std::string::npos);
+    CHECK(alamo::compare_dumps({}, {}).find("no dump") != std::string::npos);
+}
+
+ALAMO_TEST_MAIN("alamo_core_sim_tests") {
+    test_dump();
     test_hash_parts();
     test_hasher();
     test_registry_and_log();

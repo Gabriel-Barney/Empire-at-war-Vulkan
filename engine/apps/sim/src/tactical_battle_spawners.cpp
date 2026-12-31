@@ -1,8 +1,12 @@
 // SPAWN_INDIGENOUS_UNITS (behaviour 0x1b) and DEBRIS (behaviour 0x28), legacy docs/re/TRU1_C_RE.md §1 / §3;
 // tactical_battle.hpp "TRU1 t05 / t07". Serial code; synced draws in the order the original makes them, objects in
 // ascending id order.
+#include "battle_hooks.hpp"
 #include "tactical_battle_internal.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/galactic_rules.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 
@@ -207,15 +211,10 @@ void TacticalBattle::sp_wander(TacticalMode& mode, SimRng& rng) {
 bool TacticalBattle::sp_idle_clip(objects::ObjectId id) const {
     // 0x3956a0 -> 0x27b5e0: the current animation type is one of 0, 1, 0x47, 0x4d - 0x52. [port] Without the animation
     // service (headless, no clip for the object) the unit counts as idle.
-#ifdef ALAMO_SIM_HAVE_ANIM
     const anim::AnimWorld* w = hooks_ ? hooks_->world() : nullptr;
     if (!w || !w->contains(id)) return true;
     const int32_t t = w->current_type(id);
     return t == 0 || t == 1 || t == 0x47 || (t >= 0x4d && t <= 0x52);
-#else
-    (void)id;
-    return true;
-#endif
 }
 
 void TacticalBattle::sp_wander_one(TacticalMode& mode, SimRng& rng, objects::ObjectHandle h) {
@@ -395,7 +394,7 @@ void TacticalBattle::sp_service(TacticalMode& mode, SimRng& rng, size_t index) {
             if (owner != spawner_owner) st.set_owner(u, owner);
             spawners_.sources[index].spawned.push_back(st.id(u));
             // a map unit is a battle unit, of any owner (bt_map_load, #334 t01)
-            (void)bt_adopt_built(mode, u, owner, 1.0f, &rng, true);
+            (void)adopt_unit(mode, u, &rng, {ArrivalCause::Map, owner});
         }
     } else {
         if (!spawners_.sources[index].spawned.empty()) return;  // a pack respawns only when it is all gone
@@ -465,7 +464,7 @@ void TacticalBattle::sp_service(TacticalMode& mode, SimRng& rng, size_t index) {
                 const objects::ObjectHandle u = members[i];
                 if (owner != spawner_owner) st.set_owner(u, owner);
                 spawners_.sources[index].spawned.push_back(st.id(u));
-                (void)bt_adopt_built(mode, u, owner, 1.0f, &rng, true, team_of[i]);  // #334 t01: any owner
+                (void)adopt_unit(mode, u, &rng, {ArrivalCause::Map, owner, 1.0f, team_of[i]});  // #334 t01: any owner
             }
             // #114 (CU8K_T02_T06_RE §1.3, §3 row SpawnIndigenousUnits 0x5320d4 [H trace]): each container registers itself
             // as a starting team's does, once its members are movement units: one composition each at this tick's step 10

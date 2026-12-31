@@ -19,6 +19,7 @@
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "foc_data.hpp"
 
@@ -671,8 +672,6 @@ void test_determinism() {
 
 // ---- 5. FoC data ------------------------------------------------------------------------------------------------------
 
-using ::alamo::test::env_or_empty;
-
 const SpecialAbilityDef* find_spy(const GalacticRules& r, uint32_t type) {
     for (uint32_t a : r.special.type(type).abilities)
         if (r.special.abilities[a].cls == SpecialAbilityClass::SystemSpy) return &r.special.abilities[a];
@@ -680,23 +679,15 @@ const SpecialAbilityDef* find_spy(const GalacticRules& r, uint32_t type) {
 }
 
 void test_foc() {
-    const std::string root = env_or_empty("ALAMO_FOC_DATA");
-    std::string how;
-    std::unique_ptr<FileProvider> provider = testing::open_foc_data(root, how);
-    if (!provider) {
-        std::printf("ALAMO_FOC_DATA unset or without Data\\XML (loose, or a FoC install through the VFS): FoC spy data checks skipped\n");
+    bool missing = false;
+    const testing::FocGalacticData* d = testing::shared_foc_galactic_data(&missing);
+    if (!d) {
+        if (missing)
+            std::printf("ALAMO_FOC_DATA unset or without Data\\XML (loose, or a FoC install through the VFS): FoC spy data checks skipped\n");
         return;
     }
-    std::printf("  FoC data: %s\n", how.c_str());
-    std::vector<std::string> diag;
-    data::GameDatabase db;
-    objects::ObjectTypeDatabase raw;
-    objects::GameObjectTypes types;
-    GalacticRules rules;
-    CHECK(db.load(*provider, {}, &diag));
-    CHECK(raw.load(*provider, &diag));
-    CHECK(types.build(raw, provider.get(), &diag));
-    CHECK(load_galactic_rules(*provider, db, types, rules, &diag));
+    std::printf("  FoC data: %s\n", d->how.c_str());
+    const GalacticRules& rules = d->rules;
     // Probe_Droid_System_Spy: Ground_Activated, 60 s, Base_Levels | Num_Fleets | Fleet_Contents | Num_Ground_Companies |
     // Ground_Company_Contents | Special_Structures | Political_Control.
     const uint32_t probe = rules.find_type("Generic_Probe_Droid");
@@ -734,21 +725,25 @@ void test_foc() {
 
 }  // namespace
 
-int main() {
-    test_parse();
-    test_baseline();
-    test_presence();
-    test_auto_spy();
-    test_ground_spy();
-    test_story();
-    test_api();
-    test_planet_info();
-    test_planet_owner();
-    test_player_view();
-    test_player_view_ai_perceived();
-    test_player_orders_avoid_enemies();
-    test_determinism();
-    test_foc();
+ALAMO_TEST_MAIN("alamo_galactic_visibility_tests") {
+    if (::alamo::test::run_synthetic_part()) {
+        test_parse();
+        test_baseline();
+        test_presence();
+        test_auto_spy();
+        test_ground_spy();
+        test_story();
+        test_api();
+        test_planet_info();
+        test_planet_owner();
+        test_player_view();
+        test_player_view_ai_perceived();
+        test_player_orders_avoid_enemies();
+        test_determinism();
+    }
+    if (::alamo::test::run_retail_part()) {
+        test_foc();
+    }
     if (g_fail) {
         std::printf("%d of %d check(s) failed\n", g_fail, g_checks);
         return 1;

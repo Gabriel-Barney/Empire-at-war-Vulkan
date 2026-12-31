@@ -35,25 +35,23 @@
 #include "alamo/objects/object_types.hpp"
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/sim/battle_read_view.hpp"
+#include "alamo/sim/battle_tables.hpp"
 #include "alamo/sim/campaign_battles.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"  // SPRINT
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include "alamo/ai/ai_definitions.hpp"        // OI host: BattleAi order test
 #include "alamo/ai/perception_equations.hpp"
 #include "alamo/lua/lua_vm.hpp"  // Find_All_Objects_Of_Type from a battle VM
 #include "alamo/lua/object_bridge.hpp"
-#endif
 #include "alamo/sim/map_spawn.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/movement/ted_grid.hpp"  // SPACE_OBSTACLE footprints
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/tactical/garrison/garrison_types.hpp"  // S4
 #include "alamo/test/support.hpp"
 #include "alamo/test/galactic_dummies.hpp"
 #include "adoption_check.hpp"  // ref2 t04
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"
-#endif
 
 using namespace alamo;
 using namespace alamo::sim;
@@ -745,11 +743,11 @@ inline std::string fighter_types(bool fog = false) {
                  "<SpaceBehavior>STARSHIP_LOCOMOTOR, SPAWN_SQUADRON</SpaceBehavior>"
                  "<Starting_Spawned_Units_Tech_0>S10_TIE_Squadron, 1</Starting_Spawned_Units_Tech_0>"
                  "<Spawned_Squadron_Delay_Seconds>1.0</Spawned_Squadron_Delay_Seconds></SpaceUnit>\n");
-    // fog: a 2100 attack range, so an ordered attack stops the squadron at 0.7 x 2100 = 1470, outside the frigates' 1400 (no
-    // shots at it, so no attacker flash reveals the target).
+    // fog: a 2300 attack range, so an ordered attack stops the squadron at 0.7 x 2300 = 1610, outside the frigates' 1400 + the
+    // fighter's radius (#1837): no shots at it, so no attacker flash reveals the target.
     if (fog)
         if (const size_t p = t.find("<CategoryMask>Fighter</CategoryMask><Targeting_Max_Attack_Distance>900"); p != std::string::npos)
-            t.replace(p, 70, "<CategoryMask>Fighter</CategoryMask><Targeting_Max_Attack_Distance>2100");
+            t.replace(p, 70, "<CategoryMask>Fighter</CategoryMask><Targeting_Max_Attack_Distance>2300");
     return t;
 }
 
@@ -992,7 +990,6 @@ inline std::vector<uint8_t> skeleton_alo(const std::vector<std::pair<std::string
     return out;
 }
 
-#ifdef ALAMO_SIM_HAVE_ANIM
 // One-bone skeleton, clips without tracks: only the frame counts matter.
 inline std::unique_ptr<anim::AnimModel> synth_model(const char* base, std::initializer_list<std::pair<int32_t, uint32_t>> clips) {
     auto m = std::make_unique<anim::AnimModel>();
@@ -1015,7 +1012,6 @@ inline std::unique_ptr<anim::AnimModel> synth_model(const char* base, std::initi
     anim::bind_clips(*m);
     return m;
 }
-#endif
 
 // #754: put a new S10_Hero_Team of `player` into its fleet at `planet` and make the fleet's last corvette the lead
 // (set_gui_index 999). The team, or no handle when a step fails.
@@ -1109,7 +1105,6 @@ struct Run {
     bool bm_saved = false, bm_save_ok = false, bm_grid_ok = false;
 };
 
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
 inline void battles_budget_hook(CampaignBattleOptions& opt, std::vector<ai::tactical::TacticalBudgetCategory>& budget,
                          const galactic::GalacticSim& gs) {
     opt.tactical_budget = [&budget, &gs](int32_t player) {
@@ -1119,7 +1114,6 @@ inline void battles_budget_hook(CampaignBattleOptions& opt, std::vector<ai::tact
         return std::span<ai::tactical::TacticalBudgetCategory>(budget);
     };
 }
-#endif
 
 // Fog of war probe after each tick (owner: fog agent): player 0 = human Empire, 1 = AI Underworld, 2 = neutral.
 inline void fog_probe(TacticalBattle& b, TacticalMode& tm, Run& out, StateHasher& acc, bool& refog_set) {
@@ -1327,11 +1321,9 @@ inline Run run_campaign(const Data& d, const CampaignRunOptions& options) {
     opt.battle.end_hold_frames = options.end_hold_frames;
     opt.battle.fog = options.fog;  // fog of war (owner: fog agent)
     opt.battle.settings = options.settings;
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     // A1 credit transfer with a stand-in budget: one category, allowance 0.5 of the AI's credits.
     std::vector<ai::tactical::TacticalBudgetCategory> budget(1);
     battles_budget_hook(opt, budget, *gs);
-#endif
     CampaignBattles battles(host, d.crules, *d.catalog,
                             [](const std::string& name, terrain::MapData& m) {
                                 if (name == "S10_Space_B") m = space_map();

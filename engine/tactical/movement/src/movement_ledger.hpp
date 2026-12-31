@@ -61,7 +61,6 @@
     REBUILT(fhooks_, "host callbacks, set again by the loader") \
     REBUILT(fly_hooks_, "host callbacks") \
     REBUILT(deploy_clip_, "host callback") \
-    REBUILT(undeploy_block_, "host callback") \
     REBUILT(deploy_block_, "host callback") \
     REBUILT(turret_rest_, "host callback") \
     DERIVED(devents_, "records of one tick, drained by the battle (take_deploy_events) in the same tick") \

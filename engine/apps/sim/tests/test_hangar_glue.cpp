@@ -27,6 +27,7 @@
 #include "alamo/sim/battle_hangar_glue.hpp"
 #include "alamo/sim/battle_hangar_works.hpp"
 #include "alamo/tactical/hangar/contents.hpp"
+#include "alamo/test/runner.hpp"
 
 namespace {
 
@@ -734,7 +735,7 @@ void test_saber_throw(const Data& d) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_sim_hangar_glue_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_hangar_glue_tests";
     auto d = make_data({.prod = true});

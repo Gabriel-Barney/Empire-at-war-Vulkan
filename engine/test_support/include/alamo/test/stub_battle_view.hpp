@@ -13,6 +13,9 @@
 
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/reinforcement.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/terrain/ted.hpp"
 
 namespace alamo::test {
@@ -52,6 +55,7 @@ public:
         tactical::movement::UnitView movement{};
         std::vector<tactical::movement::V2> land_path;
         std::vector<tactical::movement::SpaceWaypoint> space_path;
+        ActiveOrders orders;
         std::vector<QueuedOrder> queued;
         UnitHudStatus hud;
         std::vector<BuildOptionInfo> build_options;  // a production builder's options
@@ -79,6 +83,7 @@ public:
         std::vector<Hardpoint> hardpoints;
         // movement
         uint32_t movement_mask = 0;
+        std::optional<tactical::movement::V2> team_slot;
         bool departing = false;  // hyperspace
         // abilities and garrison
         ObjectId container = objects::kNoObjectId;  // the team container
@@ -115,6 +120,7 @@ public:
     bool groups_on = false;
     std::map<ObjectId, commands::RejectReason> reinforce_refusals;
     bool production_on = false;
+    int32_t production_price = 0;
     ObjectId tsw = objects::kNoObjectId;
     int32_t tsw_state_value = -1;
     uint32_t frame_value = 0;
@@ -143,7 +149,7 @@ public:
     std::vector<tactical::combat::ShotEvent> shot_log;
     std::vector<tactical::combat::ObjectId> cough_log;
     std::vector<tactical::combat::HardpointEvent> hardpoint_log;
-    std::vector<tactical::combat::CombatSystem::BaseShieldSetState> base_shield_log;
+    std::vector<tactical::combat::BaseShieldSetState> base_shield_log;
     std::vector<tactical::combat::ProjectileView> projectiles;  // serial order
     tactical::movement::PassabilityGrid grid;
     std::vector<tactical::abilities::AbilityActivation> activation_log;
@@ -185,6 +191,7 @@ public:
     Player& player(int32_t p) { return players[p]; }
     Unit& unit(ObjectId id) { return units[id]; }
 
+    bool is_ally(int32_t a, int32_t b) const override { return a == b || !is_enemy(a, b); }
     bool is_enemy(int32_t a, int32_t b) const override {
         if (combat) return combat->is_enemy(a, b);
         for (const auto& [x, y] : enemies)
@@ -257,13 +264,14 @@ public:
         return u(id) ? std::span<const tactical::movement::SpaceWaypoint>(u(id)->space_path)
                      : std::span<const tactical::movement::SpaceWaypoint>{};
     }
+    ActiveOrders active_orders(ObjectId id) const override { return u(id) ? u(id)->orders : ActiveOrders{}; }
     std::vector<QueuedOrder> queued_orders(ObjectId id) const override { return u(id) ? u(id)->queued : std::vector<QueuedOrder>{}; }
     std::map<ObjectId, float> bribe_costs;
     float bribe_cost(std::span<const uint32_t> users, ObjectId target) const override {
         const auto it = bribe_costs.find(target);
         return users.empty() || it == bribe_costs.end() ? 0.0f : it->second;
     }
-    const tactical::abilities::SpecialAbilityDesc* spent_flame(ObjectId) const override { return nullptr; }
+    std::string_view spent_flame_emitter(ObjectId) const override { return {}; }
     std::optional<tactical::abilities::AbilityDisplay> ability_display(ObjectId id, uint8_t type) const override {
         if (!has_ability(id, type)) return std::nullopt;
         tactical::abilities::AbilityDisplay state;
@@ -291,6 +299,7 @@ public:
     std::vector<BuildOptionInfo> station_build_options(const objects::ObjectStore&, int32_t, ObjectId builder) const override {
         return u(builder) ? u(builder)->build_options : std::vector<BuildOptionInfo>{};
     }
+    int32_t tactical_price(objects::TypeIndex) const override { return production_price; }
     std::span<const tactical::hangar::BuildOrder> production_queue(int32_t p) const override {
         const auto it = players.find(p);
         return it == players.end() ? std::span<const tactical::hangar::BuildOrder>{}
@@ -316,7 +325,7 @@ public:
     int32_t tsw_state(ObjectId id) const override { return id == tsw && tsw != objects::kNoObjectId ? tsw_state_value : -1; }
     int32_t retreat_block(int32_t p) const override { return get(p).retreat_block; }
     bool retreat_cancellable(int32_t p) const override { return get(p).retreat_cancellable; }
-    float retreat_allowed_progress() const override { return retreat_allowed; }
+    float retreat_allowed_progress(int32_t) const override { return retreat_allowed; }
     float retreat_countdown_progress() const override { return retreat_countdown; }
     // #812 snapshot fill (is_space / contained_by: #811 below)
     sim::ObjectLook object_look(ObjectId id) const override {
@@ -463,7 +472,7 @@ public:
     }
     std::span<const tactical::combat::ObjectId> cough_events() const override { return cough_log; }
     std::span<const tactical::combat::HardpointEvent> hardpoint_events() const override { if (combat) return combat->hardpoint_events(); return hardpoint_log; }
-    std::span<const tactical::combat::CombatSystem::BaseShieldSetState> base_shield_set_states() const override { return base_shield_log; }
+    std::span<const tactical::combat::BaseShieldSetState> base_shield_set_states() const override { return base_shield_log; }
     size_t projectile_count() const override { return projectiles.size(); }
     tactical::combat::ProjectileView projectile(size_t index) const override { return projectiles[index]; }
     std::vector<ObjectId> movement_unit_ids() const override {
@@ -471,6 +480,13 @@ public:
         for (const auto& [id, x] : units)
             if (x.movable) ids.push_back(id);
         return ids;
+    }
+    bool team_slot(ObjectId member, ObjectId& container, tactical::movement::V2& slot) const override {
+        const auto* unit = u(member);
+        if (!unit || !unit->team_slot) return false;
+        container = unit->container;
+        slot = *unit->team_slot;
+        return true;
     }
     const tactical::movement::PassabilityGrid& passability() const override { return grid; }
     uint32_t movement_mask(ObjectId id) const override { return u(id) ? u(id)->movement_mask : 0u; }

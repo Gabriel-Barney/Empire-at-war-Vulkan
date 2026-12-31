@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "alamo/ai/story_perception.hpp"
 #include "alamo/ai/tactical/constants.hpp"
 #include "alamo/ai/tactical/hint_zones.hpp"
 #include "alamo/ai/tactical/target_list.hpp"
@@ -162,6 +163,7 @@ struct PerceptionWorld {
     bool land_control = false;       // IsLandControlGame [L]
     bool setup_phase = false;        // 0x35f790 [M]
     bool story_campaign = false;
+    StoryPerception story;
     // mcx8 t09 Game.InterventionsEnabled (0x6e1fb0, registered by the base Game evaluator, so battles have it too;
     // AI_GALACTIC_TOKENS §4 [H]): the game-settings flags, 1.0 unless an option was changed with random events off.
     // Refreshed from the battle config every update (not saved).

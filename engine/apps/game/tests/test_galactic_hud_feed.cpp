@@ -9,10 +9,12 @@
 #include "alamo/game/game_info.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/presentation_lifetime.hpp"
+#include "observed_session_host.hpp"
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/jobs/job_system.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/test/galactic_dummies.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/ui/hud_font.hpp"
 
 #include <cstdio>
@@ -33,11 +35,10 @@ static int presentation_move_ends_the_owner_first() {
     const void* const gate = &s.media_gate();
     int ended = 0;
     bool in_place = false;
-    const auto end_owner = [&](void*) {
+    s.live_sim = test::observed_session_host([&] {
         ++ended;
         in_place = s.battle.audio_stream.get() == stream && s.media_gate_ptr.get() == gate;
-    };
-    s.live_sim = std::shared_ptr<void>(&ended, end_owner);
+    });
     s = std::move(*std::make_unique<game::SessionPresentation>());
     CHECK(ended == 1 && in_place);
     CHECK(s.battle.audio_stream.get() != stream && !s.live_sim);
@@ -229,6 +230,10 @@ static int panel_snapshot_mutation_and_destruction() {
     rules.types[8].hyperspace_speed = 0.8f;
     rules.types[8].ai_combat_power = 900.0f;
     rules.types[8].affiliation = {1};
+    rules.types[8].build_initially_locked = true;
+    rules.types[8].tech_level = 1;
+    rules.types[7].build_initially_locked = true;
+    rules.types[7].tech_level = 2;
 
     rules.special.types.resize(9);
     rules.special.types[1].ability_entry_names = {"Destroy"};
@@ -432,6 +437,21 @@ static int panel_snapshot_mutation_and_destruction() {
     const auto ref_droid = ref_holo.droid_log(*snap, data, text, advisor_rows);
     const auto ref_chart = ref_holo.chart(*snap, data, text);
     const auto ref_tech = ref_holo.tech_tree(*snap, data, types, 0, false);
+    const auto tech_states = [&](const ui::TechTreeInfo& tree, ui::TechState equal_level) {
+        ui::TechTreeItem item;
+        return tree.item("Death_Star_Superweapon", item) && item.state == equal_level &&
+               tree.item("Defiler_Hero", item) && item.state == ui::TechState::Locked &&
+               tree.item("Star_Destroyer", item) && item.state == ui::TechState::Researched;
+    };
+    const auto before_unlock = ref_holo.tech_tree(*sim, data, types, 0, false);
+    CHECK(tech_states(before_unlock, ui::TechState::Locked) && tech_states(ref_tech, ui::TechState::Locked));
+    sim->unlock_type(0, 8);
+    sim->unlock_type(0, 7);
+    auto unlocked = std::make_unique<render::GalacticPanelSnapshot>();
+    render::build_galactic_panel_snapshot(*sim, make_ctx(0, 0, 0), *unlocked);
+    CHECK(tech_states(ref_holo.tech_tree(*sim, data, types, 0, false), ui::TechState::Researched));
+    CHECK(tech_states(ref_holo.tech_tree(*unlocked, data, types, 0, false), ui::TechState::Researched));
+    CHECK(tech_states(before_unlock, ui::TechState::Locked) && tech_states(ref_tech, ui::TechState::Locked));
     const auto ref_summary = ref_holo.summary(*snap, data, text, types, 0);
     const auto ref_score = game::campaign_score(*snap, text, true, game::BattleTally{});
 
@@ -924,7 +944,76 @@ static int galactic_order_admission_ownership_and_voices_1936() {
     return 0;
 }
 
-int main() {
+static int planet_hover_test() {
+    render::GalacticPlanetPanelSnap::PlanetEntry p;
+    ui::TextDatabase text;
+    text.add("TEXT_TOOLTIP_CREDITS_CURRENT", u"Income");
+    text.add("TEXT_TOOLTIP_CREDITS_BASE", u"Base");
+    text.add("TEXT_TOOLTIP_CREDITS_TOTAL", u"Total");
+    p.income.base_value = 120;
+    p.income.net_preview = 177;
+    p.income.lines = {{kIncomeBase, 120}, {kIncomeTrade, 67}};
+    p.income.siphoned = 10;
+    ui::TooltipConfig cfg;
+    const auto hidden = game::planet_credit_entry(p, text);
+    CHECK(hidden.header == U"Base" && hidden.rows.empty());
+    CHECK(hidden.cost == U"$ 120");
+    p.info_mask = render::planet_info_bit(PlanetInfo::CreditIncome);
+    const auto income = game::planet_credit_entry(p, text);
+    CHECK(income.cost == U"$ 177" && income.rows.empty());
+    p.info_mask |= render::planet_info_bit(PlanetInfo::CreditIncomeBreakdown);
+    const auto breakdown = game::planet_credit_entry(p, text);
+    CHECK(breakdown.header == U"Income" && breakdown.rows.size() == 4);
+    CHECK(breakdown.rows.front().right == U"$ 120");
+    CHECK(breakdown.rows[2].right == U"$ -10");
+    CHECK(breakdown.rows.back().left == U"Total" && breakdown.rows.back().right == U"$ 177");
+    cfg.enc_population_x = 11;
+    const ui::EncyclopediaEntry ordinary;
+    const float normal = ordinary.header_left(cfg, false);
+    const float left = breakdown.header_left(cfg, false);
+    cfg.enc_population_x = 19;
+    CHECK(breakdown.header_left(cfg, false) == left + 8);
+    CHECK(ordinary.header_left(cfg, false) == normal);
+    CHECK(ordinary.header_left(cfg, true) == normal - 19);
+    render::GalacticPanelSnapshot panels;
+    panels.diplomacy.players.resize(2);
+    panels.diplomacy.players[1].neutral = true;
+    p.control = -2.0f;
+    p.map_owner = 0;
+    const auto control = [&](int32_t count, const std::string& icon = "emblem.tga") {
+        ui::EncyclopediaEntry e;
+        e.icon = icon;
+        e.pip_color = {201, 90, 31, 255};
+        game::add_control_pips(e, p, panels.diplomacy, count);
+        return e;
+    };
+    CHECK(control(5).pip_rows.empty());
+    p.revealed_raw = true;
+    CHECK(control(5).pip_rows.empty());
+    p.info_mask |= render::planet_info_bit(PlanetInfo::PoliticalControl);
+    const auto visible = control(5);
+    CHECK(visible.pip_rows.size() == 1);
+    const auto& row = visible.pip_rows.front();
+    CHECK(row.total == 5 && row.filled == 2);
+    CHECK(row.tint(visible.pip_color, 1).r == 201);
+    const auto dim = row.tint(visible.pip_color, 2);
+    CHECK(dim.r == 100 && dim.g == 45 && dim.b == 15 && dim.a == 255);
+    CHECK(control(4).pip_rows.front().total == 4);
+    CHECK(control(0).pip_rows.empty());
+    CHECK(control(5, "").pip_rows.empty());
+    p.control = 2.25f;
+    CHECK(control(4).pip_rows.front().filled == 3);
+    p.map_owner = 1;
+    p.control = 0;
+    const auto neutral = control(5);
+    CHECK(neutral.pip_rows.size() == 1 && neutral.pip_rows.front().total == 1 && neutral.pip_rows.front().filled == 0);
+    p.map_owner = -1;
+    CHECK(control(5).pip_rows.empty());
+    return 0;
+}
+
+ALAMO_TEST_MAIN("alamo_game_galactic_hud_feed_tests") {
+    CHECK(planet_hover_test() == 0);
     CHECK(special_panels() == 0);
     CHECK(presentation_move_ends_the_owner_first() == 0);
     CHECK(fleet_drop() == 0);
@@ -1188,7 +1277,7 @@ int main() {
     view.selection.clear();
     view.selected_fleet = 0;
     feed.fill(&sim, shown, view, planets, frame);
-    CHECK(frame.slot_sources.empty() && !frame.show_fleet_slots);
+    CHECK(frame.slot_sources.empty());
     // #1600: allied fleets have separate buttons even without enemy fleet-count visibility.
     sim.set_relation(0, 1, Relation::Ally);
     CHECK(sim.spawn_unit(1, 2, 4));

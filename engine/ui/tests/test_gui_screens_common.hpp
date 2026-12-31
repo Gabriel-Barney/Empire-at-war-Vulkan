@@ -34,10 +34,6 @@
 #include "alamo/ui/hud_abilities.hpp"
 #include "alamo/ui/targeting.hpp"
 #include "alamo/test/support.hpp"
-#ifdef ALAMO_UI_HAVE_ABILITIES
-#include "alamo/core/sim_rng.hpp"
-#include "alamo/tactical/abilities/ability_system.hpp"
-#endif
 #ifdef ALAMO_UI_HAVE_VFS
 #include "alamo/vfs/vfs.hpp"
 #endif
@@ -506,6 +502,7 @@ inline const char* kFleetXml = R"(<CommandBarComponents>
   <CommandBarComponent Name="g_planet_land_forces"><Type>Button</Type><Blank_Texture_Name>fleet_empty.tga fleet_stacks_01.tga</Blank_Texture_Name>
     <No_Shell>True</No_Shell><Drag_And_Drop>True</Drag_And_Drop><Size>0.75 0</Size><Offset>3 5</Offset></CommandBarComponent>
   <CommandBarComponent Name="g_special_ability"><Type>TextButton</Type><Blank_Texture_Name>i_frame.tga</Blank_Texture_Name>
+    <Mouse_Over_Texture_Name>i_frame.tga</Mouse_Over_Texture_Name>
     <No_Shell>True</No_Shell><Base_Layer>0</Base_Layer><Offset>-48 -20</Offset></CommandBarComponent>
 </CommandBarComponents>)";
 
@@ -563,6 +560,7 @@ inline InputFrame key_frame(std::initializer_list<uint16_t> down, std::initializ
 
 // Tests defined in the part files.
 void test_screens();
+void test_escape_of_session_dialogs();
 void test_advanced_video();
 void test_resolution_confirm();
 void test_video_port_text();

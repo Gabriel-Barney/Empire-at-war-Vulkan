@@ -59,6 +59,11 @@ struct Queue {
     std::mutex* mutex = nullptr;
     const DeviceFns* fn = nullptr;
     DeviceLoss* loss = nullptr;
+    // GPU-assisted validation only. The pinned layer reads a submission's GPU errors and takes over its image layouts on
+    // its own thread, which may be later than the fence or semaphore wait that retires the submission. Resetting or
+    // freeing the command buffer destroys its error buffer (gpuav::CommandBuffer::ResetCBState), so both can be lost.
+    // vkQueueWaitIdle waits for that thread. It must come before a present: after one it took a second every time.
+    bool idle_after_submit = false;
 };
 
 // Pure queue-family choice, exposed for tests. present_ok may be empty (= every family presents).
@@ -185,8 +190,11 @@ public:
     // Records with `record` into a one-off graphics command buffer, submits and waits. Thread-safe.
     bool immediate_submit(const std::function<void(VkCommandBuffer)>& record);
 
-    // VK_EXT_debug_utils object name (no-op when unavailable).
+    // VK_EXT_debug_utils object name, null to clear it (no-op when unavailable).
     void set_name(VkObjectType type, uint64_t handle, const char* name) const;
+    // VK_EXT_debug_utils label around what is recorded until end_label (no-op when unavailable). Use DebugLabelScope.
+    void begin_label(VkCommandBuffer cmd, const char* name) const;
+    void end_label(VkCommandBuffer cmd) const;
 
     VkResult wait_idle() const;  // vkDeviceWaitIdle with every queue locked
 
@@ -220,6 +228,7 @@ private:
 
     bool presentation_ = false;
     bool validation_ = false;
+    bool gpu_assisted_ = false;  // validation_, with the layer's GPU-assisted checks asked for
     bool debug_utils_ = false;
     std::atomic<uint32_t> errors_{0}, warnings_{0}, third_party_{0};
     std::atomic<uint64_t> leaked_allocations_{0};
@@ -237,6 +246,25 @@ private:
     // Device feature support captured during selection, used to enable optional features.
     struct Support;
     std::unique_ptr<Support> support_;
+};
+
+// One label, ended by close() or the destructor, before vkEndCommandBuffer. Messages about a secondary command buffer
+// report only the labels recorded in it, so one recorded for a pass opens the pass's label itself.
+class DebugLabelScope {
+public:
+    DebugLabelScope(const Context& ctx, VkCommandBuffer cmd, const char* name) : ctx_(&ctx), cmd_(cmd) { ctx.begin_label(cmd, name); }
+    ~DebugLabelScope() { close(); }
+    DebugLabelScope(const DebugLabelScope&) = delete;
+    DebugLabelScope& operator=(const DebugLabelScope&) = delete;
+
+    void close() {
+        if (ctx_) ctx_->end_label(cmd_);
+        ctx_ = nullptr;
+    }
+
+private:
+    const Context* ctx_;
+    VkCommandBuffer cmd_;
 };
 
 // The last step of a test or tool run: shuts `ctx` down, prints "validation: on, 0 errors, 0 warnings" (and the leaks,

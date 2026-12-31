@@ -17,9 +17,16 @@ void CommandBar::bind(const ComponentTable& table, const TextureAtlas& atlas, Fo
     buttons_.bind(table);
     buttons_.apply_associated_text(text);
     dynamic_.assign(table.size(), 0);
+    next_hit_ = static_cast<int32_t>(table.size());
     pause_banner_ = {table.find("pause_shell"), table.find("text_attack"), table.find("attack_button")};
     for (const int32_t i : {pause_banner_.text, pause_banner_.resume})
         if (i >= 0) dynamic_[static_cast<size_t>(i)] = 1;
+}
+
+int32_t CommandBar::reserve_component(std::string_view name) {
+    const int32_t component = table_->find(name);
+    if (component >= 0) dynamic_[static_cast<size_t>(component)] = 1;
+    return component;
 }
 
 void CommandBar::resize(uint32_t width, uint32_t height) {

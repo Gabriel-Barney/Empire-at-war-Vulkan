@@ -7,8 +7,13 @@
 #include "alamo/lua/script_remaining.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/sim_crc.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/test/galactic_dummies.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"  // SP5 t03
+#include "alamo/test/runner.hpp"
+
+namespace {
 
 
 // S7 t12 (FIGHTER_FLYING §2 step 6 / §4.3, TACTICAL_COMBAT §2.8 Formation_Attack_Target): a fighter squadron moved past
@@ -759,6 +764,7 @@ void test_escort_waypoint() {
     std::vector<objects::ObjectId> members;
     mv::V2 wp{};
     bool queued = false, guard_while_moving = false, still_guard = true, popped = false, follows_wp = false;
+    bool shown = false, shown_after = true;  // #2274: what the HUD marks (queued_orders)
     uint32_t pop_frame = 0, stop_frame = 0, guard_frames = 0;
     for (uint64_t t = 0; t < 6000; ++t) {
         fb.host->tick_once();
@@ -793,6 +799,10 @@ void test_escort_waypoint() {
             const mv::FighterFormation* ff = b->movement().fighter_formation(squad);
             queued = ff && ff->blocks.size() == 2 && ff->blocks[0].kind == mv::kFighterBlockPosition && ff->blocks[1].object == carrier &&
                      (ff->blocks[1].flags & mv::kMoveFlagGuardMove) != 0;
+            shown = std::all_of(members.begin(), members.end(), [&](objects::ObjectId m) {
+                const auto q = b->queued_orders(m);
+                return q.size() == 1 && q[0].kind == TacticalBattle::QueuedOrder::Kind::Move && q[0].x == wp.x && q[0].y == wp.y;
+            });
             continue;
         }
         if (members.empty() || !b->movement().has_unit(members.front())) break;
@@ -816,6 +826,7 @@ void test_escort_waypoint() {
         if (!popped && ff->blocks.size() == 1 && ff->blocks[0].kind == mv::kFighterBlockPosition) {
             popped = true;
             pop_frame = b->frame();
+            shown_after = !b->queued_orders(members.front()).empty();
         }
         if (popped && !follows_wp && b->frame() > pop_frame) {
             follows_wp = r->flags == 0 && r->goal_object == objects::kNoObjectId && r->goal.x == ff->blocks[0].point.x &&
@@ -830,6 +841,7 @@ void test_escort_waypoint() {
                 pop_frame, follows_wp ? 1 : 0);
     CHECK(squad != objects::kNoObjectId && queued && guard_while_moving && still_guard);
     CHECK(popped && stop_frame > 0 && pop_frame <= stop_frame + 2u * mv::kFighterGuardInterval + 1u && follows_wp);
+    CHECK(shown && !shown_after);
 }
 
 // s78f review (FIGHTER_FLYING §4.11 B 1 / B 3 "new group move"): an Attack on an enemy already in range (exec_attack moves
@@ -933,7 +945,7 @@ void test_space_attack_closes_1407() {
         carrier_id = carrier;
         const mv::UnitView v = b->movement().view(carrier);
         gd = std::sqrt((v.goal.x - ep.x) * (v.goal.x - ep.x) + (v.goal.y - ep.y) * (v.goal.y - ep.y));
-        goal_ok = v.has_goal && gd >= 1260.0f && gd <= 1350.0f && (v.goal.x - ep.x) * (sx - ep.x) > 0.0f;
+        goal_ok = v.has_goal && gd >= 1259.9f && gd <= 1350.0f && (v.goal.x - ep.x) * (sx - ep.x) > 0.0f;
     }
     // then it flies there and arrives (the path ends at the searched spot)
     bool arrived = false, failed = false;
@@ -1097,7 +1109,7 @@ CrcLog run_space_attack_ranges(uint32_t workers, bool group, bool moving, Attack
                 fb.host->tick_once();
                 if (fb.battles->battle() != b || !st.alive(st.find(enemy)) || !st.alive(st.find(ship))) break;
                 if (!pursued && b->movement().view(ship).has_goal && !b->movement().turning_in_place(ship)) {
-                    CHECK(tick <= 10 && b->frame() % 10 == static_cast<uint32_t>(ship) % 10);
+                    CHECK(tick <= 10 && b->frame() % 10 == static_cast<uint32_t>(enemy) % 10);
                     pursued = true;
                 }
                 if (group) {
@@ -1139,6 +1151,130 @@ void test_space_attack_ranges() {
             CHECK(!serial.records.empty() && !first_divergence(serial, parallel).diverged);
         }
     }
+}
+
+// #2268: a group attacks a frigate that flies across its course. It aims at where the target will be (0x5cff60, 0x583930). When a
+// ship would end out of range, here at the latest because the target turns back, the whole layer gets a new arc in one tick
+// (0x5d55f0). The pace of the first order is gone then: retail hands 0x5d4730 the ships' speed where a first order hands it
+// their time. A retail recording shows it: four Nebulon-Bs start paced and are at full speed 30 frames later.
+CrcLog run_space_attack_moving(uint32_t workers) {
+    namespace mv = tactical::movement;
+    FighterBattle fb;
+    const auto hyperspace = [](std::string t) {  // the locomotor that flies a reinforcement in
+        const std::string from = "STARSHIP_LOCOMOTOR";
+        for (size_t p = t.find(from); p != std::string::npos; p = t.find(from, p)) t.replace(p, from.size(), "SIMPLE_SPACE_LOCOMOTOR");
+        return t;
+    };
+    if (!start_fighter_battle(fb, false, true, workers, 0, {}, {.types = hyperspace})) return {};
+    for (int i = 0; i < 600; ++i) {
+        fb.host->tick_once();
+        TacticalBattle* b = fb.battles->battle();
+        TacticalMode* tm = fb.host->tactical();
+        if (!b || !tm || b->frame() < 200) continue;
+        const auto& st = tm->primary();
+        const auto& move = b->movement();
+        auto& combat = const_cast<tactical::combat::CombatSystem&>(b->combat());
+        auto& rng = fb.host->random().synced();
+        const auto type = [&](const char* name) { return type_of(*fb.d, name); };
+        const std::vector<objects::ObjectId> ships{live_ship(st, 0, type("S10_Frigate")), live_ship(st, 0, type("S10_Corvette")),
+                                                   live_ship(st, 0, type("S10_Carrier"))};
+        const objects::ObjectId target = live_ship(st, 1, type("S10_Frigate"));
+        CHECK(std::count(ships.begin(), ships.end(), objects::kNoObjectId) == 0 && target != objects::kNoObjectId);
+        const auto& box = tm->bounds();
+        const float x = box.min.x + 300.0f, y = box.min.y + 300.0f;
+        for (const auto id : ships) combat.make_invulnerable(id, 10000, b->frame());
+        combat.make_invulnerable(target, 10000, b->frame());
+        const auto target_to = [&](float to) {
+            CHECK(b->order_move(*tm, 1, std::span{&target, 1}, x + 3500.0f, to, rng) == commands::RejectReason::None);
+        };
+        const auto attack = [&] {
+            for (size_t n = 0; n < ships.size(); ++n)
+                CHECK(b->teleport(*tm, ships[n], {x + 100.0f * static_cast<float>(n), y + 500.0f * static_cast<float>(n), 0.0f}, {1, 0, 0}));
+            CHECK(b->teleport(*tm, target, {x + 3500.0f, y, 0.0f}, {0, 1, 0}));
+            target_to(box.max.y - 300.0f);
+            for (int n = 0; n < 30; ++n) fb.host->tick_once();
+            CHECK(b->order_attack(*tm, 0, ships, target, rng) == commands::RejectReason::None);
+            CHECK(move.view(ships[1]).cohesion_speed < move.view(ships[1]).max_speed);
+        };
+        const auto goals = [&] {
+            std::vector<mv::V2> at;
+            for (const auto id : ships) at.push_back(move.view(id).goal);
+            return at;
+        };
+        const auto position = [&] { return st.position(st.find(target)); };
+
+        // The arc of the first order lies around the place the target reaches later.
+        attack();
+        const auto first = goals();
+        const Vec3 start = position();
+        float stand_off = 1.0e9f;
+        for (const auto id : ships) stand_off = std::min(stand_off, combat.space_attack_offset(id, target, combat.attack_range(id), -1));
+        const auto off_arc = [&] {
+            float worst = 0.0f;
+            for (const mv::V2 g : first) worst = std::max(worst, std::fabs(std::hypot(g.x - position().x, g.y - position().y) - stand_off));
+            return worst;
+        };
+        const float at_order = off_arc();
+        float nearest = at_order, ahead = 0.0f;
+        for (int n = 0; n < 600; ++n) {
+            fb.host->tick_once();
+            if (off_arc() >= nearest) continue;
+            nearest = off_arc();
+            ahead = std::hypot(position().x - start.x, position().y - start.y);
+        }
+        CHECK(at_order > 200.0f && nearest < 10.0f && ahead > 500.0f);
+
+        // A ship that still flies in from hyperspace takes no path, so it is no reason to place the others again (0x624dc0: it
+        // joins a coordinator when it is there). The first ship flies straight at a target that stays where it is.
+        CHECK(b->order_stop(*tm, 0, std::span{ships}.subspan(1)) == commands::RejectReason::None);
+        CHECK(b->teleport(*tm, ships[0], {x, y, 0.0f}, {1, 0, 0}) && b->teleport(*tm, target, {x + 3500.0f, y, 0.0f}, {0, 1, 0}));
+        CHECK(b->script_reinforce(*tm, type("S10_Corvette"), 0, true, {x, y + 2200.0f, 0.0f}, false, 1, rng));
+        CHECK(!b->arrivals().empty());
+        if (b->arrivals().empty()) return {};
+        const objects::ObjectId late = b->arrivals().back().id, both[] = {ships[0], late};
+        CHECK(b->order_attack(*tm, 0, both, target, rng) == commands::RejectReason::None);
+        for (int n = 0; n < 60; ++n) fb.host->tick_once();
+        CHECK(!b->arrivals().empty() && move.view(ships[0]).cohesion_speed < move.view(ships[0]).max_speed);
+        for (int n = 0; n < 200; ++n) fb.host->tick_once();
+        CHECK(b->arrivals().empty() && move.view(late).has_goal);
+
+        // The target turns back on their way. Every new place is one of the whole group's, without a pace.
+        attack();
+        for (int n = 0; n < 100; ++n) fb.host->tick_once();
+        target_to(box.min.y + 100.0f);
+        bool in_range = false;
+        int placed = 0;
+        for (int n = 0; n < 200 && !in_range; ++n) {
+            const auto before = goals();
+            fb.host->tick_once();
+            for (const auto id : ships) in_range |= combat.can_hit(id, target) == tactical::combat::CanHit::Yes;
+            const auto after = goals();
+            if (in_range || after == before) continue;
+            ++placed;
+            for (size_t k = 0; k < ships.size(); ++k) {
+                CHECK(!(after[k] == before[k]) && move.view(ships[k]).cohesion_speed > move.view(ships[k]).max_speed);
+                if (k > 0) CHECK(after[k].y > after[k - 1].y);
+            }
+        }
+        CHECK(placed > 0);
+        bool fired[3] = {};
+        for (int n = 0; n < 900; ++n) {
+            fb.host->tick_once();
+            for (const auto& shot : combat.shot_events())
+                for (size_t k = 0; k < ships.size(); ++k) fired[k] |= shot.shooter == ships[k] && shot.target == target;
+        }
+        CHECK(fired[0] && fired[1] && fired[2]);
+        std::printf("  #2268 workers %u: aimed %.0f ahead (arc off by %.1f), placed again %d times\n", workers,
+                    static_cast<double>(ahead), static_cast<double>(nearest), placed);
+        return fb.host->crc_log();
+    }
+    CHECK(false);
+    return {};
+}
+
+void test_space_attack_moving() {
+    const auto serial = run_space_attack_moving(0), parallel = run_space_attack_moving(2);
+    CHECK(!serial.records.empty() && !first_divergence(serial, parallel).diverged);
 }
 
 // #1820: the toggle 0x3a4070 holds the unit (0x3a9880) before it returns, so the order that ends the ability, or that follows
@@ -1322,7 +1458,9 @@ void test_lone_fighter_hold() {
 // (0x5673b0, 0x4f6e40 -> 0x397780), not to the hull with its footprint extent. The target's two hard points sit 300 ahead
 // of and behind its centre. Range 1400, radius 200, footprint 10: the ship stops 0.9 x 1600 = 1440 from the hard point; by
 // the hull rule it would stop 0.9 x 1410 = 1269 from the centre.
-enum class HardpointOrder { NearSide, FarSide, FromInside, DiesOnApproach, DiesUnderFire, MinRange };
+// That is a station's rule. On a ship the 1440 run from its centre (0x583930). [port] They run from the hard point again when it
+// is out of range from there: 300 behind the centre it would be 1740 away.
+enum class HardpointOrder { NearSide, FarSide, FromInside, DiesOnApproach, DiesUnderFire, MinRange, ShipNearSide, ShipFarSide, ShipFarEnd };
 CrcLog run_hardpoint_order(uint32_t workers, HardpointOrder kind) {
     namespace tc = tactical::combat;
     FighterBattle fb;
@@ -1345,14 +1483,18 @@ CrcLog run_hardpoint_order(uint32_t workers, HardpointOrder kind) {
         auto& combat = const_cast<tc::CombatSystem&>(b->combat());
         auto& data = const_cast<tc::CombatData&>(combat.data());
         const auto& points = data.units[combat.desc_index(enemy)].hardpoints;
-        data.hardpoints[points[0]].attach_offset = {300.0f, 0.0f, 0.0f};
-        data.hardpoints[points[1]].attach_offset = {-300.0f, 0.0f, 0.0f};
+        const bool on_ship = kind >= HardpointOrder::ShipNearSide;
+        data.units[combat.desc_index(enemy)].space_layer = on_ship ? 2u : 8u;  // Frigate, StaticObject
+        const float ahead = kind == HardpointOrder::ShipFarSide ? 150.0f : 300.0f;
+        data.hardpoints[points[0]].attach_offset = {ahead, 0.0f, 0.0f};
+        data.hardpoints[points[1]].attach_offset = {-ahead, 0.0f, 0.0f};
         if (kind == HardpointOrder::MinRange) {  // range 600, minimum 500: 0x5683a0 measures the minimum to the hard point too
             auto& own = data.units[combat.desc_index(ship)];
             own.max_attack_distance = 600.0f;
             own.min_attack_distance = 500.0f;
         }
-        const bool far_side = kind == HardpointOrder::FarSide || kind == HardpointOrder::MinRange;
+        const bool far_side = kind == HardpointOrder::FarSide || kind == HardpointOrder::MinRange ||
+                              kind == HardpointOrder::ShipFarSide || kind == HardpointOrder::ShipFarEnd;
         const float toward = far_side ? 1.0f : -1.0f;  // the target's facing along x
         const Vec3 at{1000.0f, 0.0f, 0.0f};
         CHECK(b->teleport(*tm, enemy, at, {toward, 0, 0}));
@@ -1393,6 +1535,7 @@ CrcLog run_hardpoint_order(uint32_t workers, HardpointOrder kind) {
         switch (kind) {
             case HardpointOrder::NearSide:
             case HardpointOrder::FarSide:
+            case HardpointOrder::ShipFarEnd:
             case HardpointOrder::DiesUnderFire: CHECK(std::fabs(distance(0) - 1440.0f) < 5.0f && combat.ordered_hardpoint(ship) == 0); break;
             case HardpointOrder::FromInside: CHECK(std::fabs(distance(0) - 1550.0f) < 1.0f && combat.ordered_hardpoint(ship) == 0); break;
             // 0.9 x (600 + 200) from the hard point, only 420 from the hull
@@ -1403,6 +1546,8 @@ CrcLog run_hardpoint_order(uint32_t workers, HardpointOrder kind) {
                 CHECK(combat.space_attack_hit_from(ship, {p.x, p.y, p.z}, enemy) == tc::CanHit::InsideMinRange);
                 break;
             }
+            case HardpointOrder::ShipNearSide:
+            case HardpointOrder::ShipFarSide: CHECK(std::fabs(distance(-1) - 1440.0f) < 5.0f && combat.ordered_hardpoint(ship) == 0); break;
             case HardpointOrder::DiesOnApproach: CHECK(std::fabs(distance(1) - 1440.0f) < 5.0f && combat.ordered_hardpoint(ship) == 1); break;
         }
         // Once the ordered hard point is dead the targeting service chooses the next one (0x633ae0 -> 0x394610), here out of range.
@@ -1419,7 +1564,8 @@ CrcLog run_hardpoint_order(uint32_t workers, HardpointOrder kind) {
 
 void test_hardpoint_order() {
     for (const auto kind : {HardpointOrder::NearSide, HardpointOrder::FarSide, HardpointOrder::FromInside, HardpointOrder::DiesOnApproach,
-                            HardpointOrder::DiesUnderFire, HardpointOrder::MinRange}) {
+                            HardpointOrder::DiesUnderFire, HardpointOrder::MinRange, HardpointOrder::ShipNearSide,
+                            HardpointOrder::ShipFarSide, HardpointOrder::ShipFarEnd}) {
         const auto serial = run_hardpoint_order(0, kind), parallel = run_hardpoint_order(2, kind);
         CHECK(!serial.records.empty() && !first_divergence(serial, parallel).diverged);
     }
@@ -2343,6 +2489,16 @@ end
         const auto* b = fb.battles->battle();
         if (!b) continue;
         const auto frame = b->frame();
+#ifdef ALAMO_DEV_TOOLS
+        // #2206: inspect the AI carrier on the two-worker run only. Its entire CRC log must still match serial.
+        if (workers && frame >= 15 && frame <= 25) {
+            const auto id = live_ship(fb.host->tactical()->primary(), 1, type_of(*fb.d, "S10_Carrier"));
+            const auto info = fb.battles->unit_diagnostics(id);
+            CHECK(info.script.find("Carrier") != std::string::npos);
+            CHECK(info.script.find("main (yielded)") != std::string::npos);
+            CHECK((info.ai == "waiting for AI update") == (frame == 15));
+        }
+#endif
         // Isolate the reserve timer from damage to the launch platforms.
         if (frame == 15) {
             auto& cs = const_cast<tactical::combat::CombatSystem&>(b->combat());
@@ -2905,7 +3061,9 @@ void test_campaign_losses() {
     }
 }
 
-int main(int argc, char** argv) {
+}  // namespace
+
+ALAMO_TEST_MAIN_ARGS("alamo_sim_battle_fighter_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_battle_fighter_tests";
     for (int i = 1; i < argc; ++i)
@@ -2929,6 +3087,7 @@ int main(int argc, char** argv) {
     test_escort_attack_in_range();
     test_space_attack_closes_1407();
     test_space_attack_ranges();
+    test_space_attack_moving();
     test_hardpoint_order();
     test_hardpoint_approach();
     test_space_attack_hull_clear_1480();

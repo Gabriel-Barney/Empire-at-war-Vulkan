@@ -35,6 +35,7 @@
 #include "alamo/render/snapshot_exchange.hpp"
 #include "alamo/render/lod.hpp"
 #include "alamo/render/map_scene.hpp"
+#include "alamo/render/object_appearance.hpp"
 #include "alamo/render/pipelines.hpp"
 #include "alamo/render/png.hpp"
 #include "alamo/render/renderer.hpp"
@@ -48,6 +49,7 @@
 #include "alamo/render/surface_fx.hpp"
 #include "alamo/rhi/rhi.hpp"
 #include "alamo/vfs/vfs.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/render/test/gpu.hpp"
 #ifdef ALAMO_R5_HAVE_FOG
@@ -212,8 +214,8 @@ static void test_fog_sim_grid() {
     s.fog = in;
     CHECK(s.digest() != d0);
     render::InterpolatedFrame f;
-    render::interpolate(nullptr, s, 1.0f, render::InterpMode::Original, f);
-    CHECK(f.fog == s.fog);
+    render::interpolate(nullptr, std::make_shared<const render::SimSnapshot>(s), 1.0f, render::InterpMode::Original, f);
+    CHECK(f.current().fog == s.fog);
 }
 
 // #1917 (07a): owner-captured PublishedReinforceOverlay + main-thread ReinforceMaskCache parity, lifecycle & cost.
@@ -509,17 +511,19 @@ static void test_snapshot_plumbing() {
     render::apply_fog_hidden(s, nullptr);
     CHECK(!(s.objects[1].flags & render::kSnapFogHidden));
     render::InterpolatedFrame f;
-    render::interpolate(nullptr, s, 1.0f, render::InterpMode::Smooth, f);
-    CHECK(f.hardpoint_events.size() == 3);
+    render::interpolate(nullptr, std::make_shared<const render::SimSnapshot>(s), 1.0f, render::InterpMode::Smooth, f);
+    CHECK(f.events().hardpoint_events.size() == 3);
 }
 
 // ------------------------------------------------------------------------------------------- OI render (R1 / R5)
 // Request record shaped like lua::ParticleEffectRequest (snapshot_lua_effects is a template over its fields).
+namespace {
 struct FakeLuaRequest {
     uint32_t frame = 0, seq = 0;
     int32_t object = 0, type = -1;
     std::string type_name, bone;
 };
+}  // namespace
 
 static void test_oi_snapshot() {
     // R1 _ALT rule (TACTICAL_GAPS §6.3): last match of every threshold in list order; the data quirk 1 / 3 kept.
@@ -531,13 +535,6 @@ static void test_oi_snapshot() {
     quirk.damage_thresholds = {1.0f};
     quirk.damage_alternates = {3};
     CHECK(render::damage_alt_index(quirk, 1.0f) == 3);
-    // R1 authoritative combat source: its states replace the bits of the objects it tracks.
-    render::SimSnapshot s;
-    s.objects = {sobj(3, 1, 0, 3), sobj(5, 2, 3, 2)};
-    s.hardpoint_destroyed = {1, 0, 1, 1, 0};
-    render::apply_hardpoint_source(
-        s, [](objects::ObjectId id) { return id == 3 ? 3u : 0u; }, [](objects::ObjectId, uint32_t k) { return k == 1; });
-    CHECK((s.hardpoint_destroyed == std::vector<uint8_t>{0, 1, 0, 1, 0}));
     // R5 ability events: state changes against the previous snapshot (type order, then stealth).
     render::SimSnapshot prev, cur;
     prev.objects = {sobj(1, 0)};
@@ -555,8 +552,8 @@ static void test_oi_snapshot() {
         CHECK(cur.ability_events[3].kind == render::SnapshotAbilityKind::StealthOn);
     }
     render::InterpolatedFrame f;
-    render::interpolate(&prev, cur, 1.0f, render::InterpMode::Original, f);
-    CHECK(f.ability_events.size() == 4);
+    render::interpolate(&prev, std::make_shared<const render::SimSnapshot>(cur), 1.0f, render::InterpMode::Original, f);
+    CHECK(f.events().ability_events.size() == 4);
     const uint64_t d0 = cur.digest();
     render::set_snapshot_ability_events(cur, &cur);  // no change against itself
     CHECK(cur.ability_events.empty() && cur.digest() != d0);
@@ -593,11 +590,13 @@ static void test_oi_snapshot() {
 }
 
 // ------------------------------------------------------------------------------------------- builder
+namespace {
 struct FakeModels final : render::SimModelSource {
     const render::GpuModel* model = nullptr;
     const render::GpuModel* type_model(objects::TypeIndex) override { return model; }
     const render::GpuModel* named_model(const std::string&) override { return nullptr; }
 };
+}  // namespace
 
 // Three bones (root, B1, B2), meshes HULL (B1), FLAG (B2), HULL_ALT1 (B1), one proxy on B2.
 static std::shared_ptr<assets::ModelAsset> three_bone_model() {
@@ -683,8 +682,10 @@ static void test_builder() {
     render::InterpolatedFrame h;
     h.tick = 21;
     h.objects = {sobj(9, 0, 0, 3)};
-    h.hardpoint_destroyed = {0, 1, 1};
-    h.hardpoint_events = {{9, 2}, {9, 1}};
+    auto captured = std::make_shared<render::SimSnapshot>();
+    h.held = captured;
+    captured->hardpoint_destroyed = {0, 1, 1};
+    captured->hardpoint_events = {{9, 2}, {9, 1}};
     b.build(h, models, main, bg, &st);
     const render::HardpointVisibility* hv = b.hardpoint_state(9);
     CHECK(hv && hv->destroyed(1) && hv->destroyed(2) && !hv->destroyed(0) && st.hardpoint_events == 2);
@@ -720,10 +721,8 @@ static void test_builder() {
     CHECK(a0.mesh_visible == std::vector<uint8_t>({1, 1, 0}));
     // R3 detached corpses: added to the snapshot as kSnapCorpse objects, drawn faded with the pose of the same id.
     {
-        objects::TypeIndex drawable = objects::kNone;
-        for (objects::TypeIndex t = 0; t < table.size() && drawable == objects::kNone; ++t)
-            if (!table[t].model.empty()) drawable = t;
-        CHECK(drawable != objects::kNone);
+        const objects::TypeIndex drawable = 0;
+        table.set_model(drawable, "BOX");  // the synthetic types have a space model only
         render::SimSnapshot s;
         s.mode = objects::ModeKind::Land;
         s.objects = {sobj(1, 0), sobj(5, 1)};
@@ -751,7 +750,7 @@ static void test_builder() {
         CHECK(s.objects.size() == 3 && s.objects[1].id == 3 && (s.objects[1].flags & render::kSnapCorpse) && s.objects[1].fade == 0.5f &&
               s.objects[1].health == 0.0f && s.objects[1].facing.y == 1.0f);
         render::InterpolatedFrame cf;
-        render::interpolate(nullptr, s, 1.0f, render::InterpMode::Original, cf);
+        render::interpolate(nullptr, std::make_shared<const render::SimSnapshot>(s), 1.0f, render::InterpMode::Original, cf);
         cf.tick = 100;
         render::SimInstanceBuilder cb(table);
         std::vector<objects::ObjectId> posed;
@@ -914,7 +913,9 @@ static void test_stage2_builder() {
     b.set_fog_smooth_time(0.0f);
     auto fogp = std::make_shared<render::FogFrameInput>(fog_input(10, 10, 255));  // everything visible
     render::InterpolatedFrame f;
-    f.fog = fogp;
+    auto captured = std::make_shared<render::SimSnapshot>();
+    f.held = captured;
+    captured->fog = fogp;
     render::SnapshotObject u = sobj(1, 0);
     u.type = 0;
     u.position = {20, 130, 0};  // cell (1, 1)
@@ -927,7 +928,7 @@ static void test_stage2_builder() {
     CHECK(main.size() == 1 && b.ghost_count() == 0);
     // Hidden: the ghost stands at the last visible state while the real object moved away.
     auto fog2 = std::make_shared<render::FogFrameInput>(fog_input(10, 10, 0));
-    f.fog = fog2;
+    captured->fog = fog2;
     f.objects[0].flags = render::kSnapFogHidden;
     f.objects[0].position = {100, 30, 0};
     f.objects[0].alt = 0;
@@ -942,7 +943,7 @@ static void test_stage2_builder() {
     // The spot is seen again: the ghost goes.
     auto fog3 = std::make_shared<render::FogFrameInput>(fog_input(10, 10, 0));
     fog3->state[1 * 10 + 1] = 200;
-    f.fog = fog3;
+    captured->fog = fog3;
     f.tick = 4;
     b.build(f, models, main, bg, &st);
     CHECK(!b.has_ghost(1) && main.empty());
@@ -951,12 +952,12 @@ static void test_stage2_builder() {
     s2.type = 1;
     s2.position = {140, 10, 0};
     s2.flags = render::kSnapFogHidden;
-    f.fog = fog2;
+    captured->fog = fog2;
     f.objects = {s2};
     f.tick = 5;
     b.build(f, models, main, bg, &st);
     CHECK(b.has_ghost(2) && st.ghosts == 1);
-    f.fog = nullptr;
+    captured->fog = nullptr;
     f.tick = 6;
     b.build(f, models, main, bg, &st);
     CHECK(b.ghost_count() == 0 && main.empty());
@@ -979,11 +980,11 @@ static void test_stage2_builder() {
     // Muzzle: bone B2 shows the ALO-hidden FLAG mesh this tick only.
     f.objects = {sobj(4, 0)};
     f.objects[0].type = 2;
-    f.muzzles = {{4, "b2", -1}};
+    captured->muzzles = {{4, "b2", -1}};
     f.tick = 8;
     b.build(f, models, main, bg, &st);
     CHECK(main.size() == 1 && main[0].mesh_hidden.size() >= 3 && main[0].mesh_hidden[1] == 0 && st.muzzle_meshes >= 1);
-    f.muzzles.clear();
+    captured->muzzles.clear();
     f.tick = 9;
     b.build(f, models, main, bg, &st);
     CHECK(main.size() == 1 && (main[0].mesh_hidden.empty() || main[0].mesh_hidden[1] == 1) && st.muzzle_meshes == 0);
@@ -1002,10 +1003,10 @@ static void test_stage2_builder() {
     CHECK(s.digest() != d0);
     const uint64_t d1 = s.digest();
     render::apply_script_hidden(s, [](const render::SnapshotObject& o) { return o.id == 1; });  // q6 t19
-    CHECK(s.objects[0].script_hidden && !s.objects[1].script_hidden && s.digest() == d1);  // presentation only
+    CHECK(s.objects[0].script_hidden && !s.objects[1].script_hidden && s.digest() != d1);
     render::InterpolatedFrame fi;
-    render::interpolate(nullptr, s, 1.0f, render::InterpMode::Original, fi);
-    CHECK(fi.muzzles.size() == 3 && fi.foot_plants.size() == 1);
+    render::interpolate(nullptr, std::make_shared<const render::SimSnapshot>(s), 1.0f, render::InterpMode::Original, fi);
+    CHECK(fi.events().muzzles.size() == 3 && fi.events().foot_plants.size() == 1);
     CHECK(fi.objects[0].script_hidden && !fi.objects[1].script_hidden);
     render::apply_script_hidden(s, nullptr);
     CHECK(!s.objects[0].script_hidden);
@@ -1021,15 +1022,15 @@ static void test_stage2_builder() {
     CHECK(smz.size() == 2 && smz[0].bone_index == 2 && smz[1].bone_index == -1 && smz[1].bone.empty());
     f.objects = {sobj(4, 0)};
     f.objects[0].type = 2;
-    f.muzzles = {smz[0]};
+    captured->muzzles = {smz[0]};
     f.tick = 10;
     b.build(f, models, main, bg, &st);
     CHECK(main.size() == 1 && main[0].mesh_hidden.size() >= 2 && main[0].mesh_hidden[1] == 0);
-    f.muzzles = {{4, "", -1, -1}};  // own weapon: bones named Muzzle* (none on this model) -> nothing shown
+    captured->muzzles = {{4, "", -1, -1}};  // own weapon: bones named Muzzle* (none on this model) -> nothing shown
     f.tick = 11;
     b.build(f, models, main, bg, &st);
     CHECK(st.muzzle_meshes == 0);
-    f.muzzles.clear();
+    captured->muzzles.clear();
     // Foot plants from SimAnimation::FrameEvent-like records (SURFACE kind 1 only; foot from the bone name).
     struct EvDef {
         uint8_t kind;
@@ -1132,6 +1133,41 @@ static void test_surface_data(render::SurfaceFxLibrary& lib) {
     CHECK(render::terrain_surface_type(wet, 100, 100) == 2);  // 0.3 below the water: the ground's type
     wet.header.water_height = 0.6f;
     CHECK(render::terrain_surface_type(wet, 100, 100) == 4);  // 0.6 below: water
+}
+
+// #2269: SurfaceFxLibrary::load() called twice replaces its tables instead of appending duplicate rows.
+static void test_surface_fx_reload() {
+    struct MemoryFiles final : FileProvider {
+        bool read(std::string_view path, std::vector<uint8_t>& out) const override {
+            const std::string key = normalize_path(path);
+            const char* xml = nullptr;
+            if (key == "DATA\\XML\\SURFACEFX.XML") xml = kSurfaceXml;
+            else if (key == "DATA\\XML\\TERRAINDECALFX.XML") xml = kDecalXml;
+            else if (key == "DATA\\XML\\DYNAMICTRACKFX.XML") xml = kTrackXml;
+            if (!xml) {
+                out.clear();
+                return false;
+            }
+            const auto bytes = bytes_of(xml);
+            out.assign(bytes.begin(), bytes.end());
+            return true;
+        }
+        bool exists(std::string_view path) const override {
+            const std::string key = normalize_path(path);
+            return key == "DATA\\XML\\SURFACEFX.XML" || key == "DATA\\XML\\TERRAINDECALFX.XML" ||
+                   key == "DATA\\XML\\DYNAMICTRACKFX.XML";
+        }
+        std::string origin(std::string_view) const override { return "memory"; }
+    };
+    MemoryFiles files;
+    render::SurfaceFxLibrary lib;
+    CHECK(lib.load(files));
+    const size_t sfx0 = lib.surface_fx().size();
+    const size_t dec0 = lib.decals().size();
+    const size_t trk0 = lib.tracks().size();
+    CHECK(sfx0 == 2 && dec0 == 2 && trk0 == 1);
+    CHECK(lib.load(files));
+    CHECK(lib.surface_fx().size() == sfx0 && lib.decals().size() == dec0 && lib.tracks().size() == trk0);
 }
 
 static void test_runtime_decals(const render::SurfaceFxLibrary& lib) {
@@ -1290,18 +1326,20 @@ static void test_sim_decorations_stage2(render::SurfaceFxLibrary& lib) {
     CHECK(deco.stats().surface_particles == 0 && deco.effects().empty());
     // Foot plants: left -> SCORCH decal + P_PUFF_L at the foot; right -> P_PUFF_R only; unknown object ignored.
     f.tick = 4;
-    f.foot_plants = {{2, 0, {410, 400, 0}, "Foot_Test_Left"}, {2, 1, {390, 400, 0}, "Foot_Test_Right"}, {77, 0, {0, 0, 0}, ""}};
+    auto captured = std::make_shared<render::SimSnapshot>();
+    f.held = captured;
+    captured->foot_plants = {{2, 0, {410, 400, 0}, "Foot_Test_Left"}, {2, 1, {390, 400, 0}, "Foot_Test_Right"}, {77, 0, {0, 0, 0}, ""}};
     deco.update(f);
     CHECK(deco.stats().foot_plants == 3 && deco.stats().foot_puffs == 2 && deco.stats().foot_decals == 1 && deco.stats().foot_unmatched == 1);
     CHECK(deco.effects().size() == 2 && deco.effects()[0].owner == objects::kNoObjectId && deco.effects()[0].asset == "P_PUFF_L" &&
           deco.effects()[0].position.x == 410.0f && deco.effects()[1].asset == "P_PUFF_R");
     // An explicit trigger wins.
     f.tick = 5;
-    f.foot_plants = {{2, 0, {420, 400, 0}, "Foot_Test_Right"}};
+    captured->foot_plants = {{2, 0, {420, 400, 0}, "Foot_Test_Right"}};
     deco.update(f);
     CHECK(deco.effects().size() == 3 && deco.effects()[2].asset == "P_PUFF_R");
     // Puffs expire after kFootEffectSeconds.
-    f.foot_plants.clear();
+    captured->foot_plants.clear();
     f.tick = 5 + static_cast<uint64_t>(render::kFootEffectSeconds * 30.0f) + 1;
     deco.update(f);
     CHECK(deco.effects().empty());
@@ -1847,20 +1885,22 @@ static void test_gpu_real_stage2(Gpu& g, const std::string& out_dir) {
         u_far.position = ground(cam.target.x + 95.0f, cam.target.y + 40.0f);
         u_far.facing = {-1, 0, 0};
         render::InterpolatedFrame f;
-        f.fog = fog_all;
+        auto captured = std::make_shared<render::SimSnapshot>();
+        f.held = captured;
+        captured->fog = fog_all;
         f.objects = {u_near, u_far};
         f.tick = 1;
         std::vector<render::Instance> main, bg;
         builder.build(f, models, main, bg);  // both seen: last state recorded
         // Now `far` is fogged (hidden) and moves on; `near` fires MuzzleA_00.
-        f.fog = fog_disc;
+        captured->fog = fog_disc;
         f.objects[1].flags = render::kSnapFogHidden;
         f.objects[1].position = ground(cam.target.x + 400.0f, cam.target.y + 400.0f);
         f.tick = 2;
         bool muzzle = true, ghosts = true;
         auto insts = [&] {
-            f.muzzles.clear();
-            if (muzzle) f.muzzles.push_back({1, "MuzzleA_00", -1});
+            captured->muzzles.clear();
+            if (muzzle) captured->muzzles.push_back({1, "MuzzleA_00", -1});
             builder.set_ghosts_enabled(ghosts);
             ++f.tick;
             builder.build(f, models, main, bg);
@@ -2065,6 +2105,9 @@ static void test_gpu_silhouette(Gpu& g) {
 }
 
 static void test_gpu(const std::string& src_dir, const std::string& out_dir) {
+    const bool do_vk = alamo::test::run_vulkan_part();
+    const bool do_rvk = alamo::test::run_retail_vulkan_part();
+    if (!do_vk && !do_rvk) return;
     const bool strict = render::setup_validation_env(src_dir);
     {
         rhi::Loader probe;
@@ -2088,7 +2131,7 @@ static void test_gpu(const std::string& src_dir, const std::string& out_dir) {
     fd.uniform_bytes = 16ull << 20;
     fd.recording_threads = jobs::JobSystem::default_worker_count() + 1;
     CHECK(g.alloc.init(g.ctx) && g.up.init(g.ctx, g.alloc) && g.ring.init(g.ctx, g.alloc, fd));
-    {
+    if (do_vk) {
         render::Renderer r;
         render::RendererDesc rd;
         rd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
@@ -2100,9 +2143,11 @@ static void test_gpu(const std::string& src_dir, const std::string& out_dir) {
         g.ring.wait_idle();
         r.shutdown();
     }
-    test_gpu_real(g, out_dir);
-    test_gpu_real_stage2(g, out_dir);
-    test_gpu_silhouette(g);
+    if (do_rvk) {
+        test_gpu_real(g, out_dir);
+        test_gpu_real_stage2(g, out_dir);
+        test_gpu_silhouette(g);
+    }
     g.ring.shutdown();
     g.up.shutdown();
     g.alloc.shutdown();
@@ -2429,7 +2474,7 @@ static void test_stealth_builder() {
             CHECK(shown_main.size() == main.size() + 1);  // a type without a model adds nothing
             const render::Instance& shown = shown_main.back();
             uint8_t palette = 0;
-            const auto team = bt.team_color(1, bt[bf.objects[0].type], palette);
+            const auto team = bt.hull_color(1, bf.objects[0].type, palette);
             const auto placed = render::object_transform({10, 20, 30}, {0, 1, 0}, bt[bf.objects[0].type].scale);
             CHECK(shown.model && shown.light_scale.y == 0.75f && shown.light_scale.x == 0.0f && shown.team_color_override);
             CHECK(shown.team_color.x == team.x && shown.team_color.y == team.y && shown.team_color.z == team.z);
@@ -2518,9 +2563,12 @@ static void test_stealth_builder() {
 
 // Type table: Stealth_Color / Stealth_Transition_Time are read from the nested <Abilities> entries.
 static void test_stealth_type_table() {
-    render::SnapshotTypeInfo none;  // defaults: no stealth data, white
-    CHECK(!none.has_stealth_color && !none.has_cloak_color && none.stealth_time == 0.0f && none.cloak_time == 0.0f &&
-          none.stealth_color[3] == 1.0f);
+    if (alamo::test::run_synthetic_part()) {
+        render::SnapshotTypeInfo none;  // defaults: no stealth data, white
+        CHECK(!none.has_stealth_color && !none.has_cloak_color && none.stealth_time == 0.0f && none.cloak_time == 0.0f &&
+              none.stealth_color[3] == 1.0f);
+    }
+    if (!alamo::test::run_retail_part()) return;
     const std::string root = env_or_empty("ALAMO_FOC_DATA");
     if (root.empty()) {
         std::printf("stealth type table (real data): ALAMO_FOC_DATA not set, skipped\n");
@@ -2549,6 +2597,13 @@ static void test_stealth_type_table() {
     CHECK(u.has_stealth_color && close_to(u.stealth_color[1], 64.0f / 255.0f) && close_to(u.stealth_color[3], 120.0f / 255.0f) && close_to(u.stealth_time, 0.6f));
     CHECK(table[phantom].has_stealth_color && close_to(table[phantom].stealth_time, 0.8f) && close_to(table[phantom].stealth_color[3], 1.0f));
     CHECK(table[luke].has_cloak_color && close_to(table[luke].cloak_time, 0.4f) && !table[luke].has_stealth_color);
+    // #2262: the skirmish's planetary guns have a land model only, so none in space.
+    render::SnapshotTypeTable land;
+    land.build(types, objects::ModeKind::Land);
+    for (const char* gun : {"Ground_Ion_Cannon", "Ground_Empire_Hypervelocity_Gun"}) {
+        const objects::TypeIndex g = table.find(gun);
+        CHECK(g != objects::kNone && table[g].model.empty() && !land[g].model.empty());
+    }
     // Playtest V3: map marker flags have no drawable model (so no snapshot object); real units keep theirs. The In_Background
     // Death_Star_Position marker (on every planet's space map) is hidden too: only the Death_Star unit spawned at it shows.
     for (const char* flag : {"Attacker Entry Position", "Defending Forces Position", "Garrison Position", "Space Station Position",
@@ -2571,78 +2626,82 @@ static void test_stealth_type_table() {
 // vis1 t02 (legacy docs/re/WEATHER_VISUALS.md §4): object blob shadows - the shadow-detail rule, the per-object placement and the
 // type fields read from the real data.
 static void test_blob_shadows() {
-    using render::BlobShadowMode;
-    CHECK(render::blob_shadow_mode(0, 99) == BlobShadowMode::None);
-    CHECK(render::blob_shadow_mode(3, 99) == BlobShadowMode::Blob && render::blob_shadow_mode(3, 3) == BlobShadowMode::Stencil);
-    CHECK(render::blob_shadow_mode(2, 3) == BlobShadowMode::Blob && render::blob_shadow_mode(1, 0) == BlobShadowMode::Stencil);
-    const std::string dir = (fs::temp_directory_path() / "alamo_render_r5_tests").string();
     std::string err;
-    const auto w = render::make_synthetic_sim_world(dir, &err);
-    CHECK(w != nullptr);
-    if (!w) return;
-    render::SnapshotTypeTable table;
-    table.build(w->types, objects::ModeKind::Land);
-    CHECK(table.size() >= 1 && table[0].blob_material.empty() && table[0].blob_size[0] == 1.0f && table[0].blob_below_detail == 0);
-    table.set_blob_shadow(0, "tree_shadow", 60.0f, 40.0f, 99, "B_Chest", 0.75f);
-    std::vector<terrain::ShadowBlobMaterial> mats = terrain::builtin_blob_materials();
-    mats.push_back({"Generic_Shadow", "w_shadow_blob.tga", "", "", terrain::RenderMode::Modulate});
-    mats.push_back({"Tree_Shadow", "w_shadow_tree_blob.tga", "", "", terrain::RenderMode::Modulate});
-    render::BlobShadowBuilder b;
-    b.set_materials(mats);
-    render::InterpolatedFrame f;
-    f.objects = {sobj(1, 10), sobj(2, 20), sobj(3, 30), sobj(4, 40), sobj(5, 50)};
-    for (render::SnapshotObject& o : f.objects) o.flags = render::kSnapDrawable;
-    f.objects[0].facing = {0, 1, 0};
-    f.objects[1].flags |= render::kSnapFogHidden;
-    f.objects[2].flags |= render::kSnapContained;
-    f.objects[3].flags = 0;  // no model
-    f.objects[4].script_hidden = true;
-    const render::BlobBoneFn bone = [](const render::SnapshotObject& o, std::string_view name, Vec3& out) {
-        if (o.id != 1 || name != "B_Chest") return false;
-        out = {o.position.x + 1.0f, 2.0f, 3.0f};
-        return true;
-    };
-    std::vector<terrain::ShadowBlob> out;
-    b.build(f, table, render::kPortShadowDetailOn, bone, out);
-    CHECK(out.size() == 1);
-    if (out.size() == 1) {
-        const terrain::ShadowBlob& s = out[0];
-        CHECK(s.position[0] == 11.0f && s.position[1] == 2.0f);  // the bone's world position, z dropped
-        CHECK(std::fabs(s.rotation - 1.5707964f) < 1e-5f && s.width == 60.0f && s.height == 40.0f && s.intensity == 0.75f);
-        CHECK(s.material == 3);  // Tree_Shadow, matched case-insensitively
-    }
-    b.build(f, table, 0, bone, out);  // shadows off: no blobs
-    CHECK(out.empty());
-    table.set_blob_shadow(0, "No_Such_Material", 5.0f, 5.0f, 3);  // level 3 at detail 3: the stencil shadow, no blob
-    b.set_materials(mats);
-    b.build(f, table, render::kPortShadowDetailOn, nullptr, out);
-    CHECK(out.empty());
-    b.build(f, table, 2, nullptr, out);  // detail 2 < 3: a blob; unknown material -> the default shadow (0)
-    CHECK(out.size() == 1 && out[0].material == 0 && out[0].position[0] == 10.0f);
-    {  // the instance builder drops the shadow volume of a type in blob mode (and only then)
-        render::GpuModel gm;
-        gm.asset = three_bone_model();
-        gm.mesh_hidden.assign(3, 0);
-        FakeModels models;
-        models.model = &gm;
-        render::SimInstanceBuilder ib(table);
-        render::InterpolatedFrame one;
-        one.objects = {sobj(1, 0)};
-        one.objects[0].flags = render::kSnapDrawable;
-        one.tick = 1;
-        std::vector<render::Instance> main, bg;
-        ib.build(one, models, main, bg);  // detail unset: unchanged behaviour
-        CHECK(main.size() == 1 && !main[0].no_shadow);
-        ib.set_blob_shadow_detail(render::kPortShadowDetailOn);  // level 3 type at detail 3: stencil shadow kept
-        ib.build(one, models, main, bg);
-        CHECK(main.size() == 1 && !main[0].no_shadow);
-        table.set_blob_shadow(0, "Tree_Shadow", 30.0f, 30.0f, 99);
-        render::SimInstanceBuilder ib2(table);
-        ib2.set_blob_shadow_detail(render::kPortShadowDetailOn);
-        ib2.build(one, models, main, bg);
-        CHECK(main.size() == 1 && main[0].no_shadow);
+    if (alamo::test::run_synthetic_part()) {
+        using render::BlobShadowMode;
+        CHECK(render::blob_shadow_mode(0, 99) == BlobShadowMode::None);
+        CHECK(render::blob_shadow_mode(3, 99) == BlobShadowMode::Blob && render::blob_shadow_mode(3, 3) == BlobShadowMode::Stencil);
+        CHECK(render::blob_shadow_mode(2, 3) == BlobShadowMode::Blob && render::blob_shadow_mode(1, 0) == BlobShadowMode::Stencil);
+        const std::string dir = (fs::temp_directory_path() / "alamo_render_r5_tests").string();
+        const auto w = render::make_synthetic_sim_world(dir, &err);
+        CHECK(w != nullptr);
+        if (w) {
+            render::SnapshotTypeTable table;
+            table.build(w->types, objects::ModeKind::Land);
+            CHECK(table.size() >= 1 && table[0].blob_material.empty() && table[0].blob_size[0] == 1.0f && table[0].blob_below_detail == 0);
+            table.set_blob_shadow(0, "tree_shadow", 60.0f, 40.0f, 99, "B_Chest", 0.75f);
+            std::vector<terrain::ShadowBlobMaterial> mats = terrain::builtin_blob_materials();
+            mats.push_back({"Generic_Shadow", "w_shadow_blob.tga", "", "", terrain::RenderMode::Modulate});
+            mats.push_back({"Tree_Shadow", "w_shadow_tree_blob.tga", "", "", terrain::RenderMode::Modulate});
+            render::BlobShadowBuilder b;
+            b.set_materials(mats);
+            render::InterpolatedFrame f;
+            f.objects = {sobj(1, 10), sobj(2, 20), sobj(3, 30), sobj(4, 40), sobj(5, 50)};
+            for (render::SnapshotObject& o : f.objects) o.flags = render::kSnapDrawable;
+            f.objects[0].facing = {0, 1, 0};
+            f.objects[1].flags |= render::kSnapFogHidden;
+            f.objects[2].flags |= render::kSnapContained;
+            f.objects[3].flags = 0;  // no model
+            f.objects[4].script_hidden = true;
+            const render::BlobBoneFn bone = [](const render::SnapshotObject& o, std::string_view name, Vec3& out) {
+                if (o.id != 1 || name != "B_Chest") return false;
+                out = {o.position.x + 1.0f, 2.0f, 3.0f};
+                return true;
+            };
+            std::vector<terrain::ShadowBlob> out;
+            b.build(f, table, render::kPortShadowDetailOn, bone, out);
+            CHECK(out.size() == 1);
+            if (out.size() == 1) {
+                const terrain::ShadowBlob& s = out[0];
+                CHECK(s.position[0] == 11.0f && s.position[1] == 2.0f);  // the bone's world position, z dropped
+                CHECK(std::fabs(s.rotation - 1.5707964f) < 1e-5f && s.width == 60.0f && s.height == 40.0f && s.intensity == 0.75f);
+                CHECK(s.material == 3);  // Tree_Shadow, matched case-insensitively
+            }
+            b.build(f, table, 0, bone, out);  // shadows off: no blobs
+            CHECK(out.empty());
+            table.set_blob_shadow(0, "No_Such_Material", 5.0f, 5.0f, 3);  // level 3 at detail 3: the stencil shadow, no blob
+            b.set_materials(mats);
+            b.build(f, table, render::kPortShadowDetailOn, nullptr, out);
+            CHECK(out.empty());
+            b.build(f, table, 2, nullptr, out);  // detail 2 < 3: a blob; unknown material -> the default shadow (0)
+            CHECK(out.size() == 1 && out[0].material == 0 && out[0].position[0] == 10.0f);
+            {  // the instance builder drops the shadow volume of a type in blob mode (and only then)
+                render::GpuModel gm;
+                gm.asset = three_bone_model();
+                gm.mesh_hidden.assign(3, 0);
+                FakeModels models;
+                models.model = &gm;
+                render::SimInstanceBuilder ib(table);
+                render::InterpolatedFrame one;
+                one.objects = {sobj(1, 0)};
+                one.objects[0].flags = render::kSnapDrawable;
+                one.tick = 1;
+                std::vector<render::Instance> main, bg;
+                ib.build(one, models, main, bg);  // detail unset: unchanged behaviour
+                CHECK(main.size() == 1 && !main[0].no_shadow);
+                ib.set_blob_shadow_detail(render::kPortShadowDetailOn);  // level 3 type at detail 3: stencil shadow kept
+                ib.build(one, models, main, bg);
+                CHECK(main.size() == 1 && !main[0].no_shadow);
+                table.set_blob_shadow(0, "Tree_Shadow", 30.0f, 30.0f, 99);
+                render::SimInstanceBuilder ib2(table);
+                ib2.set_blob_shadow_detail(render::kPortShadowDetailOn);
+                ib2.build(one, models, main, bg);
+                CHECK(main.size() == 1 && main[0].no_shadow);
+            }
+        }
     }
 
+    if (!alamo::test::run_retail_part()) return;
     const std::string root = env_or_empty("ALAMO_FOC_DATA");
     if (root.empty()) {
         std::printf("blob shadows: rules OK; real data: ALAMO_FOC_DATA not set, skipped\n");
@@ -2727,9 +2786,12 @@ static void test_blob_shadows() {
         const objects::TypeIndex lancet = real.find("Lancet_Air_Artillery");
         CHECK(lancet != objects::kNone);
         if (lancet != objects::kNone)
-            CHECK(real[lancet].wind_disturbance && real[lancet].wind_radius == 100.0f && real[lancet].wind_strength == 5.0f &&
-                  real[lancet].wind_alpha == 0.1f && real[scout].wind_disturbance &&
-                  real[scout].wind_radius == 50.0f && real[scout].wind_strength == 10.0f && real[scout].wind_alpha == 0.4f);
+            CHECK(real[lancet].wind.on && real[lancet].wind.radius == 100.0f && real[lancet].wind.strength == 5.0f &&
+                  real[lancet].wind.alpha == 0.1f && real[scout].wind.on &&
+                  real[scout].wind.radius == 50.0f && real[scout].wind.strength == 10.0f && real[scout].wind.alpha == 0.4f);
+        CHECK(real[scout].selectable);
+        const objects::TypeIndex lander = real.find("Imperial_Landing_Craft_Landing");  // LandBehavior HIDE_WHEN_FOGGED
+        CHECK(lander != objects::kNone && !real[lander].selectable);
     }
     {  // mcx4 t15 (legacy docs/re/MCX4_T15_RE_ANSWERS.md): Exclude_From_Distance_Fade (Prop_Rock_Cluster_02 true) -> no fade cull
         // ledger: verifies GameObjectType.Exclude_From_Distance_Fade
@@ -2785,17 +2847,55 @@ static void test_blob_shadows() {
     }
     {  // mcx4 t14 (legacy docs/re/MCX4_T14_RE_ANSWERS.md): Mouse_Over_Highlight_Scale 1.5 -> a hovered object up to 1.5x brighter
         // ledger: verifies GameConstants.Mouse_Over_Highlight_Scale
-        CHECK(render::SimInstanceBuilder::hover_brighten(1.5f, 1.0f) == 1.5f && render::SimInstanceBuilder::hover_brighten(1.5f, 0.0f) == 1.0f);
-        CHECK(render::SimInstanceBuilder::hover_brighten(1.5f, 0.5f) == 1.25f);
+        CHECK(render::ObjectLighting::hover_brighten(1.5f, 1.0f) == 1.5f && render::ObjectLighting::hover_brighten(1.5f, 0.0f) == 1.0f);
+        CHECK(render::ObjectLighting::hover_brighten(1.5f, 0.5f) == 1.25f);
     }
     uint32_t with_blob = 0, blob_at_on = 0;
     for (objects::TypeIndex t = 0; t < real.size(); ++t) {
         if (real[t].blob_material.empty()) continue;
         ++with_blob;
-        blob_at_on += render::blob_shadow_mode(render::kPortShadowDetailOn, real[t].blob_below_detail) == BlobShadowMode::Blob ? 1u : 0u;
+        blob_at_on += render::blob_shadow_mode(render::kPortShadowDetailOn, real[t].blob_below_detail) == render::BlobShadowMode::Blob ? 1u : 0u;
     }
     CHECK(with_blob >= 250 && blob_at_on >= 20 && blob_at_on < with_blob);
     std::printf("blob shadows: %u types with Blob_Shadow_Material_Name, %u draw a blob at Shadow detail On\n", with_blob, blob_at_on);
+}
+
+// #2258 the object under the cursor is brightened only when its type is SELECTABLE (0x3a0c20).
+static void test_hover_highlight() {
+    const std::string dir = (fs::temp_directory_path() / "alamo_render_r5_tests").string();
+    std::string err;
+    const auto w = render::make_synthetic_sim_world(dir, &err);
+    CHECK(w != nullptr);
+    if (!w) return;
+    render::SnapshotTypeTable table;
+    table.build(w->types, objects::ModeKind::Land);
+    render::GpuModel gm;
+    gm.asset = three_bone_model();
+    gm.mesh_hidden.assign(3, 0);
+    FakeModels models;
+    models.model = &gm;
+    render::SimInstanceBuilder b(table);
+    b.set_hover(9, 1.5f);
+    render::InterpolatedFrame f;
+    f.tick = 1;
+    f.objects = {sobj(9, 0), sobj(10, 10)};
+    std::vector<render::Instance> main, bg;
+    render::SimInstanceStats st;
+    for (const bool selectable : {false, true}) {
+        table.set_selectable(f.objects[0].type, selectable);
+        b.build(f, models, main, bg, &st);
+        CHECK(main.size() == 2 && main[0].light_scale.x == (selectable ? 1.5f : 1.0f) && main[1].light_scale.x == 1.0f);
+    }
+    f.objects.push_back(sobj(11, 20));  // #2264: the squad mate is brightened too, a member of another squad is not
+    f.objects[0].squad = f.objects[2].squad = 500;
+    f.objects[1].squad = 501;
+    b.build(f, models, main, bg, &st);
+    CHECK(main.size() == 3 && main[0].light_scale.x == 1.5f && main[1].light_scale.x == 1.0f && main[2].light_scale.x == 1.5f);
+    f.objects[2].type = f.objects[0].type + 1;  // nothing brightens if the object under the cursor cannot be selected
+    table.set_selectable(f.objects[2].type, true);
+    table.set_selectable(f.objects[0].type, false);
+    b.build(f, models, main, bg, &st);
+    CHECK(main.size() == 3 && main[0].light_scale.x == 1.0f && main[2].light_scale.x == 1.0f);
 }
 
 // #733 DYNAMIC_TRANSFORM (0x638050 / 0x638100): the pack starts at the start colour / scale, waits (int)(30 x delay) ticks,
@@ -2894,7 +2994,7 @@ static void test_wind_disturbance() {
         if (!w) return;
         render::SnapshotTypeTable table;
         table.build(w->types, objects::ModeKind::Land);
-        CHECK(table.size() >= 1 && !table[0].wind_disturbance);
+        CHECK(table.size() >= 1 && !table[0].wind.on);
         render::SimSnapshot a, b;
         a.tick = 10;
         b.tick = 12;
@@ -3025,7 +3125,9 @@ static void test_occlusion_silhouette() {
     render::InterpolatedFrame f;
     f.tick = 1;
     f.objects = {sobj(9, 0)};
-    f.objects[0].team_color = {0.25f, 0.5f, 0.75f, 1.0f};
+    f.objects[0].owner = 0;
+    f.objects[0].team_color = {1.0f, 1.0f, 1.0f, 1.0f};  // the hull's
+    table.set_owner_display_colors({materials::float4{0.25f, 0.5f, 0.75f, 1.0f}});
     std::vector<render::Instance> main, bg;
     render::SimInstanceStats st;
     b.build(f, models, main, bg, &st);  // the type flag is off
@@ -3181,43 +3283,53 @@ static void test_script_emitters() {
     CHECK(!hidden(0, 3) && tint(0, 0) == 1.0f && main[0].proxy_color_seconds == 0.1f);
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_render_r5_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
     const std::string src_dir = ALAMO_RENDER_SOURCE_DIR;
     const std::string out_dir = ALAMO_R5_OUT_DIR;
-    test_fog_rules();
+    const bool do_syn = alamo::test::run_synthetic_part();
+    const bool do_retail = alamo::test::run_retail_part();
+    if (do_syn) {
+        test_fog_rules();
 #ifdef ALAMO_R5_HAVE_FOG
-    test_fog_sim_grid();
-    test_reinforce_mask_cache();
+        test_fog_sim_grid();
+        test_reinforce_mask_cache();
 #endif
-    test_snapshot_plumbing();
-    test_oi_snapshot();
-    test_builder();
-    test_script_emitters();
-    test_dynamic_transform();
-    test_shield_look();
-    test_tread_scroll();
-    test_occlusion_silhouette();
-    test_wind_disturbance();
-    test_oi_builder();
-    test_stage2_builder();
-    test_stealth_spring();
-    test_stealth_hardpoint_mask();
-    test_land_terrain_model();
-    test_stealth_builder();
-    test_stealth_type_table();
-    test_blob_shadows();
+        test_snapshot_plumbing();
+        test_oi_snapshot();
+        test_builder();
+        test_script_emitters();
+        test_hover_highlight();
+        test_dynamic_transform();
+        test_shield_look();
+        test_tread_scroll();
+        test_occlusion_silhouette();
+        test_wind_disturbance();
+        test_oi_builder();
+        test_stage2_builder();
+        test_stealth_spring();
+        test_stealth_hardpoint_mask();
+        test_land_terrain_model();
+        test_stealth_builder();
+    }
+    if (do_syn || do_retail) {
+        test_stealth_type_table();
+        test_blob_shadows();
+    }
+    if (do_syn) {
 #ifdef ALAMO_R5_HAVE_ANIM
-    test_anim_visibility();
+        test_anim_visibility();
 #endif
-    render::SurfaceFxLibrary lib;
-    test_surface_data(lib);
-    test_runtime_decals(lib);
-    test_sim_decorations(lib);
-    test_sim_decorations_stage2(lib);
-    test_real_surface_data();
-    test_gpu(src_dir, out_dir);
+        render::SurfaceFxLibrary lib;
+        test_surface_data(lib);
+        test_surface_fx_reload();
+        test_runtime_decals(lib);
+        test_sim_decorations(lib);
+        test_sim_decorations_stage2(lib);
+    }
+    if (do_retail) test_real_surface_data();
+    if (alamo::test::run_vulkan_part() || alamo::test::run_retail_vulkan_part()) test_gpu(src_dir, out_dir);
     std::printf(g_fail ? "alamo_render_r5_tests: %d failure(s)\n" : "alamo_render_r5_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;
 }

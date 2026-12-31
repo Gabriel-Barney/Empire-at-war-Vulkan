@@ -14,6 +14,7 @@
 
 #include "alamo/core/host_fs.hpp"
 #include "alamo/game/open_game_data.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 namespace fs = std::filesystem;
@@ -49,7 +50,7 @@ std::string get_env(const char* name) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_game_open_tests") {
     if (argc < 2) {
         std::fprintf(stderr, "usage: alamo_game_open_tests <testdata/mod_fixture>\n");
         return 2;

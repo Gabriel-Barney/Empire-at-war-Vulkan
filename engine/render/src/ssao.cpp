@@ -1,9 +1,10 @@
 // [port] Screen-space ambient occlusion: pipelines, half-res targets and the pass recording (ssao.hpp,
-// shaders/ssao.hlsl). Three fullscreen-triangle graphics passes, no vertex input; one descriptor set of two
-// combined samplers (scene depth, AO input) and a 96-byte push block per pass.
+// shaders/ssao.hlsl). Fullscreen-triangle graphics passes (AO, blur across and down, apply), no vertex input; one
+// descriptor set of two combined samplers (scene depth, AO input) and an 88-byte push block per pass.
 #include "alamo/render/ssao.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <initializer_list>
 #include <span>
 
@@ -51,20 +52,31 @@ void ssao_project(const SsaoProjection& k, const Float3& p, float& u, float& v, 
     v = (1.0f - ny) * 0.5f;
 }
 
+GtaoSlice gtao_slice(float nv, float nt, float horizon_plus, float horizon_minus) {
+    // The shader's two sides: cosine c, sine s, a = angle - s c.
+    const auto side = [](float horizon, float& s, float& a) {
+        const float c = std::clamp(horizon, -1.0f, 1.0f);
+        s = std::sqrt(1.0f - c * c);
+        a = std::acos(c) - s * c;
+    };
+    const float low = nt / std::sqrt(nv * nv + nt * nt);  // no horizon lies below the tangent plane
+    float s0 = 0, s1 = 0, a0 = 0, a1 = 0;
+    side(std::max(horizon_plus, -low), s0, a0);
+    side(std::max(horizon_minus, low), s1, a1);
+    return {0.5f * (nv * (s0 * s0 + s1 * s1) + nt * (a0 - a1)), nv + nt * std::atan2(nt, nv)};
+}
+
 namespace {
-// Fixed tuning (render/shaders/ssao.hlsl): cosine bias, AO intensity, blur depth sharpness, max disc radius.
-constexpr float kBias = 0.15f;
-constexpr float kIntensity = 1.6f;
-constexpr float kSharpness = 12.0f;  // blur / upsample: weight 0 at a view-distance difference of 1/12 of the distance
-constexpr float kMaxRadiusFraction = 0.25f;  // of the screen height
-// (visibility, view distance). Half floats are enough: the distance only weights neighbouring texels by similarity. Its
-// 1/2048 steps moved 4K land captures by at most 2 / 255 against RG32F (5 / 255 at full strength and a radius of 200).
+constexpr float kMaxRadiusFraction = 0.25f;  // of the scene height: the largest radius on screen
+// (visibility, view distance). Half floats are enough: the distance only weights neighbouring texels by similarity. Against
+// RG32F its 1/2048 steps moved about 0.03 % of the colour values of 4K land captures by more than 2 / 255, single ones by up
+// to 24 / 255 (#1997; 0.1 % and 39 / 255 at full strength and a radius of 200).
 // The pass runs on land maps only, so the distances stay far below the largest half (65504).
 constexpr rhi::Format kAoFormat = rhi::Format::RG16F;
 }  // namespace
 
 struct SsaoPass::Push {
-    float proj0[4], proj1[4], proj2[4], params[4], size[4], blur[4];
+    float proj0[4], proj1[4], proj2[4], params[4], size[4], blur[2];
 };
 
 SsaoPass::~SsaoPass() { shutdown(); }
@@ -119,7 +131,6 @@ void SsaoPass::shutdown() {
     set_layout_ = VK_NULL_HANDLE;
     ao_a_.shutdown();
     ao_b_.shutdown();
-    targets_ = false;
     cache_ = nullptr;
     samplers_.shutdown();
     ctx_ = nullptr;
@@ -170,44 +181,28 @@ VkPipeline SsaoPass::apply_pipeline(VkFormat color_format, VkSampleCountFlagBits
 }
 
 bool SsaoPass::record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, rhi::RenderTarget& depth_src,
-                      VkFormat color_format, VkSampleCountFlagBits samples, const ViewMatrices& view, float strength, float radius,
-                      float depth_empty, const rhi::PassMarks& marks) {
+                      const rhi::RenderingOps& ops, VkFormat color_format, VkSampleCountFlagBits samples,
+                      const ViewMatrices& view, float strength, float radius, float depth_empty, const rhi::PassMarks& marks) {
     if (!ctx_ || !depth_src.has_depth() || !scene.has_color() || strength <= 0.0f || radius <= 0.0f) return false;
     const rhi::DeviceFns& fn = ctx_->vkd();
     const VkPipeline apply = apply_pipeline(color_format, samples);
     if (!apply) return false;
     // Half-res targets following the scene size.
     const VkExtent2D ext = depth_src.extent();
-    if (!targets_) {
+    const VkExtent2D half{std::max(ext.width / 2u, 1u), std::max(ext.height / 2u, 1u)};
+    if (detail::must_create(*ctx_, graph::resize({detail::size_of(ao_a_)}, half))) {
         rhi::RenderTargetDesc td;
         td.color = kAoFormat;
-        td.scale = 0.5f;
         td.name = "ssao A";
-        targets_ = ao_a_.init(*alloc_, td, ext);
+        const bool created = ao_a_.init(*alloc_, td, half);
         td.name = "ssao B";
-        targets_ = targets_ && ao_b_.init(*alloc_, td, ext);
-        if (!targets_) {
+        if (!created || !ao_b_.init(*alloc_, td, half)) {
             ao_a_.shutdown();
             ao_b_.shutdown();
-            log::errorf("render", "ssao: targets (%ux%u) could not be created", ext.width, ext.height);
+            log::errorf("render", "ssao: targets (%ux%u) could not be created", half.width, half.height);
             return false;
         }
-    } else {
-        const uint32_t hw = std::max(static_cast<uint32_t>(static_cast<float>(ext.width) * 0.5f), 1u);
-        const uint32_t hh = std::max(static_cast<uint32_t>(static_cast<float>(ext.height) * 0.5f), 1u);
-        if (ao_a_.extent().width != hw || ao_a_.extent().height != hh) {
-            ctx_->wait_idle();  // rare (window resize): earlier frames may still sample the old images
-            ao_a_.resize(ext);
-            ao_b_.resize(ext);
-            if (!ao_a_.has_color() || !ao_b_.has_color()) {
-                ao_a_.shutdown();
-                ao_b_.shutdown();
-                targets_ = false;
-                return false;
-            }
-        }
     }
-    const VkExtent2D half = ao_a_.extent();
     rhi::DescriptorAllocator& da = frame.descriptors(0);
     VkDescriptorSet sets[3] = {da.allocate(set_layout_), da.allocate(set_layout_), da.allocate(set_layout_)};
     if (!sets[0] || !sets[1] || !sets[2]) return false;
@@ -245,15 +240,12 @@ bool SsaoPass::record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget&
     pc.proj2[1] = k.p33;
     pc.proj2[2] = depth_empty;
     pc.params[0] = radius;
-    pc.params[1] = kIntensity;
-    pc.params[2] = kBias;
-    pc.params[3] = std::min(strength, 1.0f);
+    pc.params[1] = std::min(strength, 1.0f);
+    pc.params[2] = kMaxRadiusFraction * static_cast<float>(ext.height);
     pc.size[0] = static_cast<float>(ext.width);
     pc.size[1] = static_cast<float>(ext.height);
     pc.size[2] = static_cast<float>(half.width);
     pc.size[3] = static_cast<float>(half.height);
-    pc.blur[2] = kSharpness;
-    pc.blur[3] = kMaxRadiusFraction * static_cast<float>(ext.height);
 
     const rhi::GpuPassScope scope(marks, cmd, "ao");
     depth_src.transition_depth(fn, cmd, rhi::ImageState::DepthRead);
@@ -273,7 +265,7 @@ bool SsaoPass::record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget&
     pc.blur[1] = 1.0f;
     pass(ao_a_, blur_, sets[2]);  // B -> A (vertical)
     // Multiply into the scene colour (colour attachment only; depth stays readable).
-    detail::begin_target(fn, cmd, scene, false, nullptr, false, false);
+    detail::begin_target(fn, cmd, scene, ops);
     fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, apply);
     fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &sets[1], 0, nullptr);
     fn.vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);

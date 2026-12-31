@@ -1,6 +1,8 @@
+#include "battle_hooks.hpp"
 #include "tactical_battle_internal.hpp"
 #include "alamo/sim/hit_particle_pose.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/galactic/campaign.hpp"
 
 namespace alamo::sim {
 
@@ -90,7 +92,6 @@ bool TacticalBattle::hit_particle_pitch(objects::ObjectId id, float& pitch_rad) 
 }
 
 void TacticalBattle::explosion_flinch(TacticalMode& mode, objects::ObjectHandle h) {
-#ifdef ALAMO_SIM_HAVE_ANIM
     // #362 (legacy ANIM_PARTICLES §A.12 [M caller]; TACTICAL_COMBAT slot 47 "s78l t03" step-2 "Start" [M] for the weight):
     // ExplosionBehavior's Initialise (vf9 0x622440) runs the area flinch 0x62e040 when an EXPLOSION object is created:
     // every object whose tree box overlaps the cube of half-extent Induced_Flinch_Range (+0x20e0, default 100) around it
@@ -123,9 +124,6 @@ void TacticalBattle::explosion_flinch(TacticalMode& mode, objects::ObjectHandle 
         const Vec3 d{vp.x - at.x, vp.y - at.y, vp.z - at.z};
         hooks_->anim_flinch(id, store.facing(vh), d, anim::explosion_flinch_weight(intensity, range, anim::Float3{d.x, d.y, d.z}));
     }
-#else
-    (void)mode, (void)h;
-#endif
 }
 
 objects::ObjectHandle TacticalBattle::spawn_death_clone(TacticalMode& mode, int32_t type, Vec3 pos, Vec3 facing, int32_t owner) {

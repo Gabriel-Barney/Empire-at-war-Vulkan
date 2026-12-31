@@ -8,17 +8,13 @@
 
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/game_modes.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/lua/object_bridge.hpp"
 #include "alamo/lua/presentation.hpp"
 #include "alamo/lua/script_remaining.hpp"
 #include "alamo/lua/script_save.hpp"
 #include "alamo/objects/type_remap.hpp"
-#if defined(ALAMO_LUA_PLAYERS)
 #include "alamo/lua/players.hpp"
-#endif
-#endif
 
 namespace alamo::sim {
 
@@ -35,9 +31,7 @@ double object_script_time(uint64_t mode_frame) {
 // One script instance (the original's LuaScriptClass): its VM plus the pool flags of §1.4 (GAME_SCORING §1 names).
 struct ObjectScriptHost::Instance {
     std::string name;
-#ifdef ALAMO_SIM_HAVE_STORY
     std::unique_ptr<lua::LuaVm> vm;
-#endif
     bool in_use = false;    // +0x123
     bool fresh = true;      // +0x122: Base_Definitions not run yet
     bool poolable = false;  // +0x124
@@ -121,25 +115,18 @@ void ObjectScriptHost::set_bridge(const objects::ObjectStore& store, lua::Object
     StoreScripts* ss = find(store);
     if (!ss) return;
     ss->bridge = bridge;
-#ifdef ALAMO_SIM_HAVE_STORY
     for (const std::unique_ptr<Script>& s : ss->scripts)
         if (s->inst) lua::attach_object_bridge(*s->inst->vm, bridge);
-#endif
 }
 
 lua::PresentationLog* ObjectScriptHost::presentation_log() {
-#ifdef ALAMO_SIM_HAVE_STORY
     if (presentation_) return presentation_;
     if (!own_presentation_) own_presentation_ = std::make_shared<lua::PresentationLog>();
     return own_presentation_.get();
-#else
-    return nullptr;
-#endif
 }
 
 void ObjectScriptHost::set_presentation(lua::PresentationLog* log) {
     presentation_ = log;
-#ifdef ALAMO_SIM_HAVE_STORY
     lua::PresentationLog* const to = presentation_log();
     auto set = [to](Instance* in) {
         if (in && in->vm) in->vm->host().presentation = to;
@@ -149,17 +136,14 @@ void ObjectScriptHost::set_presentation(lua::PresentationLog* log) {
     for (const std::unique_ptr<TypeScript>& ts : type_scripts_) set(ts->inst);
     for (const auto& pool : pools_)
         for (const std::unique_ptr<Instance>& in : pool.second) set(in.get());
-#endif
 }
 
 void ObjectScriptHost::set_player_world(const objects::ObjectStore& store, lua::LuaPlayerWorld* world) {
     StoreScripts* ss = find(store);
     if (!ss) return;
     ss->world = world;
-#if defined(ALAMO_SIM_HAVE_STORY) && defined(ALAMO_LUA_PLAYERS)
     for (const std::unique_ptr<Script>& s : ss->scripts)
         if (s->inst) lua::attach_player_world(*s->inst->vm, world);
-#endif
 }
 
 size_t ObjectScriptHost::live() const {
@@ -181,24 +165,32 @@ bool ObjectScriptHost::has_script(const objects::ObjectStore& store, objects::Ob
 }
 
 const lua::LuaVm* ObjectScriptHost::vm_of(const objects::ObjectStore& store, objects::ObjectHandle h) const {
-#ifdef ALAMO_SIM_HAVE_STORY
     if (const StoreScripts* ss = find(store))
         for (const std::unique_ptr<Script>& s : ss->scripts)
             if (s->h == h && s->inst) return s->inst->vm.get();
-#else
-    (void)store;
-    (void)h;
-#endif
     return nullptr;
 }
 
+bool ObjectScriptHost::sweep_death(const objects::ObjectStore& store, objects::ObjectHandle h) {
+    StoreScripts* ss = find(store);
+    if (!ss) return false;
+    for (const auto& script : ss->scripts) {
+        if (script->h != h || !script->inst) continue;
+        Script& s = *script;  // the Lua call can append other scripts
+        lua::LuaVm& vm = *s.inst->vm;
+        if (!vm.has_function("On_Death")) return false;
+        std::string error;
+        if (!vm.call("On_Death", &error))
+            note(ss->mode->frame(), s.name, s.id, "On_Death: " + error, true);
+        collect(ss->mode->frame(), *s.inst, s.id);
+        return true;
+    }
+    return false;
+}
+
 const lua::LuaVm* ObjectScriptHost::type_vm(objects::TypeIndex t) const {
-#ifdef ALAMO_SIM_HAVE_STORY
     for (const std::unique_ptr<TypeScript>& ts : type_scripts_)
         if (ts->type == t && ts->inst) return ts->inst->vm.get();
-#else
-    (void)t;
-#endif
     return nullptr;
 }
 
@@ -242,7 +234,7 @@ std::string error_key(const std::string& text) {
     return out;
 }
 
-[[maybe_unused]] std::string trimmed_script_name(std::string_view n) {
+std::string trimmed_script_name(std::string_view n) {
     auto ws = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
     while (!n.empty() && ws(n.front())) n.remove_prefix(1);
     while (!n.empty() && ws(n.back())) n.remove_suffix(1);
@@ -252,7 +244,7 @@ std::string error_key(const std::string& text) {
 
 // §1.4: ScriptPoolCount as a pool size. Absent (not a number) -> 1; N -> N (whole part; [port] at most 256); 0, a
 // negative or a value below 1 -> 0 (no pool).
-[[maybe_unused]] size_t pool_size_of(bool present, double count) {
+size_t pool_size_of(bool present, double count) {
     if (!present) return 1;
     if (!(count >= 1.0)) return 0;
     return count >= 256.0 ? 256u : static_cast<size_t>(count);
@@ -268,7 +260,6 @@ void ObjectScriptHost::note(uint64_t frame, const std::string& name, objects::Ob
 }
 
 std::unique_ptr<ObjectScriptHost::Instance> ObjectScriptHost::load(StoreScripts& ss, const std::string& name, objects::ObjectId id) {
-#ifdef ALAMO_SIM_HAVE_STORY
     lua::LuaHost host;
     host.store = ss.store;
     host.types = &ss.mode->types();
@@ -295,17 +286,10 @@ std::unique_ptr<ObjectScriptHost::Instance> ObjectScriptHost::load(StoreScripts&
     }
     ++stats_.loaded;
     return in;
-#else
-    (void)ss;
-    (void)name;
-    (void)id;
-    return nullptr;
-#endif
 }
 
 ObjectScriptHost::Instance* ObjectScriptHost::acquire(StoreScripts& ss, const std::string& name, objects::ObjectId id,
                                                       std::unique_ptr<Instance>& owned) {
-#ifdef ALAMO_SIM_HAVE_STORY
     Instance* got = nullptr;
     const auto it = pools_.find(name);
     if (it == pools_.end()) {
@@ -356,35 +340,21 @@ ObjectScriptHost::Instance* ObjectScriptHost::acquire(StoreScripts& ss, const st
     host.presentation = presentation_log();  // #918
     vm.rebind_host(host);
     return got;
-#else
-    (void)ss;
-    (void)name;
-    (void)id;
-    (void)owned;
-    return nullptr;
-#endif
 }
 
 // §1.3 steps 3 and 4 (shared by object and type instances): the base globals + commands registered again, GlobalValue
 // and the bridges of the store, Base_Definitions() for a fresh instance.
 namespace {
-#ifdef ALAMO_SIM_HAVE_STORY
 void attach_engine(lua::LuaVm& vm, lua::GlobalValueStore* globals, lua::LuaPlayerWorld* world, lua::ObjectBridge* bridge) {
     vm.reinstall_engine_globals();
     lua::attach_global_values(vm, globals);
-#if defined(ALAMO_LUA_PLAYERS)
     lua::attach_player_world(vm, world);
-#else
-    (void)world;
-#endif
     lua::attach_object_bridge(vm, bridge);
 }
-#endif
 }  // namespace
 
 void ObjectScriptHost::load_type_scripts(StoreScripts& ss) {
     types_loaded_ = true;
-#ifdef ALAMO_SIM_HAVE_STORY
     const objects::GameObjectTypes& types = ss.mode->types();
     const uint64_t frame = ss.mode->frame();
     for (objects::TypeIndex t = 0; t < types.size(); ++t) {
@@ -403,19 +373,13 @@ void ObjectScriptHost::load_type_scripts(StoreScripts& ss) {
         ts->inst->fresh = false;
         // [port] the type instance belongs to no store: its bridges are detached once set up.
         lua::attach_object_bridge(vm, nullptr);
-#if defined(ALAMO_LUA_PLAYERS)
         lua::attach_player_world(vm, nullptr);
-#endif
         collect(frame, *ts->inst, objects::kNoObjectId);
         type_scripts_.push_back(std::move(ts));
     }
-#else
-    (void)ss;
-#endif
 }
 
 void ObjectScriptHost::attach(StoreScripts& ss, objects::ObjectHandle h) {
-#ifdef ALAMO_SIM_HAVE_STORY
     objects::ObjectStore& st = *ss.store;
     const objects::GameObjectTypes& types = ss.mode->types();
     const objects::TypeIndex t = st.type(h);
@@ -449,14 +413,9 @@ void ObjectScriptHost::attach(StoreScripts& ss, objects::ObjectHandle h) {
     ++stats_.attached;
     collect(frame, *s->inst, s->id);
     ss.scripts.push_back(std::move(s));
-#else
-    (void)ss;
-    (void)h;
-#endif
 }
 
 void ObjectScriptHost::collect(uint64_t frame, Instance& in, objects::ObjectId id) {
-#ifdef ALAMO_SIM_HAVE_STORY
     if (!in.vm) return;
     const std::vector<std::string>& msgs = in.vm->messages();
     for (; in.seen_messages < msgs.size(); ++in.seen_messages) {
@@ -468,15 +427,12 @@ void ObjectScriptHost::collect(uint64_t frame, Instance& in, objects::ObjectId i
         ++stats_.thread_errors;
         note(frame, in.name, id, "thread error: " + errs[in.seen_errors], true);
     }
-#else
-    (void)frame;
-    (void)in;
-    (void)id;
-#endif
+    in.vm->clear_diagnostics();
+    in.seen_messages = 0;
+    in.seen_errors = 0;
 }
 
 void ObjectScriptHost::release(StoreScripts& ss, Script& s, uint64_t& counter) {
-#ifdef ALAMO_SIM_HAVE_STORY
     if (!s.inst) return;
     Instance& in = *s.inst;
     const uint64_t frame = ss.mode->frame();
@@ -487,13 +443,12 @@ void ObjectScriptHost::release(StoreScripts& ss, Script& s, uint64_t& counter) {
         lua::LuaVm& vm = *in.vm;
         vm.pool_kill_threads();
         lua::attach_object_bridge(vm, nullptr);  // [port] see the header (RELEASE)
-#if defined(ALAMO_LUA_PLAYERS)
         lua::attach_player_world(vm, nullptr);
-#endif
         std::string err;
         if (vm.has_function("Flush_G") && !vm.call("Flush_G", &err)) note(frame, in.name, s.id, "Flush_G: " + err, true);
         if (vm.has_function("Base_Definitions") && !vm.call("Base_Definitions", &err))
             note(frame, in.name, s.id, "Base_Definitions (release): " + err, true);
+        vm.prune_dead_object_wrappers();
         vm.collect_garbage();
         in.fresh = false;
         in.in_use = false;
@@ -504,15 +459,9 @@ void ObjectScriptHost::release(StoreScripts& ss, Script& s, uint64_t& counter) {
     }
     s.inst = nullptr;
     ++counter;
-#else
-    (void)ss;
-    (void)s;
-    (void)counter;
-#endif
 }
 
 void ObjectScriptHost::service(GameMode& mode) {
-#ifdef ALAMO_SIM_HAVE_STORY
     if (own_presentation_) own_presentation_->clear_events();  // #918: no presenter reads the host's own log
     StoreScripts* ssp = find(mode.primary());
     if (!ssp || ssp->scripts.empty()) return;
@@ -560,9 +509,6 @@ void ObjectScriptHost::service(GameMode& mode) {
     for (size_t r = 0; r < ss.scripts.size(); ++r)
         if (ss.scripts[r]->inst) ss.scripts[w++] = std::move(ss.scripts[r]);
     ss.scripts.resize(w);
-#else
-    (void)mode;
-#endif
 }
 
 // ------------------------------------------------------------------ save / load (§2.6, header "SAVES")
@@ -576,15 +522,13 @@ void ObjectScriptHost::service(GameMode& mode) {
 // u32 length + the lua::write_script_block bytes.
 namespace {
 // limit: guard save decode: counts, refuses
-[[maybe_unused]] constexpr uint32_t kMaxSavedCount = 1u << 20;
-#ifdef ALAMO_SIM_HAVE_STORY
+constexpr uint32_t kMaxSavedCount = 1u << 20;
 struct SavedInstance {
     bool in_use = false, fresh = false, poolable = false;
     int32_t store = -1;
     std::span<const uint8_t> block;
     int32_t holder = -1;  // reader: the store index of the live script holding it, -2 a type instance, -1 nobody
 };
-#endif
 }  // namespace
 
 bool ObjectScriptHost::write(ByteWriter& w, std::string* err) const {
@@ -595,17 +539,12 @@ bool ObjectScriptHost::write(ByteWriter& w, std::string* err) const {
         return -1;
     };
     auto put = [&](const Instance& in) {
-#ifdef ALAMO_SIM_HAVE_STORY
         w.boolean(in.in_use).boolean(in.fresh).boolean(in.poolable).i32(store_index(in.vm->host().store));
         ByteWriter block;
         lua::write_script_block(block, *in.vm);
         if (first_error.empty() && !in.vm->save_error().empty())
             first_error = "object script " + in.name + ": " + in.vm->save_error();
         w.u32(static_cast<uint32_t>(block.size())).raw(block.bytes());
-#else
-        (void)in;
-        (void)store_index;
-#endif
     };
     auto pool_slot = [this](const std::string& name, const Instance* p) -> int32_t {
         const auto it = pools_.find(name);
@@ -664,7 +603,6 @@ bool ObjectScriptHost::read(ByteReader& r, std::string* err) {
     for (uint64_t* v : {&st.attached, &st.load_failures, &st.loaded, &st.reused, &st.pooled_releases, &st.pumps,
                         &st.first_draws, &st.released_exit, &st.released_dead, &st.released_mode, &st.thread_errors})
         *v = r.u64();
-#ifdef ALAMO_SIM_HAVE_STORY
     auto get = [&](SavedInstance& s) {
         s.in_use = r.boolean();
         s.fresh = r.boolean();
@@ -787,9 +725,7 @@ bool ObjectScriptHost::read(ByteReader& r, std::string* err) {
         lua::attach_global_values(*in->vm, globals_);
         if (s.holder >= 0) {  // held by a live script: its store's bridges (free / type instances run detached)
             const StoreScripts& ss = *stores_[static_cast<size_t>(s.holder)];
-#if defined(ALAMO_LUA_PLAYERS)
             lua::attach_player_world(*in->vm, ss.world);
-#endif
             lua::attach_object_bridge(*in->vm, ss.bridge);
         }
         ByteReader br(s.block);
@@ -848,17 +784,6 @@ bool ObjectScriptHost::read(ByteReader& r, std::string* err) {
     for (uint32_t i = 0; i < ns; ++i) stores_[i]->scripts = std::move(new_scripts[i]);
     type_scripts_ = std::move(new_types);
     pools_ = std::move(new_pools);
-#else
-    // Without engine/lua nothing ever attaches: the chunk holds no instance.
-    const uint32_t np = r.u32();
-    const uint32_t ns = r.u32();
-    if (!r.ok() || np != 0 || ns != stores_.size()) return fail("script instances in a build without engine/lua");
-    for (uint32_t i = 0; i < ns; ++i) {
-        (void)r.u8();
-        if (r.u32() != 0) return fail("script instances in a build without engine/lua");
-    }
-    if (r.u32() != 0 || !r.ok() || !r.done()) return fail("script instances in a build without engine/lua");
-#endif
     types_loaded_ = types_loaded;
     stats_ = st;
     return true;

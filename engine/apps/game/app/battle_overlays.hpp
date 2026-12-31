@@ -76,8 +76,6 @@ public:
     void rapid_flash(uint32_t id, double now);
     // #1914 (05c): immediate local overlay feedback on the input frame (rapid flash on Select in click order; never replayed on ack).
     void on_local_order(const commands::EventData& ev, double now);
-    void regions(const sim::BattleReadView* view, std::span<const render::SnapshotObject> objs, int32_t me,
-                 bool land, bool list_open, bool placing, double now);
     void regions(const std::function<bool(int32_t)>& is_enemy, std::span<const render::SnapshotObject> objs, int32_t me,
                  bool land, bool list_open, bool placing, double now);
     bool has_pulse(uint32_t id, double now) const { return light_pulse_type(id, now) != 0; }

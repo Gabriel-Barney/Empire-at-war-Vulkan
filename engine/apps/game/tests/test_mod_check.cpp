@@ -1,11 +1,13 @@
 // alamo_game_mod_check_tests (Q5 mod diagnostics, mod_check.hpp): the report on a fake FoC install with a mod folder in its
 // own temp folder (new and replaced files, a campaign with an unknown planet, a campaign without planets, a script that
 // does not compile); and, with ALAMO_FOC_DATA, on the shipped data (loads, no errors).
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -13,6 +15,7 @@
 #include "alamo/game/mod_check.hpp"
 #include "../src/mod_check_detail.hpp"  // check_token_coverage (#692)
 #include "alamo/test/meg_fixture.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 namespace fs = std::filesystem;
@@ -456,7 +459,9 @@ void test_quirk_comments() {
         CHECK(q[3].file == "DATA\\XML\\NOTES.XML" && q[3].line == 5 && q[3].kind == "failure" && q[3].phrase == "crashes");
         CHECK(q[4].file == "DATA\\XML\\PACKED.XML" && q[4].line == 3 && q[4].phrase == "desync");
         CHECK(q[5].file == "DATA\\XML\\SHARED.XML" && q[5].line == 2 && q[5].text == "a hack the mod adds");
+        CHECK(q[0].reachable && !q[1].reachable && q[4].context == "P");
     }
+    CHECK(r.audit.inventory.scripts.size() == 2);  // neither editor file enters the inventory
     const size_t errors = r.error_count(), warnings = r.warning_count();
     const std::string js = alamo::game::format_mod_report_json(r);
     CHECK(js.find("\"audit\": {") != std::string::npos && js.find("\"phrase\": \"desync\"") != std::string::npos);
@@ -473,7 +478,7 @@ void test_quirk_comments() {
 
 // The audit's value census (docs/MODS.md "Audit"): a mod that replaces the whole base unit file, whose new type has one
 // number outside the base range, one tag the base game never sets and one list longer than any base list, and sets a
-// retail-unused tag and in-range values besides: those three findings, compared against the base copy of the file.
+// retail-unused tag and in-range values besides. The new behaviour also exercises a token the base file never sets.
 void test_value_census() {
     const fs::path root = fs::temp_directory_path() / "alamo_game_mod_check_values";
     std::error_code ec;
@@ -500,18 +505,19 @@ void test_value_census() {
     const ModCheckReport r = alamo::game::check_mod_data(foc.string(), {"MODPATH=" + mod.string()});
     CHECK(r.loaded && r.audit.check_errors.empty());
     const auto& v = r.audit.value_census;
-    CHECK(v.size() == 3);
-    if (v.size() == 3) {
-        CHECK(v[0].tag == "Behavior" && v[0].kind == "list_length" && v[0].mod_items == 3 && v[0].base_max_items == 2 &&
-              v[0].factor == 1.5 && v[0].base_shapes == "name, names");
-        CHECK(v[1].tag == "Shield_Points" && v[1].kind == "base_unused" && v[1].base_values == 0 && v[1].state == "consumed");
-        CHECK(v[2].cls == "GameObjectType" && v[2].tag == "Tactical_Health" && v[2].kind == "range" && v[2].factor == 10 &&
-              v[2].base_min == 100 && v[2].base_max == 300 && v[2].base_numbers == 2 && v[2].mod_value == "3000");
-        CHECK(v[2].type == "U_Mod" && v[2].file == "Data\\XML\\MCUnits.xml" && v[2].line == 5 && v[2].values == 1);
+    CHECK(v.size() == 4);
+    if (v.size() == 4) {
+        CHECK(v[0].tag == "Behavior" && v[0].kind == "base_unused_token" && v[0].mod_value == "HIDE_WHEN_FOGGED");
+        CHECK(v[1].tag == "Behavior" && v[1].kind == "list_length" && v[1].mod_items == 3 && v[1].base_max_items == 2 &&
+              v[1].factor == 1.5 && v[1].base_shapes == "name, names");
+        CHECK(v[2].tag == "Shield_Points" && v[2].kind == "base_unused" && v[2].base_values == 0 && v[2].state == "consumed");
+        CHECK(v[3].cls == "GameObjectType" && v[3].tag == "Tactical_Health" && v[3].kind == "range" && v[3].factor == 10 &&
+              v[3].base_min == 100 && v[3].base_max == 300 && v[3].base_numbers == 2 && v[3].mod_value == "3000");
+        CHECK(v[3].type == "U_Mod" && v[3].file == "Data\\XML\\MCUnits.xml" && v[3].line == 5 && v[3].values == 1);
     }
     const std::string js = alamo::game::format_mod_report_json(r);
     CHECK(js.find("\"value_census\": [") != std::string::npos && js.find("\"kind\": \"list_length\"") != std::string::npos);
-    CHECK(alamo::game::format_mod_report(r).find("value census: 3 tags") != std::string::npos);
+    CHECK(alamo::game::format_mod_report(r).find("value census: 4 findings") != std::string::npos);
 
     // zero, which the base game never writes for Max_Speed, although it is the tag's default; a sign the base never has
     // (the more negative value is the example).
@@ -519,20 +525,142 @@ void test_value_census() {
                "<Units>\n" + base_units +
                    "<SpaceUnit Name=\"U_Zero\"><Max_Speed>0</Max_Speed><Tactical_Health>-5</Tactical_Health></SpaceUnit>\n"
                    "<SpaceUnit Name=\"U_Neg\"><Tactical_Health>-50</Tactical_Health></SpaceUnit>\n"
+                   "<SpaceUnit Name=\"U_Bad\"><Tactical_Health>bogus</Tactical_Health></SpaceUnit>\n"
                    "</Units>\n");
     const auto z = alamo::game::check_mod_data(foc.string(), {"MODPATH=" + mod.string()}).audit.value_census;
-    CHECK(z.size() == 2);
-    if (z.size() == 2) {
+    CHECK(z.size() == 3);
+    if (z.size() == 3) {
         CHECK(z[0].tag == "Max_Speed" && z[0].kind == "zero" && z[0].type == "U_Zero");
-        CHECK(z[1].tag == "Tactical_Health" && z[1].kind == "sign" && z[1].values == 2 && z[1].mod_value == "-50");
+        CHECK(z[1].tag == "Tactical_Health" && z[1].kind == "shape" && z[1].values == 1);
+        CHECK(z[2].tag == "Tactical_Health" && z[2].kind == "sign" && z[2].values == 2 && z[2].mod_value == "-50");
     }
+    write_file(foc / "Data/XML/GameConstants.xml", "<GameConstants><Production_Speed_Factor>1</Production_Speed_Factor></GameConstants>");
+    write_file(mod / "Data/XML/GameConstants.xml", "<GameConstants><Production_Speed_Factor>3</Production_Speed_Factor></GameConstants>");
+    write_file(foc / "Data/XML/HardPointDataFiles.xml", "<Files><File>MCGuns.xml</File></Files>");
+    write_file(foc / "Data/XML/MCGuns.xml",
+               "<Guns><HardPoint Name='A'><Fire_Range_Distance>20</Fire_Range_Distance></HardPoint>"
+               "<HardPoint Name='B'><Fire_Range_Distance>40</Fire_Range_Distance></HardPoint></Guns>");
+    write_file(mod / "Data/XML/MCGuns.xml",
+               "<Guns><HardPoint Name='C'><Fire_Range_Distance>200</Fire_Range_Distance></HardPoint></Guns>");
+    const auto extra = alamo::game::check_mod_data(foc.string(), {"MODPATH=" + mod.string()}).audit.value_census;
+    CHECK(extra.size() == 5);
+    if (extra.size() == 5) {
+        CHECK(extra[0].cls == "GameConstants" && extra[0].tag == "Production_Speed_Factor" && extra[0].factor == 3);
+        CHECK(extra[4].cls == "HardPoint" && extra[4].type == "C" && extra[4].factor == 5);
+    }
+    alamo::game::ModCheckOptions opt;
+    const auto cache = root / "cache";
+    opt.assets = false;
+    opt.asset_cache_dir = cache.string();
+    const auto cached = [&] { return alamo::game::check_mod_data(foc.string(), {"MODPATH=" + mod.string()}, opt).audit.value_census; };
+    CHECK(cached() == extra);
+    const bool saved = fs::is_directory(cache) && !fs::is_empty(cache);
+    CHECK(saved);
+    if (saved) {
+        const auto file = fs::directory_iterator(cache)->path();
+        fs::last_write_time(file, fs::file_time_type::clock::now() - std::chrono::hours(1));
+        const auto written = fs::last_write_time(file);
+        CHECK(cached() == extra && fs::last_write_time(file) == written);
+        write_file(file, "truncated");
+        CHECK(cached() == extra && fs::file_size(file) > 9);
+        write_file(foc / "Data/XML/GameConstants.xml", "<GameConstants><Production_Speed_Factor>3</Production_Speed_Factor></GameConstants>");
+        CHECK(cached().size() == 4);
+    }
+    write_file(mod / "Data/XML/MCUnits.xml",
+               "<Units><SpaceUnit Name='U'><Unit_Abilities_Data><Unit_Ability><Type>DEPLOY</Type></Unit_Ability></Unit_Abilities_Data>"
+               "<Abilities><Combat_Bonus_Ability/></Abilities><CategoryMask>Infantry</CategoryMask>"
+               "<Behavior>selectable, NONEXISTENT</Behavior></SpaceUnit></Units>");
+    std::vector<std::string> tokens;
+    for (const auto& finding : cached())
+        if (finding.kind == "base_unused_token") tokens.push_back(finding.cls + "." + finding.tag + ":" + finding.mod_value);
+    CHECK((tokens == std::vector<std::string>{"GameObjectType.Abilities:Combat_Bonus_Ability", "GameObjectType.CategoryMask:Infantry",
+                                              "Unit_Ability.Type:DEPLOY"}));
+    fs::remove_all(root, ec);
+}
+
+void test_call_shapes() {
+    const auto root = fs::temp_directory_path() / "alamo_game_mod_check_shapes";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const auto foc = root / "corruption", mod = root / "Mods/Shapes", scripts = mod / "Data/Scripts";
+    write_base(foc);
+    write_file(foc / "Data/Scripts/Library/Helper.lua", "function Find_Player() return nil end\nT={}\nfunction T.Invade() return nil end");
+    write_file(scripts / "Library/Nested.lua", "require('Helper')");
+    write_file(scripts / "Story/Dependent.lua", "require('Nested')\nfunction F(p) Find_Player(3) p.Invade(1) end");
+    write_file(scripts / "GameObject/Probe.lua",
+               "function F(x)\n"
+               "  Find_Player(1)\n"
+               "  Add_Objective('A', true, 3, g())\n"
+               "  Add_Objective('A', g())\n"
+               "  local unit = Find_First_Object('Y')\n"
+               "  unit.Invade(1)\n"
+               "  Object.Invade(2)\n"
+               "  x.Invade(1)\n"
+               "  Find_Player('Empire')\n"
+               "end\n");
+    const auto r = alamo::game::check_mod_data(foc.string(), {"MODPATH=" + mod.string()});
+    const auto& f = r.audit.call_shapes.findings;
+    CHECK(r.loaded && r.audit.call_shapes.ran && f.size() == 4);
+    if (f.size() == 4) {
+        CHECK(f[0].kind == "literal_type" && f[0].binding == "Find_Player" && f[0].line == 2);
+        CHECK(f[1].kind == "rejected" && f[1].args == 3 && f[1].line == 3 && f[1].retail == "rejects");
+        CHECK(f[2].binding == "GameObjectWrapper.Invade" && f[2].kind == "rejected" && f[2].line == 6);
+        CHECK(f[3].binding == f[2].binding && f[3].line == 7);
+    }
+    fs::remove_all(root, ec);
+}
+
+void test_run_inventory() {
+    const auto root = fs::temp_directory_path() / "alamo_game_mod_check_inventory";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const auto foc = root / "corruption", mod = root / "Mods/Inventory", xml = mod / "Data/XML", scripts = mod / "Data/Scripts";
+    write_base(foc);
+    write_file(foc / "Data/XML/Old.xml", "<Root><!-- engine hack from vanilla --></Root>");
+    write_file(foc / "Data/Scripts/Library/Old.lua", "-- vanilla workaround\nlocal v = 1");
+    write_file(xml / "GameObjectFiles.xml", "<Files><File>MCPlanets.xml</File><File>Fleet.xml</File></Files>");
+    write_file(xml / "Fleet.xml",
+               "<Units><!-- engine hack from vanilla --><!-- <Lua_Script>Backup</Lua_Script> -->"
+               "<ModHull Name='Ship'><Behavior>DUMMY_STARSHIP</Behavior><SpaceBehavior>WEAPON</SpaceBehavior>"
+               "<Lua_Script>ShipBrain</Lua_Script><!-- workaround to keep the shields -->"
+               "<Abilities SubObjectList='Yes'><Combat_Bonus_Ability/></Abilities>"
+               "<Unit_Abilities_Data SubObjectList='Yes'><Unit_Ability><Type>DEPLOY</Type></Unit_Ability></Unit_Abilities_Data></ModHull>"
+               "<SpaceUnit Name='Marker'><Behavior>MARKER</Behavior></SpaceUnit></Units>");
+    write_file(scripts / "GameObject/ShipBrain.lua", "require('FleetLib')\nfunction F() Object.Get_Name() end");
+    write_file(scripts / "Library/FleetLib.lua", "require('Shared')");
+    write_file(scripts / "Library/Shared.lua", "-- vanilla workaround\nfunction Owner()\n"
+               "  -- engine bug here\n  local p = Find_Player('Empire')\n  return p.Get_Name()\nend");
+    write_file(scripts / "Story/Backup.lua", "-- engine workaround in a backup\nFind_Object_Type('X')");
+    write_file(scripts / "AI/Plan.lua", "function Definitions()\n-- workaround in plan\nCategory = 'X'\nend");
+    write_file(scripts / "AI/Old/Backup.lua", "Find_Object_Type('X')");
+    write_file(scripts / "AI/SpaceMode/Current.lua", "Category = 'X'");
+    const auto r = alamo::game::check_mod_data(foc.string(), {"MODPATH=" + mod.string()});
+    const auto& inv = r.audit.inventory;
+    CHECK(r.loaded && inv.ran && inv.types.size() == 1 && inv.scripts.size() == 7);
+    if (inv.types.size() == 1) {
+        CHECK(inv.types[0].name == "Ship" && inv.types[0].kind == "unit");
+        CHECK((inv.types[0].abilities == std::vector<std::string>{"DEPLOY", "COMBAT_BONUS_ABILITY"}));
+    }
+    for (const auto& s : inv.scripts) CHECK(s.reachable == !s.file.ends_with("BACKUP.LUA"));
+    std::set<std::string> calls;
+    for (const auto& c : inv.calls) calls.insert(c.name);
+    CHECK((calls == std::set<std::string>{"Find_Player", "PlayerWrapper.Get_Name", "GameObjectWrapper.Get_Name"}));
+    const auto& q = r.audit.quirk_comments;
+    CHECK(q.size() == 4);
+    if (q.size() == 4) {
+        CHECK(q[0].reachable && q[0].context == "Definitions");
+        CHECK(q[1].reachable && q[1].context == "Find_Player");
+        CHECK(!q[2].reachable && q[2].file.ends_with("BACKUP.LUA"));
+        CHECK(q[3].context == "ModHull");
+    }
+    const auto js = alamo::game::format_mod_report_json(r);
+    CHECK(js.find("\"reachable\": false") != std::string::npos && js.find("\"context\": \"ModHull\"") != std::string::npos);
     fs::remove_all(root, ec);
 }
 
 // #692: token coverage. AverageStarbase / AverageGroundbase / IsBuilding are evaluated (no token_missing), and
 // Location.Force, which retail's location evaluators do not register, is retail-equivalent rather than a port gap.
 void test_token_coverage_location_leaf() {
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     alamo::game::GameData d;
     d.ai = std::make_shared<alamo::game::AiData>();
     alamo::ai::EquationSet& e = d.ai->equations;
@@ -552,17 +680,22 @@ void test_token_coverage_location_leaf() {
         location += f.kind == "unregistered_token" && f.uses == 1 ? 1u : 0u;
     }
     CHECK(location == 1 && r.retail_equivalent.size() == 1);  // Location.EnemyForce is evaluated: no finding
-#endif
 }
 
 }  // namespace
 
-int main() {
-    test_token_coverage_location_leaf();
-    test_fake_install();
-    test_quirk_comments();
-    test_value_census();
-    test_shipped_data();
+ALAMO_TEST_MAIN("alamo_game_mod_check_tests") {
+    if (alamo::test::run_synthetic_part()) {
+        test_token_coverage_location_leaf();
+        test_fake_install();
+        test_quirk_comments();
+        test_value_census();
+        test_call_shapes();
+        test_run_inventory();
+    }
+    if (alamo::test::run_retail_part()) {
+        test_shipped_data();
+    }
     std::printf(g_fail ? "alamo_game_mod_check_tests: %d FAILED\n" : "alamo_game_mod_check_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;
 }

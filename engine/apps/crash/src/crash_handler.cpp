@@ -3,8 +3,11 @@
 // MiniDumpWriteDump allocates, which is the documented in-process trade-off.
 #include "alamo/crash/crash_handler.hpp"
 
+#include <atomic>
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -12,7 +15,11 @@
 #include <system_error>
 #include <thread>
 
+#include "alamo/core/diagnostics.hpp"
+#include "alamo/core/heartbeat.hpp"
 #include "alamo/core/host_fs.hpp"
+#include "alamo/core/host_handle.hpp"
+#include "alamo/core/log_file.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -72,40 +79,63 @@ const char* code_name(DWORD code) {
     }
 }
 
-// <dir>\<app>_<time>_<pid>, the stem of every file written here.
-void file_stem(wchar_t (&base)[kPathMax]) {
+// The watchdog hands its snapshot to the existing dump thread. Only that thread enters DbgHelp.
+HANDLE g_hang_request = nullptr;
+HANDLE g_hang_done = nullptr;
+uint64_t g_threshold_ms = 10000;
+bool g_watch_debugger = false;
+bool g_terminate = false;
+std::atomic<const char*> g_screen{"none"};
+diagnostics::StallState g_samples[diagnostics::kThreadSlots];
+size_t g_stalled = 0;
+uint64_t g_now_ms = 0;
+
+size_t describe_hang(char* out, size_t size) {
+    const auto& stalled = g_samples[g_stalled];
+    int n = std::snprintf(out, size, "stalled: %s for %llu s\nscreen: %s\nheartbeats:\n",
+                          diagnostics::thread_name(stalled.last.role), (g_now_ms - stalled.since_ms) / 1000,
+                          g_screen.load(std::memory_order_relaxed));
+    if (n <= 0 || static_cast<size_t>(n) >= size) return 0;
+    size_t len = static_cast<size_t>(n);
+    for (const auto& state : g_samples) {
+        const auto& beat = state.last;
+        if (!beat.id) continue;
+        n = std::snprintf(out + len, size - len, "  %lu %s: %s, beat %u, unchanged %llu ms\n",
+                          static_cast<unsigned long>(beat.id), diagnostics::thread_name(beat.role),
+                          beat.busy ? "busy" : "idle", static_cast<unsigned>(beat.counter), g_now_ms - state.since_ms);
+        if (n <= 0 || static_cast<size_t>(n) >= size - len) break;
+        len += static_cast<size_t>(n);
+    }
+    return len;
+}
+
+// Keep the process ID suffix for Command Center, including for nonfatal hangs.
+void file_stem(wchar_t (&base)[kPathMax], bool hang = false) {
     SYSTEMTIME t;
     GetLocalTime(&t);
-    std::swprintf(base, kPathMax, L"%ls\\%ls_%04u%02u%02u-%02u%02u%02u_%lu", g_dir, g_app, t.wYear, t.wMonth, t.wDay, t.wHour,
+    std::swprintf(base, kPathMax, L"%ls\\%ls%ls%04u%02u%02u-%02u%02u%02u_%lu", g_dir, g_app,
+                  hang ? L"-hang-" : L"_", t.wYear, t.wMonth, t.wDay, t.wHour,
                   t.wMinute, t.wSecond, static_cast<unsigned long>(GetCurrentProcessId()));
 }
 
 // Runs on the dump thread: no heap use of its own (see the file comment).
-void write_dump() {
+void write_dump(bool hang) {
+    const DWORD thread = hang ? g_samples[g_stalled].last.id : g_thread;
+    const char* reason = hang ? "hang" : g_reason;
+    auto* ep = hang ? nullptr : g_ep;
     const DWORD pid = GetCurrentProcessId();
     wchar_t base[kPathMax];
-    file_stem(base);
+    file_stem(base, hang);
     wchar_t dmp[kPathMax], txt[kPathMax];
     std::swprintf(dmp, kPathMax, L"%ls.dmp", base);
     std::swprintf(txt, kPathMax, L"%ls.txt", base);
 
-    bool dumped = false;
-    const HANDLE f = CreateFileW(dmp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f != INVALID_HANDLE_VALUE) {
-        MINIDUMP_EXCEPTION_INFORMATION mei{};
-        mei.ThreadId = g_thread;
-        mei.ExceptionPointers = g_ep;
-        mei.ClientPointers = FALSE;
-        const auto type = static_cast<MINIDUMP_TYPE>(MiniDumpWithThreadInfo | MiniDumpWithIndirectlyReferencedMemory |
-                                                     MiniDumpWithUnloadedModules);
-        dumped = MiniDumpWriteDump(GetCurrentProcess(), pid, f, type, g_ep ? &mei : nullptr, nullptr, nullptr) != FALSE;
-        CloseHandle(f);
-    }
-
-    char text[2048];
-    int n = std::snprintf(text, sizeof text, "reason: %s\nthread: %lu\n", g_reason, static_cast<unsigned long>(g_thread));
-    if (g_ep && g_ep->ExceptionRecord && n > 0 && static_cast<size_t>(n) < sizeof text) {
-        const EXCEPTION_RECORD& r = *g_ep->ExceptionRecord;
+    // The dump thread has a 256 KiB stack. Only this thread uses the report buffer.
+    constexpr size_t header_bytes = 8192 + 128 * diagnostics::kThreadSlots;
+    static char text[header_bytes + diagnostics::kSnapshotBytes + 64];
+    int n = std::snprintf(text, sizeof text, "reason: %s\nthread: %lu\n", reason, static_cast<unsigned long>(thread));
+    if (ep && ep->ExceptionRecord && n > 0 && static_cast<size_t>(n) < sizeof text) {
+        const EXCEPTION_RECORD& r = *ep->ExceptionRecord;
         const void* addr = r.ExceptionAddress;
         wchar_t mod_path[MAX_PATH] = L"?";
         HMODULE mod = nullptr;
@@ -126,24 +156,60 @@ void write_dump() {
                                r.ExceptionInformation[0] == 0 ? "read" : (r.ExceptionInformation[0] == 1 ? "write" : "execute"),
                                static_cast<unsigned long long>(r.ExceptionInformation[1]));
     }
-    if (n > 0 && static_cast<size_t>(n) < sizeof text)
-        n += std::snprintf(text + n, sizeof text - static_cast<size_t>(n), "dump: %ls%s\n", dmp, dumped ? "" : " (FAILED)");
-    const size_t len = n > 0 ? (static_cast<size_t>(n) < sizeof text ? static_cast<size_t>(n) : sizeof text - 1) : 0;
-    const HANDLE tf = CreateFileW(txt, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (tf != INVALID_HANDLE_VALUE) {
-        DWORD written = 0;
-        WriteFile(tf, text, static_cast<DWORD>(len), &written, nullptr);
-        CloseHandle(tf);
+    // PE timestamp and image size identify a Windows binary in the symbol store.
+    const auto* image = reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr));
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(image);
+    const auto* pe = reinterpret_cast<const IMAGE_NT_HEADERS*>(image + dos->e_lfanew);
+    char path[4 * kPathMax]{};
+    WideCharToMultiByte(CP_UTF8, 0, dmp, -1, path, sizeof path, nullptr, nullptr);
+    size_t len = n > 0 && static_cast<size_t>(n) < header_bytes ? static_cast<size_t>(n) : 0;
+    n = std::snprintf(text + len, header_bytes - len, "build: %08lX-%lX\ndump: %s\n",
+                      pe->FileHeader.TimeDateStamp, pe->OptionalHeader.SizeOfImage, path);
+    if (n > 0 && static_cast<size_t>(n) < header_bytes - len) len += static_cast<size_t>(n);
+    if (hang) len += describe_hang(text + len, header_bytes - len);
+    len += diagnostics::copy_snapshot(std::span(text).subspan(len).first<diagnostics::kSnapshotBytes>());
+    text[len] = '\0';
+    MINIDUMP_USER_STREAM stream{CommentStreamA, static_cast<ULONG>(len + 1), text};
+    MINIDUMP_USER_STREAM_INFORMATION streams{1, &stream};
+    bool dumped = false;
+    unique_handle f(CreateFileW(dmp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (f) {
+        MINIDUMP_EXCEPTION_INFORMATION mei{};
+        mei.ThreadId = thread;
+        mei.ExceptionPointers = ep;
+        mei.ClientPointers = FALSE;
+        const auto type = static_cast<MINIDUMP_TYPE>(MiniDumpWithThreadInfo | MiniDumpWithIndirectlyReferencedMemory |
+                                                     MiniDumpWithUnloadedModules);
+        dumped = MiniDumpWriteDump(GetCurrentProcess(), pid, f.get(), type, ep ? &mei : nullptr, &streams, nullptr) != FALSE;
+        f.reset();
     }
-    char line[kPathMax + 128];
-    const int m = std::snprintf(line, sizeof line, "crash: %s; %s %ls\n", g_reason, dumped ? "dump written to" : "dump FAILED,",
-                                dumped ? dmp : txt);
+
+    if (!dumped) {
+        constexpr std::string_view failure = "dump: (FAILED)\n";
+        std::memcpy(text + len, failure.data(), failure.size());
+        len += failure.size();
+    }
+    unique_handle tf(CreateFileW(txt, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (tf) {
+        DWORD written = 0;
+        WriteFile(tf.get(), text, static_cast<DWORD>(len), &written, nullptr);
+    }
+    if (hang) return;  // a full stderr pipe may be the reason the game stopped
+    char line[4 * kPathMax + 128];
+    if (!dumped) WideCharToMultiByte(CP_UTF8, 0, txt, -1, path, sizeof path, nullptr, nullptr);
+    const int m = std::snprintf(line, sizeof line, "crash: %s; %s %s\n", reason, dumped ? "dump written to" : "dump FAILED,", path);
     if (m > 0) write_stderr(line, static_cast<size_t>(m) < sizeof line ? static_cast<size_t>(m) : sizeof line - 1);
 }
 
 DWORD WINAPI dump_thread(LPVOID) {
-    WaitForSingleObject(g_request, INFINITE);
-    write_dump();
+    SetThreadDescription(GetCurrentThread(), L"Crash dump");
+    const HANDLE requests[] = {g_request, g_hang_request};
+    while (WaitForMultipleObjects(2, requests, FALSE, INFINITE) == WAIT_OBJECT_0 + 1) {
+        write_dump(true);
+        SetEvent(g_hang_done);
+    }
+    write_dump(false);
+    log::drain_on_crash();
     SetEvent(g_done);
     return 0;
 }
@@ -172,6 +238,27 @@ LONG WINAPI unhandled_filter(EXCEPTION_POINTERS* ep) {
 [[noreturn]] void kill_process(uint32_t code) {
     TerminateProcess(GetCurrentProcess(), code);
     for (;;) Sleep(INFINITE);
+}
+
+DWORD WINAPI watchdog(LPVOID) {
+    SetThreadDescription(GetCurrentThread(), L"Hang watchdog");
+    while (WaitForSingleObject(g_request, 750) == WAIT_TIMEOUT) {
+        g_now_ms = GetTickCount64();
+        const uint64_t threshold = !g_watch_debugger && IsDebuggerPresent() ? 0 : g_threshold_ms;
+        bool stalled = false;
+        for (size_t i = 0; i < diagnostics::kThreadSlots; ++i) {
+            if (g_samples[i].observe(diagnostics::heartbeat(i), g_now_ms, threshold)) {
+                if (!stalled || g_samples[i].since_ms < g_samples[g_stalled].since_ms) g_stalled = i;
+                stalled = true;
+            }
+        }
+        if (!stalled) continue;
+        SetEvent(g_hang_request);
+        const HANDLE done[] = {g_request, g_hang_done};
+        if (WaitForMultipleObjects(2, done, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) break;
+        if (g_terminate) kill_process(3);
+    }
+    return 0;
 }
 
 void on_terminate() {
@@ -245,16 +332,26 @@ std::string install(const Options& options) {
     if (!std::filesystem::is_directory(p, ec)) return {};
     const std::wstring wdir = p.wstring();
     const std::wstring wapp = alamo::host_wide(options.app_name.empty() ? std::string("alamo") : options.app_name);
-    if (wdir.size() + 64 >= kPathMax || wapp.size() >= std::size(g_app)) return {};
+    if (wdir.size() + wapp.size() + 48 >= kPathMax || wapp.size() >= std::size(g_app)) return {};
     std::wcsncpy(g_dir, wdir.c_str(), kPathMax - 1);
     std::wcsncpy(g_app, wapp.c_str(), std::size(g_app) - 1);
 
-    g_request = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    g_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (!g_request || !g_done) return {};
-    const HANDLE th = CreateThread(nullptr, 256 * 1024, dump_thread, nullptr, 0, nullptr);
+    unique_handle request(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    unique_handle done(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    unique_handle hang_request(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+    unique_handle hang_done(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+    if (!request || !done || !hang_request || !hang_done) return {};
+    g_request = request.get();
+    g_done = done.get();
+    g_hang_request = hang_request.get();
+    g_hang_done = hang_done.get();
+    unique_handle th(CreateThread(nullptr, 256 * 1024, dump_thread, nullptr, 0, nullptr));
     if (!th) return {};
-    CloseHandle(th);
+    // The handler remains active through static destruction.
+    request.release();
+    done.release();
+    hang_request.release();
+    hang_done.release();
 
     // Room for the filter to run on a thread whose stack just overflowed (this thread: the main thread).
     ULONG guarantee = 64 * 1024;
@@ -265,6 +362,15 @@ std::string install(const Options& options) {
     std::signal(SIGABRT, on_abort);
     _set_invalid_parameter_handler(on_invalid_parameter);
     _set_purecall_handler(on_purecall);
+    const std::string seconds = env_value("ALAMO_HANG_SECONDS");
+    unsigned value{};
+    const auto parsed = std::from_chars(seconds.data(), seconds.data() + seconds.size(), value);
+    if (parsed.ec == std::errc{} && parsed.ptr == seconds.data() + seconds.size()) g_threshold_ms = 1000ull * value;
+    g_watch_debugger = env_value("ALAMO_HANG_DEBUGGER") == "1";
+    g_terminate = env_value("ALAMO_HANG_ACTION") == "terminate";
+    if (g_threshold_ms) {
+        if (HANDLE watch = CreateThread(nullptr, 0, watchdog, nullptr, 0, nullptr)) CloseHandle(watch);
+    }
     g_dir_utf8 = utf8_of(p);
     return g_dir_utf8;
 #else
@@ -292,6 +398,7 @@ std::string write_report(std::string_view suffix, std::string_view bytes) {
 }
 
 void end_process(uint32_t code) {
+    log::drain_on_crash();
     std::fflush(nullptr);
 #ifdef _WIN32
     kill_process(code);
@@ -300,9 +407,18 @@ void end_process(uint32_t code) {
 #endif
 }
 
+void set_screen(const char* name) noexcept {
+    g_screen.store(name, std::memory_order_relaxed);
+}
+
 bool crash_now(std::string_view kind) {
 #ifdef _WIN32
-    if (kind == "access") null_write();
+    if (kind == "hang") {
+        diagnostics::WatchThread test(diagnostics::ThreadRole::Test);
+        diagnostics::Work busy;
+        WaitForSingleObject(GetCurrentThread(), INFINITE);
+    }
+    else if (kind == "access") null_write();
     else if (kind == "thread") std::thread([] { null_write(); }).join();
     else if (kind == "abort") std::abort();
     else if (kind == "terminate") std::terminate();

@@ -23,7 +23,7 @@
 //     STORY_ELAPSED T fires about every T + one story service, §4.7), and non-TRIGGER events re-armed.
 //     Fire checks neither armed nor fired.
 //   * Notifications (dispatch, §1.3/§4.3/§5): only to ARMED, unfired, enabled events of ACTIVE plots,
-//     per-type match rules (story_model.cpp). STORY_ELAPSED, STORY_FLAG, OBJECTIVE_TIMEOUT, Timeout and
+//     per-type match rules (story_events.hpp). STORY_ELAPSED, STORY_FLAG, OBJECTIVE_TIMEOUT, Timeout and
 //     Inactive_Delay are serviced by the host's T9 calls below.
 //   * Order (§4.2): plots and events are visited in the original's hash-table order (an emulation of
 //     its CRC-keyed unordered_map: plot key = CRC-32 of the file name as written, event key = CRC-32 of
@@ -162,9 +162,8 @@ class StoryModel;
 // show up in it; lines() reads through that reference. REMOVE_STORY_GOAL removes and STORY_GOAL_COMPLETED completes the
 // first (newest) record with a tag.
 //
-// [port] Not part of the per-tick CRC: no sim rule reads the list (only the summary dialog does; the two rewards only write
-// it), and its contents are a pure function of the Fire order, which the CRC covers. Saved with the story session
-// (StorySession::write). The `read` flag is set by the summary dialog (mark_read), as in the original (0x1089e0).
+// StorySession saves the list and hashes the count and last addition frame used by AI. The `read` flag is set by
+// the summary dialog (mark_read), as in the original (0x1089e0), and stays outside the CRC.
 struct StoryHolocronEntry {
     uint64_t id = 0;  // [port] unique per add (1, 2, ...), lets the UI find a record after later inserts
     std::string dialog, var, tag;
@@ -186,6 +185,7 @@ class StoryHolocron {
 public:
     const std::vector<StoryHolocronEntry>& entries() const { return entries_; }
     size_t size() const { return entries_.size(); }
+    uint32_t last_add_frame() const { return last_add_frame_; }
     // 0x47dc70: inserts at index 0. Returns the new record's id.
     uint64_t add(StoryHolocronEntry e);
     // 0x47eea0 / 0x47f5b0: the first (newest) record whose tag equals `tag` (exact compare); false when none.
@@ -213,6 +213,7 @@ private:
     std::vector<StoryHolocronEntry> entries_;
     std::vector<StoryDialogEntry> log_;
     uint64_t next_id_ = 1;
+    uint32_t last_add_frame_ = 0;  // FoC 0xb311f0 survives removal of the newest entry
 };
 
 struct StoryEventState {
@@ -255,6 +256,7 @@ struct StoryPlot {
     uint32_t name_crc = 0;   // precomputed crc32(name) for O(1) find_plot comparisons
     std::string lua_script;  // <Lua_Script> paired with this plot ("" = none)
     bool active = false;     // false = suspended
+    int32_t player = -1;     // the plot's player, set by the host after loading; -1 = the model's (StoryModel::set_player)
     // q6 t03 (legacy docs/re/STORY.md §2.1): false when a later-loaded plot of the same file name (same model, or a later model of the
     // StoryTable) replaced it in the story manager's table: no walk, dispatch, T9 service or name lookup reaches it.
     bool in_table = true;
@@ -275,48 +277,7 @@ struct StoryPlot {
     std::vector<std::string> pending_script_triggers;  // fired names not delivered (no VM attached)
 };
 
-// A game-side notification (dispatch). Fields a type does not use are ignored.
-struct StoryNotification {
-    std::string name;                // dispatched name: object / planet / built type name, notification ...
-    bool has_object = false;         // an object came with it (filters / AI_NOTIFICATION Param1)
-    int32_t owner = -1;              // owner of that object (FILTER_*)
-    bool owner_neutral = false;      // that owner is the neutral player
-    std::string planet;              // planet (Enter family, CONSTRUCT_LEVEL, battles); "" = no planet
-    std::vector<std::string> units;  // fleet contents, unit type names (Enter family, MOVE)
-    // mcx6 t03, Enter family (legacy docs/re/STORY.md §5 "Enter family match"): the dispatched fleet. no_fleet = the dispatch carried none
-    // (P2 filter, P3 / P6 / P7 then not tested). fleet_hidden = 0x3a9760 (it has contents and all of them are hidden);
-    // fleet_raid = the Raid_Force_* test 0x432e20; fleet_direct = its direct content count (P6). orbit_units = the type
-    // names of every content of every fleet in orbit of the planet, any owner (P4).
-    bool no_fleet = false;
-    bool fleet_hidden = false;
-    bool fleet_raid = false;
-    int32_t fleet_direct = 0;
-    std::vector<std::string> orbit_units;
-    double value = 0.0;              // level / credits / count
-    int32_t category = -1;           // CONSTRUCT_LEVEL: 0 ground base (GROUND), 1 starbase (SPACE); value = its Base_Level
-    std::vector<StoryParam> params;  // generic rule for types without a modelled evaluator
-    // Battles (WIN/LOSE_BATTLES Param2 / Param3, legacy docs/re/STORY.md §5 and its note "Battle composition"):
-    int32_t location = 0;            // 1 land, 2 space (the S10 battle event's value); 0 unknown
-    // The two Ship_Class lists the story manager recorded at the last space conflict decision (-1 = a type without
-    // Ship_Class): the local player's side and everything else; local_player = the machine's local player (FRIENDLY_*
-    // tests local_classes when the plot's player is that player, else other_classes; ENEMY_* the opposite).
-    std::vector<int32_t> local_classes;
-    std::vector<int32_t> other_classes;
-    int32_t local_player = -1;
-    // Tactical notifications (COMMAND_UNIT / GUARD_UNIT): the target / guarded object's type name, distance.
-    std::string target;
-    double distance = -1.0;          // < 0 unknown
-    // L1/S4 wave 2b (legacy docs/re/SCRIPT_GAPS.md §4): COMMAND_UNIT data2 = the order's destination; DESTROY data2 = the planet the
-    // dead object was in (filter on the planet's owner); CORRUPTION_* use `value` = the corruption type (-1 none).
-    bool has_position = false;
-    double x = 0.0, y = 0.0, z = 0.0;
-    bool has_planet = false;         // DESTROY: the object was inside a container chain reaching `planet`
-    int32_t planet_owner = -1;
-    bool planet_owner_neutral = false;
-    // S4 (legacy docs/re/L1_S4_REMAINING.md §4.2): CAPTURE_STRUCTURE data2 = the new owner's faction name.
-    std::string faction;
-};
-
+struct StoryEvent;  // story_events.hpp
 class StoryTable;
 
 // Calls fn(entry) for each entry of a plot table order. fn may fire an event that adds a plot (RANDOM_STORY), which rebuilds
@@ -354,6 +315,7 @@ public:
     // ---- host: owner, clock, T9 service ----
     void set_player(int32_t player) { player_ = player; }  // the plot set's player (FILTER_*)
     int32_t player() const { return player_; }
+    int32_t player_of(uint32_t plot) const { return plots_[plot].player >= 0 ? plots_[plot].player : player_; }
     // Story clock (mode seconds) for everything that follows; paused = galactic pause (ELAPSED).
     void set_clock(uint32_t frame, double seconds, bool paused = false);
     // T9 step 2: STORY_ELAPSED for every active plot.
@@ -361,8 +323,7 @@ public:
     // T9 step 3 (after the plot's Lua service): for an ACTIVE plot, inactivity timers, the STORY_FLAG
     // poll and Timeout expiry [L: an expired Timeout fires the event, legacy docs/re/STORY.md §7.1].
     void service_plot(uint32_t plot);
-    // T9 step 5: OBJECTIVE_TIMEOUT (UNIT_PROXIMITY / CHECK_DESTROYED: the host's poll() below, wave 2a; FOG
-    // reveals have no source yet).
+    // T9 step 5: OBJECTIVE_TIMEOUT (UNIT_PROXIMITY, CHECK_DESTROYED and the FOG reveals: the host dispatches them).
     void service_objective_timeouts();
     // Convenience (tests, hosts without scripts): set_clock + the steps above in T9 order.
     void update(uint32_t frame, double seconds, bool paused = false);
@@ -375,24 +336,17 @@ public:
     }
 
     // ---- notifications / explicit fires ----
-    // Dispatches a game notification of `type` (e.g. "STORY_CONQUER") to every armed, unfired, enabled
-    // event of that type in the active plots. Returns the number of events fired (cascades included).
-    uint32_t dispatch(std::string_view type, const StoryNotification& n);
+    // Delivers `e` to every armed, unfired, enabled event of its type in the active plots that hear it. Returns the number of
+    // events fired (cascades included).
+    uint32_t dispatch(const StoryEvent& e);
     // Lua Story_Event(name [, object]): STORY_AI_NOTIFICATION (`object_type` = the object's type name). This model's
     // plots only; with a StoryTable, Lua goes through StoryTable::story_event (every player's plots).
     uint32_t story_event(std::string_view name, std::string_view object_type = {}, bool has_object = false);
-    // Generic notification: event parameters compared with `params` by index (types without a modelled
-    // evaluator; also accepted for modelled types, through StoryNotification::params).
-    uint32_t push_trigger(std::string_view type, std::span<const StoryParam> params);
     // Fire (debug / host): fires the event regardless of armed / fired (still not when disabled).
     bool trigger_event(uint32_t plot, uint32_t event);
     // TRIGGER_EVENT semantics: fires every event named `name` in all plots of this model (table order). The TRIGGER_EVENT
     // reward itself uses the StoryTable when the model is in one (every player's plots).
     uint32_t trigger_event_by_name(std::string_view name);
-    // Host poll of a self-evaluated type (legacy docs/re/STORY.md 1.3 / 4.1 steps 4-5: UNIT_PROXIMITY, CHECK_DESTROYED; L1/S4
-    // wave 2a): walks the active plots and events in table order like dispatch and fires every armed, unfired,
-    // enabled event of `type` whose definition `match` accepts. Returns the number fired (cascades included).
-    uint32_t poll(std::string_view type, const std::function<bool(const StoryEventDef&)>& match);
 
     // ---- Lua script delivery ----
     // Story_Event_Trigger(name) is called synchronously at Fire in `vm` (nullptr: queued instead).
@@ -413,10 +367,10 @@ public:
     // LINK_TACTICAL, ...), before the dependants of the firing event are checked.
     std::function<void(uint32_t plot, uint32_t event, const std::string& type, const std::vector<StoryParam>& params)>
         on_reward;
-    // mcx6 STATISTIC_CHANGE (STORY_REWARDS_GALACTIC §1.17): the notification whose dispatch is firing events right now
-    // (the dispatcher's second argument, e.g. the planet of an Enter-family event); nullptr outside a dispatch (explicit
-    // fires, TRIGGER_EVENT, Lua). Cascaded fires see the same notification [M]. Transient: not saved, not hashed.
-    const StoryNotification* firing_notification() const { return firing_; }
+    // mcx6 STATISTIC_CHANGE (STORY_REWARDS_GALACTIC §1.17): the planet (type name) of the event whose dispatch is firing plot
+    // events right now (the dispatcher's second argument); "" for one without a planet and outside a dispatch (explicit
+    // fires, TRIGGER_EVENT, Lua). Cascaded fires see the same planet [M]. Transient: not saved, not hashed.
+    std::string_view firing_planet() const { return firing_planet_; }
     // mcx6 PICK_PLANET (§1.16, 0x32ae50 -> event vf+0x30): in every plot of this model (active or not, in_table or not),
     // every event whose own reward is not PICK_PLANET gets each of Reward_Param1..3 whose upper-cased text equals
     // `placeholder_upper` replaced by `planet`; first, every entry of its event parameters' name lists (the list parser's
@@ -437,13 +391,8 @@ public:
     // Drops the last plot (a plot add_plot appended, mcx6 RANDOM_STORY undone on a load). False when there is none.
     bool remove_last_plot();
     // L1/S4 wave 2b: player -> faction index (FILTER_* compare factions, legacy docs/re/SCRIPT_GAPS.md §4.5); unset or < 0 = compare
-    // players. objects_within(type name, x, y, z, range): some live object of that type in the mode is strictly
-    // within `range` (3D) of the point (COMMAND_UNIT §4.3); unset = the notification's target / distance stand in.
+    // players.
     std::function<int32_t(int32_t player)> faction_of;
-    std::function<bool(std::string_view type, double x, double y, double z, double range)> objects_within;
-    // S4 (legacy docs/re/L1_S4_REMAINING.md §4.4, LOAD_TACTICAL_MAP Param2 entry i): the i-th object of that type in the current store
-    // has the battle planet as its first planet ancestor. Unset: no Param2 entry matches.
-    std::function<bool(std::string_view type, size_t index)> load_map_hero;
     // the game text table (MasterTextFile, 0x140a7bc58) for Add_Dialog_Text: true + the text of `id`, false when
     // the id has no entry (it then shows as itself). Unset [port: the headless sim has no text table]: every id shows as
     // itself. Its results land in the hashed dialog lines, so a host that sets it must give every peer the same table.
@@ -510,6 +459,8 @@ public:
 
     // ---- log / checksum ----
     const std::vector<StoryFired>& fired() const { return fired_; }
+    uint32_t fired_dropped() const { return fired_dropped_; }
+    size_t fired_total() const { return static_cast<size_t>(fired_dropped_) + fired_.size(); }
     // Dialog / chapter records in firing order (UI side; not hashed, like the presentation log).
     const std::vector<StoryDialogEntry>& dialog_log() const { return dialog_log_; }
     uint32_t frame() const { return frame_; }
@@ -538,16 +489,15 @@ private:
     friend class StoryTable;
     // plots_[p]'s walk restricted to events of `type` (walk order); empty when it has none.
     const std::vector<uint32_t>& walk_of(uint32_t p, std::string_view type) const;
-    void dispatch_in(uint32_t p, const std::string& type, const StoryNotification& n);  // type already normalised
+    void dispatch_in(uint32_t p, const StoryEvent& e);
+    void notify_in(uint32_t p, std::string_view name, const StoryEvent& e);
+    void fire_matching(uint32_t p, const StoryEvent& e, const std::vector<uint32_t>& events);
     void set_table_replaced(uint32_t plot, bool replaced);  // StoryTable: a later set's plot of the same name
     bool gated(uint32_t p, uint32_t e) const;  // armed, unfired, enabled, plot active
     bool prereqs_hold(uint32_t p, uint32_t e) const;
     void arm(uint32_t p, uint32_t e);
     void reset_event(uint32_t p, uint32_t e);  // vf4
     bool fire(uint32_t p, uint32_t e, bool forced = false);
-    bool evaluate(uint32_t p, uint32_t e, std::string_view type, const StoryNotification& n);
-    bool same_side(int32_t owner) const;  // FILTER "friendly": same faction (faction_of) / player
-    bool tick_timer(StoryEventState& st, double threshold);
     void apply_reward(uint32_t p, uint32_t e);
     // the rewards the model applies itself, one handler per Reward_Type name (story_model.cpp reward_handlers()).
     using RewardFn = void (StoryModel::*)(uint32_t p, uint32_t e, const std::string& type, const std::vector<StoryParam>& rp);
@@ -588,6 +538,7 @@ private:
     std::vector<StoryHighlight> highlights_;
     std::map<std::string, uint32_t> ai_flags_;  // "player|NAME|location" -> raised count
     std::vector<StoryFired> fired_;
+    uint32_t fired_dropped_ = 0;
     std::vector<StoryDialogEntry> dialog_log_;
     std::shared_ptr<StoryHolocron> holocron_ = std::make_shared<StoryHolocron>();
     std::vector<std::string> dialog_loads_;
@@ -597,7 +548,7 @@ private:
     double time_ = 0.0;
     bool paused_ = false;
     uint32_t fire_depth_ = 0;   // recursion guard (cascades, TRIGGER_EVENT)
-    const StoryNotification* firing_ = nullptr;  // firing_notification()
+    std::string_view firing_planet_;  // firing_planet()
     uint32_t reset_depth_ = 0;  // RESET_BRANCH depth limit 3 (§4.5)
 };
 
@@ -630,6 +581,10 @@ public:
     uint32_t set_of(const StoryModel* m) const;  // UINT32_MAX when not in the table
     const std::vector<PlotRef>& order() const { return order_; }  // the table's plots, table order
     PlotRef find_plot(std::string_view name) const;
+    // Dispatches `e` to every active plot that hears it; served(plot, fired) gets what each one's dispatch fired in its own
+    // model (cascades included).
+    using Served = std::function<void(const PlotRef&, std::span<const StoryFired>)>;
+    void dispatch(const StoryEvent& e, const Served& served);
     // Return the number of events fired (cascades included, every model).
     uint32_t trigger_event_by_name(std::string_view name);
     uint32_t story_event(std::string_view name, std::string_view object_type = {}, bool has_object = false);

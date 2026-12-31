@@ -11,6 +11,8 @@
 #include "alamo/core/ascii.hpp"
 #include "alamo/data/values.hpp"
 #include "alamo/data/xml.hpp"
+#include "alamo/data/xml_values.hpp"
+#include "alamo/objects/ability_element.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/type_fields.hpp"
 
@@ -153,33 +155,18 @@ bool load_conflict_rules(const FileProvider& provider, const data::GameDatabase&
         i.company = !types.get(t, objects::tags::Company_Units).empty();
         if (const auto u = types.resolve_name(trimmed(types.get(t, objects::tags::Unique_Space_Unit))); u != objects::kNone)
             i.unique_space_unit = static_cast<uint32_t>(u);
+        if (const auto transports = types.get_type_refs(t, objects::tags::Company_Transport_Unit); i.company && !transports.empty())
+            if (const objects::TypeIndex x = transports.front(); x != objects::kNone && types.get(x, objects::tags::Can_Participate_In_Space_Battle))
+                i.space_transport = static_cast<uint32_t>(x);
+        i.toughness = types.columns().tactical_health[t] + types.columns().shield_points[t];
         // MCX4_T09_RE_ANSWERS Q9 (0x374010 over the type's <Abilities>): an ability with a non-zero
         // Unit_Strength_Category mask and a non-zero Unit_Strength_Factor gives one (bit, factor) pair per set low bit.
         // Shipped data sets no factor, so every pair list is empty in base FoC.
         for (const objects::FieldIndex f : types.sub_objects(t, objects::tags::Abilities)) {
-            const objects::ObjectTypeDatabase& raw = types.raw();
-            const objects::FieldColumns& fc = raw.fields();
-            uint64_t m = 0;
-            float factor = 0.0f;
-            for (objects::FieldIndex c = f + 1; c < fc.size() && fc.depth[c] > fc.depth[f]; ++c) {
-                if (fc.parent[c] != f) continue;
-                const std::string_view tag = raw.tag_name(c);
-                if (ascii_iequals(tag, "Unit_Strength_Category")) {
-                    m = 0;  // "Capital | Corvette | ...": names split at '|', ',' and blanks (mask code 0x56)
-                    const std::string_view v = fc.text[c];
-                    size_t at = 0;
-                    while (at < v.size()) {
-                        size_t end = at;
-                        while (end < v.size() && v[end] != '|' && v[end] != ',' && v[end] != ' ' && v[end] != '\t' &&
-                               v[end] != '\r' && v[end] != '\n')
-                            ++end;
-                        if (end > at) m |= category_mask(v.substr(at, end - at));
-                        at = end + 1;
-                    }
-                } else if (ascii_iequals(tag, "Unit_Strength_Factor")) {
-                    factor = static_cast<float>(objects::c_atof(trimmed(fc.text[c])));
-                }
-            }
+            const objects::AbilityElement e(types.raw(), f, objects::AbilityValues::Every);
+            uint64_t m = 0;  // "Capital | Corvette | ...": names split at '|', ',' and blanks (mask code 0x56)
+            for (std::string_view name : data::xml_values::to_mask(e.text("Unit_Strength_Category"))) m |= category_mask(name);
+            const float factor = e.float_or("Unit_Strength_Factor", 0.0f);
             if (m == 0 || factor == 0.0f) continue;
             for (uint8_t k = 0; k < 32; ++k)
                 if ((m >> k) & 1u) i.strength_bonus.emplace_back(k, factor);
@@ -196,43 +183,11 @@ bool load_conflict_rules(const FileProvider& provider, const data::GameDatabase&
                     }
                 if (!found) i.members.emplace_back(static_cast<uint32_t>(mt), 1);
             }
-        // #193: Starting_Spawned_Units_Tech_0..5, read as the AI's spawn lists (galactic_ai.cpp type_count_list): "Type, N"
-        // or "Type N" in one token, else "Type" "N" as two tokens (the count token consumed only when it parses).
-        static constexpr const objects::ListTag* kSpawnedTech[] = {
-            &objects::tags::Starting_Spawned_Units_Tech_0, &objects::tags::Starting_Spawned_Units_Tech_1,
-            &objects::tags::Starting_Spawned_Units_Tech_2, &objects::tags::Starting_Spawned_Units_Tech_3,
-            &objects::tags::Starting_Spawned_Units_Tech_4, &objects::tags::Starting_Spawned_Units_Tech_5};
-        static_assert(std::size(kSpawnedTech) == std::tuple_size_v<decltype(i.spawned)>);
-        for (size_t k = 0; k < std::size(kSpawnedTech); ++k) {
-            const auto toks = types.get(t, *kSpawnedTech[k]);
-            const auto parse_count = [](std::string_view s, int32_t& out) {  // a whole decimal integer, no overflow
-                s = ascii_trim(s);
-                if (s.empty() || s.size() > 9) return false;
-                int32_t n = 0;
-                for (const char ch : s) {
-                    if (ch < '0' || ch > '9') return false;
-                    n = n * 10 + (ch - '0');
-                }
-                out = n;
-                return true;
-            };
-            for (size_t q = 0; q < toks.size(); ++q) {
-                std::string_view name = ascii_trim(toks[q]);
-                int32_t n = 0;
-                bool ok = false;
-                const size_t cut = name.find(',') != std::string_view::npos ? name.find(',') : name.find_last_of(" \t");
-                if (cut != std::string_view::npos) {
-                    ok = parse_count(name.substr(cut + 1), n);
-                    name = ascii_trim(name.substr(0, cut));
-                } else if (q + 1 < toks.size()) {
-                    ok = parse_count(toks[q + 1], n);
-                    if (ok) ++q;
-                }
-                const objects::TypeIndex mt = ok && !name.empty() ? types.resolve_name(name) : objects::kNone;
+        static_assert(objects::tags::Starting_Spawned_Units.size() == std::tuple_size_v<decltype(i.spawned)>);
+        for (size_t k = 0; k < i.spawned.size(); ++k)  // #193
+            for (const objects::TypeCount& e : types.get_type_counts(t, objects::tags::Starting_Spawned_Units[k], objects::CountRule::NineDigits))
                 // [port] a zero count adds no piece (none in the shipped data; tier 1, the auto-resolve parity refs)
-                if (mt != objects::kNone && n > 0) i.spawned[k].emplace_back(static_cast<uint32_t>(mt), n);
-            }
-        }
+                if (e.type != objects::kNone && e.count > 0) i.spawned[k].emplace_back(e.type, e.count);
         i.space_map = trimmed(types.get(t, objects::tags::Space_Tactical_Map));
         i.land_map = trimmed(types.get(t, objects::tags::Land_Tactical_Map));
         const std::string terrain = trimmed(types.get(t, objects::tags::Terrain));
@@ -339,38 +294,48 @@ bool ConflictManager::human(int32_t player) const {
     return player >= 0 && static_cast<size_t>(player) < sim_->players().size() && sim_->players()[static_cast<size_t>(player)].human;
 }
 
+void ConflictManager::pause_galaxy(bool raise) {
+    if (pause) pause(raise);
+    else if (raise) sim_->push_pause();
+    else sim_->pop_pause();
+}
+
 void ConflictManager::raise_pause() {
     if (pause_held_ > 0) return;  // 0x28bb80: only if not raised yet
     pause_held_ = 1;
-    if (pause) pause(true);
-    else sim_->push_pause();
+    pause_galaxy(true);
 }
 
 void ConflictManager::release_pause() {
     if (pause_held_ == 0) return;
     pause_held_ = 0;
-    if (pause) pause(false);
-    else sim_->pop_pause();
+    pause_galaxy(false);
 }
 
 // ---- participants ----
 
 // #754 (legacy MCX4_T11_T12_RE_ANSWERS B2 note [H]: 0x2a00b0 queues a flagged unit of an arriving fleet entry and creates
-// it inside the fleet's flagship). Per fleet in orbit of the side's player: the flagship is the fleet lead (#515's
-// pathfinder mark, BATTLE_TRANSITIONS §2.3 rule 3 [M: that this lead is 0x2a00b0's flagship id was not read]); each
-// content that is not a space unit and whose type, or a company member's type, has Attach_To_Flagship_During_Space_Battle
-// rides in it (FoC: the hero teams). [M] a fleet without a flagship in the start forces: none (retail creates the unit
-// normally for the "no flagship id" value 0x3fffff and not at all without the 0x390740 container; not modelled). A lead
-// that split_space_forces put in the reserve is not a flagship here either, so its fleet's contents stay out [M: whether
-// retail creates them with the lead when it arrives; #759 decides with the goldens].
+// it inside the flagship). The flagship is the toughest ship that starts, squadrons, transports and super weapons aside
+// (#2147). [port] A fleet lead that starts (#515's pathfinder mark) goes before it for its own fleet: the player chose it.
+// Each content that is not a space unit and whose type, or a company member's type, has
+// Attach_To_Flagship_During_Space_Battle rides in it (FoC: the hero teams); [port] a company rides whole. Without a ship
+// to ride in, a company flies in its own transport.
 void ConflictManager::add_flagship_contents(PlanetIndex planet, BattleForces& f) const {
     if (planet >= sim_->planets().size()) return;
     const auto& store = sim_->store();
     const auto& types = sim_->rules().types;
+    ObjectHandle toughest;
+    float most = -1.0f;
+    for (ObjectHandle h : f.start) {
+        const ConflictTypeInfo& ti = rules_->type(static_cast<uint32_t>(store.type(h)));
+        if (!ti.members.empty() || ti.super_weapon || ti.toughness <= most) continue;
+        toughest = h;
+        most = ti.toughness;
+    }
     for (uint32_t fi : sim_->planets()[planet].orbit) {
         const FleetState& fl = sim_->fleets()[fi];
         if (!fl.alive || fl.moving || fl.owner != f.player) continue;
-        ObjectHandle lead;
+        ObjectHandle lead = toughest;
         for (ObjectHandle m : fl.contents)
             if (store.alive(m) && sim_->pathfinder(m) && std::find(f.start.begin(), f.start.end(), m) != f.start.end()) {
                 lead = m;
@@ -384,7 +349,10 @@ void ConflictManager::add_flagship_contents(PlanetIndex planet, BattleForces& f)
             // the flag is read per created unit: the content's own type, or a member of a company (a hero team)
             bool flagged = types[t].attach_to_flagship;
             for (const auto& [mt, n] : rules_->type(t).members) flagged = flagged || (mt < types.size() && types[mt].attach_to_flagship);
-            if (flagged) f.flagship_contents.push_back({m, lead});
+            if (!flagged) continue;
+            f.flagship_contents.push_back({m, lead});
+            std::erase(f.start, m);  // its transport stays empty and does not fly
+            std::erase(f.reserve, m);
         }
     }
 }
@@ -411,6 +379,17 @@ std::vector<ObjectHandle> ConflictManager::orbit_units(PlanetIndex planet, int32
 
 std::vector<ObjectHandle> ConflictManager::orbit_cargo(PlanetIndex planet, int32_t player) const {
     return orbit_contents(planet, player, [](UnitKind k) { return k == UnitKind::GroundUnit; });
+}
+
+std::vector<ObjectHandle> ConflictManager::space_battle_units(PlanetIndex planet, int32_t player) const {
+    std::vector<ObjectHandle> out = orbit_units(planet, player);
+    for (ObjectHandle h : orbit_cargo(planet, player))
+        if (flies_as_transport(h)) out.push_back(h);
+    return out;
+}
+
+bool ConflictManager::flies_as_transport(ObjectHandle h) const {
+    return rules_->type(static_cast<uint32_t>(sim_->store().type(h))).space_transport != kNoIndex;
 }
 
 std::vector<ObjectHandle> ConflictManager::surface_units(PlanetIndex planet, int32_t player) const {
@@ -614,6 +593,8 @@ void ConflictManager::pop_head(ConflictKind kind) {
     std::vector<ConflictInfo>& q = queue(kind);
     if (!q.empty()) {
         const PlanetIndex planet = q.front().planet;
+        if (kind == ConflictKind::Space && state_ != ConflictState::Idle)
+            sim_->notify_space_conflict(planet, q.front().attacker, q.front().defender, false);
         q.erase(q.begin());
         refresh_in_battle(planet);
     }
@@ -725,6 +706,8 @@ void ConflictManager::run(ConflictKind kind) {
             case ConflictState::Idle:
                 active_ = kind;
                 state_ = ConflictState::Decide;
+                // FoC 0x2b92e0: only a validated head signals participating fleets (0x11).
+                if (kind == ConflictKind::Space) sim_->notify_space_conflict(head.planet, head.attacker, head.defender, true);
                 continue;
             case ConflictState::Decide: {
                 if (kind == ConflictKind::Space && on_space_decide) {  // the story manager's orbit record

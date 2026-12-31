@@ -14,9 +14,10 @@ std::string key_of(std::string_view n) {
 }
 }  // namespace
 
-void HudModelDrawer::set_loader(ShellSet::ModelLoader loader, render::TextureSource textures) {
+void HudModelDrawer::set_loader(ShellSet::ModelLoader loader, render::TextureSource textures, const FileProvider* files) {
     loader_ = std::move(loader);
     textures_ = std::move(textures);
+    animator_ = files ? std::make_unique<render::SceneModelAnimator>(files) : nullptr;
 }
 
 bool HudModelDrawer::prepare(render::Renderer& r, std::span<const HudModelDraw> draws, std::string* error) {
@@ -58,12 +59,13 @@ void HudModelDrawer::instances(std::span<const HudModelDraw> draws, std::vector<
         in.transform.m[0][0] = in.transform.m[1][1] = in.transform.m[2][2] = d.scale;
         in.transform.m[0][3] = d.center.x;
         in.transform.m[1][3] = d.center.y;
+        if (d.loop_idle && animator_) in.bone_world = animator_->pose(*it->second, static_cast<uint64_t>(d.age * 30.0f));
         out.push_back(in);
     }
 }
 
 bool HudModelDrawer::draw(render::Renderer& r, rhi::Frame& frame, VkCommandBuffer cmd, const HudCanvas& canvas,
-                          std::span<const HudModelDraw> draws, render::DrawStats* stats) {
+                          std::span<const HudModelDraw> draws, render::DrawStats* stats, HudCameraId camera) {
     make_resident(r);
     scratch_.clear();
     instances(draws, scratch_);
@@ -73,7 +75,7 @@ bool HudModelDrawer::draw(render::Renderer& r, rhi::Frame& frame, VkCommandBuffe
     if (ready.empty()) return true;
     const render::Lighting world = r.lighting();
     r.set_lighting(ShellDrawer::hud_lighting());
-    const bool ok = r.draw(frame, cmd, hud_ortho_view(canvas, kHudCameraModels2), ready, render::DrawMode::Lit, stats);
+    const bool ok = r.draw(frame, cmd, hud_ortho_view(canvas, camera), ready, render::DrawMode::Lit, stats);
     r.set_lighting(world);
     return ok;
 }

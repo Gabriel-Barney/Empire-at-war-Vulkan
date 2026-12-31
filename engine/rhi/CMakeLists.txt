@@ -86,6 +86,18 @@ if(EXISTS "${PROJECT_SOURCE_DIR}/toolchain/vvl/bin/VkLayer_khronos_validation.js
   list(APPEND _rhi_gpu_env "VK_LAYER_PATH=${PROJECT_SOURCE_DIR}/toolchain/vvl/bin")
 endif()
 set_tests_properties(alamo_rhi_gpu_tests PROPERTIES ENVIRONMENT "${_rhi_gpu_env}")
+# (c) The validation suite's probes: a deliberate error per variant that must be reported.
+if(_rhi_have_dxc)
+  add_executable(alamo_rhi_validation_probe tests/validation_probe.cpp)
+  target_link_libraries(alamo_rhi_validation_probe PRIVATE alamo_rhi alamo_test_support)
+  add_dependencies(alamo_rhi_validation_probe alamo_rhi_test_shaders)
+  target_include_directories(alamo_rhi_validation_probe PRIVATE ${_rhi_shader_out})
+  foreach(_variant sync gpu)
+    add_test(NAME alamo_rhi_validation_probe_${_variant} COMMAND alamo_rhi_validation_probe ${_variant})
+    alamo_set_validation_env(alamo_rhi_validation_probe_${_variant} ${_variant})
+    set_tests_properties(alamo_rhi_validation_probe_${_variant} PROPERTIES TIMEOUT 120)
+  endforeach()
+endif()
 
 # Manual check (not a test): window cleared to a cycling colour, Esc quits. --frames N exits after N frames.
 if(WIN32)

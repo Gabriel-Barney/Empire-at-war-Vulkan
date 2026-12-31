@@ -5,8 +5,7 @@ namespace alamo::sim {
 void FrameSynchronizer::reset() {
     tactical_index_ = galactic_index_ = kDefaultSpeedIndex;
     fast_ = cinematic_ = paused_ = step_request_ = false;
-    have_last_ = false;
-    last_ms_ = 0;
+    last_.reset();
 }
 
 void FrameSynchronizer::set_tactical_speed(uint32_t index) {
@@ -30,15 +29,21 @@ uint32_t FrameSynchronizer::rate() const {
     return kSpeedTable[active_speed_index()];
 }
 
-bool FrameSynchronizer::pace(uint32_t now_ms) {
+bool FrameSynchronizer::pace(PacingTime now) {
     if (stopped_) return false;
-    if (have_last_ && now_ms - last_ms_ < period_ms()) return false;  // wrapping, as timeGetTime
+    if (last_) {
+        if (rate() == kSimTicksPerSecond) {
+            // [port] docs/DECISIONS.md "Inline tick timing". Whole-ms callers still need 33 ms.
+            if ((now.us_since(*last_) + 1000) * kSimTicksPerSecond < 1'000'000) return false;
+        } else if (now.ms - last_->ms < period_ms()) {
+            return false;
+        }
+    }
     if (paused_) {
         if (!step_request_) return false;
         step_request_ = false;
     }
-    have_last_ = true;
-    last_ms_ = now_ms;
+    last_ = now;
     return true;
 }
 

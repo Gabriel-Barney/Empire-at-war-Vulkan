@@ -3,11 +3,11 @@
 // scripts call, its unit, projectile and hardpoint types, and its story events. tools/modaudit/run_audit.py compares it
 // with the alamo.run_coverage documents of the corpus runs; this file only lists.
 #include "mod_check_detail.hpp"
+#include "mod_check_scripts.hpp"
 
 #include <algorithm>
 #include <cstdint>
 #include <map>
-#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,41 +15,28 @@
 #include "alamo/core/ascii.hpp"
 #include "alamo/data/xml_list.hpp"
 #include "alamo/data/xml_values.hpp"
+#include "alamo/objects/ability_element.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/vfs/vfs.hpp"
 
-#ifdef ALAMO_GAME_HAVE_LUA_VM
-#include "alamo/lua/bindings.hpp"
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/lua/script_loader.hpp"
-#endif
 
 namespace alamo::game::mod_check_detail {
 
 namespace {
 
-// The copy the game reads comes from a mod (loose, or in a MEG the mod mounts).
-bool from_mod(const vfs::Vfs& v, std::string_view path) {
-    const auto res = v.resolve(path);
-    const vfs::Layer* layer = res ? v.layer_of(*res) : nullptr;
-    return layer && layer->from_mod();
-}
-
-// The object kinds a run fields; the other elements (planets, props, markers, factions ...) are not listed.
-constexpr std::string_view kUnitElements[] = {"SpaceUnit",  "UniqueUnit",     "HeroUnit",       "Squadron",
-                                              "StarBase",   "GroundInfantry", "GroundVehicle",  "GroundCompany",
-                                              "HeroCompany", "TransportUnit", "GroundStructure", "SpecialStructure"};
-
-std::string_view kind_of(std::string_view element) {
-    if (ascii_iequals(element, "Projectile")) return "projectile";
-    for (const std::string_view e : kUnitElements)
-        if (ascii_iequals(element, e)) return "unit";
+// Use the same resolved behaviors as the game. Tactical-only types can have no galactic kind.
+std::string_view kind_of(const GameData& d, objects::TypeIndex i) {
+    if (i >= d.types.size()) return {};
+    const auto& bits = d.types.behavior_bits(i, objects::BehaviorSet::Union);
+    if (bits.test(objects::beh::Projectile)) return "projectile";
+    const auto kind = i < d.rules.types.size() ? d.rules.types[i].kind : galactic::UnitKind::Other;
+    if (kind == galactic::UnitKind::Planet) return {};
+    if (kind != galactic::UnitKind::Other || bits.test(objects::beh::Team) || bits.test(objects::beh::Weapon) ||
+        bits.test(objects::beh::Locomotor)) return "unit";
     return {};
-}
-
-uint32_t line_of(std::string_view text, size_t at) {
-    return static_cast<uint32_t>(1 + std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(at), '\n'));
 }
 
 std::string_view line_text(std::string_view text, uint32_t line) {
@@ -92,36 +79,21 @@ std::string function_name(std::string_view src) {
     return "(anonymous)";
 }
 
-#ifdef ALAMO_GAME_HAVE_LUA_VM
-// The first line of `text` where `name` is called (`name(`, `name "`, `name {`, after a word boundary), else 0. A plain
-// text search: a call inside a comment can be the one found.
-uint32_t first_call_line(std::string_view text, std::string_view name) {
-    for (size_t at = text.find(name); at != std::string_view::npos; at = text.find(name, at + 1)) {
-        if (at > 0 && ident(text[at - 1])) continue;
-        size_t i = at + name.size();
-        if (i < text.size() && ident(text[i])) continue;
-        while (i < text.size() && (text[i] == ' ' || text[i] == '\t')) ++i;
-        if (i < text.size() && (text[i] == '(' || text[i] == '"' || text[i] == '\'' || text[i] == '{')) return line_of(text, at);
-    }
-    return 0;
-}
-
-void list_scripts(const GameData& d, RunInventory& inv) {
+void list_scripts(const GameData& d, RunInventory& inv, const ScriptGraph& graph) {
     lua::LuaHost host;
     host.files = d.files.get();
     host.types = &d.types;
     lua::LuaVm compiler(host);
-    std::set<std::string, std::less<>> globals, methods;  // the names of the engine's bindings
-    for (const lua::BindingInfo& b : lua::binding_table()) (b.kind == lua::BindingKind::Global ? globals : methods).emplace(b.name);
     std::map<std::pair<std::string, bool>, InventoryCall> calls;  // (name, method): sorted, deterministic
     std::vector<uint8_t> bytes;
     std::vector<lua::ChunkFunction> functions;
-    for (const std::string& path : d.vfs->list("Data\\Scripts\\**.lua")) {
-        if (!from_mod(*d.vfs, path) || !d.files->read(path, bytes)) continue;
+    for (const auto& [path, script] : graph.scripts) {
+        if (!script.mod || !d.files->read(path, bytes)) continue;
         const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
         if (!compiler.compile_functions(text, path, functions)) continue;  // the Lua family reports it
         InventoryScript s;
         s.file = path;
+        s.reachable = script.reachable;
         for (lua::ChunkFunction& f : functions) {
             InventoryFunction out;
             out.line = f.line;
@@ -130,33 +102,19 @@ void list_scripts(const GameData& d, RunInventory& inv) {
             s.functions.push_back(std::move(out));
         }
         inv.scripts.push_back(std::move(s));
-        if (lua::is_bytecode({bytes.data(), bytes.size()})) continue;
-        lua::ScriptScan scan;
-        lua::scan_script(text, scan);
-        for (const bool method : {false, true})
-            for (const auto& [name, sites] : method ? scan.method_calls : scan.global_calls) {
-                if (!(method ? methods : globals).contains(name)) continue;
-                InventoryCall& c = calls[{name, method}];
-                if (c.sites == 0) {
-                    c.name = name;
-                    c.method = method;
-                    c.file = path;
-                    c.line = first_call_line(text, name);
-                }
-                c.sites += sites;
+        if (!script.reachable) continue;
+        for (const auto& site : script.bindings) {
+            InventoryCall& c = calls[{site.name, site.call.receiver != 0}];
+            if (c.sites++ == 0) {
+                c.name = site.name;
+                c.method = site.call.receiver != 0;
+                c.file = path;
+                c.line = site.call.line;
             }
+        }
     }
     for (auto& [key, c] : calls) inv.calls.push_back(std::move(c));
     std::stable_sort(inv.calls.begin(), inv.calls.end(), [](const InventoryCall& a, const InventoryCall& b) { return a.sites > b.sites; });
-}
-#endif
-
-// The text of the direct child `tag` of field `rec` ("" if none).
-std::string_view child_text(const objects::ObjectTypeDatabase& db, objects::FieldIndex rec, std::string_view tag) {
-    const objects::FieldColumns& f = db.fields();
-    for (objects::FieldIndex i = rec + 1; i < f.size() && f.depth[i] > f.depth[rec]; ++i)
-        if (f.parent[i] == rec && ascii_iequals(db.tag_name(i), tag)) return ascii_trim(f.text[i]);
-    return {};
 }
 
 // The mod's hardpoints that fire a projectile (theirs or a Variant_Of_Existing_Type parent's), from the HardPointDataFiles.xml
@@ -220,7 +178,7 @@ void list_types(const GameData& d, RunInventory& inv) {
     }
     for (objects::TypeIndex i = 0; i < t.size(); ++i) {
         if (t.first_definition[i] != i || t.name[i].empty() || !mod_type(i)) continue;
-        const std::string_view kind = kind_of(db.element_name(i));
+        const std::string_view kind = kind_of(d, i);
         if (kind.empty()) continue;
         InventoryType out;
         out.name = std::string(t.name[i]);
@@ -229,11 +187,14 @@ void list_types(const GameData& d, RunInventory& inv) {
         out.file = db.file_of(i);
         out.line = t.line[i];
         if (const auto it = refs.find(ascii_upper(t.name[i])); it != refs.end()) out.refs = it->second;
-        if (kind == "unit" && i < d.types.size()) {  // resolved: a variant has its parent's lists
-            for (const objects::FieldIndex rec : d.types.get_sub_objects(i, "Unit_Abilities_Data")) {
-                const std::string a = ascii_upper(child_text(db, rec, "Type"));
+        if (kind == "unit") {  // resolved: a variant has its parent's lists
+            const auto add_ability = [&](std::string_view name) {
+                const auto a = ascii_upper(name);
                 if (!a.empty() && std::find(out.abilities.begin(), out.abilities.end(), a) == out.abilities.end()) out.abilities.push_back(a);
-            }
+            };
+            for (const auto rec : d.types.get_sub_objects(i, "Unit_Abilities_Data"))
+                add_ability(objects::AbilityElement(db, rec).first_text("Type"));
+            for (const auto rec : d.types.get_sub_objects(i, "Abilities")) add_ability(db.tag_name(rec));
             for (const std::string_view hp : d.types.get_list(i, "HardPoints")) out.hardpoints.emplace_back(hp);
         }
         inv.types.push_back(std::move(out));
@@ -262,12 +223,9 @@ void list_story_events(const GameData& d, RunInventory& inv) {
 
 }  // namespace
 
-void list_run_inventory(const GameData& d, ModCheckReport& r) {
-    if (!d.vfs || !d.files || !vfs::has_mod_layer(*d.vfs)) return;
+void list_run_inventory(const GameData& d, ModCheckReport& r, const ScriptGraph& graph) {
     RunInventory& inv = r.audit.inventory;
-#ifdef ALAMO_GAME_HAVE_LUA_VM
-    list_scripts(d, inv);
-#endif
+    list_scripts(d, inv, graph);
     list_types(d, inv);
     list_story_events(d, inv);
     inv.ran = true;

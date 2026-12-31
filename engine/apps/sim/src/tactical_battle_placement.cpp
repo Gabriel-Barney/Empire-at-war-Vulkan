@@ -263,7 +263,8 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
     //    for the record defender; the local camera focus is that marker when the defender is local (start_camera_focus). The
     //    space-station super-weapon registration (0x35c520, Is_Special_Weapon_In_Space) is the deploy's l1_register [port:
     //    no shipped starbase has the flag].
-    map_state_.have_focus = false;
+    map_state_.start_looks.clear();
+    if (float at[3]; map_state_.map.camera_look_at(at)) map_state_.set_start_look(-1, {at[0], at[1], at[2]});
     for (Participant& p : parts_) {
         if (!p.starbase || p.reserve) continue;
         const std::vector<size_t> st = of_kind(kMkStation);
@@ -274,9 +275,7 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
                 p.owner = def;
                 p.side = 0;
             }
-            map_state_.have_focus = true;
-            map_state_.focus = flat(bt_.markers[st[k]].pos);
-            map_state_.focus_player = def;
+            map_state_.set_start_look(def, flat(bt_.markers[st[k]].pos));
             bt_.used = true;
         }
         break;
@@ -430,10 +429,13 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
     const std::vector<size_t> dm = of_kind(kMkDefend), am = of_kind(kMkAttack);
     if (!dm.empty() && !(spawn_marked & 1u)) {
         deployment_.anchor[0] = flat(bt_.markers[dm.front()].pos);
-        deployment_.facing[0] = entry_facing(bt_.markers[dm.front()].facing);
+        deployment_.facing[0] = bt_.markers[dm.front()].facing;
         // mode +0x288 record of the defender (TACTICAL_GAPS §4.2.2 item 1). a skirmish writes its
         // records from the spawn-point markers instead (bt_skirmish_anchors; TACTICAL_COMBAT §3.1.1 "other spawns").
-        if (!skirmish_records) deployment_.drop_facing[0] = deployment_.facing[0];
+        if (!skirmish_records) {
+            deployment_.drop_facing[0] = deployment_.facing[0];
+            map_state_.set_start_look(def, deployment_.anchor[0]);
+        }
     }
     if (!am.empty() && !(spawn_marked & 2u)) {
         static const objects::BehaviorTypeId kDummy = objects::behavior_type_id("DUMMY_GROUND_STRUCTURE");
@@ -460,11 +462,13 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
             }
         }
         deployment_.anchor[1] = flat(bt_.markers[best].pos);
-        deployment_.facing[1] = entry_facing(bt_.markers[best].facing);
+        deployment_.facing[1] = bt_.markers[best].facing;
         // the attacker's +0x288 record is written only when its start list is non-empty (record +0x28).
         if (!skirmish_records &&
-            std::any_of(parts_.begin(), parts_.end(), [](const Participant& q) { return q.side == 1 && !q.reserve && !q.third; }))
+            std::any_of(parts_.begin(), parts_.end(), [](const Participant& q) { return q.side == 1 && !q.reserve && !q.third; })) {
             deployment_.drop_facing[1] = deployment_.facing[1];
+            map_state_.set_start_look(att, deployment_.anchor[1]);
+        }
         if (space_ && !dm.empty()) {
             const Vec3 to{bt_.markers[dm.back()].pos.x - deployment_.anchor[1].x, bt_.markers[dm.back()].pos.y - deployment_.anchor[1].y, 0.0f};
             const float len = dmath::sqrt(to.x * to.x + to.y * to.y);

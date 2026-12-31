@@ -1,21 +1,27 @@
 // the battle side of the land hero clashes (legacy docs/re/HERO_CLASH.md §2-§6): the HeroClashHost of
 // tactical::combat::HeroClashManager over the battle's object store, MovementSystem and CombatSystem. Serial code only;
-// the synced draws are the manager's (one float per fought exchange) and the Move_To of the clash start (MovementSystem).
+// the manager owns the exchange and action draws. Movement and animation use the same synced stream.
 #include <algorithm>
 #include <cmath>
 
+#include "battle_hooks.hpp"
+#include "alamo/core/ascii.hpp"
 #include "alamo/core/dmath.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "tactical_battle_common.hpp"
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/anim/anim_state.hpp"
 #include "alamo/anim/anim_types.hpp"
 #include "alamo/sim/sim_anim.hpp"
-#endif
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 
 namespace {
+
+int32_t clash_type(const objects::GameObjectTypes& types, std::string_view name) {
+    const auto type = name.empty() ? objects::kNone : types.resolve_name(name);
+    return type == objects::kNone ? -1 : static_cast<int32_t>(type);
+}
 
 Vec3 clash_facing(float yaw_deg) {
     float s = 0.0f, c = 1.0f;
@@ -56,9 +62,7 @@ public:
     }
     bool hero_type(int32_t type) override {
         if (type < 0) return false;
-        const objects::GameObjectTypes& t = b_.catalog_->types();
-        const auto ti = static_cast<objects::TypeIndex>(type);
-        return t.get(ti, objects::tags::Is_Named_Hero) || t.get(ti, objects::tags::Is_Generic_Hero);
+        return b_.catalog_->types().is_hero(static_cast<objects::TypeIndex>(type));
     }
     bool enemies(int32_t a, int32_t c) override { return b_.combat_->is_enemy(a, c); }
     tactical::Vec3 position(tc::ObjectId id) override {
@@ -161,7 +165,6 @@ public:
         variants = 0;
         frames = 0;
         fps = 0.0f;
-#ifdef ALAMO_SIM_HAVE_ANIM
         if (!b_.anim_) return false;
         const objects::ObjectHandle h = st_.find(id);
         if (!st_.exists(h)) return false;
@@ -177,28 +180,64 @@ public:
             fps = c->clip->fps;
         }
         return true;
-#else
-        (void)id, (void)anim, (void)variant;
-        return false;
-#endif
     }
     void play(tc::ObjectId id, std::string_view anim, uint32_t variant) override {
         // r3h t02 (HERO_CLASH §3.6): the exchange clip on the battle's animation world (Play_Animation: one-shot, blend 0.1,
         // speed 1, the manager's variant - no draw here).
-#ifdef ALAMO_SIM_HAVE_ANIM
+        play_clip(id, anim, static_cast<int32_t>(variant), false, 0.1f, 1.0f);
+    }
+    // MCX4_T10_RE_ANSWERS §11. set_hero_clash_data enables the attack entries the battle can service.
+    bool action_clashes() override { return true; }
+    int32_t type_by_name(std::string_view name) override { return clash_type(b_.catalog_->types(), name); }
+    float health_fraction(tc::ObjectId id) override { return b_.combat_->script_hull(id); }
+    void action_hold(tc::ObjectId id, bool on) override {
+        set_in_clash(id, on);
+        hold(id, on);
+    }
+    bool play_clip(tc::ObjectId id, std::string_view name, int32_t index, bool loop, float blend, float speed) override {
         anim::AnimWorld* w = b_.anim_world_now();
-        if (!b_.anim_ || !w || !w->contains(id)) return;
+        if (!w || !w->contains(id)) return true;  // no model service: use the manager's fallback duration
         anim::PlayRequest r;
-        r.type = anim::find_anim_type(anim);
-        if (r.type == anim::kNoAnimType) return;
-        r.index = variant;
-        r.loop = false;
-        r.blend_seconds = 0.1f;
-        r.speed = 1.0f;
-        if (w->play(id, r, nullptr, gframe_) == anim::PlayResult::Played) ++b_.stats_.anim_plays;
-#else
-        (void)id, (void)anim, (void)variant;
-#endif
+        r.type = anim::find_anim_type(name);
+        if (r.type == anim::kNoAnimType) return false;
+        r.index = static_cast<uint32_t>(index);
+        r.loop = loop;
+        r.blend_seconds = blend;
+        r.speed = speed;
+        if (w->play(id, r, index == tc::kAnyVariant ? &rng_ : nullptr, gframe_) != anim::PlayResult::Played) return false;
+        ++b_.stats_.anim_plays;
+        return true;
+    }
+    int32_t clip_state(tc::ObjectId id, std::string_view name) override {
+        const anim::AnimWorld* w = b_.anim_world_now();
+        if (!w || !w->contains(id)) return -1;
+        const anim::SlotView slot = w->slot(id);
+        if (slot.type == anim::kNoAnimType || slot.type != anim::find_anim_type(name)) return 0;
+        return slot.mode == anim::SlotMode::Finished ? 2 : 1;
+    }
+    void fire_projectile(tc::ObjectId shooter, std::string_view bone, tc::ObjectId target, std::string_view projectile) override {
+        const int32_t index = b_.l1_projectile_of_type(type_by_name(projectile));
+        if (index < 0) return;
+        tc::ProjectileLaunch shot;
+        shot.shooter = shooter;
+        shot.owner = owner(shooter);
+        shot.target = target;
+        shot.projectile = static_cast<uint32_t>(index);
+        shot.from = position(shooter);
+        // 0x71ef10 uses bone zero for a missing muzzle. Without a model use the object's position.
+        const auto h = st_.find(shooter);
+        int32_t muzzle = 0;
+        if (!b_.hooks_->clash_muzzle(shooter, bone, muzzle, shot.from)) {
+            const auto* model = b_.catalog_->model_info(st_.type(h), false, true);
+            if (model && !model->bones.empty()) {
+                muzzle = std::max(0, model->find(ascii_upper(bone)));
+                Vec3 p;
+                if (b_.model_bone_point(st_, h, model->bones[static_cast<size_t>(muzzle)], p) > 0) shot.from = {p.x, p.y, p.z};
+            }
+        }
+        // The projectile carries its own damage. Only melee exchanges queue a separate hit.
+        if (b_.combat_->launch_projectile(shot, b_.frame_) && b_.anim_)
+            b_.anim_->muzzle_flash(mode_, shooter, -1, muzzle, gframe_);
     }
     void damage(tc::ObjectId victim, float amount, tc::ObjectId source) override {
         // Take_Damage kind 1, the winner as a non-projectile source, no hardpoint: queued for combat phase D of this tick
@@ -228,12 +267,26 @@ void TacticalBattle::set_hero_clash_data(std::shared_ptr<const tc::HeroClashData
     std::vector<std::pair<int32_t, int32_t>> types;
     if (d) {
         const objects::GameObjectTypes& t = catalog_->types();
-        auto resolve = [&](const std::string& name) {
-            if (name.empty()) return -1;
-            const objects::TypeIndex ti = t.resolve_name(name);
-            return ti == objects::kNone ? -1 : static_cast<int32_t>(ti);
-        };
-        for (const tc::HeroClashEntry& e : d->entries) types.emplace_back(resolve(e.first_type), resolve(e.second_type));
+        for (const tc::HeroClashEntry& e : d->entries) {
+            auto& pair = types.emplace_back(clash_type(t, e.first_type), clash_type(t, e.second_type));
+            if (space_ || e.clash_type != tc::kClashActionDriven || pair.first < 0 || pair.second < 0) continue;
+            // Movement and special ability actions still need host support. Keep those entries disabled, and never
+            // lock a pair with no matching attack. Like bombardment these shots need not be unit weapons.
+            if (std::any_of(e.actions.begin(), e.actions.end(), [](const auto& a) { return a.kind != tc::kActionAttack; })) {
+                pair = {-1, -1};
+                continue;
+            }
+            bool armed = false;
+            for (const tc::ClashAction& a : e.actions) {
+                if (a.relevance_type < 0 || (a.relevance_type == tc::kRelevanceConstant && a.relevance_constant <= 0.0f)) continue;
+                const int32_t actor = clash_type(t, a.object_type), target = clash_type(t, a.target_type);
+                if (!((actor == pair.first && target == pair.second) || (actor == pair.second && target == pair.first))) continue;
+                const int32_t projectile = clash_type(t, a.projectile_type);
+                if (projectile >= 0 && catalog_->extend_projectile(*tables_state_.build, static_cast<uint32_t>(projectile)) >= 0)
+                    armed = true;
+            }
+            if (!armed) pair = {-1, -1};
+        }
     }
     clash_.set_data(std::move(d), std::move(types));
 }
@@ -242,11 +295,7 @@ void TacticalBattle::hero_clash_tick(TacticalMode& mode, SimRng& rng, uint64_t g
     // HERO_CLASH §2.1: land only (the mode's manager is null in space); 0x56ce20(manager, global frame).
     if (space_ || !clash_.data || !combat_ || !movement_) return;
     BattleClashHost host(*this, mode, rng, global_frame);
-    if (clash_.update(static_cast<uint32_t>(global_frame), host, rng)) hero_clash_sync();
-}
-
-void TacticalBattle::hero_clash_sync() {
-    if (combat_) combat_->set_hero_clashes(clash_.manager.pairs());
+    if (clash_.update(static_cast<uint32_t>(global_frame), host, rng)) refresh_unit_facts(FactMoment::HeroClashChange);
 }
 
 void TacticalBattle::hero_clash_apply_hits(uint32_t frame) {

@@ -18,6 +18,7 @@ struct UnitView {
     bool has_goal = false;   // moving or waiting to move
     bool arrived = false;    // reached its last ordered destination
     bool failed = false;     // the last order could not be pathed
+    bool steered = false;    // [port] space: makes for a later waypoint of a steered route (diagnostics)
     bool pushed = false;     // walking a collision-owned path on top of its order path (A1_READINGS §40.3)
     // the top record's kind - 0 none, 1 a push (0x6859a0), 2 a Path Around detour, 3 a StoppedVsStopped move, 4 a form-up
     // lead-in (#715, MovementSystem::kFormupRecord; not collision-owned);
@@ -31,7 +32,6 @@ struct UnitView {
     uint32_t atk_form = 0;
     ObjectId atk_target = -1;
     V2 goal;
-    bool space_fallback = false;  // the last space plan failed every try (straight line flown)
     uint32_t start_frame = 0;     // OI tactical: frame the current order starts moving (stagger / queue delay)
     V2 jiggle;                    // OI tactical: formation jiggle offset
     float formation_speed = 3.0e38f;     // land: slowest member's max speed of its formation (3e38 = alone)

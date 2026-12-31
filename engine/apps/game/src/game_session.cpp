@@ -2,6 +2,9 @@
 #include <unordered_map>
 #include <cassert>
 #include "alamo/game/game_session.hpp"
+#include "alamo/core/diagnostics.hpp"
+#include "alamo/core/log.hpp"
+#include "alamo/core/log_file.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -16,11 +19,14 @@
 #include "alamo/game/battle_orders.hpp"
 #include "alamo/game/story_ui.hpp"
 #include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/conflicts.hpp"
 #include "alamo/galactic/economy.hpp"
 #include "alamo/sim/battle_ai.hpp"
+#include "alamo/sim/battle_catalog.hpp"
+#include "alamo/sim/campaign_missions.hpp"
 #include "alamo/sim/l1_loaders.hpp"  // skirmish_option_defaults
 #include "alamo/sim/save_session.hpp"
-#include "alamo/sim/session_assembly.hpp"
+#include "alamo/sim/battle_recipe.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"  // map candidates per layer
@@ -31,17 +37,11 @@
 #include "alamo/ui/gui_menus.hpp"  // kAutoResolveNever
 #include "alamo/ui/orders.hpp"  // pause_event / read_pause_event
 #endif
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
 #include "alamo/ai/galactic_ai.hpp"
-#endif
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/presentation.hpp"
 #include "alamo/lua/story_model.hpp"
 #include "alamo/sim/story_session.hpp"
-#if defined(ALAMO_LUA_PLAYERS)
 #include "alamo/lua/players.hpp"  // q6: the story player world's perception source
-#endif
-#endif
 
 namespace alamo::game {
 
@@ -78,36 +78,25 @@ GameSession::GameSession(const GameData& data, jobs::JobSystem& js, SessionSpec 
     : data_(&data), js_(&js), spec_(std::move(spec)), story_text_lookup_(std::move(story_text)) {}
 
 GameSession::~GameSession() {
+    diagnostics::end_session(this);
     { std::lock_guard<std::mutex> lock(owner_guard_mutex()); auto& tbl = owner_guard_table(); if (const auto it = tbl.find(this); it != tbl.end()) { if (it->second.bound) owner_guard_active_count().fetch_sub(1, std::memory_order_release); tbl.erase(it); } }
     // The galactic AI lets go of the story's player world first; then CampaignBattles (it clears its host hooks), the
     // host (its controllers and CRC hashers reference the AI and the animation), then the AI and the animation.
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     if (galactic_ai_) {
         galactic_ai_->attach_story_world(nullptr);
         galactic_ai_->attach_story(nullptr, nullptr);
     }
-#endif
     battles_.reset();
     host_.reset();
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     galactic_ai_.reset();
-#endif
 }
 
 bool GameSession::galactic_ai_running() const {
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     return galactic_ai_.world() != nullptr;
-#else
-    return false;
-#endif
 }
 
 uint64_t GameSession::galactic_ai_orders() const {
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     return galactic_ai_ ? galactic_ai_->orders_issued() : 0;
-#else
-    return 0;
-#endif
 }
 
 
@@ -173,6 +162,8 @@ void GameSession::check_live_read() const {
         assert(false && "Live GameSession read from presentation scope or foreign thread (#1920)");
     }
 }
+
+bool GameSession::battle_at_start() const { return in_battle() && battle()->frame() == 0; }
 
 const galactic::GalacticSim* GameSession::galaxy() const {
     check_live_read();
@@ -325,9 +316,15 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
             setup_.leaning.clear();
         }
     }
+    local_player_ = 0;
+    for (size_t p = 0; p < setup_.players.size(); ++p)
+        if (setup_.players[p].human) {
+            local_player_ = static_cast<int32_t>(p);
+            break;
+        }
     // A2: every non-human playable faction with an AIPlayerType becomes an AI player (difficulty from the menu).
     bool use_ai = false;
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
+    bool human_has_ai = false;  // an AI object that gives no orders: battle scripts evaluate the galaxy's perceptions with it
     ai::GalacticAiConfig gcfg;
     if (spec_.galactic_ai && d.ai && !spec_.attract) {  // OI host: the attract demo's galaxy only stages the battle
         gcfg.difficulties = d.ai->difficulties;
@@ -354,7 +351,12 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
         if (spec_.kind == SessionKind::Campaign && !control) control = &no_pairs;
         for (size_t p = 0; p < setup_.players.size(); ++p) {
             galactic::PlayerSetup& ps = setup_.players[p];
-            if (ps.human || ps.faction >= d.rules.factions.size() || d.rules.factions[ps.faction].is_neutral) continue;
+            if (ps.faction >= d.rules.factions.size() || d.rules.factions[ps.faction].is_neutral) continue;
+            if (ps.human) {  // 0x291d80 -> 0x2886d0 [H]: every type but "Human" gives its player an AI, the human too
+                if (static_cast<int32_t>(p) == local_player_)
+                    human_has_ai = control && d.ai->defs.find_player(ai::campaign_ai_type(*control, {}, d.rules.factions[ps.faction].name, false));
+                continue;
+            }
             if (spec_.kind == SessionKind::Skirmish && !ps.ai) continue;
             const std::string type = resolve_ai_type(d.rules.factions[ps.faction].name, d.basic_ai, control, &d.ai->defs);
             if (type.empty()) continue;
@@ -373,13 +375,6 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
         }
         use_ai = !gcfg.players.empty();
     }
-#endif
-    local_player_ = 0;
-    for (size_t p = 0; p < setup_.players.size(); ++p)
-        if (setup_.players[p].human) {
-            local_player_ = static_cast<int32_t>(p);
-            break;
-        }
     // 2.-6. The session (sim::assemble_session, the order alamo_headless's runners share): the host, the galaxy, the
     // battles glue, the story, the galactic AI. A replay rebuilds the pipeline and takes the recorded seed before the
     // session starts.
@@ -401,59 +396,41 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     // alamo_headless does. start_story ends with the load-time STORY_TECH_LEVEL pass, whose hero spawns (HotM: the Accuser,
     // Home_One, ...) must be starting units for the AI: GalacticAiWorld::start takes the players' units present then as
     // known (no On_Unit_Added at its first service).
-#ifdef ALAMO_SIM_HAVE_STORY
-    so.story = spec_.kind == SessionKind::Campaign && spec_.story && sim::SimHost::story_supported();
-#endif
+    so.story = spec_.kind == SessionKind::Campaign && spec_.story;
     so.story_before_battles = false;
     so.story_required = false;  // a campaign without plots (or whose story does not start) runs without one
-#ifdef ALAMO_SIM_HAVE_ANIM
     so.animation = spec_.animation;
     so.animation_crc = false;
-#endif
     // 3. Battles: human conflicts fought as tactical battles, AI-vs-AI auto-resolved.
-    sim::CampaignBattleOptions& bo = so.battle;
-    bo.conflict.human_choice = galactic::BattleChoice::Fight;  // without ask_battle_choice: every human conflict is fought
-    bo.conflict.fight_ai_battles = spec_.attract;  // OI host: the attract demo's AI-vs-AI battle is fought
-    // #472: the advanced options' auto-resolve "never" (1) skips the overrun check.
-    bo.conflict.overrun_check = !(spec_.game_options && spec_.auto_resolve_option == ui::kAutoResolveNever);
-    bo.battle.max_frames = spec_.battle_max_frames;
-    bo.fleet_groups = spec_.fleet_groups;  // [port] fleet groups (off = retail)
-    bo.battle.end_hold_frames = spec_.battle_end_hold_frames;
-    bo.battle.order_interval = spec_.battle_order_interval;
-    bo.battle.skirmish = spec_.kind == SessionKind::Skirmish;  // SpecialWeaponsAllowed ANDs the hard-point flag
-    // the skirmish map rules and the game options (start_map_battle sets map_battle).
-    bo.battle.skirmish_map = skirmish_map_battle();
-    if (skirmish_map_battle()) {
-        bo.battle.skirmish_options = spec_.skirmish_options;
-        // every slot (slot k = player k) with its team (SKIRMISH_SETUP §1: team +0x54 = slot +0x98).
-        for (int32_t k = 0; k < skirmish_slot_count(spec_.skirmish); ++k)
-            bo.battle.skirmish_slots.push_back({k, skirmish_slot_team(spec_.skirmish, k)});
-        // The team game (SKIRMISH_SETUP §2 step 1: record +0xb5 = the map's "has start positions" mini 0x12, CU8F_T03_T05_RE
-        // §1.2 [M: that the lobby copies the map's byte]): team relations and TEAM_tt spawn markers; else the faction rules.
-        bo.battle.skirmish_team_game = skirmish_map_.info.flag_12 != 0;
+    sim::PlayBattle play;
+    if (spec_.kind == SessionKind::Skirmish) {
+        play.map = &skirmish_map_;
+        play.map_rules = skirmish_map_battle();
+        play.land = spec_.skirmish.land;
+        play.control_points = spec_.skirmish.control_points;
+        play.options = spec_.skirmish_options;
+        if (play.map_rules)
+            for (int32_t k = 0; k < skirmish_slot_count(spec_.skirmish); ++k)
+                play.teams.push_back(skirmish_slot_team(spec_.skirmish, k));
     }
-    // the Capture Control Points game type (land maps only; SKIRMISH_SETUP §4.2).
-    bo.battle.control_point_domination = spec_.kind == SessionKind::Skirmish && spec_.skirmish.land && spec_.skirmish.control_points;
-    // the battles read the same settings flags as the galactic AI (AI_GALACTIC_TOKENS §4). [port] a skirmish has
-    // no advanced campaign options, so 1.0 there (whether the skirmish options dialog sets flag 0x20 is not traced).
-    bo.battle.interventions_enabled = spec_.interventions_enabled();
-    bo.battle.skip_human_units = true;  // the human's units take orders only from commands (stand-ins skip them)
-    bo.battle.settings = d.battle_settings;  // #1515: the host's (alamo_game's live-play modes)
+    play.attract = spec_.attract;
+    play.never_auto_resolve = spec_.game_options && spec_.auto_resolve_option == ui::kAutoResolveNever;
+    play.interventions = spec_.interventions_enabled();
+    play.fleet_groups = spec_.fleet_groups;
+    play.max_frames = spec_.battle_max_frames;
+    play.end_hold_frames = spec_.battle_end_hold_frames;
+    play.order_interval = spec_.battle_order_interval;
+    play.settings = d.battle_settings;
+    sim::play_battle(so, play, *d.files);
+    auto& bo = so.battle;
+    std::function<int32_t(std::string_view)> speech_frames;
 #ifdef ALAMO_GAME_HAVE_AUDIO
-    // #655: the hero clash conversation lines hold for their speech samples' length (alamo_headless passes the same)
-    sim::load_tactical_systems(*d.files, d.rules, &d.db.constants(), bo, audio::speech_frames_fn(*d.files));
-#else
-    sim::load_tactical_systems(*d.files, d.rules, &d.db.constants(), bo);  // Int-final: weather, retreat, strikes data
+    speech_frames = audio::speech_frames_fn(*d.files);
 #endif
-    if (d.vfs) {
-        // the random map picker's candidate table (CU8F_T03_T05_RE §1.1), built on the first pick [port].
-        bo.map_candidate_source = sim::map_candidate_source(*d.files, [v = d.vfs](std::string_view g, bool mod) {
-            return v->list(g, mod ? vfs::Vfs::kLayerMod : vfs::Vfs::kLayerBase | vfs::Vfs::kLayerMeg);
-        });
-    }
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+    sim::load_battle_data(bo, *d.files, d.rules, d.db.constants(), d.vfs, speech_frames);
     if (spec_.tactical_ai && d.ai && d.ai->tactical) {
         auto ts = std::make_shared<sim::TacticalAiSetup>(*d.ai->tactical);
+        ts->log_decisions = spec_.ai_decision_log;  // #2269: tactical decision logs grow all battle and into ai_log_
         if (spec_.kind == SessionKind::Campaign) ts->campaign_ai_types = ai_types_;
         ts->difficulty = std::clamp(spec_.difficulty, 0, 2);
         if (spec_.kind == SessionKind::Skirmish)  // each slot's own difficulty
@@ -461,25 +438,15 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
         tactical_setup_ = ts;  // a live difficulty change updates it for later battles
         so.tactical_ai = std::move(ts);
     }
-#endif
     // #50 t09: the battle's last tick's presentation events, before CampaignBattles drops it (collect_presentation).
     bo.battle_dropping = [this](sim::TacticalBattle& b) {
         if (presentation_on_) b.records().drain_presentation(dropped_presentation_);
     };
-    if (spec_.kind == SessionKind::Skirmish) {
-        const terrain::MapData* mp = &skirmish_map_;
-        so.map_loader = [mp](const std::string&, terrain::MapData& m) {
-            m = *mp;
-            return true;
-        };
-    } else {
-        so.map_loader = sim::CampaignBattles::file_map_loader(*d.files);
-    }
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     // the galactic AI's battle hooks (land-battle budget, survival learning, the galactic resolver); without a galactic AI
     // (CampaignAggressor / AI data missing) they do nothing. 6. AI players: A2's galactic AI (T7, player index order),
     // started last; without it the S10 stand-in (campaign only).
     so.galactic_resolver = true;
+    bo.has_galactic_ai = [this, human_has_ai](int32_t p) { return p == local_player_ ? human_has_ai : galactic_ai_->is_ai_player(p); };
     so.galactic_ai = use_ai;
     if (use_ai) {
         sim::GalacticAiStart& ga = so.galactic_ai_start;
@@ -500,17 +467,16 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
         ga.story_perception = true;    // as in alamo_headless (Thrawn's Revenge's VictoryHandler / StoryUtil)
         ga.save_participant = true;    // N1 / t09: the "ai" chunk, as alamo_headless save_run registers it
     }
-#endif
     sim::SessionHooks hooks;
     hooks.after_host = [&](sim::SimHost& host) {
         // #1908: bind the pinned, immutable story text source before assemble_session starts story plots or restores a save.
         if (story_text_lookup_) host.set_story_text_lookup(story_text_lookup_);
         // ref5 t04 (MCX8_BINDINGS_OBJECTS §"Ship names"): GameConstants ShipNameTextFiles, read through the session's files;
         // the attract demo names nothing.
-        if (const auto ship_lists = d.db.constants().get("ShipNameTextFiles"); ship_lists && d.files && !spec_.attract) {
+        if (const auto ship_lists = d.db.constants().get_all("ShipNameTextFiles"); !ship_lists.empty() && d.files && !spec_.attract) {
             auto names = std::make_unique<sim::ShipNames>();
             const FileProvider* fp = d.files.get();
-            names->load(*ship_lists, d.types,
+            names->load(ship_lists, d.types,
                         [fp](const std::string& name) -> std::optional<std::vector<uint8_t>> {
                             std::vector<uint8_t> bytes;
                             if (!fp->read(name, bytes)) return std::nullopt;
@@ -559,12 +525,8 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     sim::SessionParts parts;
     parts.host = &host_;
     parts.battles = &battles_;
-#ifdef ALAMO_SIM_HAVE_ANIM
     parts.animation = &anim_;
-#endif
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     parts.galactic_ai = &galactic_ai_;
-#endif
     sim::SessionInputs in;
     in.types = &d.types;
     in.js = js_;
@@ -577,7 +539,6 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     if (sr.failed == sim::SessionResult::Failed::Galactic) return fail("galactic session did not start");
     if (sr.failed == sim::SessionResult::Failed::Battles) return fail("battles: attach failed");
     galactic::GalacticSim* gs = sr.gs;
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     if (sr.failed == sim::SessionResult::Failed::GalacticAi) {
         if (diag)
             for (size_t k = sr.failed_diag_first; k < diag->size(); ++k) (*diag)[k] = "galactic AI: " + (*diag)[k];
@@ -594,7 +555,6 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
             galactic_ai_->set_ai_type(sw.player, sw.ai_type, std::clamp(spec_.difficulty, 0, 2));
         });
     }
-#endif
     if (!use_ai && spec_.kind == SessionKind::Campaign && spec_.aggressor_period > 0)
         for (size_t p = 0; p < gs->players().size() && p < host_->players(); ++p) {
             const galactic::PlayerState& ps = gs->players()[p];
@@ -671,7 +631,6 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     game_part.read = [this](ByteReader& r) { return read_game_state(r); };
     host_->add_save_participant(std::move(game_part));
     if (!spec_.attract) describe_session();
-#ifdef ALAMO_SIM_HAVE_ANIM
     // Preload galactic animation models in parallel at campaign start so spawning new units/structures/heroes mid-campaign
     // never stalls T5.anim with cold loose-file .ALO/.ALA reads. Preserves exact first-use stats and CRCs (#109).
     if (anim_ && js_ && spec_.kind == SessionKind::Campaign) {
@@ -679,9 +638,24 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
         for (size_t i = 0; i < d.types.size(); ++i) gal_types[i] = static_cast<objects::TypeIndex>(i);
         anim_->preload(gal_types, objects::ModeKind::Galactic, jobs::make_parallel_for(*js_));
     }
-#endif
     started_ = true;
+    if (!loading_) publish_diagnostics();
     return true;
+}
+
+void GameSession::publish_diagnostics(uint64_t previous_mode) const {
+    if (previous_mode != active_mode_instance()) {
+        using Status = diagnostics::SessionStatus;
+        const auto status = spec_.attract ? Status::Demo : port_stats_.cheated ? Status::Cheated : Status::Clean;
+        if (in_battle()) {
+            const auto& map = spec_.kind == SessionKind::Skirmish ? spec_.skirmish_map : battle()->request().map;
+            diagnostics::set_session(this, spec_.seed, battle()->is_space() ? "space" : "land", map, status);
+        } else {
+            diagnostics::set_session(this, spec_.seed, "galactic", spec_.campaign, status);
+        }
+    }
+    log::publish_tick(host_->frame());
+    if (previous_mode == 0 && log::FileSession::active()) log::infof("session", "seed %u", spec_.seed);
 }
 
 bool GameSession::pause_for_story() {
@@ -737,9 +711,10 @@ void GameSession::pause_galaxy(bool pause, bool story) {
 
 bool GameSession::single_step_tick() {
     if (!host_ || replay_ || !pause_.stopped) return false;
+    const uint64_t previous_mode = active_mode_instance();
     if (!host_->tick_once()) return false;
     ++ticks_;
-    after_tick();
+    after_tick(previous_mode);
     return true;
 }
 
@@ -754,12 +729,22 @@ void GameSession::set_story_text_lookup(std::function<bool(std::string_view id, 
     if (host_) host_->set_story_text_lookup(story_text_lookup_);
 }
 
+#ifdef ALAMO_DEV_TOOLS
+bool GameSession::advance_replay_to(uint64_t target) {
+    if (!host_ || !replay_) return false;
+    while (host_->frame() < target)
+        if (!tick()) return false;
+    return host_->frame() == target && host_->pipeline().replay_failures() == 0;
+}
+#endif
+
 bool GameSession::tick() {
     if (pause_.stopped && !replay_) return false;
+    const uint64_t previous_mode = active_mode_instance();
     if (!host_ || !host_->tick_once()) return false;
     if (pause_.stopped) pause_.pending = false;
     ++ticks_;
-    after_tick();
+    after_tick(previous_mode);
     return true;
 }
 
@@ -777,13 +762,14 @@ void GameSession::land_skirmish_invade() {
     invaded_ = submit(std::move(ev)).ok();
 }
 
-bool GameSession::loop_iteration(uint32_t now_ms) {
+bool GameSession::loop_iteration(sim::PacingTime now) {
     if (!host_ || (pause_.stopped && !replay_)) return false;
-    const bool t = host_->loop_iteration(now_ms);
+    const uint64_t previous_mode = active_mode_instance();
+    const bool t = host_->loop_iteration(now);
     if (pause_.stopped) pause_.pending = false;
     if (t) {
         ++ticks_;
-        after_tick();
+        after_tick(previous_mode);
     }
     return t;
 }
@@ -820,16 +806,16 @@ commands::SubmitResult GameSession::submit_battle_choice(galactic::BattleChoice 
 
 bool GameSession::choose_battle(galactic::BattleChoice choice) { return submit_battle_choice(choice).ok(); }
 
-bool GameSession::linked_banner_pending() const { return battles_ && battles_->linked_banner_up() && !banner_sent_; }
+bool GameSession::linked_banner_pending() const { return battles_ && battles_->missions().linked_banner_up() && !banner_sent_; }
 
-const sim::CampaignBattles::LinkedRecord* GameSession::linked_banner_record() const {
-    return linked_banner_pending() ? battles_->linked_record() : nullptr;
+const sim::CampaignMissions::LinkedRecord* GameSession::linked_banner_record() const {
+    return linked_banner_pending() ? battles_->missions().linked_record() : nullptr;
 }
 
 commands::SubmitResult GameSession::submit_begin_linked() {
     if (!linked_banner_pending()) return {commands::RejectReason::NotAllowed, 0, 0};
     commands::EventData ev(commands::EventType::ResumeGame);
-    ev.set("flag", 0u);  // Begin (CampaignBattles::resume_game -> linked_begin while the banner is up)
+    ev.set("flag", 0u);  // Begin (CampaignBattles::resume_game -> CampaignMissions::linked_begin while the banner is up)
     const commands::SubmitResult r = submit(std::move(ev));
     banner_sent_ = r.ok();
     return r;
@@ -843,11 +829,7 @@ bool GameSession::autoresolve_locked(PlanetIndex planet, bool land) const {
     if (const galactic::ConflictInfo* c = conflict_head();
         c && c->planet == planet && (c->kind == galactic::ConflictKind::Land) == land)
         return battles_->conflicts().autoresolve_locked(*c);
-#ifdef ALAMO_SIM_HAVE_STORY
     if (const sim::StorySession* s = host_ ? host_->story() : nullptr) return s->autoresolve_locked(planet);
-#else
-    (void)planet;
-#endif
     return false;
 }
 
@@ -898,18 +880,14 @@ void GameSession::apply_ai_difficulty(int32_t difficulty) {
     // gai1 t06: each player's row from the AIPlayerType start() took its row from (difficulty_row), else the fixed name.
     const auto row_of = [&](size_t p) {
         const std::array<std::string, 3>* type_rows = nullptr;
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
         if (data_->ai && p < difficulty_types_.size() && !difficulty_types_[p].empty())
             if (const ai::AiPlayerTypeDef* def = data_->ai->defs.find_player(difficulty_types_[p])) type_rows = &def->difficulty;
-#endif
         return difficulty_row(data_->rules, type_rows, d);
     };
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (tactical_setup_) {
         tactical_setup_->difficulty = d;
         for (int32_t& v : tactical_setup_->player_difficulty) v = d;
     }
-#endif
     if (gs)
         for (size_t p = 0; p < gs->players().size(); ++p) {
             const galactic::PlayerState& ps = gs->players()[p];
@@ -925,9 +903,7 @@ void GameSession::apply_ai_difficulty(int32_t difficulty) {
             // kNoIndex): a rebuild from the new spec sets the same.
             const bool typed = p < difficulty_types_.size() && !difficulty_types_[p].empty();
             if (p < setup_.players.size() && (typed || setup_.players[p].difficulty != galactic::kNoIndex)) setup_.players[p].difficulty = row;
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
             if (galactic_ai_) (void)galactic_ai_->set_difficulty(pi, d);
-#endif
             if (battles_) battles_->apply_ai_difficulty(pi, d);
         }
     describe_session();
@@ -1145,7 +1121,8 @@ void GameSession::tap_events(bool story_drains) {
     }
 }
 
-void GameSession::after_tick() {
+void GameSession::after_tick(uint64_t previous_mode) {
+    publish_diagnostics(previous_mode);
     save_cache_.reset();  // N1 / t09: a checked save is stale once the session ticked
     save_checked_ = false;
     collect_presentation();
@@ -1155,7 +1132,7 @@ void GameSession::after_tick() {
     if (!replay_ && !fleet_cohesion_sent_ && local_player_ >= 0)
         if (const sim::TacticalBattle* b = battle(); b && b->fleet_cohesion(static_cast<uint8_t>(local_player_)) != fleet_cohesion_)
             fleet_cohesion_sent_ = submit(fleet_cohesion_event(fleet_cohesion_)).ok();
-    if (banner_sent_ && (!battles_ || !battles_->linked_banner_up())) banner_sent_ = false;  // story t13
+    if (banner_sent_ && (!battles_ || !battles_->missions().linked_banner_up())) banner_sent_ = false;  // story t13
 }
 
 // the battle's presentation events of this tick (drained, so the battle's list never grows); arming the battle
@@ -1197,7 +1174,6 @@ void GameSession::sync_rate_lock(sim::SimHost& h) {
     if (rate_lock_source_) {
         lock = rate_lock_source_();
     } else {
-#ifdef ALAMO_SIM_HAVE_STORY
         if (sim::StorySession* st = h.story())
             if (const lua::PresentationLog* log = st->presentation()) {
                 lock = log->state().cinematic_rate_lock();
@@ -1205,7 +1181,6 @@ void GameSession::sync_rate_lock(sim::SimHost& h) {
                 // fast-forward button reset; legacy docs/re/MCX6_T05_CINEMATIC_BINDINGS.md §5). The HUD reads the effective speed each frame.
                 if (!log->state().fast_forward && h.pacing().fast()) h.pacing().set_fast(false);  // Lua Cancel_Fast_Forward
             }
-#endif
     }
     if (lock != rate_lock_) {
         rate_lock_ = lock;
@@ -1225,10 +1200,8 @@ void GameSession::set_fast_forward(bool on) {
     if (!host_) return;
     save_checked_ = false;  // N1 / t09: the story's presentation state changes
     host_->pacing().set_fast(on);
-#ifdef ALAMO_SIM_HAVE_STORY
     if (sim::StorySession* st = host_->story())
         if (lua::PresentationLog* log = st->presentation()) log->set_fast_forward(on);
-#endif
 }
 // --- end OI host ---
 
@@ -1253,6 +1226,14 @@ commands::RejectReason GameSession::port_event(uint8_t player, const commands::E
         sim::TacticalMode* tm = host_ ? host_->tactical() : nullptr;
         if (!battle || !tm) return R::NotAllowed;
         return battle->fleet_group_command(*tm, player, ev.bytes_view("data"), host_->selection(player));
+    }
+    if (sub == commands::port_subtype::kCheat) {
+        if (!local || !apply_cheat(ev.bytes_view("data"))) return R::NotAllowed;
+        if (!port_stats_.cheated) {
+            port_stats_.cheated = true;
+            publish_diagnostics();
+        }
+        return R::None;
     }
     if (sub == kBattleChoiceSubtype) {  // the pending-battle choice (local player, Vote state only)
         const std::span<const uint8_t> b = ev.bytes_view("data");

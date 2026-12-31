@@ -4,7 +4,7 @@
 #include <cmath>
 
 #include "alamo/tactical/movement/movement_system.hpp"
-#include "alamo/core/sim_crc.hpp"
+#include "alamo/core/crc_dump.hpp"
 
 namespace alamo::tactical::movement {
 
@@ -711,52 +711,57 @@ float MovementSystem::clearance_query(ObjectId flyer, FlyVec3 from, FlyVec3 to, 
 }
 
 void MovementSystem::hash_special(StateHasher& h) const {
-    uint32_t count = 0;
-    const auto listed = [](const Unit& u) {
-        return u.d.locomotor != LocomotorKind::Default || u.threat != kThreatOff || u.on_secondary || u.sm.lean != 0.0f;
-    };
-    for (const Unit& u : units_)
-        if (listed(u)) ++count;
-    if (count == 0 && despawned_.empty()) return;  // unchanged format for scenarios without §4.2-4.7 state
-    h.u32(count);
-    for (const Unit& u : units_) {
-        if (!listed(u)) continue;
-        const SpecialMotion& s = u.sm;
-        h.i32(u.d.id);
-        h.u8(static_cast<uint8_t>(u.d.locomotor));
-        if (u.on_secondary) h.u8(0xA5);  // secondary locomotor active (only then: other formats unchanged)
-        h.f32(u.threat);
-        h.u8(static_cast<uint8_t>(s.state));
-        h.i32(s.anim.id);
-        h.u32(s.anim.frames);
-        h.u32(s.anim.length);
-        h.boolean(s.anim.loop);
-        h.boolean(s.airborne);
-        h.boolean(s.turn_left);
-        if (s.turn_band_rate != 0.0f) h.f32(s.turn_band_rate);  // only during a Has_Pre_Turn_Anim take-off turn
-        h.f32(s.lean);
-        h.u32(s.idle_frames);
-        h.boolean(s.turn_back);
-        h.f32(s.dest.x);
-        h.f32(s.dest.y);
-        h.boolean(s.circling);
-        h.boolean(s.has_target);
-        h.f32(s.clock);
-        h.f32(s.pass_z);
-        h.f32(u.path_lag);
-        if (s.facing_lookahead != 0.0f) h.f32(s.facing_lookahead);  // bombers only (other formats unchanged)
-        if (s.lateral != 0.0f) h.f32(s.lateral);                    // a LateralAcceleration bike only
-        if (u.d.locomotor == LocomotorKind::Flying) {  // FIGHTER_FLYING §6 (flying units only: other formats unchanged)
-            h.f32(s.pitch);
-            h.f32(s.vel.x);
-            h.f32(s.vel.y);
-            h.f32(s.vel_z);
-            h.u32(s.path_idx);
-            h.i32(s.circle_target);
+    crc_fields(h, [&](auto fields) {
+        uint32_t count = 0;
+        const auto listed = [](const Unit& u) {
+            return u.d.locomotor != LocomotorKind::Default || u.threat != kThreatOff || u.on_secondary || u.sm.lean != 0.0f;
+        };
+        for (const Unit& u : units_)
+            if (listed(u)) ++count;
+        if (count == 0 && despawned_.empty()) return;  // unchanged format for scenarios without §4.2-4.7 state
+        fields.item("movement", 0);
+        fields.u32("special_count", count);
+        for (const Unit& u : units_) {
+            if (!listed(u)) continue;
+            const SpecialMotion& s = u.sm;
+            fields.item("special", u.d.id);
+            fields.i32("id", u.d.id);
+            fields.u8("d.locomotor", static_cast<uint8_t>(u.d.locomotor));
+            if (u.on_secondary) fields.u8("on_secondary", 0xA5);  // secondary locomotor active (only then: other formats unchanged)
+            fields.f32("threat", u.threat);
+            fields.u8("state", static_cast<uint8_t>(s.state));
+            fields.i32("anim.id", s.anim.id);
+            fields.u32("anim.frames", s.anim.frames);
+            fields.u32("anim.length", s.anim.length);
+            fields.boolean("anim.loop", s.anim.loop);
+            fields.boolean("airborne", s.airborne);
+            fields.boolean("turn_left", s.turn_left);
+            if (s.turn_band_rate != 0.0f) fields.f32("turn_band_rate", s.turn_band_rate);  // only during a Has_Pre_Turn_Anim take-off turn
+            fields.f32("lean", s.lean);
+            fields.u32("idle_frames", s.idle_frames);
+            fields.boolean("turn_back", s.turn_back);
+            fields.f32("dest.x", s.dest.x);
+            fields.f32("dest.y", s.dest.y);
+            fields.boolean("circling", s.circling);
+            fields.boolean("has_target", s.has_target);
+            fields.f32("clock", s.clock);
+            fields.f32("pass_z", s.pass_z);
+            fields.f32("path_lag", u.path_lag);
+            if (s.facing_lookahead != 0.0f) fields.f32("facing_lookahead", s.facing_lookahead);  // bombers only (other formats unchanged)
+            if (s.lateral != 0.0f) fields.f32("lateral", s.lateral);                    // a LateralAcceleration bike only
+            if (u.d.locomotor == LocomotorKind::Flying) {  // FIGHTER_FLYING §6 (flying units only: other formats unchanged)
+                fields.f32("pitch", s.pitch);
+                fields.f32("vel.x", s.vel.x);
+                fields.f32("vel.y", s.vel.y);
+                fields.f32("vel_z", s.vel_z);
+                fields.u32("path_idx", s.path_idx);
+                fields.i32("circle_target", s.circle_target);
+            }
         }
-    }
-    h.u32(static_cast<uint32_t>(despawned_.size()));
-    for (ObjectId id : despawned_) h.i32(id);
+        fields.item("movement", 0);
+        fields.u32("despawned_count", static_cast<uint32_t>(despawned_.size()));
+        for (ObjectId id : despawned_) fields.i32("despawned", id);
+    });
 }
 
 }  // namespace alamo::tactical::movement

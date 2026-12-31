@@ -30,7 +30,10 @@ pub fn default_saves_dir() -> Option<PathBuf> {
 
 /// Where the game leaves its crash dumps and GPU reports (`default_dump_dir` in engine/apps/crash).
 pub fn crash_dir() -> Option<PathBuf> {
-    alamo_dir().map(|d| d.join("crashes"))
+    std::env::var_os("ALAMO_CRASHDUMP_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| alamo_dir().map(|d| d.join("crashes")))
 }
 
 pub fn video_options_path() -> Option<PathBuf> {
@@ -116,29 +119,34 @@ pub fn parse_flags(json: &str) -> Result<Vec<GameFlag>, String> {
     Ok(flags)
 }
 
-/// How long `--list-flags` may take: it prints before the game loads anything (about 0.1 s), and it runs on the UI
-/// thread once per exe, so a wrong program in the game setting must not hold the window for long.
-const FLAGS_TIMEOUT: Duration = Duration::from_secs(5);
+/// A document is read once per executable until its path, length or modification time changes.
+/// Both queries run before the game loads any data. Bound the wait in case the setting points elsewhere.
+pub type DocumentCache<T> = Mutex<Option<(PathBuf, Option<SystemTime>, u64, Result<Arc<T>, String>)>>;
 
-type FlagCache = Option<(PathBuf, Option<SystemTime>, u64, Result<Arc<Vec<GameFlag>>, String>)>;
-static FLAG_CACHE: Mutex<FlagCache> = Mutex::new(None);
-
-/// The flags of the configured `alamo_game.exe`, asked from the exe itself and kept until the exe changes (path, size
-/// or write time), so a rebuilt or replaced game is asked again.
-pub fn game_flags(game_exe: Option<&Path>) -> Result<Arc<Vec<GameFlag>>, String> {
+pub fn game_document<T>(
+    game_exe: Option<&Path>,
+    cache: &DocumentCache<T>,
+    query: &str,
+    parse: fn(&str) -> Result<T, String>,
+) -> Result<Arc<T>, String> {
     let exe = game_exe.ok_or("no alamo_game.exe is set")?;
     let meta = std::fs::metadata(exe).map_err(|_| format!("{} was not found", exe.display()))?;
     let (modified, len) = (meta.modified().ok(), meta.len());
-    let mut cache = FLAG_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((p, m, l, r)) = cache.as_ref() {
         if p == exe && *m == modified && *l == len {
             return r.clone();
         }
     }
-    let args = ["--list-flags".to_owned(), "--json".to_owned()];
-    let result = catalog::run_check(exe, &args, FLAGS_TIMEOUT).and_then(|out| parse_flags(&out)).map(Arc::new);
+    let args = [query.to_owned(), "--json".to_owned()];
+    let result = catalog::run_check(exe, &args, Duration::from_secs(5)).and_then(|out| parse(&out)).map(Arc::new);
     *cache = Some((exe.to_path_buf(), modified, len, result.clone()));
     result
+}
+
+pub fn game_flags(game_exe: Option<&Path>) -> Result<Arc<Vec<GameFlag>>, String> {
+    static CACHE: DocumentCache<Vec<GameFlag>> = Mutex::new(None);
+    game_document(game_exe, &CACHE, "--list-flags", parse_flags)
 }
 
 /// Flags with a value that the launcher passes itself. In the extra arguments they come
@@ -422,6 +430,8 @@ mod tests {
         let issues = |extra: &str| extra_arg_issues(extra, &f);
         assert!(issues("--sim-thread dedicated").is_empty());
         assert!(issues("--sim-thread inline").is_empty());
+        assert!(issues("--developer --env 0 --ab-script menu.json --png-dir shots").is_empty());
+        assert!(issues("--developer --ab-control-port 0 --png-dir shots").is_empty());
         assert!(issues("--present-latency-out latency.csv").is_empty());
         assert_eq!(
             issues("--sim-thread invalid"),

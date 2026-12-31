@@ -6,15 +6,12 @@
 #include "alamo/core/type_remap.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/sim/story_session.hpp"
 #include "alamo/core/log.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/script_remaining.hpp"  // GlobalValueStore
 #include "alamo/lua/script_save.hpp"       // the GameScoring script block
 #include "alamo/objects/type_remap.hpp"
-#if defined(ALAMO_LUA_PLAYERS)
 #include "alamo/lua/players.hpp"
-#endif
-#endif
 
 namespace alamo::sim {
 
@@ -309,19 +306,14 @@ bool SimHost::read_players(ByteReader& r) {
 
 void SimHost::write_globals(ByteWriter& w) const {
     w.u32(kChunkVersion);
-#ifdef ALAMO_SIM_HAVE_STORY
     w.boolean(true);
     put_section(w, [this](ByteWriter& sub) { globals_.attached.write(sub); });
     put_section(w, [this](ByteWriter& sub) { globals_.fallback.write(sub); });  // VMs without a session table
-#else
-    w.boolean(false);
-#endif
 }
 
 bool SimHost::read_globals(ByteReader& r) {
     if (r.u32() != kChunkVersion) return false;
     const bool has = r.boolean();
-#ifdef ALAMO_SIM_HAVE_STORY
     if (!r.ok() || !has) return false;
     // Parsed into scratch tables first: the chunk loads both or neither.
     lua::GlobalValueStore session, fallback;
@@ -331,9 +323,6 @@ bool SimHost::read_globals(ByteReader& r) {
     globals_.attached = std::move(session);
     globals_.fallback = std::move(fallback);
     return true;
-#else
-    return r.ok() && !has && r.done();
-#endif
 }
 
 // "scoring" (legacy docs/re/LUA_SAVE.md; legacy docs/re/GAME_SCORING.md §6): u32 envelope, u32 kScoringSaveVersion, str script name, u8 has VM
@@ -343,17 +332,12 @@ bool SimHost::read_globals(ByteReader& r) {
 // service / call / release counters. The load reads the block into the rebuilt session's scoring VM (ScriptLoad::Any:
 // its new-game state is replaced whole, the host attachments - GlobalValue, players, bridge, presentation - kept).
 bool SimHost::scoring_configured() const {
-#ifdef ALAMO_SIM_HAVE_STORY
     return !scoring_name_.empty() && scoring_files_ != nullptr;
-#else
-    return false;
-#endif
 }
 
 bool SimHost::write_scoring(ByteWriter& w, std::string* err) const {
     w.u32(kChunkVersion).u32(kScoringSaveVersion);
     w.str(scoring_name_);
-#ifdef ALAMO_SIM_HAVE_STORY
     w.boolean(scoring_vm_ != nullptr);
     if (scoring_vm_) {
         ByteWriter block;
@@ -363,12 +347,8 @@ bool SimHost::write_scoring(ByteWriter& w, std::string* err) const {
             return false;
         }
         w.u32(static_cast<uint32_t>(block.size())).raw(block.bytes());
-#if defined(ALAMO_LUA_PLAYERS)
         w.boolean(scoring_players_ != nullptr);
         if (scoring_players_) put_section(w, [this](ByteWriter& sub) { scoring_players_->write(sub); });
-#else
-        w.boolean(false);
-#endif
     }
     w.u32(static_cast<uint32_t>(scoring_starts_.size()));
     for (const auto& [mode, map] : scoring_starts_) w.str(mode).str(map);
@@ -379,10 +359,6 @@ bool SimHost::write_scoring(ByteWriter& w, std::string* err) const {
     }
     w.boolean(scoring_failed_);
     w.u64(scoring_services_).u64(scoring_calls_).u64(scoring_releases_);
-#else
-    (void)err;
-    w.boolean(false);
-#endif
     return true;
 }
 
@@ -391,7 +367,6 @@ bool SimHost::read_scoring(ByteReader& r) {
     const std::string name = r.str();
     const bool has_vm = r.boolean();
     if (!r.ok() || name != scoring_name_) return false;
-#ifdef ALAMO_SIM_HAVE_STORY
     std::span<const uint8_t> block, world_bytes;
     bool own_players = false;
     if (has_vm) {
@@ -434,16 +409,11 @@ bool SimHost::read_scoring(ByteReader& r) {
     if (!r.ok() || !r.done()) return false;
     if (has_vm) {
         if (!scoring_vm_) return false;  // the rebuilt session has no scoring VM to restore into
-#if defined(ALAMO_LUA_PLAYERS)
         if (own_players) {
             if (!scoring_players_) return false;
             ByteReader pr(world_bytes);
             if (!scoring_players_->read(pr) || !pr.ok() || !pr.done()) return false;
         }
-#else
-        (void)world_bytes;
-        if (own_players) return false;
-#endif
         ByteReader br(block);
         std::string e;
         if (!lua::read_script_block(br, *scoring_vm_, lua::ScriptLoad::Any, &e)) {
@@ -463,9 +433,6 @@ bool SimHost::read_scoring(ByteReader& r) {
     scoring_calls_ = calls;
     scoring_releases_ = releases;
     return true;
-#else
-    return !has_vm && r.ok() && r.done();
-#endif
 }
 
 // -------------------------------------------------------------------------------------------- save

@@ -10,29 +10,36 @@
 #include <optional>
 
 #include "alamo/core/ascii.hpp"
+#include "alamo/core/diagnostics.hpp"
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/data/xml.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/sim/battle_ai.hpp"
+#include "alamo/sim/battle_catalog.hpp"
 #include "alamo/sim/save_session.hpp"
-#include "alamo/sim/session_assembly.hpp"
+#include "alamo/sim/battle_recipe.hpp"
 #include "alamo/terrain/chunk.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
 #include "alamo/ai/ai_lua_runtime.hpp"
 #include "alamo/ai/ai_types.hpp"
-#endif
 
 namespace alamo::game {
 
+GameData::GameData() = default;
+GameData::~GameData() = default;
+GameData::GameData(GameData&&) = default;
+GameData& GameData::operator=(GameData&&) = default;
+
+std::string GameData::mod_list() const {
+    std::string result;
+    for (const auto& m : mods) result += (result.empty() ? "" : ", ") + m.name + " (" + m.id + ")";
+    return result;
+}
+
 void GameData::enable_live_play_modes() {
-    battle_settings.space_steering = true;
-    battle_settings.parallel_combat = true;
-#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
-    if (ai && ai->tactical) ai->tactical->amortize_ai = true;
-#endif
+    sim::enable_live_play(battle_settings, ai ? ai->tactical.get() : nullptr);
 }
 
 namespace {
@@ -83,9 +90,7 @@ bool load_common(GameData& out, std::string* err) {
 
 void load_faction_skirmish_data(GameData& out) {
     out.skirmish_forces = load_skirmish_forces(out.rules.factions);  // the galactic rules' faction parse
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     out.basic_ai = ai::load_faction_basic_ai(out.rules.factions);
-#endif
 }
 
 uint32_t neutral_faction(const galactic::GalacticRules& rules) {
@@ -115,13 +120,13 @@ bool load_game_data(const std::string& root, const std::vector<std::string>& arg
     out.env = opened.env.get();
     out.vfs = &opened.env->vfs();
     out.mods = opened.env->mounted();
+    alamo::diagnostics::set_mods(out.mod_list());
     out.files = std::move(opened.env);
     if (opened.status == OpenedGameData::Status::Refused) {  // D1: FoC mods only; *err names the mod
         if (err) *err = opened.error;
         return false;
     }
     if (!load_common(out, err)) return false;
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     stage(out, "AI data", [&](std::vector<std::string>&) {  // as alamo_headless --galactic-ai: definitions, equations,
         auto a = std::make_shared<AiData>();                  // plan scripts, difficulties, type facts
         const vfs::Vfs* vp = out.vfs;
@@ -131,21 +136,18 @@ bool load_game_data(const std::string& root, const std::vector<std::string>& arg
             a->plan_files = ai::list_plan_files(lister);
             a->difficulties = ai::load_ai_difficulties(*out.files);
             a->type_info = ai::make_galactic_ai_type_info(out.types);
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
             auto ts = std::make_shared<sim::TacticalAiSetup>();
             ts->defs = &a->defs;
             ts->equations = &a->equations;
             ts->files = out.files.get();
             sim::load_tactical_ai_data(*ts, *out.files, &out.db.constants(), lister);  // plans, difficulties, GameConstants
             if (!ts->space_plans.empty() || !ts->land_plans.empty()) a->tactical = std::move(ts);
-#endif
             out.ai = std::move(a);
         } else {
             out.diagnostics.push_back("AI definitions not found: AI players use the S10 stand-in");
         }
         return true;
     });
-#endif
     return true;
 }
 

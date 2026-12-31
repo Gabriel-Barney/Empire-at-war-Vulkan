@@ -811,12 +811,14 @@ bool decode_bmp(std::vector<std::uint8_t> file, TextureAsset& out, std::string* 
     return true;
 }
 
-bool decode_png(std::vector<std::uint8_t> file, TextureAsset& out, std::string* error) {
+namespace {
+
+bool decode_png_impl(std::vector<std::uint8_t> file, TextureAsset& out, bool with_mips, std::string* error) {
     std::uint32_t w = 0, h = 0;
     std::vector<std::uint8_t> px;
     if (!png::decode(file, w, h, px, kMaxDecodedTextureBytes / 4, error)) return false;
     std::vector<std::uint8_t>().swap(file);
-    if (!within_budget(TextureFormat::BGRA8, w, h, 1, 1, error)) return false;
+    if (with_mips && !within_budget(TextureFormat::BGRA8, w, h, 1, 1, error)) return false;
     TextureAsset t;
     t.format = TextureFormat::BGRA8;
     t.data = std::move(px);
@@ -825,9 +827,19 @@ bool decode_png(std::vector<std::uint8_t> file, TextureAsset& out, std::string* 
     t.mip_levels = 1;
     t.layers = 1;
     t.levels.push_back({0, 0, w, h, 0, t.data.size()});
-    generate_mips(t);
+    if (with_mips) generate_mips(t);
     out = std::move(t);
     return true;
+}
+
+}  // namespace
+
+bool decode_png(std::vector<std::uint8_t> file, TextureAsset& out, std::string* error) {
+    return decode_png_impl(std::move(file), out, true, error);
+}
+
+bool decode_png_no_mips(std::vector<std::uint8_t> file, TextureAsset& out, std::string* error) {
+    return decode_png_impl(std::move(file), out, false, error);
 }
 
 TextureFileKind sniff_texture_file(std::span<const std::uint8_t> bytes) {

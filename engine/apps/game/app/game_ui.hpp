@@ -73,15 +73,18 @@ public:
     bool galactic_shells_ok = false, tactical_shells_ok = false;
     ui::HudModelDrawer radar_drawer;  // tactical radar event .alo models (RadarMap.xml Event_Model_Name), Models2 step
     bool radar_models_ok = false;
+    ui::HudModelDrawer story_arrow_drawer;  // InfoState::story_arrows, Models2 step
     std::vector<ui::HudTypeInfo> hud_types;
     ui::HotkeyTable hotkeys;
     ui::Bindings bindings;
-#ifdef ALAMO_GAME_HAVE_CONTROLS
-    TacticalHudReader published_hud_reader;
-#endif
     BenchReplayRuntime bench_rt;
+    // #2282: this frame's quads of retail's hero glow (0x2fa890 [H]: p_hero_empire_fx.alo, for both bars) around (0, 0).
+    std::vector<ui::HudQuad> hero_glow(const FileProvider& files, double seconds);
 
 private:
+#ifdef ALAMO_PARTICLES_HAVE_SIM
+    render::particles::SystemPtr hero_glow_;  // read on the first use; empty when the file is missing
+#endif
     bool hud_hit_debug_ = false;
     // ALAMO_HUD_HIT_DEBUG=x,y: probe that fixed pixel instead of the cursor (smoke runs) and list the visible shells.
     int32_t hud_hit_px_ = -1, hud_hit_py_ = -1;

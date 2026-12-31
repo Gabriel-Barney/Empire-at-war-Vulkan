@@ -39,15 +39,17 @@ jobs:
         with:
           python-version: ${{ steps.python.outputs.python-version }}
       # Command Center ships in the package (docs/DECISIONS.md "Command Center ships"): the pinned Rust toolchain and
-      # the launcher's crates, restored from the cache the landing workflow's launcher job saves (restore only).
+      # downloaded crate registry are restored from the cache the landing workflow's launcher job saves (restore only).
       - id: cargo
         uses: actions/cache/restore@v6
         with:
           path: |
             toolchain/rust
             launcher/target
-          key: launcher-${{ hashFiles('toolchain/12_rust.cmd') }}-${{ hashFiles('launcher/Cargo.lock') }}
-          restore-keys: launcher-${{ hashFiles('toolchain/12_rust.cmd') }}-
+          key: launcher-v2-${{ hashFiles('toolchain/12_rust.cmd') }}-${{ hashFiles('launcher/Cargo.toml', 'launcher/Cargo.lock') }}
+          restore-keys: |
+            launcher-v2-${{ hashFiles('toolchain/12_rust.cmd') }}-
+            launcher-${{ hashFiles('toolchain/12_rust.cmd') }}-
       # Reports "present" when the restored cache already has it.
       - name: Install the pinned Rust toolchain
         shell: cmd

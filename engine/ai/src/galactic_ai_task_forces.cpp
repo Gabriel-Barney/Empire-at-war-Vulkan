@@ -146,6 +146,11 @@ double GalacticAiWorld::Impl::target_distance(int32_t target, const lua::AiArg& 
     return std::sqrt(dx * dx + dy * dy + dz * dz);
 }
 
+bool GalacticAiWorld::Impl::free_store_has(int32_t script, ObjectHandle unit) {
+    const int32_t p = script >= kFreeStoreScriptBase ? script - kFreeStoreScriptBase : -1;
+    return is_free_unit(unit, p);
+}
+
 int32_t GalacticAiWorld::Impl::free_store_count(int32_t script, int which) {
     const int32_t p = script - kFreeStoreScriptBase;
     // Retail admits attachments on creation (0x2b3670). Get_Object_Count(true) counts every non-transport

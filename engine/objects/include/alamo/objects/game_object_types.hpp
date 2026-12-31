@@ -51,6 +51,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -110,6 +111,19 @@ struct BehaviorBits {
 // ModelAnimType XML name -> id, negative when unknown. Pass anim::find_anim_type (dependency
 // inversion: engine/anim depends on engine/objects).
 using AnimTypeLookup = int32_t (*)(std::string_view xml_name);
+
+// One entry of a (type, count) list; the type is kNone when no type has the name.
+struct TypeCount {
+    TypeIndex type = kNone;
+    int32_t count = 0;
+};
+
+// What a reader of a (type, count) list takes as a count. The rules part only on values no shipped or known mod data has.
+enum class CountRule : uint8_t {
+    Integer,     // galactic AI: "2" or "-2"
+    Signed,      // hangar: also "+2", but not the lowest int
+    NineDigits,  // auto-resolve: up to nine digits, no sign
+};
 
 class GameObjectTypes {
 public:
@@ -181,10 +195,28 @@ public:
         const float s = get(t, tags::Scale_Factor);
         return s > 0.0f ? s : 1.0f;
     }
+    // The type names a model for the mode (0x3729f0: Galactic_, Land_ or Space_Model_Name, no fallback to another mode's).
+    bool has_model(TypeIndex t, ModeKind mode) const {
+        return !get(t, mode == ModeKind::Space  ? tags::Space_Model_Name
+                       : mode == ModeKind::Land ? tags::Land_Model_Name
+                                                : tags::Galactic_Model_Name)
+                    .empty();
+    }
+    // A major or a minor hero (Is_Named_Hero, Is_Generic_Hero).
+    bool is_hero(TypeIndex t) const { return get(t, tags::Is_Named_Hero) || get(t, tags::Is_Generic_Hero); }
+    // The named heroes a type stands for: itself, then its Company_Units members, those with Is_Named_Hero.
+    std::vector<TypeIndex> named_heroes(TypeIndex t) const;
     // Lazy references (Â§4.5): "None" / unknown -> kNone, else the first definition.
     TypeIndex get_type_ref(TypeIndex t, std::string_view tag) const;
     std::vector<TypeIndex> get_type_refs(TypeIndex t, std::string_view tag) const;
     TypeIndex resolve_name(std::string_view name) const;
+    // A (type, count) list (converter 0x46), list order: a type name and its count. A word no count follows is skipped.
+    std::vector<TypeCount> get_type_counts(TypeIndex t, const ListTag& k, CountRule rule) const;
+    // The member names of a company (Company_Units), else of a squadron (Squadron_Units); empty for a single unit.
+    std::span<const std::string_view> member_names(TypeIndex t) const;
+    // AI_Combat_Power outside the galactic mode (0x370e60): a company or squadron whose first member has Create_Team
+    // counts for clamp(Max_Squad_Size / member count, 0, 1) of it. In the galactic mode the power is the tag's.
+    float tactical_combat_power(TypeIndex t) const;
     // Converted values (§9.1): enum value (= get_int) and 64-bit mask; unknown tags give 0.
     int32_t get_enum(TypeIndex t, std::string_view tag) const { return get_int(t, tag); }
     uint64_t get_mask(TypeIndex t, std::string_view tag) const;
@@ -193,10 +225,14 @@ public:
     // Behaviour bitsets (§9.3) and list queries.
     const BehaviorBits& behavior_bits(TypeIndex t, BehaviorSet s) const { return bits_[static_cast<size_t>(s)][t]; }
     bool has_behavior(TypeIndex t, BehaviorSet s, BehaviorTypeId id) const { return behavior_bits(t, s).test(id); }
+    // The behaviours an object of the type has in a mode: Behavior plus the mode's own list (the Union set: every list).
+    bool object_has_behavior(TypeIndex t, BehaviorSet mode, BehaviorTypeId id) const {
+        return has_behavior(t, BehaviorSet::Generic, id) || has_behavior(t, mode, id);
+    }
     // Occurrences of `name` (case-insensitive) in the generic Behavior list.
     uint32_t behavior_count(TypeIndex t, std::string_view name) const;
 
-    // Derived (Â§6.2).
+    // Derived (Â§6.2). A type some type lists in its Company_Units / Squadron_Units (flags +0x2A / +0x29, 0x377500).
     bool company_member(TypeIndex t) const { return company_member_[t] != 0; }
     // Company_Units as types (get_type_refs(t, tags::Company_Units)), resolved once when the types are built: the Lua
     // finds read it for every galactic object they walk (TR galaxy stutter, the list was rebuilt per object per call).
@@ -250,9 +286,10 @@ private:
     void rebuild_bits(TypeIndex t);
     void fixup(TypeIndex t);
     bool try_resolve(TypeIndex t, uint8_t pass);
-    void after_pass();
-    void derive(TypeIndex t);
-    void load_registries(const FileProvider& provider);
+    using HardpointIndex = std::unordered_map<std::string, uint32_t>;
+    void after_pass(const HardpointIndex& hp_index);
+    void derive(TypeIndex t, const HardpointIndex& hp_index);
+    void load_registries(const FileProvider& provider, HardpointIndex& hp_index);
     void warn(std::string message);
 
     const ObjectTypeDatabase* raw_ = nullptr;

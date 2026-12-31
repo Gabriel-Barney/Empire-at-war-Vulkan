@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "alamo/game/screen_flow.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/game/battle_transition.hpp"
 #ifdef ALAMO_GAME_HAVE_UI
@@ -145,15 +146,27 @@ void transitions() {
     t.start_pending(host);
     CHECK(t.load_begin(host) && t.finish(host, Transition::Mode::Campaign, false) == Transition::End::Campaign);
 
-    // A save loaded in battle enters directly, without a prompt or dolly.
+    // #2286 (0x52d10): [AutoSave] is a battle at its start. It takes the load screen a new battle takes, the Mission pair only
+    // for a linked battle's map, and waits for Begin.
     linked.from_save = true;
-    linked.map = "example.ted";
     CHECK(!t.story_start(linked, 8).input_block);
+    linked.autosave = true;
+    linked.map = "example.ted";
     CHECK(t.begin(host, 4, false, linked, false) && host.mission == "example.ted");
     t.load_opened(11);
     for (int i = 0; i < 30; ++i) t.present(true);
     t.start_pending(host);
     CHECK(host.starts == 4 && t.load_begin(host) && t.finish(host, Transition::Mode::Skirmish, false) == Transition::End::Skirmish);
+    Transition::Start loaded;
+    loaded.from_save = loaded.autosave = true;
+    loaded.map = "example.ted";
+    const int loads = host.loads;
+    CHECK(t.begin(host, 4, true, loaded, false) && host.loads == loads + 1 && host.mission.empty() && host.starts == 4);
+    (void)t.finish(host, Transition::Mode::Campaign, false);
+    // Any other battle save is the running battle: no load screen, no Begin.
+    loaded.autosave = false;
+    CHECK(!t.begin(host, 4, true, loaded, false) && host.loads == loads + 1 && host.starts == 5 && !t.pending());
+    (void)t.finish(host, Transition::Mode::Campaign, false);
 }
 
 // The published panels trail the player's answer in dedicated play (the panels before the answer come once more).
@@ -275,7 +288,7 @@ static void deferred_load() {
 }
 #endif
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_screen_flow_tests") {
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     deferred_load();
 #endif

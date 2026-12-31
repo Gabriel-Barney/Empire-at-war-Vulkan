@@ -1,9 +1,18 @@
+#include "alamo/tactical/abilities/ability_display.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/tactical/abilities/x86_int.hpp"
 
 #include <algorithm>
 
 #include "alamo/core/dmath.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
+#include "class_rules.hpp"
+#include "classes/blast.hpp"
+#include "classes/flame_thrower.hpp"
+#include "classes/saber_throw.hpp"
+#include "classes/sensor_jamming.hpp"
+#include "classes/stealth.hpp"
 
 namespace alamo::tactical::abilities {
 
@@ -49,8 +58,8 @@ bool AbilitySystem::saber_params(ObjectId id, int32_t& projectile, float& catch_
     for (const SpecialState& sp : o->specials) {
         const SpecialAbilityDesc& s = data_->specials[sp.desc];
         if (s.cls != SpecialClass::SaberThrow) continue;
-        projectile = s.saber_projectile;
-        catch_dist = s.catch_dist;
+        projectile = s.projectile;
+        catch_dist = class_fields<SaberThrowFields>(s).catch_dist;
         return true;
     }
     return false;
@@ -141,16 +150,13 @@ std::span<const ObjectId> AbilitySystem::troopers(ObjectId id) const {
 }
 int32_t AbilitySystem::blast_counter(ObjectId id) const {
     const Obj* o = obj(id);
-    if (!o) return 0;
-    for (const SpecialState& sp : o->specials)
-        if (sp.applied && data_->specials[sp.desc].cls == SpecialClass::Blast) return sp.counter;
-    return 0;
+    return o ? abilities::blast_counter(*this, *o) : 0;
 }
 float AbilitySystem::speed_override(ObjectId id) const {
     const Obj* o = obj(id);
     if (!o || o->dead) return -1.0f;
     for (const SpecialState& sp : o->specials)
-        if (sp.applied && data_->specials[sp.desc].cls == SpecialClass::Berserker) return data_->specials[sp.desc].berserker_speed;
+        if (const ClassRules* rules = class_rules(desc(sp).cls); sp.applied && rules && rules->speed) return rules->speed(desc(sp));
     return -1.0f;
 }
 int32_t AbilitySystem::pending_type(ObjectId id) const {
@@ -176,7 +182,7 @@ bool AbilitySystem::pending_ranges(ObjectId id, float& min_range, float& max_ran
 }
 bool AbilitySystem::is_stealthed(ObjectId id, uint32_t frame) const {
     const Obj* o = obj(id);
-    return o && stealthed_now(*o, frame);
+    return o && stealthed_now(*this, *o, frame);
 }
 bool AbilitySystem::bribed(ObjectId id) const {
     const Obj* o = obj(id);
@@ -205,7 +211,7 @@ bool AbilitySystem::interdicting(ObjectId id) const {
 }
 bool AbilitySystem::interdicted(int32_t player) const {
     for (const SourceEntry& e : source_entries_)  // OI abilities: the player's interdict list (+0x180)
-        if (e.player == player && e.kind == 0) return true;
+        if (e.player == player && e.kind == kSourceInterdict) return true;
     return false;
 }
 int32_t AbilitySystem::immobilize_count(ObjectId id) const {
@@ -221,19 +227,9 @@ float AbilitySystem::anim_clip_frame(ObjectId id, uint32_t frame) const {
     if (!o || o->anim_type < 0) return -1.0f;
     return frame > o->anim_start ? static_cast<float>(frame - o->anim_start) * o->anim_rate : 0.0f;
 }
-const SpecialAbilityDesc* AbilitySystem::spent_flame(ObjectId id) const {
+std::string_view AbilitySystem::spent_flame_emitter(ObjectId id) const {
     const Obj* o = obj(id);
-    if (!o || o->dead) return nullptr;
-    for (const SpecialState& sp : o->specials) {
-        const SpecialAbilityDesc& d = data_->specials[sp.desc];
-        if (d.cls != SpecialClass::FlameThrower) continue;
-        if (sp.applied) return nullptr;  // still flaming
-        // never flamed: the activate sets the fire frame (`next`), which the end keeps [port: a flame started on frame 0
-        // with no Fire_Delay is not told apart]
-        if (sp.next == 0) continue;
-        if (!d.flame_emitter_model_name.empty()) return &d;
-    }
-    return nullptr;
+    return o && !o->dead ? abilities::spent_flame_emitter(*this, *o) : std::string_view{};
 }
 bool AbilitySystem::lock_movement(ObjectId id, bool lock, uint32_t frame) {
     Obj* o = obj(id);
@@ -259,16 +255,10 @@ ObjectId AbilitySystem::special_target(ObjectId id, uint32_t crc) const {
 const SpecialAbilityDesc* AbilitySystem::jamming_special(ObjectId id, float& radius) const {
     const Obj* o = obj(id);
     if (!o || o->dead) return nullptr;
-    for (const SpecialState& sp : o->specials) {
-        if (!sp.applied || data_->specials[sp.desc].cls != SpecialClass::SensorJamming) continue;
-        // The radius the update (0x719620) jams with: unit ability 63's Effective_Radius, else Passive_Missile_Shield_Radius.
-        float r = 0.0f;
-        if (o->combat_unit) r = combat_->data().units[combat_->desc_index(o->id)].passive_missile_shield_radius;
-        if (const UnitAbilityRecord* r63 = own_record(*o, kSensorJamming)) r = r63->effective_radius;
-        radius = r;
-        return &data_->specials[sp.desc];
-    }
-    return nullptr;
+    const SpecialState* sp = applied_jamming(*this, *o);
+    if (!sp) return nullptr;
+    radius = jamming_radius(*this, *o);
+    return &desc(*sp);
 }
 
 // presentation-only reads and the visual record (no state the sim reads, hashes or saves).
@@ -282,10 +272,17 @@ void AbilitySystem::applied_specials(ObjectId id, std::vector<AppliedSpecialView
         if (sp.applied || (data_->specials[sp.desc].cls == SpecialClass::ForceLightning && !sp.victims.empty()))
             out.push_back({sp.desc, sp.target, sp.victims, sp.phase, static_cast<uint32_t>(sp.counter)});
 }
+const SpecialAbilityDesc* AbilitySystem::special_desc(uint32_t index) const {
+    return index < data_->specials.size() ? &data_->specials[index] : nullptr;
+}
+float AbilitySystem::get_hull(ObjectId id) const { return combat_->script_hull(id); }
+float AbilitySystem::get_shield(ObjectId id) const { return combat_->shield_fraction(id); }
 ObjectId AbilitySystem::special_actor(ObjectId id, uint32_t special) const {
     const Obj* o = obj(id);
     if (!o || special >= data_->specials.size()) return kNoObject;
-    return acting_member(*o, data_->specials[special]);
+    const SpecialAbilityDesc& s = data_->specials[special];
+    const ClassRules* rules = class_rules(s.cls);
+    return rules && rules->actor ? rules->actor(*this, *o, s) : id;
 }
 void AbilitySystem::visual(AbilityVisualKind k, uint32_t frame, ObjectId owner, ObjectId target, uint32_t special) {
     if (!visuals_.empty() && visuals_.front().frame + kVisualKeepFrames < frame)
@@ -350,9 +347,10 @@ float AbilitySystem::targeting_bribe_cost(std::span<const ObjectId> users, uint8
         const SpecialState* sp = r ? special_by_crc(*o, r->gui_name_crc) : nullptr;
         if (!sp) continue;
         const SpecialAbilityDesc& s = data_->specials[sp->desc];
-        if (s.cls != SpecialClass::TacticalBribe) continue;
+        const ClassRules* rules = class_rules(s.cls);
+        if (!rules || !rules->credits) continue;
         if (!allowed(s) || !enabled(*o, s) || !accepts(*o, s, target, frame)) continue;
-        return bribe_cost(*o, target);
+        return rules->credits(*this, *o, target);
     }
     return -1.0f;
 }
@@ -412,8 +410,16 @@ void AbilitySystem::set_ion_storm(ObjectId id, uint32_t frame) {
     if (Obj* o = obj(id)) o->ion_storm_frame = frame;
 }
 // ---- L1 systems: space fields (legacy docs/re/L1_S4_REMAINING.md §3.3) ----
-void AbilitySystem::clear_nebula(ObjectId id) {
-    if (Obj* o = obj(id)) o->nebula_frame = kNever;
+void AbilitySystem::clear_nebula(ObjectId id, uint32_t frame) {
+    Obj* o = obj(id);
+    if (!o || o->nebula_frame == kNever) return;
+    o->nebula_frame = kNever;
+    // 0x39fb40 checks just the first two descriptor slots after clearing the lockout.
+    const auto& slots = desc(*o).unit_abilities;
+    for (size_t i = 0; i < 2 && i < slots.size(); ++i) {
+        const auto t = slots[i].type;
+        if (t && can(*o, t, true, true, frame)) event(AbilityEventKind::Ready, t, id, kNoObject, frame);
+    }
 }
 void AbilitySystem::clear_ion_storm(ObjectId id) {
     if (Obj* o = obj(id)) o->ion_storm_frame = kNever;
@@ -435,8 +441,11 @@ uint32_t AbilitySystem::cancel_active_abilities(ObjectId id, uint32_t frame) {
     Obj* o = obj(id);
     if (!o) return 0;
     uint32_t n = 0;
-    for (uint32_t t = 0; t < kAbilitySlots; ++t)
-        if (has(*o, t) && active_state(*o, t) && set_active(*o, t, false, frame, kNoObject)) ++n;
+    for (uint32_t t = 0; t < kAbilitySlots; ++t) {
+        if (!has(*o, t) || !active_state(*o, t) || !set_active(*o, t, false, frame, kNoObject)) continue;
+        event(AbilityEventKind::Cancelled, static_cast<uint8_t>(t), id, kNoObject, frame);
+        ++n;
+    }
     return n;
 }
 bool AbilitySystem::ion_storm_shields_down(ObjectId victim, uint32_t frame) const { return ion_storm_lockout(victim, frame); }
@@ -518,6 +527,26 @@ void AbilitySystem::set_black_market_blocked(int32_t player, std::vector<uint32_
     crcs.erase(std::unique(crcs.begin(), crcs.end()), crcs.end());
     if (static_cast<size_t>(player) >= bm_blocked_.size()) bm_blocked_.resize(static_cast<size_t>(player) + 1);
     bm_blocked_[static_cast<size_t>(player)] = std::move(crcs);
+}
+
+void AbilityDisplay::set_text(const UnitAbilityRecord& record) {
+    has_record = true;
+    icon = record.alternate_icon_name;
+    name = record.alternate_name_text;
+    description = record.alternate_description_text;
+}
+
+std::optional<AbilityDisplay> ability_display(const AbilitySystem& system, ObjectId id, uint8_t type, uint32_t frame) {
+    if (!system.has_ability(id, type)) return std::nullopt;
+    AbilityDisplay out;
+    if (const auto* record = system.record(id, type)) out.set_text(*record);
+    out.active = system.is_active(id, type);
+    out.autofire = system.is_autofire(id, type);
+    out.enabled = out.active || system.can_activate(id, type, false, true, frame);
+    const int32_t counter = system.countdown_counter(id, type), maximum = system.countdown_maximum(id, type);
+    if (system.countdown_phase(id, type) == 0 && counter > 0 && maximum > 0)
+        out.recharge = std::clamp(1.0f - static_cast<float>(counter) / static_cast<float>(maximum), 0.0f, 1.0f);
+    return out;
 }
 
 }  // namespace alamo::tactical::abilities

@@ -142,10 +142,15 @@ std::vector<std::optional<materials::float4>> simplified_owner_colors(const gala
                                                                       const SimplifiedColors& s);
 // #1537: per player id for campaign tactical battles (SnapshotTypeTable::set_owner_display_colors): simplified colour when
 // `simplified.on` applies to that faction, else the faction's Factions.xml <Color> (nullopt for neutral owners or factions
-// without <Color>, which keep No_Colorization_Color / MP fallback).
-std::vector<std::optional<materials::float4>> battle_owner_display_colors(const galactic::GalacticSim& sim,
+// without <Color>, which keep No_Colorization_Color / MP fallback). `player_factions` = each player's index in `rules`.
+std::vector<std::optional<materials::float4>> battle_owner_display_colors(const galactic::GalacticRules& rules,
+                                                                          std::span<const uint32_t> player_factions,
                                                                           std::span<const FactionColor> factions,
                                                                           int32_t local_player, const SimplifiedColors& simplified);
+// The same for a battle that starts under the story reward SKIRMISH_RULES (#2189): retail gives a campaign's player the colour
+// index of its faction + 10 (0x293390 [H]), past the MP_Color_* entries, so 0x294dc0 reads a fixed colour (0xa16e30, 0x1fdda0).
+std::vector<std::optional<materials::float4>> skirmish_rules_owner_colors(const galactic::GalacticRules& rules,
+                                                                          std::span<const uint32_t> player_factions);
 // `local_player` (< 0: none) and `simplified` apply simplified_owner_colors to every non-neutral owner (#468).
 GalacticPalette make_galactic_palette(const galactic::GalacticSim& sim, std::span<const FactionColor> factions,
                                       int32_t local_player = -1, const SimplifiedColors& simplified = {});
@@ -254,6 +259,7 @@ struct GalacticSnapshot {
     std::vector<GalacticFleetSnap> fleets;    // ascending id
     std::shared_ptr<const GalacticPanelSnapshot> panels;  // #1935: per-panel UI snapshot
     const GalacticFleetSnap* find_fleet(objects::ObjectId id) const;  // binary search, null if absent
+    std::optional<Vec3> unit_container_position(uint32_t type) const;
     uint64_t digest() const;  // ordered digest of every field (thread-determinism tests)
 };
 

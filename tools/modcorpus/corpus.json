@@ -6,7 +6,7 @@
     "the setup's own entry wins. Keys: name, reference, space_map, land_map, campaign, skirmish_args (extra",
     "alamo_headless arguments of the skirmish runs), galactic_args, smoke_env ({VAR: value} for the smokes), blockers (the",
     "last recorded sweep's open blockers, a note the runner does not read), accept",
-    "([{blocker: regex, why, ref}]: an explained, retail-equivalent or by-design blocker that does not lower the grade; never a parity one),",
+    "([{blocker: regex, why, ref, fingerprint?: stack fingerprint, lua_text?: sole error on both skirmish workers}]: an explained, retail-equivalent or by-design blocker that does not lower the grade; never a parity one),",
     "parity_scenario (the tools/parity/scenarios.json id the opt-in parity stage runs for G4, with the mod's mount as --port-arg; #704 adds them)."
   ],
   "mods": {
@@ -36,16 +36,27 @@
          "ref": "legacy docs/MODS.md 10.4, modc t45"}
       ]
     },
-    "1770851727": {
-      "name": "EAW-Remake",
+    "3689306867": {
+      "name": "EAW-Remake 5.0",
       "reference": true, "parity_scenario": "remake_space",
-      "space_map": "_MP_SPACE_GEONOSIS",
-      "land_map": "_MP_LAND_UTAPAU",
-      "campaign": "GC_Mini_Web_Way_Imperial",
-      "smoke_env": {"ALAMO_SMOKE_CAMPAIGN_SET": "Web_Way2"},
+      "space_map": "_MP_SPACE_SCO_GEONOSIS",
+      "land_map": "_MP_LAND_CONQUEST_UTAPAU",
+      "campaign": "Campaign_Small_Empire",
+      "smoke_env": {"ALAMO_SMOKE_CAMPAIGN_SET": "Campaign_Core"},
       "blockers": [
-        "2026-12-07 (#700, 1770851727): G3 at main 26e96e9b (run_corpus.py --only, stages check, runs, smokes): the load report's static G3 part holds (#1401 row counts, #1402 Associated_Text, #1404 EvaluateTypeList, #1405 stub definitions are not calls), the runs pass (0 Lua errors, 4-worker equal), smoke_skirmish 91 of 91, smoke_campaign 112 of 112. G4 waits on the mod's retail probe runs (#703, the Steam fix)",
-        "2026-12-06 (#700, 1770851727): G2; space, land and galactic runs pass (0 Lua errors, 4-worker equal), smoke_skirmish 91 of 91 and smoke_campaign 112 of 112 (the planet encyclopedia step aims at revealed planets: the Web Way opens with Agamar_WW unrevealed)"
+        "2026-12-31 (#1943, #2478): G3 on 8caa1e583 with Campaign_Core_Rebel for the smoke. The Small Rebel start has fleets but no direct route between friendly starting worlds. Core exercised both click and drag without changing the smoke. Load had 0 errors. Space and land matched across 0 and 4 workers. Campaign_Small_Empire remains the headless run. Skirmish passed 108/108 and campaign 132/132. Its one-card selection and early battle end skipped the conditional card and later unit checks. The stack-specific exceptions below cover four XML gaps and 400 matching filter errors on each space run. G4 needs separate retail parity evidence.",
+        "2026-12-30 (#1943, 3689306867): G2 at 894433188 (run_corpus.py --only, stages check, runs, smokes), G1 without the accepted entry below: the load has 0 errors, the runs pass (4-worker equal). Not G3: smoke_skirmish 74 of 108 (#2477), smoke_campaign 35 of 132 (#2478), 55 static findings, 48 of them the DDS image Maps.meg holds in place of the stock maps (#2347). The game-side Lua warnings are #2348"
+      ],
+      "accept": [
+        {"blocker": "^static: honour_gap (Faction\\.Space_Retreat_Off_Map_Dest_Pos|GameObjectType\\.SpaceAutoResolveHitRate|GameConstants\\.Battle_Pending_Message_Font(_Size)?)$",
+         "fingerprint": "f09f4df8fa95da4a",
+         "why": "Retail copies the retreat point, records the structure rate and creates the pending font. No subsequent use in movement, resolution or drawing was found. Keep all four findings in the raw report and ledger, and accept only the reviewed Remake stack for G3.",
+         "ref": "docs/re/REMAKE_ASSETS.md and docs/re/XML_READER_SITES.md (#1749, #2347)"},
+        {"blocker": "^space: 400 Lua error\\(s\\)$",
+         "lua_text": "SKIRMISH_BUILD_ON_ASTEROID: SCRIPT ERROR: FindAllObjectsOfType -- unknown filter parameter 1.",
+         "fingerprint": "f09f4df8fa95da4a",
+         "why": "the mod's Data/Scripts/Library/Types/Space/Spacestation.lua names 20 station types (HomeWorld_Starbase to WAR1_Starbase) whose XML files its GameObjectFiles.xml does not list, and PGBase.lua's FindAllObjectsForTypes passes each to Find_All_Objects_Of_Type: 20 errors in each of 20 passes. Retail's function raises the same 'unknown filter parameter' error for a name that is no category, property or type (read in the decompile, not seen in a retail run). The count is exact so that any other error blocks again",
+         "ref": "the 2026-12-30 corpus run's space_w0.txt (#1943); StarWarsG.exe 0x540b20; #2348"}
       ]
     },
     "1463042552": {
@@ -103,6 +114,7 @@
   "accept_all": [],
   "not_installed": {
     "_comment": "Corpus mods not installed now (DECISIONS 'Corpus graded on installed mods only', Gabriel 2026-11-18): listed under the matrix, not graded; an entry whose mod is installed again is ignored (the runner says so).",
+    "1770851727": {"name": "EAW-Remake 4.0", "why": "replaced as a reference by 5.0 (3689306867) and not installed (2026-12-30, #1943); last graded G3 on 2026-12-07 at main 26e96e9b (#700): runs with 0 Lua errors and 4-worker equal, smoke_skirmish 91 of 91, smoke_campaign 112 of 112"},
     "3622043265": {"name": "Thrawn's Revenge (second copy)", "why": "not installed (2026-11-18); mcx8 t06 dropped, reopen on reinstall"},
     "Thrawns_Legacy_HD": {"name": "Thrawn's Legacy HD (local submod of 1125571106)", "why": "not installed: corruption\\Mods is empty (2026-11-18)"},
     "Legeds_ships_transfer": {"name": "Legends ships transfer (local submod of 1125571106)", "why": "not installed: corruption\\Mods is empty (2026-11-18)"},

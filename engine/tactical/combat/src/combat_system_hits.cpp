@@ -452,10 +452,10 @@ void CombatSystem::area_damage(const Projectile& p, Vec3 center, ObjectId direct
             // mcx4 t03 (0x4c7f70 [H], TACTICAL_COMBAT §3.5 steps 4-5): only with Projectile_Blast_Area_Dropoff (and R > 0)
             // is d cut to the victim and the tiered factor applied; without it every victim takes the full blast damage.
             float factor = 1.0f;
-            if (pd.blast_dropoff) {  // cut to the victim's surface [M: retail's segment collision point / 0 inside]
+            if (pd.blast.dropoff) {  // cut to the victim's surface [M: retail's segment collision point / 0 inside]
                 d = d - desc_of(*v).radius;
                 if (d < 0.0f) d = 0.0f;
-                factor = area_falloff(d, R, pd.blast_dropoff_tiers);
+                factor = area_falloff(d, R, pd.blast.dropoff_tiers);
             }
             const float amount = factor * pd.blast_area_damage;
             DamageRequest r;
@@ -468,7 +468,7 @@ void CombatSystem::area_damage(const Projectile& p, Vec3 center, ObjectId direct
             r.projectile_desc = static_cast<int32_t>(p.desc);
             if (v->hp_count == 0) {
                 r.amount = amount;
-                apply_or_queue(r, area_delay_seconds(d, R, cfg_.max_secs_for_ae_delayed_damage), frame);
+                apply_or_queue(r, area_delay_seconds(d, R, pd.blast.max_delay_secs), frame);
             } else {
                 // split equally over live destroyable hardpoints within R (3D), each with its own delay
                 uint32_t n = 0;
@@ -479,7 +479,7 @@ void CombatSystem::area_damage(const Projectile& p, Vec3 center, ObjectId direct
                 }
                 if (n == 0) {  // [L] nothing in reach: the hull takes it
                     r.amount = amount;
-                    apply_or_queue(r, area_delay_seconds(d, R, cfg_.max_secs_for_ae_delayed_damage), frame);
+                    apply_or_queue(r, area_delay_seconds(d, R, pd.blast.max_delay_secs), frame);
                 } else {
                     const float share = amount / static_cast<float>(n);
                     for (uint32_t i = 0; i < v->hp_count; ++i) {
@@ -491,7 +491,7 @@ void CombatSystem::area_damage(const Projectile& p, Vec3 center, ObjectId direct
                         DamageRequest rh = r;
                         rh.amount = share;
                         rh.hardpoint = static_cast<int32_t>(i);
-                        apply_or_queue(rh, area_delay_seconds(dh, R, cfg_.max_secs_for_ae_delayed_damage), frame);
+                        apply_or_queue(rh, area_delay_seconds(dh, R, pd.blast.max_delay_secs), frame);
                     }
                 }
             }

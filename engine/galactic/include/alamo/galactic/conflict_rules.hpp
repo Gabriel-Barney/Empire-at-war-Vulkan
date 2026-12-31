@@ -7,10 +7,20 @@
 #include <utility>
 #include <vector>
 
+#include "alamo/core/file_provider.hpp"
 #include "alamo/galactic/auto_resolve.hpp"
-#include "alamo/galactic/galactic_rules.hpp"
+#include "alamo/galactic/galactic_ids.hpp"
+
+namespace alamo::data {
+class GameDatabase;
+}
+namespace alamo::objects {
+class GameObjectTypes;
+}
 
 namespace alamo::galactic {
+
+struct GalacticRules;
 
 struct ConflictTypeInfo {
     uint64_t categories = 0;                  // CategoryMask
@@ -31,6 +41,10 @@ struct ConflictTypeInfo {
     bool respawn_whole_team = false;
     bool company = false;
     uint32_t unique_space_unit = kNoIndex;  // Unique_Space_Unit (+0x1b50): stands in for the unit in space (0x60c710)
+    // #2147: a company's Company_Transport_Unit, which flies in space battles; kNoIndex when it has none, or one with
+    // Can_Participate_In_Space_Battle No (type +0x2e, 0x2a00b0 [H]).
+    uint32_t space_transport = kNoIndex;
+    float toughness = 0.0f;  // Tactical_Health + Shield_Points: the start ship with the most is the flagship (0x2a00b0 [H])
     std::vector<std::pair<uint32_t, int32_t>> members;  // Squadron_Units / Company_Units: (type, count), first-seen order
     // #193: Starting_Spawned_Units_Tech_0..5, (type, count) in list order (repeated tags appended), per tech slot.
     std::array<std::vector<std::pair<uint32_t, int32_t>>, 6> spawned;

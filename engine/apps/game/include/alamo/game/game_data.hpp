@@ -24,22 +24,20 @@
 #include "alamo/game/skirmish_rules.hpp"  // AI types, default forces, map planet type (shared with alamo_headless)
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
-#include "alamo/sim/battle_catalog.hpp"
 #include "alamo/sim/battle_settings.hpp"  // #1515
 #include "alamo/vfs/mod_environment.hpp"
 #include "alamo/vfs/mod_registry.hpp"
 
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
 #include "alamo/ai/ai_definitions.hpp"
 #include "alamo/ai/galactic_ai.hpp"
 #include "alamo/ai/perception_equations.hpp"
-#endif
 
 namespace alamo::galactic {
 struct GalacticSetup;
 }
 
 namespace alamo::sim {
+class BattleCatalog;
 struct TacticalAiSetup;
 }
 
@@ -51,23 +49,22 @@ namespace alamo::game {
 
 // AI data shared by the galactic AI (A2) and the tactical AI (A1): definitions, perception equations, plan
 // scripts, difficulty adjustments, per-type AI facts. Loaded once with the game data (VFS only).
-struct AiData;
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
 struct AiData {
     ai::AiDefinitions defs;
     ai::EquationSet equations;
     std::vector<std::string> plan_files;                 // galactic plan scripts (ai::list_plan_files)
     std::vector<ai::GalacticAiDifficulty> difficulties;
     std::vector<ai::GalacticAiTypeInfo> type_info;
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     // A1: the tactical AI of AI players in battles (plans per mode, difficulties); setup points at defs / equations.
     std::shared_ptr<sim::TacticalAiSetup> tactical;
-#endif
 };
-#endif
 // resolve_ai_type: alamo/game/skirmish_rules.hpp.
 
 struct GameData {
+    GameData();
+    ~GameData();
+    GameData(GameData&&);
+    GameData& operator=(GameData&&);
     void enable_live_play_modes();
     std::string root;                      // game folder (FoC "corruption") or synthetic data folder
     std::unique_ptr<FileProvider> files;   // the ModEnvironment for real data, DirectoryProvider for synthetic data
@@ -80,8 +77,8 @@ struct GameData {
     galactic::GalacticRules rules;
     galactic::ConflictRules crules;
     std::unique_ptr<sim::BattleCatalog> catalog;
-    std::shared_ptr<AiData> ai;  // null: no AI data / built without engine/ai galactic AI
-    // Faction.Basic_AI (ai::load_faction_basic_ai: upper-case faction name -> AIPlayerType; empty without engine/ai).
+    std::shared_ptr<AiData> ai;  // null: no AI data
+    // Faction.Basic_AI (ai::load_faction_basic_ai: upper-case faction name -> AIPlayerType).
     std::map<std::string, std::string> basic_ai;
     // Faction Space_ / Land_Skirmish_AI_Default_Forces (SKIRMISH_SETUP §2 step 4) as written, per upper-case faction
     // name (FactionFiles.xml order; the last definition with a list wins, as alamo_headless's skirmish host).
@@ -100,6 +97,7 @@ struct GameData {
     // one descriptor per mounted mod folder, Vfs::mod_dirs() order (ModEnvironment::mounted(): name, version,
     // content hash, game tag). Saves store them; nothing in gameplay reads them.
     std::vector<vfs::ModDescriptor> mods;
+    std::string mod_list() const;
     // #1515: the host's battle settings (BattleConfig::settings) every session built on this data gives its battles: alamo_game
     // sets its live-play modes here (and AiData::tactical's amortize_ai); the defaults elsewhere. Not saved: a load takes
     // the host's again.

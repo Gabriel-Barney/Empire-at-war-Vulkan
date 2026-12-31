@@ -29,6 +29,7 @@
 #include "alamo/ui/input.hpp"
 #include "alamo/ui/picking.hpp"
 #include "alamo/ui/tactical_hud.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "hud_test_data.hpp"
 #ifdef ALAMO_UI_HAVE_VFS
@@ -183,27 +184,30 @@ void test_canvas() {
 }
 
 void test_components() {
-    const ComponentTable t = hud_test::load_table();
-    CHECK(t.size() == 16);  // duplicate st_health replaced in place
-    const CommandBarComponent* b = t.get("ST_BRACKET_SMALL");
-    CHECK(b && b->type == ComponentType::TextButton && b->no_shell && b->has_color && b->color == (Rgba8{0, 255, 0, 255}));
-    CHECK(b && b->icon_alternate_texture.size() == 2 && b->icon_alternate_texture[1] == "i_icon_select_small_r.tga");
-    const CommandBarComponent* h = t.get("st_health");
-    CHECK(h && t.find("st_health") == 4 && h->bar_overlay.size() == 2 && h->smooth_bar && h->max_bar_level == 10);
-    const CommandBarComponent* s = t.get("i_main_skirmish");
-    CHECK(s && s->type == ComponentType::Shell && s->model_name == "i_tactical_controls.alo" && s->hidden &&
-          s->model_offset_x && s->model_offset_y);
-    const CommandBarComponent* g = t.get("st_control_group");
-    CHECK(g && g->font_point_size == 9.0f && near(g->text_offset.y, -32) && g->text_outline && g->has_text_color);
-    const CommandBarComponent* r = t.get("radar");
-    CHECK(r && r->has_size && near(r->size.x, 171) && near(r->size.y, 175));
-    const CommandBarComponent* tb = t.get("tooltip_back");  // tag-named form
-    CHECK(tb && tb->base_layer == 10);
-    const CommandBarComponent* ss = t.get("s_select_00");
-    CHECK(ss && ss->tooltip_text.size() == 2 && ss->blank_texture.size() == 2 && ss->raw_value("group") == "Tactical_Selection");
-    CHECK(t.find("missing") == -1);
+    if (alamo::test::run_synthetic_part()) {
+        const ComponentTable t = hud_test::load_table();
+        CHECK(t.size() == 16);  // duplicate st_health replaced in place
+        const CommandBarComponent* b = t.get("ST_BRACKET_SMALL");
+        CHECK(b && b->type == ComponentType::TextButton && b->no_shell && b->has_color && b->color == (Rgba8{0, 255, 0, 255}));
+        CHECK(b && b->icon_alternate_texture.size() == 2 && b->icon_alternate_texture[1] == "i_icon_select_small_r.tga");
+        const CommandBarComponent* h = t.get("st_health");
+        CHECK(h && t.find("st_health") == 4 && h->bar_overlay.size() == 2 && h->smooth_bar && h->max_bar_level == 10);
+        const CommandBarComponent* s = t.get("i_main_skirmish");
+        CHECK(s && s->type == ComponentType::Shell && s->model_name == "i_tactical_controls.alo" && s->hidden &&
+              s->model_offset_x && s->model_offset_y);
+        const CommandBarComponent* g = t.get("st_control_group");
+        CHECK(g && g->font_point_size == 9.0f && near(g->text_offset.y, -32) && g->text_outline && g->has_text_color);
+        const CommandBarComponent* r = t.get("radar");
+        CHECK(r && r->has_size && near(r->size.x, 171) && near(r->size.y, 175));
+        const CommandBarComponent* tb = t.get("tooltip_back");  // tag-named form
+        CHECK(tb && tb->base_layer == 10);
+        const CommandBarComponent* ss = t.get("s_select_00");
+        CHECK(ss && ss->tooltip_text.size() == 2 && ss->blank_texture.size() == 2 && ss->raw_value("group") == "Tactical_Selection");
+        CHECK(t.find("missing") == -1);
+    }
 
     // Real data: ALAMO_FOC_DATA with Data\XML\CommandBarComponent*.xml.
+    if (!alamo::test::run_retail_part()) return;
     if (const char* root = std::getenv("ALAMO_FOC_DATA")) {
         std::string err;
 #ifdef ALAMO_UI_HAVE_VFS
@@ -773,23 +777,26 @@ void render_font_sample(const std::string& path, const std::vector<std::tuple<st
 }
 
 void test_game_fonts() {
-    // Embedded sfnt blobs are found between arbitrary bytes; a bogus 00 01 00 00 header is rejected.
-    const std::vector<uint8_t> font = make_test_sfnt(u"Test Family Bold", u"TestFamily-Bold");
-    std::vector<uint8_t> blob(37, 0xCC);
-    blob.insert(blob.end(), {0, 1, 0, 0, 0, 5, 0, 64, 0, 2, 0, 16});  // header only, no table directory
-    blob.insert(blob.end(), 64, 0x11);
-    const size_t at = blob.size();
-    blob.insert(blob.end(), font.begin(), font.end());
-    blob.insert(blob.end(), 29, 0xEE);
-    const std::vector<TrueTypeFontInfo> found = find_truetype_fonts(blob.data(), blob.size());
-    CHECK(found.size() == 1);
-    if (found.size() == 1) {
-        CHECK(found[0].offset == at && found[0].size == font.size());
-        CHECK(found[0].family == "Test Family Bold" && found[0].full_name == "TestFamily-Bold" && found[0].weight == 400);
+    if (alamo::test::run_synthetic_part()) {
+        // Embedded sfnt blobs are found between arbitrary bytes; a bogus 00 01 00 00 header is rejected.
+        const std::vector<uint8_t> font = make_test_sfnt(u"Test Family Bold", u"TestFamily-Bold");
+        std::vector<uint8_t> blob(37, 0xCC);
+        blob.insert(blob.end(), {0, 1, 0, 0, 0, 5, 0, 64, 0, 2, 0, 16});  // header only, no table directory
+        blob.insert(blob.end(), 64, 0x11);
+        const size_t at = blob.size();
+        blob.insert(blob.end(), font.begin(), font.end());
+        blob.insert(blob.end(), 29, 0xEE);
+        const std::vector<TrueTypeFontInfo> found = find_truetype_fonts(blob.data(), blob.size());
+        CHECK(found.size() == 1);
+        if (found.size() == 1) {
+            CHECK(found[0].offset == at && found[0].size == font.size());
+            CHECK(found[0].family == "Test Family Bold" && found[0].full_name == "TestFamily-Bold" && found[0].weight == 400);
+        }
+        CHECK(find_truetype_fonts(font.data(), font.size() - 8).empty());  // truncated table -> rejected
+        CHECK(!find_game_font("TestFamily-Bold"));
     }
-    CHECK(find_truetype_fonts(font.data(), font.size() - 8).empty());  // truncated table -> rejected
-    CHECK(!find_game_font("TestFamily-Bold"));
 
+    if (!alamo::test::run_retail_part()) return;
     const char* foc = std::getenv("ALAMO_FOC_DATA");
     if (!foc) {
         std::printf("game fonts: skipped (ALAMO_FOC_DATA not set)\n");
@@ -1296,6 +1303,32 @@ void test_world() {
         fleet.erase(fleet.begin());
         assign_unit_icons(fleet, links);
         CHECK(fleet[0].id == 11u && fleet[0].unit_icon && near(fleet[0].icon_anchor.x, 120.0f, 1e-3f));
+        // #2276 (0x311ab0 [H]): an enemy squadron's icon and bar are gone once every member is in the fog, and stay while one
+        // is seen. The player's own always show.
+        const auto icons = [&](int32_t owner, uint32_t seen) {
+            std::vector<HudUnit> squad(fleet.begin(), fleet.begin() + 3);
+            for (HudUnit& m : squad) {
+                m.owner = owner;
+                m.fog_hidden = m.id != seen;
+            }
+            assign_unit_icons(squad, links);
+            HudDrawList dl7;
+            wh.build(ctx, squad, icon_types, empty_atlas, fonts, dl7, nullptr);
+            return std::pair(wh.stats().unit_icons, dl7.items(0, HudList::Alpha).size());
+        };
+        CHECK(icons(5, 0) == std::pair(0u, size_t{0}));
+        CHECK(icons(5, 13).first == 1);
+        CHECK(icons(ctx.local_player, 0).first == 1);
+        // 0x31de70 [H]: nor does a selected or hovered object keep its brackets and bars in the fog.
+        HudUnit target = plain;
+        target.owner = 5;
+        target.selected = target.hovered = true;
+        for (const bool fogged : {false, true}) {
+            target.fog_hidden = fogged;
+            HudDrawList dl8;
+            wh.build(ctx, std::span<const HudUnit>(&target, 1), types, empty_atlas, fonts, dl8, nullptr);
+            CHECK((wh.stats().brackets + wh.stats().bars == 0) == fogged);
+        }
     }
     // Fly-text: projected, rising, expiring.
     const HudCanvas cv = HudCanvas::make(1024, 768);
@@ -2152,7 +2185,7 @@ void test_tactical_hud() {
         hud.build(fr, units, types);
         const auto& g = hud.panel_groups();
         CHECK(g.size() == 2 && g[0].type == 1 && g[0].ids == (std::vector<uint32_t>{10, 11}) && g[1].ids == (std::vector<uint32_t>{13}));
-        CHECK(g.size() == 2 && near(g[0].health, 0.375f));
+        CHECK(g.size() == 2 && g[0].cards == 2 && g[0].health < 0.0f && near(g[1].health, 1.0f));  // two slots: the pair is one "x2" card
         CHECK(hud.stats().panel_slots == 2 && hud.stats().world.brackets == 3 && hud.stats().radar_blips == 4);
         CHECK(hud.stats().radar_grid_lines == 50);  // #1021: the backdrop grid, 25 + 25 lines
         // Hit test at the first portrait -> s_select_00; a click there selects that group.
@@ -2295,15 +2328,19 @@ void test_tactical_panels() {
           hud_thousands(1234567) == U"1,234,567" && hud_thousands(0) == U"0");
     // #47 t08 (0x3e6dc0 [H]): the battle credits text is "$ " and the grouped whole credits, set each HUD frame (no tick).
     {  // #1021 radar_grid_quads: a 175 x 175 radar at (100, 50), 2 canvas units per pixel: 25 columns 7 units apart from the
-       // left edge and 25 rows from the top edge, each one pixel (2 units) wide, white at alpha 55 on the white page.
+       // left edge and 25 rows from the top edge, each one pixel (2 units) wide, white on the white page. #2247: a line is
+       // one texel (7 / 32 units) of alpha 55, so a pixel of 2 units shows 55 x 0.109.
         const std::vector<HudQuad> g = radar_grid_quads({100.0f, 50.0f}, {175.0f, 175.0f}, 2.0f, 2.0f);
         CHECK(g.size() == 50);
         if (g.size() == 50) {
             CHECK(near(g[0].min.x, 12.5f) && near(g[0].max.x, 14.5f) && near(g[0].min.y, -37.5f) && near(g[0].max.y, 137.5f));
             CHECK(near(g[1].min.x, 19.5f) && near(g[24].min.x, 12.5f + 24.0f * 7.0f));
             CHECK(near(g[25].max.y, 137.5f) && near(g[25].min.y, 135.5f) && near(g[26].max.y, 130.5f) && near(g[49].min.x, 12.5f));
-            CHECK(g[0].color == (Rgba8{255, 255, 255, 55}) && g[0].page == kHudPageWhite && g[49].color == g[0].color);
+            CHECK(g[0].color == (Rgba8{255, 255, 255, 6}) && g[0].page == kHudPageWhite && g[49].color == g[0].color);
         }
+        // a texel of two pixels keeps its width and the texture's alpha
+        const std::vector<HudQuad> wide = radar_grid_quads({0.0f, 0.0f}, {1600.0f, 1600.0f}, 1.0f, 1.0f);
+        CHECK(wide.size() == 50 && near(wide[0].max.x - wide[0].min.x, 2.0f) && wide[0].color == (Rgba8{255, 255, 255, 55}));
         CHECK(radar_grid_quads({0.0f, 0.0f}, {0.0f, 10.0f}, 1.0f, 1.0f).empty());
     }
     CHECK(hud_credits_text(13000) == U"$ 13,000" && hud_credits_text(0) == U"$ 0" && hud_credits_text(-1250) == U"$ -1,250");
@@ -2620,6 +2657,90 @@ void test_tactical_cohesion_line() {
     CHECK(acts.empty() && hud.draw_list().digest() == plain);
 }
 
+// #2282 (0x31b590 / 0x30e660 / 0x30da30 [H], retail pictures F0 / X0): the command bar has one card per selected unit, and a squadron
+// is one unit. The cards stand in blocks by first ability, two to a column, with the ability's button over the block's middle.
+void test_selection_cards() {
+    // Types: 0 corvette (ability 5), 1 fighter, 2 its squadron (ability 9, then 12), 3 plain ship, 4 a team of single cards.
+    std::vector<HudTypeInfo> types(5);
+    types[0].ability_slots[0] = 5;
+    types[2].ability_slots[0] = 9;
+    types[2].ability_slots[1] = 12;
+    types[2].icon_name = "i_squadron.tga";
+    types[4].homogeneous = false;
+    std::vector<HudUnit> units;
+    const auto add = [&](uint32_t id, uint32_t type, uint32_t team = 0, uint32_t team_type = 0) {
+        HudUnit& u = units.emplace_back();
+        u.id = id;
+        u.type = type;
+        u.owner = 0;
+        u.selected = true;
+        u.shield = 0.5f;
+        u.team = team;
+        u.team_type = team_type;
+        return &u;
+    };
+    add(20, 3);
+    for (uint32_t i = 0; i < 3; ++i) add(21 + i, 1, 90, 2)->health = 1.0f - 0.5f * static_cast<float>(i);
+    for (uint32_t i = 0; i < 3; ++i) add(24 + i, 1, 91, 2);
+    add(27, 0);
+    add(28, 0);
+    add(29, 0);
+    std::vector<uint32_t> recharging;
+    HudProviders providers;
+    providers.abilities = [&](const SelectedGroup& g, std::vector<HudAbility>& out) {
+        const auto give = [&](uint8_t type) {
+            HudAbility a;
+            a.ability_type = type;
+            a.recharge = std::find(recharging.begin(), recharging.end(), g.ids.front()) != recharging.end() ? 0.5f : 1.0f;
+            out.push_back(a);
+        };
+        const uint32_t id = g.ids.front();
+        if (id >= 27) give(5);
+        else if (id >= 21) for (const uint8_t type : {uint8_t{9}, uint8_t{12}, uint8_t{30}}) give(type);
+    };
+    using Ids = std::vector<uint32_t>;
+    SelectionCards c = selection_cards(units, types, providers, 24);
+    // Block 0 (no ability): the plain ship. Block 5: three corvettes in two columns. Block 9: the two squadrons.
+    CHECK(c.slots.size() == 8 && c.blocks.size() == 3 && c.ids.size() == 10);
+    if (c.slots.size() != 8 || c.blocks.size() != 3) return;
+    CHECK(c.slots[0].ids == Ids{20} && c.slots[1].ids.empty() && c.slots[2].ids == Ids{27} && c.slots[4].ids == Ids{29} &&
+          c.slots[5].ids.empty());
+    CHECK(c.slots[6].type == 2 && c.slots[6].ids == (Ids{21, 22, 23}) && c.slots[7].ids == (Ids{24, 25, 26}));
+    CHECK(c.slots[6].health == 0.5f && c.slots[6].shield < 0.0f && c.slots[2].shield == 0.5f);  // the mean; no shield for a team
+    CHECK(c.blocks[1].first_column == 1 && c.blocks[1].last_column == 2 && c.blocks[2].first_column == 3 && c.blocks[2].last_column == 3);
+    // Buttons: ability 5 over columns 1..2 (place 3); 9 and 12 as a pair over column 3 (places 6, 7), moved left.
+    CHECK(c.buttons.size() == 3 && c.buttons[0].ability.ability_type == 5 && c.buttons[0].place == 3 && c.buttons[0].shift == 0.0f &&
+          c.buttons[0].users == (Ids{27, 28, 29}));
+    CHECK(c.buttons.size() == 3 && c.buttons[1].place == 6 && c.buttons[2].place == 7 && c.buttons[2].ability.ability_type == 12 &&
+          c.buttons[1].shift == -14.0f && c.buttons[2].shift == -14.0f && c.buttons[2].users.size() == 6);
+    // The third ability has no button, but the hotkeys know it.
+    CHECK(c.abilities.size() == 4 && c.abilities[2].ability.ability_type == 30 && c.abilities[2].users.size() == 6);
+    // Clicks: a card among several blocks takes its block; Shift takes its unit out; with one block it is the unit alone.
+    CHECK(card_select_ids(c, 2, false, false) == (Ids{27, 28, 29}));
+    CHECK(card_select_ids(c, 6, true, false) == (Ids{20, 24, 25, 26, 27, 28, 29}));
+    const std::vector<HudUnit> all = units;
+    units.erase(units.begin(), units.begin() + 7);
+    CHECK(card_select_ids(selection_cards(units, types, providers, 24), 1, false, false) == Ids{28});
+    units = all;
+
+    // Too few slots (8 needed): the largest group folds into one "x3" card without bars, then the next.
+    c = selection_cards(units, types, providers, 6);
+    CHECK(c.slots.size() == 6 && c.slots[2].cards == 3 && c.slots[2].ids == (Ids{27, 28, 29}) && c.slots[2].health < 0.0f &&
+          c.slots[2].shield < 0.0f && c.slots[4].cards == 1);
+    // A recharging unit does not share a card with the ready ones of its type.
+    recharging = {27};
+    units.erase(units.begin(), units.begin() + 7);
+    add(30, 0);
+    c = selection_cards(units, types, providers, 2);
+    CHECK(c.slots.size() == 2 && c.slots[0].cards == 1 && c.slots[0].ids == Ids{27} && c.slots[1].cards == 3);
+    // Is_Homogeneous No: every member has its own card.
+    units.clear();
+    add(40, 3, 95, 4);
+    add(41, 3, 95, 4);
+    c = selection_cards(units, types, providers, 24);
+    CHECK(c.slots.size() == 2 && c.slots[0].type == 3 && c.slots[0].shield == 0.5f);
+}
+
 // #157 (docs/DECISIONS.md "Fleet and ship names"): a named ship has its own selection portrait, and that portrait's
 // tooltip is its name; unnamed ships of its type share one portrait without a tooltip. Without names the panel is as before.
 void test_tactical_named_portraits() {
@@ -2661,6 +2782,8 @@ void test_tactical_named_portraits() {
 }  // namespace
 
 int run_stage2_tests();  // test_hud_stage2.cpp
+
+namespace {
 
 // #2004: art the data names but the loaded atlas lacks draws nothing and is reported once. The white stand-in is for
 // quads without art and for a HUD without an atlas.
@@ -2811,6 +2934,33 @@ void test_world_unit_icon_markers() {
             CHECK(r.frame_own && !r.bar && !r.flag && wh.stats().unit_icons == 1);
         }
     }
+    {  // #2282 (0x31de70 [H], retail picture X0): a selected squadron in space has its icon and no bar per fighter; its control
+       // group's digit is the grab bar's text, at Text_Offset from the icon's centre.
+        const auto doc2 = data::XmlDocument::parse(R"(<CommandBarComponents><CommandBarComponent Name="st_grab_bar"><Type>TextButton</Type>
+          <Text_Offset>-10 -6</Text_Offset></CommandBarComponent></CommandBarComponents>)", "digit.xml");
+        ComponentTable digit;
+        digit.parse(doc2.root());
+        WorldHud space;
+        space.bind(digit);
+        HudUnit squad[3] = {u, u, u};
+        for (uint32_t i = 0; i < 3; ++i) {
+            squad[i].id = 7 + i;
+            squad[i].selected = true;
+            squad[i].unit_icon = i == 0;
+            squad[i].control_group = 1;
+            squad[i].team = 90;
+        }
+        HudDrawList dl;
+        space.build(ctx, squad, types, atlas, fonts, dl, nullptr);
+        CHECK(space.stats().unit_icons == 1 && space.stats().bars == 0 && space.stats().brackets == 0 && space.stats().group_numbers == 1);
+        const auto text = dl.items(0, HudList::Text);
+        CHECK(!text.empty());
+        if (!text.empty()) CHECK(0.5f * (text[0].min.x + text[0].max.x) < at.x);
+        types[0].hide_health_bar = false;  // whatever the fighter's type says
+        space.build(ctx, squad, types, atlas, fonts, dl, nullptr);
+        CHECK(space.stats().bars == 0);
+        types[0].hide_health_bar = true;
+    }
     // #1781: the authored grab bar is tinted by owner, with an independent hover or selected frame.
     const auto frame_doc = data::XmlDocument::parse(R"(<CommandBarComponents>
       <CommandBarComponent Name="st_grab_bar"><Type>TextButton</Type>
@@ -2944,31 +3094,40 @@ void test_world_unit_icon_markers() {
     }
 }
 
-int main() {
-    test_canvas();
-    test_components();
-    test_atlas_text();
-    test_pseudo_localize();
-    test_layout();
-    test_draw_list();
-    test_text();
-    test_component_font_bold();
-    test_game_fonts();
-    test_world();
-    test_reinforce_regions();
-    test_world_status_icons();  // #475
-    test_missing_atlas_art();  // #2004
-    test_world_unit_icon_markers();  // #1148
-    test_record_bars_1121();
-    test_world_ability_icons();  // #476
-    test_routing();
-    test_tactical_hud();
-    test_tactical_hud_fleet_groups();  // #174
-    test_tactical_hud_fleet_outline();  // #178
-    test_tactical_panels();
-    test_tactical_cohesion_line();  // #597
-    test_tactical_named_portraits();  // #157
-    g_fail += run_stage2_tests();
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_ui_hud_tests") {
+    const bool do_syn = alamo::test::run_synthetic_part();
+    const bool do_retail = alamo::test::run_retail_part();
+    if (do_syn) test_canvas();
+    if (do_syn || do_retail) test_components();
+    if (do_syn) {
+        test_atlas_text();
+        test_pseudo_localize();
+        test_layout();
+        test_draw_list();
+        test_text();
+        test_component_font_bold();
+    }
+    if (do_syn || do_retail) test_game_fonts();
+    if (do_syn) {
+        test_world();
+        test_reinforce_regions();
+        test_world_status_icons();  // #475
+        test_missing_atlas_art();  // #2004
+        test_world_unit_icon_markers();  // #1148
+        test_record_bars_1121();
+        test_world_ability_icons();  // #476
+        test_routing();
+        test_tactical_hud();
+        test_tactical_hud_fleet_groups();  // #174
+        test_tactical_hud_fleet_outline();  // #178
+        test_tactical_panels();
+        test_tactical_cohesion_line();  // #597
+        test_tactical_named_portraits();  // #157
+        test_selection_cards();  // #2282
+    }
+    if (do_syn || do_retail) g_fail += run_stage2_tests();
     if (g_fail) {
         std::printf("alamo_ui_hud_tests: %d failure(s)\n", g_fail);
         return 1;

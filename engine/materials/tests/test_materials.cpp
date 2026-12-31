@@ -1673,28 +1673,33 @@ void test_vanilla(const char* root) {
 }  // namespace
 
 int main() {
-    test_layouts();
-    test_defaults_and_keys();
-    test_phase_material_resolution();
-    test_fade_and_alpha_test();
-    test_samplers();
-    test_fixed_function();
-    test_params();
-    test_spirv_registry();
-    test_review_regressions();
-    test_per_draw();
-    test_hardening();
-    test_default_effect_and_order();
-    test_shader_issues();
-    test_fx_sources();
-    if (const char* root = std::getenv("ALAMO_FOC_DATA")) {
+    if (::alamo::test::run_synthetic_part()) {
+        test_layouts();
+        test_defaults_and_keys();
+        test_phase_material_resolution();
+        test_fade_and_alpha_test();
+        test_samplers();
+        test_fixed_function();
+        test_params();
+        test_spirv_registry();
+        test_review_regressions();
+        test_per_draw();
+        test_hardening();
+        test_default_effect_and_order();
+        test_shader_issues();
+        test_fx_sources();
+    }
+    if (::alamo::test::run_retail_part()) {
+        if (const char* root = std::getenv("ALAMO_FOC_DATA")) {
 #ifdef ALAMO_MATERIALS_HAVE_VFS
-        test_vanilla(root);
+            test_vanilla(root);
 #else
-        std::printf("  ALAMO_FOC_DATA set but built without alamo_vfs: vanilla sweep skipped\n");
+            (void)root;
+            std::printf("  ALAMO_FOC_DATA set but built without alamo_vfs: vanilla sweep skipped\n");
 #endif
-    } else {
-        std::printf("  ALAMO_FOC_DATA not set: vanilla FXO sweep skipped\n");
+        } else {
+            std::printf("  ALAMO_FOC_DATA not set: vanilla FXO sweep skipped\n");
+        }
     }
     if (g_fail) {
         std::printf("alamo_materials_tests: %d failure(s)\n", g_fail);

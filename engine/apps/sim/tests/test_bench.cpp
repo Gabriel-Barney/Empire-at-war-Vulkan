@@ -10,6 +10,7 @@
 #include "alamo/sim/bench_json.hpp"
 #include "alamo/sim/bench_scenario.hpp"
 #include "alamo/sim/bench_stats.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 namespace bench = alamo::sim::bench;
@@ -310,15 +311,18 @@ static void test_json() {
     CHECK(p.at("scenario.version") && near(p.at("scenario.version")->as_number(), 4));
     CHECK(p.at("scenario.missing") == nullptr && p.at("name.x") == nullptr);
     CHECK(p.find("ok")->as_bool() && p.find("none")->is_null() && p.find("objs")->items().size() == 1);
-    CHECK(bench::Json::parse("{\"u\": \"\\u0041\\u00e9\", \"e\": 1e3}", p, &err) && p.find("u")->as_string() == "A?" &&
+    CHECK(bench::Json::parse("{\"u\": \"\\u0041\\u00e9\", \"e\": 1e3}", p, &err) && p.find("u")->as_string() == "A\xC3\xA9" &&
           near(p.find("e")->as_number(), 1000));
+    CHECK(bench::Json::parse("\"\\ud83d\\ude80\\u20ac\"", p, &err) && p.as_string() == "\xF0\x9F\x9A\x80\xE2\x82\xAC");
+    CHECK(!bench::Json::parse("\"\\ud83d\"", p, &err) && !bench::Json::parse("\"\\ude80\"", p, &err));
+    CHECK(!bench::Json::parse("\"\\u12\"", p, &err) && !bench::Json::parse("\"\\u12g4\"", p, &err));
     CHECK(!bench::Json::parse("{\"a\": }", p, &err));
     CHECK(!bench::Json::parse("{\"a\": 1} x", p, &err) && err.find("trailing") != std::string::npos);
     CHECK(!bench::Json::parse("[1, 2", p, &err));
     CHECK(!bench::Json::parse("\"abc", p, &err));
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_sim_bench_tests") {
     test_manifest();
     test_format2();
     test_camera();

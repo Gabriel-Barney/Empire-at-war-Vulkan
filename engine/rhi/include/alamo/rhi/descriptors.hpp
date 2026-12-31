@@ -126,7 +126,8 @@ public:
     DescriptorAllocator(const DescriptorAllocator&) = delete;
     DescriptorAllocator& operator=(const DescriptorAllocator&) = delete;
 
-    bool init(Context& ctx, const DescriptorPoolRatios& ratios = {});
+    // name: a string literal, the debug name of every set.
+    bool init(Context& ctx, const DescriptorPoolRatios& ratios = {}, const char* name = nullptr);
     void shutdown();
     // VK_NULL_HANDLE on failure. A layout that does not fit an *empty* pool of these ratios (a
     // descriptor type with a zero ratio, more descriptors than one pool holds) fails without
@@ -143,8 +144,12 @@ private:
     VkDescriptorPool new_pool();
     Context* ctx_ = nullptr;
     DescriptorPoolRatios ratios_{};
+    const char* name_ = nullptr;
     std::vector<VkDescriptorPool> pools_;
     std::vector<uint32_t> pool_sets_;  // sets allocated from each pool since its last reset
+    // Only with validation on: the sets to clear the name of before a reset frees them. The layer keeps the name of a freed
+    // set, and a new set has a new handle, so naming every frame's sets would grow without bound (#2198).
+    std::vector<VkDescriptorSet> named_;
     size_t current_ = 0;
     uint64_t failures_ = 0;
     bool logged_never_fit_ = false, logged_exhausted_ = false;

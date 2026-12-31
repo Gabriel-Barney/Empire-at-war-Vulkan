@@ -93,41 +93,15 @@ std::string GameAudioHost::intro_speech_pick(FactionFieldList fields, const Intr
     return std::string(single_field(fields, base));
 }
 
-GameAudioHost::IntroGate GameAudioHost::intro_speech_gate(bool eligible, uint32_t battle_frame, bool cinematic, bool speech_busy) {
-    if (!eligible) return IntroGate::Stop;
-    constexpr uint32_t kIntroDelayFrames = 10u * 30u;  // 10 s x FPS (0x140b0a340 = 30) of mode frames
-    if (cinematic || battle_frame < kIntroDelayFrames || speech_busy) return IntroGate::Wait;
-    return IntroGate::Speak;
-}
-
-std::string GameAudioHost::intro_speech_tick(uint32_t battle_frame, bool eligible, bool cinematic,
-                                             const std::function<bool(IntroSpeechFacts&)>& facts,
-                                             const std::function<bool(std::string_view)>& present) {
-    if (battle_frame < intro_frame_) intro_decided_ = false;  // a new battle (its frames restart)
-    intro_frame_ = battle_frame;
-    if (intro_decided_) return {};
+bool GameAudioHost::say_intro(std::string_view event, bool cinematic) {
     bool busy = false;
 #ifdef ALAMO_GAME_HAVE_AUDIO
     // [M] "the speech queue is not empty" read as: an entry queued or one playing.
     busy = system_ && (system_->speech_queue_size() > 0 || system_->speech_playing());
 #endif
-    const IntroGate g = intro_speech_gate(eligible, battle_frame, cinematic, busy);
-    if (g == IntroGate::Wait) return {};
-    intro_decided_ = true;  // step 3: set before the side test, so a battle without a local side stays silent
-    if (g == IntroGate::Stop) return {};
-    IntroSpeechFacts f;
-    if (!facts || !facts(f)) return {};
-#ifdef ALAMO_GAME_HAVE_AUDIO
-    if (!game_ || !game_data_) return {};
-    const audio::FactionAudio* fa = game_data_->find_faction(game_->local_faction());
-    if (!fa) return {};
-    std::string event = intro_speech_pick(fa->fields, f, present);
+    if (cinematic || busy) return false;
     speech(event);
-    return event;
-#else
-    (void)present;
-    return {};
-#endif
+    return true;
 }
 
 }  // namespace alamo::game

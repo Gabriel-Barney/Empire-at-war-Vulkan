@@ -15,7 +15,6 @@
 #include "alamo/data/game_database.hpp"
 #include "alamo/data/xml_color.hpp"
 #include "alamo/ui/hud_components.hpp"  // utf8_to_utf32
-#include "alamo/ui/load_screen.hpp"
 #include "ui_strings.hpp"
 
 namespace alamo::ui {
@@ -533,6 +532,8 @@ void FrontEnd::show_main_menu() {
     push(kMain);
 }
 
+void FrontEnd::show_skirmish_setup() { go(kSkirmish); }
+
 void FrontEnd::show_pause_menu() {
     in_game_ = true;
     gui_->set_backdrop({});
@@ -725,9 +726,6 @@ void FrontEnd::setup(GuiDialog& d) {
 void FrontEnd::on_cancel(const GuiEvent& e, std::vector<MenuAction>& out) {
     const std::string_view n = e.dialog;
     if (ascii_iequals(n, kMain)) return;  // Esc on the main menu does nothing [port]
-    // #1104: a load dialog has no cancel; LoadScreen owns it until Begin. Closing it here left the battle loaded with the
-    // story never started (no Begin, so no crawl, cinematic or HUD).
-    if (is_load_screen_dialog(n)) return;
     if (ascii_iequals(n, kPause)) {
         close_pause_menu();
         out.push_back(act(MenuAction::Kind::ResumeGame));
@@ -743,8 +741,12 @@ void FrontEnd::on_cancel(const GuiEvent& e, std::vector<MenuAction>& out) {
     }
     // #452 [port] (docs/DECISIONS.md "Front-end and skirmish choices", New Campaign) Esc on the tutorial question closes it
     // (back to the single player menu); it was asked, so it is not asked again.
-    if ((ascii_iequals(n, kQuit) || ascii_iequals(n, kSuggestBox)) && question_ == Question::SuggestTutorial) question_ = Question::None;
-    pop();  // sub-dialogs return to what opened them
+    const bool suggest = question_ == Question::SuggestTutorial && (ascii_iequals(n, kQuit) || ascii_iequals(n, kSuggestBox));
+    if (suggest) question_ = Question::None;
+    // Any other dialog is not the front end's: its owner answers Esc (GameScreens, InfoScreens), or nobody does. Closed here, a
+    // loaded battle never got its Begin (#1104) and the battle results never their Continue (#2272).
+    if (!suggest && !ascii_iequals(n, kQuit) && !ascii_iequals(n, kInGameOptions)) return;
+    pop();  // back to what opened it
     if (ascii_iequals(n, kQuit)) back_to_pause_menu();  // #1095: Esc = No
 }
 

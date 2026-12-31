@@ -39,15 +39,26 @@ public:
     const HudDrawList& draw_list() const { return dl_; }
     int32_t hit_test(int32_t px, int32_t py) const { return topmost_hit(hits_, canvas_, px, py); }
 
-protected:
-    void hit(int32_t component, uint32_t layer, Vec2f center, Vec2f size, uint32_t slot = 0,
-             const ComponentPlacement* from = nullptr);
-    Vec2f component_size(uint32_t component, const ComponentPlacement& p) const;
-    int32_t font_of(int32_t component, float fallback_points = 0.0f) const;
+    // A panel draws this control itself, outside the common component pass.
+    int32_t reserve_component(std::string_view name);
+    const TextDatabase* text_database() const { return text_; }
     // A TextButton away from the shells that is as wide as its caption: tactical_sell, g_ground_sell. A zero size: no font.
     Vec2f text_button_size(int32_t component, std::u32string_view caption) const;
     void draw_text_button(int32_t component, std::u32string_view caption, Vec2f center, Vec2f size, bool disabled = false,
                           std::optional<Rgba8> color = {});  // color: instead of the component's Text_Color
+
+    // Synthetic controls keep their identities across frames, even when another panel disappears.
+    int32_t allocate_hit_id() { return next_hit_++; }
+    HudDrawList& drawing() { return dl_; }
+    FontCache& fonts() { return *fonts_; }
+    const TextureAtlas& atlas() const { return *atlas_; }
+    const ComponentTable& components() const { return *table_; }
+    void hit(int32_t component, uint32_t layer, Vec2f center, Vec2f size, uint32_t slot = 0,
+             const ComponentPlacement* from = nullptr);
+    int32_t font_of(int32_t component, float fallback_points = 0.0f) const;
+
+protected:
+    Vec2f component_size(uint32_t component, const ComponentPlacement& p) const;
     // The Game Paused banner: pause_shell with its caption (text_attack) and the Resume Game button (attack_button).
     struct PauseBanner {
         int32_t shell = -1, text = -1, resume = -1;
@@ -73,6 +84,7 @@ protected:
 
 private:
     Mode mode_;
+    int32_t next_hit_ = 0;
 };
 
 }  // namespace alamo::ui

@@ -1,5 +1,8 @@
 // alamo_core unit tests (no framework; returns non-zero on failure).
+#include <atomic>
+#include <barrier>
 #include <cctype>
+#include <thread>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -23,12 +26,15 @@
 #include "alamo/core/log.hpp"
 #include "alamo/core/galaxy.hpp"
 #include "alamo/core/hash.hpp"
+#include "alamo/core/heartbeat.hpp"
 #include "alamo/core/parallel.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/core/x86_int.hpp"
 #include "alamo/core/frames.hpp"
 #include "alamo/core/utf8.hpp"
 #include "alamo/core/run_coverage.hpp"
+#include "alamo/core/visual_log.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -201,7 +207,7 @@ static void test_remove_all_long_safety(const std::filesystem::path& tmp) {
 // volatile inputs keep the checks at run time (the compiler cannot fold an out-of-range cast it might treat as UB).
 // #144 (core/type_remap.hpp): no scope reads an index as itself; a scope maps it by the saved list, keeps "none" (u32
 // 0xFFFFFFFF, i32 -1), fails the reader on a gone type or an index past the saved list, and nests.
-void test_type_remap() {
+static void test_type_remap() {
     using namespace alamo;
     const std::vector<std::string> saved{"A", "B", "C"}, now{"C", "X", "A"};
     const std::vector<uint32_t> map = build_type_remap(saved, now);
@@ -230,7 +236,7 @@ void test_type_remap() {
     CHECK(active_type_remap() == nullptr && remap_type_index(1) == 1);
 }
 
-void test_x86_int() {
+static void test_x86_int() {
     static_assert(alamo::trunc_i32(2.9f) == 2 && alamo::trunc_i32(-2.9f) == -2);
     static_assert(alamo::trunc_i32(99999999999.0f) == INT32_MIN && alamo::dec_wrap(INT32_MIN) == INT32_MAX);
     volatile float big = 99999999999.0f, neg = -3.0e10f, edge = 2147483648.0f, low = -2147483648.0f, zero = 0.0f;
@@ -251,7 +257,7 @@ void test_x86_int() {
 
 // data-driven seconds -> frames, one function per rounding form, with the x86 range behaviour on both compilers
 // (negative, NaN, 2^32 and in-range values; float and double). In range each is the plain cast of its rounding.
-void test_frames() {
+static void test_frames() {
     using alamo::frames_ceil;
     using alamo::frames_round;
     using alamo::frames_trunc;
@@ -290,7 +296,7 @@ void test_frames() {
 
 // #1666: run coverage counts only while a Recording is in scope; a live source is read by snapshot() and added once
 // more by detach(); the document lists its tables in key order.
-void test_run_coverage() {
+static void test_run_coverage() {
     namespace cov = alamo::coverage;
     CHECK(cov::recorder() == nullptr);
     {
@@ -323,7 +329,7 @@ void test_run_coverage() {
     CHECK(cov::recorder() == nullptr && cov::shared_recorder() == nullptr);
 }
 
-void test_utf8() {  // #138: the shared well-formedness rule (core/utf8.hpp)
+static void test_utf8() {  // #138: the shared well-formedness rule (core/utf8.hpp)
     using alamo::utf8_sequence;
     using alamo::utf8_valid;
     char32_t cp = 0;
@@ -346,7 +352,7 @@ void test_utf8() {  // #138: the shared well-formedness rule (core/utf8.hpp)
     static_assert(!utf8_valid("ab\xFF") && !utf8_valid("\xED\xBF\xBF"));
 }
 
-void test_recent_log_lines() {  // #1962: what a report of a lost GPU quotes
+static void test_recent_log_lines() {  // #1962: what a report of a lost GPU quotes
     using namespace alamo::log;
     size_t sunk = 0;
     set_sink([&](Level, std::string_view, std::string_view) { ++sunk; });
@@ -358,7 +364,95 @@ void test_recent_log_lines() {  // #1962: what a report of a lost GPU quotes
     CHECK(lines.front() == "[warn] test: line 5" && lines.back() == "[warn] test: line " + std::to_string(kRecentLines + 4));
 }
 
-int main() {
+#ifdef ALAMO_DEV_TOOLS
+static void test_visual_log(const std::filesystem::path& dir) {
+    using namespace alamo::visual_log;
+    const std::string path = alamo::path_to_utf8(dir / "battle.tsv");
+    const std::vector<uint8_t> recording{1, 2};
+    std::string err;
+    Capture capture;
+    capture.start({3, true, false, true, true, 2});
+    set_tick(10);
+    line(7, "move", {1.125f, 2, 3}, {4, 5, 6}, "go");
+    set_tick(11);
+    note(2, "plan", "opening\nplan", 10);  // an AI job finished one tick later
+    set_tick(12);
+    CHECK(capture.save(path, 123, recording, err));
+    Log log;
+    CHECK(load(path, recording, log, err));
+    CHECK(log.save_digest == 123);
+    CHECK(log.first_tick == 10 && log.last_tick == 12);
+    CHECK(log.settings.streams == 3 && log.settings.space_steering && !log.settings.parallel_combat);
+    CHECK(log.settings.amortize_ai && log.settings.ai_lane && log.settings.k_ai == 2);
+    CHECK(log.entries.size() == 2);
+    if (log.entries.size() == 2) {
+        const auto& a = log.entries[0];
+        const auto& b = log.entries[1];
+        CHECK(a.tick == 10 && a.object == 2 && !a.line && a.text == "opening plan");
+        CHECK(b.tick == 10 && b.object == 7 && b.line && b.from.x == 1.125f && b.to.z == 6);
+    }
+    CHECK(!load(path, std::vector<uint8_t>{2, 1}, log, err));
+    CHECK(err.find("recording") != std::string::npos);
+}
+#endif
+
+static void test_heartbeat_slots() {
+    using namespace alamo::diagnostics;
+    constexpr unsigned count = 4;
+    std::barrier sync(count + 1);
+    std::atomic<unsigned> done{};
+    DWORD ids[count]{};
+    std::vector<std::thread> writers;
+    for (unsigned i = 0; i < count; ++i) {
+        writers.emplace_back([&, i] {
+            std::mt19937 rng(1966 + i);
+            ids[i] = GetCurrentThreadId();
+            {
+                WatchThread watch(ThreadRole::Worker);
+                Work busy;
+                {
+                    Work idle(false);
+                    sync.arrive_and_wait();
+                    sync.arrive_and_wait();
+                }
+                sync.arrive_and_wait();
+                sync.arrive_and_wait();
+            }
+            for (int n = 0; n < 200; ++n) {
+                WatchThread watch(ThreadRole::Worker);
+                Work busy;
+                if (rng() % 3 == 0) std::this_thread::yield();
+            }
+            ++done;
+        });
+    }
+    for (bool busy : {false, true}) {
+        sync.arrive_and_wait();
+        std::set<DWORD> seen;
+        for (unsigned i = 0; i < count; ++i) {
+            const auto sample = heartbeat(i);
+            CHECK(sample.busy == busy);
+            CHECK(sample.counter == (busy ? 3 : 2));
+            seen.insert(sample.id);
+        }
+        for (const auto id : ids) CHECK(seen.contains(id));
+        sync.arrive_and_wait();
+    }
+    while (done.load() < count) {
+        for (unsigned i = 0; i < count; ++i) {
+            const auto sample = heartbeat(i);
+            if (sample.id) {
+                CHECK(sample.role == ThreadRole::Worker);
+                CHECK(sample.busy == (sample.counter % 2 == 1));
+            }
+        }
+    }
+    for (auto& thread : writers) thread.join();
+    for (size_t i = 0; i < kThreadSlots; ++i) CHECK(heartbeat(i).id == 0);
+}
+
+ALAMO_TEST_MAIN("alamo_core_tests") {
+    test_heartbeat_slots();
     test_recent_log_lines();
     test_type_remap();  // #144
     test_x86_int();
@@ -431,6 +525,9 @@ int main() {
     std::error_code tec;
     alamo::remove_all_long(tmp, tec);
     fs::create_directories(tmp / "Data" / "XML");
+#ifdef ALAMO_DEV_TOOLS
+    test_visual_log(tmp);
+#endif
     { std::ofstream(tmp / "Data" / "XML" / "PLANETS.XML") << "<Planets/>"; }
     alamo::DirectoryProvider dp(alamo::path_to_utf8(tmp));
     std::vector<uint8_t> buf;

@@ -1,12 +1,13 @@
 // #147: the tactical AI's order rules (BattleAi before), reached through apply_order with the AI as the issuer, and the
-// AI's follow re-paths and guard drops. The rules are the AI's own (Lua Move_To / Attack_Move / Guard_Target, task-force
-// group orders, team containers, follow records), not the player path's; moving them here changed none of them.
+// AI's follow re-paths and guard drops. Object scripts share the Lua movement rules for Attack_Move and Stop,
+// without the AI's task-force group orders or production privileges.
 #include "tactical_battle_internal.hpp"
 
 #include <bit>
 
 #include "alamo/ai/tactical/tactical_ai.hpp"  // kTfAttackMoveIssueAttack
 #include "alamo/lua/object_bridge.hpp"        // LuaOrder
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 
@@ -50,13 +51,8 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
             drop_locked(o.units);  // OI follow-up t03: the group move leaves locked units out
             if (o.units.empty()) return R::None;
             o.destination = {std::clamp(x, bb.min.x, bb.max.x), std::clamp(y, bb.min.y, bb.max.y)};
-            ai.follow_drop(o.units);
-            for (const objects::ObjectId mid : o.units) if (abilities_) abilities_->move_ordered(mid, frame_);  // Terminate_Effect_On_Move_Command (MCX4_T10_RE_ANSWERS §13)
+            end_for_order(NewOrder::AiMove, o.units, &ai);
             movement_->move(o, rng, frame_);
-            for (const objects::ObjectId id : o.units) {
-                combat_->clear_order(id);
-                combat_->set_attack_goal(id, tc::kNoObject);  // a position block
-            }
             fighter_order(o.units, 0, Vec3{o.destination.x, o.destination.y, 0.0f});  // the squadrons' formation
             return R::None;
         }
@@ -82,18 +78,12 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
             const Vec3 tp = st.position(th);
             drop_locked(o.units);  // OI follow-up t03
             if (o.units.empty()) return R::None;
-            for (const objects::ObjectId id : o.units) combat_->set_attack_goal(id, tc::kNoObject);  // kind 1
+            end_for_order(NewOrder::AiMove, o.units, &ai);
             fighter_order(o.units, 0, tp);  // a position snapshot (kind 1)
-            ai.follow_drop(o.units);
-            for (const objects::ObjectId mid : o.units) if (abilities_) abilities_->move_ordered(mid, frame_);  // Terminate_Effect_On_Move_Command (MCX4_T10_RE_ANSWERS §13)
-            if (o.units.size() == 1) {
-                combat_->clear_order(o.units.front());
-                return ai_move_unit(mode, rng, o.units.front(), tp.x, tp.y) ? R::None : R::InvalidUnit;
-            }
+            if (o.units.size() == 1) return ai_move_unit(mode, rng, o.units.front(), tp.x, tp.y) ? R::None : R::InvalidUnit;
             const tactical::Aabb& gb = mode.bounds();
             o.destination = {std::clamp(tp.x, gb.min.x, gb.max.x), std::clamp(tp.y, gb.min.y, gb.max.y)};
             movement_->move(o, rng, frame_);
-            for (const objects::ObjectId id : o.units) combat_->clear_order(id);
             return R::None;
         }
         case T::Attack: {
@@ -114,10 +104,11 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
             for (const uint32_t id : ev.ids("attackers"))
                 for (const objects::ObjectId mid : team_units(mode, player, id))
                     if (std::find(attackers.begin(), attackers.end(), mid) == attackers.end()) attackers.push_back(mid);
-            ai.follow_drop(attackers);  // a newer order (signal 0xb, A1_READINGS §33.3)
+            end_for_order(NewOrder::AiAttack, attackers, &ai);
             std::vector<TacticalBattle::TeamPick> picks;
             // s78n t25.3 (MOVEMENT §4.3.2 item 2): on land the attackers of each resolved target (groups in order of first
-            // appearance) form one movement order with the attack block (TacticalBattle::land_attack_order)
+            // appearance) form one movement order with the attack block (TacticalBattle::land_attack_order); in space its
+            // ships do (#2217)
             std::vector<std::pair<objects::ObjectId, std::vector<objects::ObjectId>>> groups;
             for (const objects::ObjectId aid : attackers) {
                 const TacticalBattle::Unit* u = unit_by_id(aid);
@@ -141,11 +132,12 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
                                   ct && movement_->fighter_squad(ct->id) ? ct->id : tu->id);
                 ++n;
                 if (!u->movable) continue;
-                if (!space_) {  // s78n t20 stage A / t25.3 (MOVEMENT §4.3.2, FIGHTER_FLYING §4.11 A / E)
+                if (!space_ || !ai_fighter(u->id)) {  // s78n t20 stage A / t25.3 (MOVEMENT §4.3.2, FIGHTER_FLYING §4.11 A / E)
+                    if (space_ && movement_locked(u->id)) continue;
                     auto g = std::find_if(groups.begin(), groups.end(), [&](const auto& x) { return x.first == tu->id; });
                     if (g == groups.end()) g = groups.insert(groups.end(), {tu->id, {}});
                     g->second.push_back(u->id);
-                    attack_block_set(u->id, ct ? ct->id : tu->id, 0, tp, ct ? -1 : hp);  // the named hard point
+                    if (!space_) attack_block_set(u->id, ct ? ct->id : tu->id, 0, tp, ct ? -1 : hp);  // the named hard point
                     continue;
                 }
                 const Vec3 up = st.position(u->h);
@@ -155,16 +147,13 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
                 // names the target as its object block; in range nobody moves and the formation is still replaced.
                 // with a TEAM container target `t` is null; the block is the human path's (the squadron
                 // container itself, else the picked member).
-                const objects::ObjectId block = ct && movement_->fighter_squad(ct->id) ? ct->id : tu->id;
-                const objects::ObjectId fobj = ai_fighter(u->id) ? block : objects::kNoObjectId;
-                if (fobj == objects::kNoObjectId) {
-                    if (!movement_locked(u->id)) ship_attack({u->id}, ct ? ct->id : tu->id, tp);
-                } else if (d > 0.8f * range) {
+                const objects::ObjectId fobj = ct && movement_->fighter_squad(ct->id) ? ct->id : tu->id;
+                if (d > 0.8f * range) {
                     const float k = (d - 0.7f * range) / d;
                     // s78n t20 fix (MOVEMENT 4.3.1 item 2): the approach stands for the attack's object-goal block -
                     // no destination check (as TacticalBattle::attack_approach)
                     ai_move_unit(mode, rng, u->id, up.x + dx * k, up.y + dy * k, mv::kThreatOff, 0, fobj, true);
-                } else if (fobj != objects::kNoObjectId && !movement_locked(u->id)) {
+                } else if (!movement_locked(u->id)) {
                     mv::MoveOrder o;
                     o.units = {u->id};
                     const tactical::Aabb& gb = mode.bounds();
@@ -173,15 +162,17 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
                     movement_->fighter_new_order(o, frame_);
                 }
             }
-            for (const auto& [tid, us] : groups)
-                (void)land_attack_order(mode, us, tid, st.position(unit_by_id(tid)->h), 0, false, rng);
+            for (const auto& [tid, us] : groups) {
+                const Vec3 at = st.position(unit_by_id(tid)->h);
+                if (space_) ship_attack(us, ct ? ct->id : tid, at);
+                else (void)land_attack_order(mode, us, tid, at, 0, false, rng);
+            }
             return n ? R::None : R::InvalidUnit;
         }
         case T::PortExtension: {
             const uint32_t sub = ev.u("subtype");
             const auto b = ev.bytes_view("data");
             if (sub < lua::kLuaOrderSubtype || sub > lua::kLuaOrderSubtype + 0xFFu || b.size() < lua::kLuaOrderPayloadBytes) return R::Unhandled;
-            const auto order = static_cast<lua::LuaOrder>(sub - lua::kLuaOrderSubtype);
             // battle host: a TEAM container's order goes to its live members (the container itself has no movement).
             // a task-force group order (tactical_ai.hpp HOST CONTRACT) carries its further units after the 24-byte
             // block, one u32 each: all of them form one order (MOVEMENT §6.3 [H]: one coordinator for the task force).
@@ -190,208 +181,7 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
                 for (const objects::ObjectId mid : team_units(mode, player, le32(b, off)))
                     if (std::find(ids.begin(), ids.end(), mid) == ids.end()) ids.push_back(mid);
             if (ids.empty()) return R::InvalidUnit;
-            if (order == lua::LuaOrder::Stop) {
-                ai.follow_drop(ids);  // a1h t02
-                for (const objects::ObjectId id : ids) {
-                    const objects::ObjectId one[] = {id};
-                    if (unit_by_id(id)->movable) movement_->stop(one);
-                    combat_->clear_order(id);
-                    combat_->set_attack_goal(id, tc::kNoObject);  // refixf t06
-                }
-                fighter_order_clear(ids);  // Stop leaves the formation [M]
-                return R::None;
-            }
-            if (order == lua::LuaOrder::HyperspaceAway) {
-                // Hyperspace_Away of a VM without the hyperspace hook (with it the binding calls
-                // ScriptMovementHooks::hyperspace_out_link itself): the battle's departure for each unit, delay 0, keep =
-                // the order's argument. Refused when no unit can jump (land, no locomotor, already leaving).
-                bool any = false;
-                for (const objects::ObjectId id : ids) any = hyperspace_out(id, 0, le32(b, 20) != 0) || any;
-                return any ? R::None : R::NotAllowed;
-            }
-            // ref2 t06 [port] documented refusal: the battle's hyperspace departures have no cancel (Cancel_Hyperspace's
-            // locomotor / reinforcement side is not modelled, bind_objects.cpp m_cancel_hyperspace).
-            if (order == lua::LuaOrder::CancelHyperspace) return R::NotAllowed;
-            if (order != lua::LuaOrder::MoveTo && order != lua::LuaOrder::AttackMove && order != lua::LuaOrder::Guard) return R::Unhandled;
-            mv::MoveOrder group;
-            for (const objects::ObjectId id : ids)
-                if (unit_by_id(id)->movable) group.units.push_back(id);
-            if (group.units.empty()) return R::InvalidUnit;
-            ai.follow_drop(ids);  // the collector raises signal 0xb on each unit it takes (A1_READINGS §33.3)
-            const TacticalBattle::Unit* u = unit_by_id(group.units.front());
-            float x = std::bit_cast<float>(le32(b, 8)), y = std::bit_cast<float>(le32(b, 12));
-            const uint32_t tw = le32(b, 4);
-            bool point_goal = false;  // S7 t29 rework: a land Attack_Move on a non-hostile object goes to its position
-            bool nonhostile_block = false;  // a unit Attack_Move on a non-hostile object (land attack block, no lock)
-            if (tw != cmd::kNoObject) {
-                const objects::ObjectHandle th = tw <= 0x7FFFFFFFu ? st.find(static_cast<objects::ObjectId>(tw)) : objects::ObjectHandle{};
-                if (!st.alive(th)) {
-                    ai.stale_target();
-                    return R::None;  // legacy docs/re/COMMANDS.md sec. 6.2: a missing / dying target is a silent no-op (stale script reference)
-                }
-                const Vec3 tp = st.position(th);
-                x = tp.x;
-                y = tp.y;
-                const TacticalBattle::Unit* tu = unit_by_id(static_cast<objects::ObjectId>(tw));
-                const bool attackable = tu && tu->alive && !tu->retreated && combat_->has_unit(tu->id);
-                if (order == lua::LuaOrder::AttackMove && attackable && !hostile(st.owner(tu->h))) {
-                    // S7 t29 rework (TACTICAL_COMBAT §2.10 "Task-force Attack_Move on a non-hostile object"): not refused.
-                    // Land (0x6e9440): the goal is the object's position, an attack-move to that point; space (0x6e4fc0): the
-                    // object stays the goal. No Order_Attack, no formation attack target (path B needs relation 1): the units
-                    // go there, auto-engage on the way and never attack the object itself.
-                    for (const objects::ObjectId id : group.units) combat_->set_attack_goal(id, tc::kNoObject);
-                    // bkt1 t05 (BKT1_ATTACK_RE §3 [H]): an object's own Attack_Move (arg 0; Move_Internal 0x57da90) is
-                    // the land attack move on the object itself - kind 3 with flag 0x01, the exact goal, slots, staging and
-                    // the fire trim as for an enemy, no lock (the attack block below, kAttackBlockNoLock)
-                    point_goal = !space_ && (le32(b, 20) & at::kTfAttackMoveIssueAttack) != 0;
-                    // (not on the caller itself or its container: BKT1_ATTACK_RE §3.1, those stay a move to the point). Case (b):
-                    // the caller is the order's object (payload word 0); a squadmate of the caller, or a member of a
-                    // calling squad container, is neither, so it gets the block. tu is a battle unit, never a container, so
-                    // the caller's container (+0x2b0) cannot be it.
-                    // A task force's further units (after byte 24) are not callers: BKT1 §3.1 is the object's own Move_Internal.
-                    // (review) A squadmate or own-member target is in group.units: the block's item-6 stop (0x40edd0, every
-                    // member can fire from where it stands) ends it at once, so the formation does not chase its own member.
-                    const bool self = tu->id == static_cast<objects::ObjectId>(le32(b, 0));
-                    nonhostile_block = !space_ && !point_goal && !self;
-                    if (self) point_goal = !space_;
-                } else if (order == lua::LuaOrder::AttackMove && attackable) {
-                    // refixf t06 (TACTICAL_COMBAT §2.8): an Attack_Move on an object. A: a task-force order (arg bit, header)
-                    // issues Order_Attack (ordered 1) to every unit now; a refusing unit is dropped from the move, none left
-                    // -> the order fails. B: the object is each moving unit's formation attack goal (the combat system locks
-                    // it in weapon range). This replaces the a1f t07 neutral-target stand-in (§2.8: an enemy Is_Neutral
-                    // player's object qualifies for B). An object's own Lua Attack_Move (arg 0) gets B only.
-                    if (le32(b, 20) & at::kTfAttackMoveIssueAttack) {
-                        std::vector<objects::ObjectId> kept;
-                        for (const objects::ObjectId id : group.units)
-                            if (!combat_->has_unit(id) || combat_->order_attack_issue(id, tu->id, -1)) kept.push_back(id);
-                            else ai.order_refused(id);  // not moved, not pending
-                        for (const objects::ObjectId id : ids)  // members that do not move still get the order
-                            if (std::find(group.units.begin(), group.units.end(), id) == group.units.end() && combat_->has_unit(id))
-                                combat_->order_attack_issue(id, tu->id, -1);
-                        if (kept.empty()) return R::InvalidTarget;
-                        group.units = std::move(kept);
-                        u = unit_by_id(group.units.front());
-                    }
-                    for (const objects::ObjectId id : group.units) combat_->set_attack_goal(id, tu->id, -1);
-                    // Staging (0x40e260 [M], §2.8): land formations (type 1) only - a single space Attack_Move is not staged.
-                    // on land it is TacticalBattle::attack_stage_goal, inside the attack order below.
-                } else if (order == lua::LuaOrder::AttackMove) {
-                    for (const objects::ObjectId id : group.units) combat_->set_attack_goal(id, tc::kNoObject);
-                    // cmb2 t06 (BKT1_ATTACK_RE §3.1 / §3.5 [H]): an object's own Attack_Move (arg 0) on an object that is
-                    // not a combat unit (a story marker) is the land attack move too - kind 3 with flag 0x01 on the object, no
-                    // lock (TARGETING by geometry: TacticalBattle::attack_can_hit_at); not on the caller or its container
-                    // (review: not a TEAM container - its members are the combat units - and not a retreated unit)
-                    const auto obj = static_cast<objects::ObjectId>(tw);
-                    // cmb3 t01 (b) review: the same caller-only rule as the combat-unit branch (payload word 0 or its container)
-                    const auto caller = static_cast<objects::ObjectId>(le32(b, 0));
-                    const bool self = obj == caller || attack_mover(caller) == obj;
-                    const bool combat_object = (tu && (tu->retreated || !tu->alive || combat_->has_unit(tu->id))) ||
-                                               team_target(obj) != nullptr || movement_->is_land_team_container(obj);
-                    nonhostile_block = !space_ && !self && !combat_object && (le32(b, 20) & at::kTfAttackMoveIssueAttack) == 0;
-                }
-            }
-            if (order != lua::LuaOrder::AttackMove || tw == cmd::kNoObject)  // position / guard / move blocks
-                for (const objects::ObjectId id : group.units) combat_->set_attack_goal(id, tc::kNoObject);
-            if (!std::isfinite(x) || !std::isfinite(y)) return R::InvalidPosition;
-            // the squadrons' formation - block flags 0x01 attack-move / 0x02 guard; an Attack_Move / Guard of an
-            // object keeps it as the slot goal (Move_To(object) is a position snapshot, kind 1).
-            const uint8_t fflags = order == lua::LuaOrder::AttackMove ? mv::kMoveFlagAttackMove
-                                   : order == lua::LuaOrder::Guard    ? mv::kMoveFlagGuardMove
-                                                                      : uint8_t{0};
-            const objects::ObjectId fobj = tw != cmd::kNoObject && order != lua::LuaOrder::MoveTo && !point_goal
-                                               ? static_cast<objects::ObjectId>(tw)
-                                               : objects::kNoObjectId;
-            const uint32_t targ = le32(b, 20);  // REMAINING_GAPS §4.2: Move_To threat threshold (float bits, 0 = off)
-            const float tt = order == lua::LuaOrder::MoveTo && targ != 0u ? std::bit_cast<float>(targ) : mv::kThreatOff;
-            // s78n t20 fix (MOVEMENT 4.3.1 item 2; LUA_API "Move_To / Attack_Move / Guard_Target"): Attack_Move and
-            // Guard_Target on an object build a kind-3 block, which never takes the position destination check;
-            // Move_To(object) is a kind-1 position snapshot and takes it (the same split as `fobj` above)
-            const bool object_block = fobj != objects::kNoObjectId;
-            // a land Guard_Target on an object is a guard block of the movement (land_attack_order, guard)
-            const bool land_guard = !space_ && order == lua::LuaOrder::Guard && object_block;
-            // s78n t20 stage A (FIGHTER_FLYING §4.11 A / E, MOVEMENT §4.3.2 item 6): a land Attack_Move on an attackable
-            // object (a non-hostile one too, no lock) is an attack block of each mover (TacticalBattle::AttackBlock, whose 30-frame checks re-path it: the
-            // object follow below leaves it out), and a unit that can already hit it from where it stands takes no path.
-            const TacticalBattle::Unit* atu = tw != cmd::kNoObject && tw <= 0x7FFFFFFFu ? unit_by_id(static_cast<objects::ObjectId>(tw)) : nullptr;
-            const bool combat_target = atu && atu->alive && !atu->retreated && combat_->has_unit(atu->id);
-            const bool ship_attack_move = space_ && combat_target && order == lua::LuaOrder::AttackMove &&
-                                          object_block && hostile(st.owner(atu->h)) &&
-                                          std::any_of(group.units.begin(), group.units.end(), [&](auto id) { return !ai_fighter(id); });
-            // a non-combat object (nonhostile_block set above) is a no-lock attack block as well
-            const bool attack_block = !space_ && order == lua::LuaOrder::AttackMove && !point_goal && tw != cmd::kNoObject &&
-                                      (combat_target ? (nonhostile_block || hostile(st.owner(atu->h))) : nonhostile_block);
-            if (attack_block) {
-                // s78n t25.3 (MOVEMENT §4.3.2 items 2 / 6 / 7): one movement order with the attack block (flags 0x01) for
-                // the movers; the staging 0x40e260 is the builder's (attack_stage_goal); a formation whose members can all
-                // fire already is stopped by the plan (item 6), the others take the slot and the fire trim
-                const auto aid = static_cast<objects::ObjectId>(tw);
-                const Vec3 tp = st.position(st.find(aid));
-                const uint8_t bf = static_cast<uint8_t>(mv::kMoveFlagAttackMove | (nonhostile_block ? TacticalBattle::kAttackBlockNoLock : 0));
-                for (const objects::ObjectId id : group.units) attack_block_set(id, aid, bf, tp);
-                land_order(group.units, mv::kMoveFlagAttackMove, tp, aid);  // the formation's block
-                (void)land_attack_order(mode, group.units, aid, tp, mv::kMoveFlagAttackMove, false, rng);
-                return R::None;
-            }
-            // an object goal (kind 3) is followed by the movement layer (§33.4). s78n t26 review round 2: Move_To on an
-            // object is a kind-1 position snapshot (LUA_API Move_Internal flags 0 [H]): no follow
-            if (tw != cmd::kNoObject && !point_goal && !attack_block && order != lua::LuaOrder::MoveTo) {
-                const Vec3 tp = st.position(st.find(static_cast<objects::ObjectId>(tw)));
-                // fighters given an object block follow it in their own formation (0x4192b0 steps 3 / 4,
-                // FIGHTER_FLYING §4.11); the follow's re-issued plain move would replace that block with a flags-0 position
-                // block (and drop its pushed auto blocks), so they stay out of the follow.
-                std::vector<objects::ObjectId> fu;
-                for (const objects::ObjectId id : group.units)
-                    if (fobj == objects::kNoObjectId || !ai_fighter(id)) fu.push_back(id);
-                ai.follow_add(fu, static_cast<objects::ObjectId>(tw), tp.x, tp.y, tt,
-                              ship_attack_move ? FollowKind::SpaceAttack : land_guard ? FollowKind::Guard : FollowKind::Default);
-            }
-            if (land_guard) {
-                // s78n t25.4 (MOVEMENT §4.3.2 items 1 / 2 / 6 / 7): a land Guard_Target on an object is one movement order
-                // with the guard block (flags 0x02): the guard L rule gives the formations farther than min(range, 150)
-                // a slot, the guard trim stops them within Land_Guard_Range of the object with a clear line of fire.
-                // The follow record above re-plans it (follow_service). Locked units are dropped by the builder.
-                for (const objects::ObjectId id : group.units) combat_->clear_order(id);
-                const Vec3 gp = st.position(st.find(fobj));
-                land_order(group.units, fflags, gp, fobj);  // the formation's guard block
-                // cmb2 t03 (review): a failed first plan waits 2 x FPS before the follow tries again
-                if (land_attack_order(mode, group.units, fobj, gp, fflags, false, rng, true) == TacticalBattle::AttackPlan::Failed)
-                    ai.follow_retry_at(fobj, frame_ + 61);
-                return R::None;
-            }
-            // refixf t02 / t06 (MOVEMENT §6.3 [H]): Lua Attack_Move / Move_To on a task force build one parameter block and ONE
-            // coordinator for all its units, so the formation slots and the destination reservations (§2.4 step 4) give each
-            // unit its own spot. The tactical AI now sends that as one group order (the ids above); the t02 stand-in that
-            // merged one frame's per-unit orders here is gone. An object's own Lua order stays a one-unit move.
-            // mcx4 (MCX4_T10_RE_ANSWERS §13): a Lua Move_To / Attack_Move is a move order (0x4f6b60): Terminate_Effect_On_Move_Command
-            for (const objects::ObjectId mid : group.units)
-                if (abilities_) abilities_->move_ordered(mid, frame_);
-            if (ship_attack_move) {
-                // Fighters keep their object block. Ships reserve their own firing
-                // positions in the same formation, including the initial delays.
-                drop_locked(group.units);
-                if (group.units.empty()) return R::None;
-                plan_space_attack(mode, group.units, fobj, rng, SpaceAttackPlan::AttackMove);
-                fighter_order(group.units, fflags, st.position(atu->h), fobj);
-                return R::None;
-            }
-            if (group.units.size() == 1) {  // a single unit: unchanged path
-                if (order != lua::LuaOrder::AttackMove) combat_->clear_order(u->id);
-                if (!movement_locked(u->id)) fighter_order(group.units, fflags, Vec3{x, y, 0.0f}, fobj);
-                return ai_move_unit(mode, rng, u->id, x, y, tt, fflags, fobj, object_block) ? R::None : R::InvalidUnit;  // the same block
-            }
-            group.threat_threshold = tt;
-            group.flags = fflags;  // the movement block = the host record's (flags, object)
-            group.goal_object = fobj == objects::kNoObjectId ? -1 : fobj;
-            group.skip_destination_check = object_block;  // s78n t20 fix (MOVEMENT 4.3.1 item 2)
-            const tactical::Aabb& gb = mode.bounds();
-            group.destination = {std::clamp(x, gb.min.x, gb.max.x), std::clamp(y, gb.min.y, gb.max.y)};
-            drop_locked(group.units);  // OI follow-up t03: locked members keep their order [M: group-move reading]
-            if (group.units.empty()) return R::None;
-            movement_->move(group, rng, frame_);  // one formation move of the team
-            fighter_order(group.units, fflags, Vec3{group.destination.x, group.destination.y, 0.0f}, fobj);  // S7 t22
-            if (order != lua::LuaOrder::AttackMove)
-                for (const objects::ObjectId id : group.units) combat_->clear_order(id);
-            return R::None;
+            return lua_order(mode, player, ev, ids, rng, &ai);
         }
         case T::Reinforce: {
             // --- A2 tactical: the human reinforcement path (TacticalBattle::order_reinforce); #1168: its gate tests the
@@ -421,6 +211,252 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
         // no AI order is dropped as Unhandled for want of a branch here. The AI issues no selection-based event.
         default: return apply_order(mode, player, ev, {}, rng);
     }
+}
+
+cmd::RejectReason TacticalBattle::script_order(TacticalMode& mode, uint8_t player, const cmd::EventData& ev,
+                                               SimRng& rng, AiOrderIssuer* ai) {
+    using R = cmd::RejectReason;
+    if (ev.type() != cmd::EventType::PortExtension) return R::Unhandled;
+    const uint32_t sub = ev.u("subtype");
+    const bool stop = sub == lua::kLuaOrderSubtype + static_cast<uint32_t>(lua::LuaOrder::Stop);
+    if (!stop && sub != lua::kLuaOrderSubtype + static_cast<uint32_t>(lua::LuaOrder::AttackMove)) return R::Unhandled;
+    if (finished_) return R::NotAllowed;
+    // GameObjectWrapper emits exactly one object, no task-force flags or appended members.
+    const auto b = ev.bytes_view("data");
+    if (b.size() != lua::kLuaOrderPayloadBytes || le32(b, 20) != 0) return R::Malformed;
+    const auto target = le32(b, 4);
+    if (stop && target != cmd::kNoObject) return R::Malformed;
+    for (size_t offset = 8; offset <= 16; offset += 4)
+        if (!std::isfinite(std::bit_cast<float>(le32(b, offset)))) return R::InvalidPosition;
+    const auto ids = team_units(mode, player, le32(b, 0));
+    if (std::ranges::none_of(ids, [&](objects::ObjectId id) { return unit_by_id(id)->movable && movement_->has_unit(id); }))
+        return R::InvalidUnit;
+    if (target != cmd::kNoObject) {
+        const auto& st = mode.primary();
+        if (target > 0x7FFFFFFFu || !st.alive(st.find(static_cast<objects::ObjectId>(target)))) return R::InvalidTarget;
+    }
+    const auto result = lua_order(mode, player, ev, ids, rng, ai);
+    if (result == R::None) raise_order_replaced(ids);
+    return result;
+}
+
+cmd::RejectReason TacticalBattle::lua_order(TacticalMode& mode, uint8_t player, const cmd::EventData& ev,
+                                            const std::vector<objects::ObjectId>& ids, SimRng& rng, AiOrderIssuer* ai) {
+    using R = cmd::RejectReason;
+    auto& st = mode.primary();
+    const auto hostile = [&](int32_t owner) { return combat_->is_enemy(static_cast<int32_t>(player), owner); };
+    const auto b = ev.bytes_view("data");
+    const auto order = static_cast<lua::LuaOrder>(ev.u("subtype") - lua::kLuaOrderSubtype);
+    if (order == lua::LuaOrder::Stop) {
+        end_for_order(NewOrder::AiStop, ids, ai);
+        for (const objects::ObjectId id : ids) {
+            const objects::ObjectId one[] = {id};
+            if (unit_by_id(id)->movable) movement_->stop(one);
+        }
+        return R::None;
+    }
+    if (order == lua::LuaOrder::HyperspaceAway) {
+        // Hyperspace_Away of a VM without the hyperspace hook (with it the binding calls
+        // ScriptMovementHooks::hyperspace_out_link itself): the battle's departure for each unit, delay 0, keep =
+        // the order's argument. Refused when no unit can jump (land, no locomotor, already leaving).
+        bool any = false;
+        for (const objects::ObjectId id : ids) any = hyperspace_out(id, 0, le32(b, 20) != 0) || any;
+        return any ? R::None : R::NotAllowed;
+    }
+    // ref2 t06 [port] documented refusal: the battle's hyperspace departures have no cancel (Cancel_Hyperspace's
+    // locomotor / reinforcement side is not modelled, bind_objects.cpp m_cancel_hyperspace).
+    if (order == lua::LuaOrder::CancelHyperspace) return R::NotAllowed;
+    if (order != lua::LuaOrder::MoveTo && order != lua::LuaOrder::AttackMove && order != lua::LuaOrder::Guard) return R::Unhandled;
+    mv::MoveOrder group;
+    for (const objects::ObjectId id : ids)
+        if (unit_by_id(id)->movable) group.units.push_back(id);
+    if (group.units.empty()) return R::InvalidUnit;
+    // the collector raises signal 0xb on each unit it takes (A1_READINGS §33.3), before the target is looked at
+    const NewOrder plain = order == lua::LuaOrder::AttackMove ? NewOrder::LuaAttackMove : NewOrder::LuaMove;
+    end_for_order(plain, OrderStage::Taken, ids, ai);
+    const TacticalBattle::Unit* u = unit_by_id(group.units.front());
+    float x = std::bit_cast<float>(le32(b, 8)), y = std::bit_cast<float>(le32(b, 12));
+    const uint32_t tw = le32(b, 4);
+    bool point_goal = false;  // S7 t29 rework: a land Attack_Move on a non-hostile object goes to its position
+    bool nonhostile_block = false;  // a unit Attack_Move on a non-hostile object (land attack block, no lock)
+    if (tw != cmd::kNoObject) {
+        const objects::ObjectHandle th = tw <= 0x7FFFFFFFu ? st.find(static_cast<objects::ObjectId>(tw)) : objects::ObjectHandle{};
+        if (!st.alive(th)) {
+            if (ai) ai->stale_target();
+            return R::None;  // legacy docs/re/COMMANDS.md sec. 6.2: a missing / dying target is a silent no-op (stale script reference)
+        }
+        const Vec3 tp = st.position(th);
+        x = tp.x;
+        y = tp.y;
+        const TacticalBattle::Unit* tu = unit_by_id(static_cast<objects::ObjectId>(tw));
+        const bool attackable = tu && tu->alive && !tu->retreated && combat_->has_unit(tu->id);
+        if (order == lua::LuaOrder::AttackMove && attackable && !hostile(st.owner(tu->h))) {
+            // S7 t29 rework (TACTICAL_COMBAT §2.10 "Task-force Attack_Move on a non-hostile object"): not refused.
+            // Land (0x6e9440): the goal is the object's position, an attack-move to that point; space (0x6e4fc0): the
+            // object stays the goal. No Order_Attack, no formation attack target (path B needs relation 1): the units
+            // go there, auto-engage on the way and never attack the object itself.
+            for (const objects::ObjectId id : group.units) combat_->set_attack_goal(id, tc::kNoObject);
+            // bkt1 t05 (BKT1_ATTACK_RE §3 [H]): an object's own Attack_Move (arg 0; Move_Internal 0x57da90) is
+            // the land attack move on the object itself - kind 3 with flag 0x01, the exact goal, slots, staging and
+            // the fire trim as for an enemy, no lock (the attack block below, kAttackBlockNoLock)
+            point_goal = !space_ && (le32(b, 20) & at::kTfAttackMoveIssueAttack) != 0;
+            // (not on the caller itself or its container: BKT1_ATTACK_RE §3.1, those stay a move to the point). Case (b):
+            // the caller is the order's object (payload word 0); a squadmate of the caller, or a member of a
+            // calling squad container, is neither, so it gets the block. tu is a battle unit, never a container, so
+            // the caller's container (+0x2b0) cannot be it.
+            // A task force's further units (after byte 24) are not callers: BKT1 §3.1 is the object's own Move_Internal.
+            // (review) A squadmate or own-member target is in group.units: the block's item-6 stop (0x40edd0, every
+            // member can fire from where it stands) ends it at once, so the formation does not chase its own member.
+            const bool self = tu->id == static_cast<objects::ObjectId>(le32(b, 0));
+            nonhostile_block = !space_ && !point_goal && !self;
+            if (self) point_goal = !space_;
+        } else if (order == lua::LuaOrder::AttackMove && attackable) {
+            // refixf t06 (TACTICAL_COMBAT §2.8): an Attack_Move on an object. A: a task-force order (arg bit, header)
+            // issues Order_Attack (ordered 1) to every unit now; a refusing unit is dropped from the move, none left
+            // -> the order fails. B: the object is each moving unit's formation attack goal (the combat system locks
+            // it in weapon range). This replaces the a1f t07 neutral-target stand-in (§2.8: an enemy Is_Neutral
+            // player's object qualifies for B). An object's own Lua Attack_Move (arg 0) gets B only.
+            if (le32(b, 20) & at::kTfAttackMoveIssueAttack) {
+                std::vector<objects::ObjectId> kept;
+                for (const objects::ObjectId id : group.units)
+                    if (!combat_->has_unit(id) || combat_->order_attack_issue(id, tu->id, -1)) kept.push_back(id);
+                    else if (ai) ai->order_refused(id);  // not moved, not pending
+                for (const objects::ObjectId id : ids)  // members that do not move still get the order
+                    if (std::find(group.units.begin(), group.units.end(), id) == group.units.end() && combat_->has_unit(id))
+                        combat_->order_attack_issue(id, tu->id, -1);
+                if (kept.empty()) return R::InvalidTarget;
+                group.units = std::move(kept);
+                u = unit_by_id(group.units.front());
+            }
+            for (const objects::ObjectId id : group.units) combat_->set_attack_goal(id, tu->id, -1);
+            // Staging (0x40e260 [M], §2.8): land formations (type 1) only - a single space Attack_Move is not staged.
+            // on land it is TacticalBattle::attack_stage_goal, inside the attack order below.
+        } else if (order == lua::LuaOrder::AttackMove) {
+            for (const objects::ObjectId id : group.units) combat_->set_attack_goal(id, tc::kNoObject);
+            // cmb2 t06 (BKT1_ATTACK_RE §3.1 / §3.5 [H]): an object's own Attack_Move (arg 0) on an object that is
+            // not a combat unit (a story marker) is the land attack move too - kind 3 with flag 0x01 on the object, no
+            // lock (TARGETING by geometry: TacticalBattle::attack_can_hit_at); not on the caller or its container
+            // (review: not a TEAM container - its members are the combat units - and not a retreated unit)
+            const auto obj = static_cast<objects::ObjectId>(tw);
+            // cmb3 t01 (b) review: the same caller-only rule as the combat-unit branch (payload word 0 or its container)
+            const auto caller = static_cast<objects::ObjectId>(le32(b, 0));
+            const bool self = obj == caller || attack_mover(caller) == obj;
+            const bool combat_object = (tu && (tu->retreated || !tu->alive || combat_->has_unit(tu->id))) ||
+                                       team_target(obj) != nullptr || movement_->is_land_team_container(obj);
+            nonhostile_block = !space_ && !self && !combat_object && (le32(b, 20) & at::kTfAttackMoveIssueAttack) == 0;
+        }
+    }
+    if (order != lua::LuaOrder::AttackMove || tw == cmd::kNoObject)  // position / guard / move blocks
+        for (const objects::ObjectId id : group.units) combat_->set_attack_goal(id, tc::kNoObject);
+    if (!std::isfinite(x) || !std::isfinite(y)) return R::InvalidPosition;
+    // the squadrons' formation - block flags 0x01 attack-move / 0x02 guard; an Attack_Move / Guard of an
+    // object keeps it as the slot goal (Move_To(object) is a position snapshot, kind 1).
+    const uint8_t fflags = order == lua::LuaOrder::AttackMove ? mv::kMoveFlagAttackMove
+                           : order == lua::LuaOrder::Guard    ? mv::kMoveFlagGuardMove
+                                                              : uint8_t{0};
+    const objects::ObjectId fobj = tw != cmd::kNoObject && order != lua::LuaOrder::MoveTo && !point_goal
+                                       ? static_cast<objects::ObjectId>(tw)
+                                       : objects::kNoObjectId;
+    const uint32_t targ = le32(b, 20);  // REMAINING_GAPS §4.2: Move_To threat threshold (float bits, 0 = off)
+    const float tt = order == lua::LuaOrder::MoveTo && targ != 0u ? std::bit_cast<float>(targ) : mv::kThreatOff;
+    // s78n t20 fix (MOVEMENT 4.3.1 item 2; LUA_API "Move_To / Attack_Move / Guard_Target"): Attack_Move and
+    // Guard_Target on an object build a kind-3 block, which never takes the position destination check;
+    // Move_To(object) is a kind-1 position snapshot and takes it (the same split as `fobj` above)
+    const bool object_block = fobj != objects::kNoObjectId;
+    // a land Guard_Target on an object is a guard block of the movement (land_attack_order, guard)
+    const bool land_guard = !space_ && order == lua::LuaOrder::Guard && object_block;
+    // s78n t20 stage A (FIGHTER_FLYING §4.11 A / E, MOVEMENT §4.3.2 item 6): a land Attack_Move on an attackable
+    // object (a non-hostile one too, no lock) is an attack block of each mover (TacticalBattle::AttackBlock, whose 30-frame checks re-path it: the
+    // object follow below leaves it out), and a unit that can already hit it from where it stands takes no path.
+    const TacticalBattle::Unit* atu = tw != cmd::kNoObject && tw <= 0x7FFFFFFFu ? unit_by_id(static_cast<objects::ObjectId>(tw)) : nullptr;
+    const bool combat_target = atu && atu->alive && !atu->retreated && combat_->has_unit(atu->id);
+    const bool ship_attack_move = space_ && combat_target && order == lua::LuaOrder::AttackMove &&
+                                  object_block && hostile(st.owner(atu->h)) &&
+                                  std::any_of(group.units.begin(), group.units.end(), [&](auto id) { return !ai_fighter(id); });
+    // a non-combat object (nonhostile_block set above) is a no-lock attack block as well
+    const bool attack_block = !space_ && order == lua::LuaOrder::AttackMove && !point_goal && tw != cmd::kNoObject &&
+                              (combat_target ? (nonhostile_block || hostile(st.owner(atu->h))) : nonhostile_block);
+    const NewOrder ends = attack_block ? NewOrder::LuaLandAttack : land_guard ? NewOrder::LuaLandGuard : plain;
+    end_for_order(ends, OrderStage::Given, group.units);
+    if (attack_block) {
+        // s78n t25.3 (MOVEMENT §4.3.2 items 2 / 6 / 7): one movement order with the attack block (flags 0x01) for
+        // the movers; the staging 0x40e260 is the builder's (attack_stage_goal); a formation whose members can all
+        // fire already is stopped by the plan (item 6), the others take the slot and the fire trim
+        const auto aid = static_cast<objects::ObjectId>(tw);
+        const Vec3 tp = st.position(st.find(aid));
+        const uint8_t bf = static_cast<uint8_t>(mv::kMoveFlagAttackMove | (nonhostile_block ? TacticalBattle::kAttackBlockNoLock : 0));
+        end_for_order(ends, OrderStage::Started, group.units);
+        for (const objects::ObjectId id : group.units) attack_block_set(id, aid, bf, tp);
+        land_order(group.units, mv::kMoveFlagAttackMove, tp, aid);  // the formation's block
+        (void)land_attack_order(mode, group.units, aid, tp, mv::kMoveFlagAttackMove, false, rng);
+        return R::None;
+    }
+    // an object goal (kind 3) is followed by the movement layer (§33.4). s78n t26 review round 2: Move_To on an
+    // object is a kind-1 position snapshot (LUA_API Move_Internal flags 0 [H]): no follow
+    if (ai && tw != cmd::kNoObject && !point_goal && !attack_block && order != lua::LuaOrder::MoveTo) {
+        const Vec3 tp = st.position(st.find(static_cast<objects::ObjectId>(tw)));
+        // fighters given an object block follow it in their own formation (0x4192b0 steps 3 / 4,
+        // FIGHTER_FLYING §4.11); the follow's re-issued plain move would replace that block with a flags-0 position
+        // block (and drop its pushed auto blocks), so they stay out of the follow.
+        std::vector<objects::ObjectId> fu;
+        for (const objects::ObjectId id : group.units)
+            if (fobj == objects::kNoObjectId || !ai_fighter(id)) fu.push_back(id);
+        ai->follow_add(fu, static_cast<objects::ObjectId>(tw), tp.x, tp.y, tt,
+                      ship_attack_move ? FollowKind::SpaceAttack : order == lua::LuaOrder::Guard ? FollowKind::Guard : FollowKind::Default);
+    }
+    if (space_ && order == lua::LuaOrder::Guard && object_block &&
+        std::any_of(group.units.begin(), group.units.end(), [&](auto id) { return !ai_fighter(id); })) {
+        drop_locked(group.units);
+        if (group.units.empty()) return R::None;
+        const Vec3 tp = st.position(st.find(fobj));
+        end_for_order(ends, OrderStage::Started, group.units);
+        plan_space_guard(mode, group.units, fobj, tp, rng, SpaceGuardPlan::Order);
+        fighter_order(group.units, fflags, tp, fobj);
+        return R::None;
+    }
+    if (land_guard) {
+        // s78n t25.4 (MOVEMENT §4.3.2 items 1 / 2 / 6 / 7): a land Guard_Target on an object is one movement order
+        // with the guard block (flags 0x02): the guard L rule gives the formations farther than min(range, 150)
+        // a slot, the guard trim stops them within Land_Guard_Range of the object with a clear line of fire.
+        // The follow record above re-plans it (follow_service). Locked units are dropped by the builder.
+        end_for_order(ends, OrderStage::Started, group.units);
+        const Vec3 gp = st.position(st.find(fobj));
+        land_order(group.units, fflags, gp, fobj);  // the formation's guard block
+        // cmb2 t03 (review): a failed first plan waits 2 x FPS before the follow tries again
+        if (land_attack_order(mode, group.units, fobj, gp, fflags, false, rng, true) == TacticalBattle::AttackPlan::Failed && ai)
+            ai->follow_retry_at(fobj, frame_ + 61);
+        return R::None;
+    }
+    // refixf t02 / t06 (MOVEMENT §6.3 [H]): Lua Attack_Move / Move_To on a task force build one parameter block and ONE
+    // coordinator for all its units, so the formation slots and the destination reservations (§2.4 step 4) give each
+    // unit its own spot. The tactical AI now sends that as one group order (the ids above); the t02 stand-in that
+    // merged one frame's per-unit orders here is gone. An object's own Lua order stays a one-unit move.
+    if (ship_attack_move) {
+        // Fighters keep their object block. Ships reserve their own firing
+        // positions in the same formation, including the initial delays.
+        drop_locked(group.units);
+        if (group.units.empty()) return R::None;
+        plan_space_attack(mode, group.units, fobj, rng, SpaceAttackPlan::AttackMove);
+        fighter_order(group.units, fflags, st.position(atu->h), fobj);
+        return R::None;
+    }
+    if (group.units.size() == 1) {  // a single unit: unchanged path
+        end_for_order(ends, OrderStage::Started, group.units);
+        if (!movement_locked(u->id)) fighter_order(group.units, fflags, Vec3{x, y, 0.0f}, fobj);
+        return ai_move_unit(mode, rng, u->id, x, y, tt, fflags, fobj, object_block) ? R::None : R::InvalidUnit;  // the same block
+    }
+    group.threat_threshold = tt;
+    group.flags = fflags;  // the movement block = the host record's (flags, object)
+    group.goal_object = fobj == objects::kNoObjectId ? -1 : fobj;
+    group.skip_destination_check = object_block;  // s78n t20 fix (MOVEMENT 4.3.1 item 2)
+    const tactical::Aabb& gb = mode.bounds();
+    group.destination = {std::clamp(x, gb.min.x, gb.max.x), std::clamp(y, gb.min.y, gb.max.y)};
+    drop_locked(group.units);  // OI follow-up t03: locked members keep their order [M: group-move reading]
+    if (group.units.empty()) return R::None;
+    end_for_order(ends, OrderStage::Started, group.units);
+    movement_->move(group, rng, frame_);  // one formation move of the team
+    fighter_order(group.units, fflags, Vec3{group.destination.x, group.destination.y, 0.0f}, fobj);  // S7 t22
+    return R::None;
 }
 
 bool TacticalBattle::ai_move_unit(TacticalMode& mode, SimRng& rng, objects::ObjectId id, float x, float y, float threat_threshold,
@@ -466,6 +502,40 @@ std::vector<objects::ObjectId> TacticalBattle::team_units(const TacticalMode& mo
         break;
     }
     return out;
+}
+
+// 0x5d2060 and 0x5d55f0: ship placement uses the full base attack range capped by Space_Guard_Range.
+// The formation's displacement test (0x4192b0) can separately request a path to a moved object.
+bool TacticalBattle::plan_space_guard(TacticalMode& mode, std::span<const objects::ObjectId> ships, objects::ObjectId target,
+                                      Vec3 point, SimRng& rng, SpaceGuardPlan plan) {
+    const auto& bounds = mode.bounds();
+    mv::MoveOrder order;
+    order.destination = {std::clamp(point.x, bounds.min.x, bounds.max.x), std::clamp(point.y, bounds.min.y, bounds.max.y)};
+    order.goal_object = target;
+    order.flags = mv::kMoveFlagGuardMove;
+    order.skip_destination_check = true;
+    for (const auto id : ships) {
+        if (movement_locked(id)) continue;
+        if (!ai_fighter(id)) {
+            const float r = std::min(combat_->base_attack_range_of(id), movement_->constants().space_guard_range);
+            const auto near = [&](mv::V2 p) {
+                const float x = p.x - point.x, y = p.y - point.y;
+                return x * x + y * y <= r * r;
+            };
+            if (near(movement_->view(id).pos)) {
+                if (plan == SpaceGuardPlan::Order) movement_->stop(std::span{&id, 1});
+                continue;
+            }
+            if (plan == SpaceGuardPlan::Recheck) {
+                const auto end = movement_->space_path_end(id);
+                if (!end || near(*end)) continue;
+            }
+        }
+        order.units.push_back(id);
+    }
+    if (order.units.empty()) return false;
+    movement_->move(order, rng, frame_);
+    return true;
 }
 
 void TacticalBattle::ai_follow_move(TacticalMode& mode, const std::vector<objects::ObjectId>& units, Vec3 tp, float threat, SimRng& rng) {

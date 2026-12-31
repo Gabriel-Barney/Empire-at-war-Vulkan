@@ -1,17 +1,17 @@
 {
   "name": "EAW-Remake",
-  "mod": "1770851727",
+  "mod": "3689306867",
   "stack": [
-    "STEAMMOD=1770851727"
+    "STEAMMOD=3689306867"
   ],
   "args": [
     "--skirmish-ai",
     "skirmish",
     "--map",
-    "_MP_SPACE_GEONOSIS",
+    "_MP_SPACE_SCO_GEONOSIS",
     "--ticks",
     "600",
     "--quiet"
   ],
-  "fingerprint": "61b48471dc23f302"
+  "fingerprint": "f9ba6e4e85181aa3"
 }

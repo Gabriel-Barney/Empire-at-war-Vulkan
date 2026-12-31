@@ -57,6 +57,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "alamo/core/profile.hpp"
 #include <vector>
@@ -65,6 +66,7 @@
 #include "alamo/commands/recording.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
+#include "alamo/galactic/galactic_events.hpp"
 #include "alamo/jobs/crc_recorder.hpp"
 #include "alamo/jobs/job_system.hpp"
 #include "alamo/jobs/tick.hpp"
@@ -73,11 +75,8 @@
 #include "alamo/sim/pacing.hpp"
 #include "alamo/sim/save_session.hpp"
 #include "alamo/sim/ship_names.hpp"
-#include "alamo/sim/story_session.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/lua_vm.hpp"           // the GameScoring script VM
 #include "alamo/lua/script_remaining.hpp"  // Int-final: GlobalValueStore
-#endif
 
 namespace alamo {
 class FileProvider;
@@ -116,11 +115,15 @@ struct SimConfig {
 
 // Per-player controller run at T7 (AI / script stand-ins). May call execute_direct.
 class SimHost;
+class StorySession;
+struct StoryStart;
+struct StorySwitchControl;
 using PlayerController = std::function<void(SimHost& host, uint8_t player, uint64_t frame)>;
 
 class SimHost {
 public:
     SimHost(const objects::GameObjectTypes& types, jobs::JobSystem& js, SimConfig cfg = {});
+    ~SimHost();
     SimHost(const SimHost&) = delete;
     SimHost& operator=(const SimHost&) = delete;
 
@@ -136,16 +139,15 @@ public:
                                           std::vector<std::string>* diagnostics = nullptr);
     GalacticMode* galactic_mode();  // the galactic mode in the stack (bottom), or nullptr
     // S4: story plots + scripts for the running galactic campaign (after start_galactic). Turns on the
-    // GalacticSim event stream. False (no session) without a galactic sim, when engine/lua is not built,
-    // or when a plots file cannot be loaded. The session ends with the galactic mode / game session.
+    // GalacticSim event stream. False (no session) without a galactic sim or when a plots
+    // file cannot be loaded. The session ends with the galactic mode / game session.
     bool start_story(const StoryStart& start, std::vector<std::string>* diagnostics = nullptr);
     StorySession* story() { return story_.get(); }
     const StorySession* story() const { return story_.get(); }
-    static bool story_supported();  // built with engine/lua
     // Int-final: the session-wide GlobalValue table (L1_S4_REMAINING §1.5: one map shared by every script and mode,
     // cleared for a new game). Attached to the story VMs (StorySession), the tactical AI VMs (BattleAi) and, by the
     // hosts, the galactic AI (GalacticAiWorld::set_global_values). Hashed at the end of the "frame" CRC section only
-    // while it is non-empty (sessions that never set a GlobalValue keep their CRC stream). Null without engine/lua.
+    // while it is non-empty (sessions that never set a GlobalValue keep their CRC stream).
     lua::GlobalValueStore* global_values();
     lua::GlobalValueStore* fallback_values();  // second globals section, separate from the frame hash
     // q6 t06 (legacy docs/re/GAME_SCORING.md): the GameScoring script (GameConstants Game_Scoring_Script_Name), re-created at
@@ -238,7 +240,7 @@ public:
         return ship_names_ && store.exists(h) ? ship_names_->name(store.id(h)) : std::string_view();
     }
     // The player world object scripts of a tactical store without a story session use (the galactic sim's players);
-    // null before start_galactic, without object scripts or without the players family.
+    // null before start_galactic and without object scripts.
     lua::LuaPlayerWorld* object_script_players() { return object_players_.get(); }
     GameModeManager& modes() { return modes_; }
     const GameModeManager& modes() const { return modes_; }
@@ -251,9 +253,9 @@ public:
     bool tick_once();
     // Headless: `ticks` ticks back to back. Returns ticks run.
     uint64_t run_fast(uint64_t ticks);
-    // One main-loop iteration at wall time now_ms: pacing test, at most one tick, then the
+    // One main-loop iteration at wall time now: pacing test, at most one tick, then the
     // per-frame update with d = 0.03 per tick done (legacy docs/re/MAIN_LOOP.md Â§1.4 R1). True if it ticked.
-    bool loop_iteration(uint32_t now_ms);
+    bool loop_iteration(PacingTime now);
     // Real-time loop until `ticks` ticks ran: now_ms() is the wall clock (timeGetTime-style ms),
     // sleep_ms(n) waits; the FPS cap (floor(1000/cap) - 1 ms per iteration) paces iterations.
     // after_tick (optional) runs right after every tick (input between ticks).
@@ -329,7 +331,7 @@ public:
     using TacticalCommandHook = std::function<commands::RejectReason(SimHost& host, uint8_t player, const commands::EventData& ev)>;
     void set_tactical_command_hook(TacticalCommandHook hook) { tactical_cmd_ = std::move(hook); }
     // Int-final: galactic commands GalacticSim::handle_command leaves Unhandled (SpecialAbility 13, e.g. the FoC
-    // corruption choice -> CampaignBattles::start_corruption), called at the command phase while the galaxy is on top.
+    // corruption choice -> CampaignMissions::start_corruption), called at the command phase while the galaxy is on top.
     void set_galactic_command_hook(TacticalCommandHook hook) { galactic_cmd_ = std::move(hook); }
     // --- P host (owner: game host agent): human unit orders -> the running battle ---
     // Called from apply() at the command phase for MoveToPosition / MoveToPositionFacing / MoveToRay / MoveToRayFacing / Facing /
@@ -356,6 +358,8 @@ public:
     // Per player, 10 groups; cleared with the selection at a new session. In the "players" CRC section once any group
     // was assigned (sessions without control groups keep their CRC stream).
     const std::vector<ObjectId>& control_group(uint8_t player, uint8_t group) const { return groups_.at(player).at(group % 10u); }
+    // Select All takes `h` as far as the object store tells: SELECTABLE, no structure, station or mine, no parent.
+    static bool select_all_candidate(const objects::ObjectStore& store, ObjectHandle h);
     // legacy docs/re/STATION_HANGARS_SOUND.md §1.2 step 6 (skirmish station upgrade S -> S'): per player in index order, S' joins the
     // selection when S is in it (appended) and every control group holding S (ascending id). S itself leaves with its
     // removal (the selection / groups drop dead objects as before).
@@ -375,16 +379,10 @@ public:
     // q6: the story reward SWITCH_CONTROL (StorySession::set_switch_control_hook) -> the host's AI players. Kept here and
     // installed on every story session start_story creates, before its plots load (a load-time Story_Event can fire it).
     // Set it before start_story; the hook runs on the sim thread inside T9 (or the load) and may call set_controller.
-    void set_switch_control_hook(std::function<void(const StorySwitchControl&)> hook) {
-        switch_control_ = std::move(hook);
-        if (story_) story_->set_switch_control_hook(switch_control_);
-    }
+    void set_switch_control_hook(std::function<void(const StorySwitchControl&)> hook);
     // The game text table for Lua Add_Dialog_Text (StorySession::set_text_lookup), installed like the hook above on
     // every story session before its plots load. Unset (headless): text ids show as themselves.
-    void set_story_text_lookup(std::function<bool(std::string_view id, std::string& out)> fn) {
-        story_text_lookup_ = std::move(fn);
-        if (story_) story_->set_text_lookup(story_text_lookup_);
-    }
+    void set_story_text_lookup(std::function<bool(std::string_view id, std::string& out)> fn);
 
     // ---- N1 save / load (owner: n1-host; save_session.hpp) ----
     // The application describes the session it built (kind, campaign, data, players, options, data fingerprint);
@@ -428,7 +426,7 @@ private:
     bool loaded_with_different_data_ = false;  // mcx3 t05
     void make_pipeline(const commands::SchedulerConfig& cfg);
     commands::RejectReason handle(uint64_t tick, const commands::Command& cmd);
-    commands::RejectReason apply(uint8_t player, const commands::EventData& ev);
+    commands::RejectReason apply(uint8_t player, const commands::Command& command);
     std::vector<ObjectHandle> owned_units(uint8_t player, const std::vector<uint32_t>& ids) const;
     void register_crc();
     // --- S4 (owner: S4 agent): accepted human move / guard orders of the order hook -> STORY_COMMAND_UNIT /
@@ -482,13 +480,11 @@ private:
     ModeUpdateHook after_story_;                                             // OI host
     std::function<void(const StorySwitchControl&)> switch_control_;          // q6: SWITCH_CONTROL reward -> host AI
     std::function<bool(std::string_view, std::string&)> story_text_lookup_;  // set_story_text_lookup
-#ifdef ALAMO_SIM_HAVE_STORY
     struct SessionGlobals {
         lua::GlobalValueStore attached;
         lua::GlobalValueStore fallback;
     };
     SessionGlobals globals_;
-#endif
     // the GameScoring script
     const FileProvider* scoring_files_ = nullptr;
     std::string scoring_name_;
@@ -540,14 +536,12 @@ private:
     uint32_t load_base_depth_ = 0;
     struct BuiltinChunk;
     void read_chunks(const SaveFile& in, LoadReport& rep);
-#ifdef ALAMO_SIM_HAVE_STORY
     // the scoring VM's own player world while no story session runs (start_galactic; legacy docs/re/GAME_SCORING.md: the
     // script reaches the session's players in every session). Replaced by the story's world in start_story, dropped
-    // with the VM. Before scoring_vm_, so destroyed after it. Null without the players family.
+    // with the VM. Before scoring_vm_, so destroyed after it.
     std::shared_ptr<lua::LuaPlayerWorld> scoring_players_;
     // last member, so it is destroyed before the stores, the RNG and the GlobalValue table it points to.
     std::unique_ptr<lua::LuaVm> scoring_vm_;
-#endif
     // q6 object scripts: after the stores, the RNG and the GlobalValue table (destroyed before them); the player world
     // before the host whose VMs point to it.
     std::shared_ptr<lua::LuaPlayerWorld> object_players_;

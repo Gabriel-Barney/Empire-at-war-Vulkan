@@ -11,12 +11,13 @@
 #include <utility>
 #include <vector>
 
-#include "alamo/test/engagement_fns.hpp"
+#include "alamo/test/fake_world.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/tactical/movement/attack_approach.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
 #include "alamo/tactical/movement/path_around.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
 
@@ -443,7 +444,7 @@ MoveOrder attack_order(std::vector<ObjectId> ids, ObjectId target, V2 c, float t
 }
 
 void geometric_fire(MovementSystem& sys, V2 c, float engage) {
-    alamo::test::set_fire_test<V2>(alamo::test::engagement_of(sys), [c, engage](ObjectId, V2 p, ObjectId, bool, V2, float) { return distance(p, c) <= engage; });
+    alamo::test::set_fire_test<V2>(alamo::test::fake_world(sys), [c, engage](ObjectId, V2 p, ObjectId, bool, V2, float) { return distance(p, c) <= engage; });
 }
 
 // §4.3.2 item 9, the unit case: one attacker at the origin, a unit with half extents 5 standing at (1000, 0), engage
@@ -879,44 +880,44 @@ void test_scene_air_type2() {
 // turn rate 0.5, accel 0.5, 100 ahead the steps run out under 0.1 x cruise. A goal behind and near (-50, 0): the 0.1 x
 // cruise floor. Outside both (2000 ahead), under 40 away, a TEAM lead (the behind case, accel 0): no fit (cruise).
 void test_air_speed_fit() {
-    ::alamo::test::section("air_speed_fit");
-    AirSpeedFit in;
+    ::alamo::test::section("speed_fit");
+    SpeedFit in;
     in.yaw_deg = 0.0f;
     in.speed = 10.0f;
     in.cruise = 10.0f;
     in.turn_rate = 2.0f;
     const float r = 10.0f / (0.017453292f * 2.0f);
     in.goal = {0.0f, 300.0f};
-    const float circle = air_speed_fit(in);
+    const float circle = speed_fit(in);
     CHECK(std::fabs(circle - 10.0f * 0.9f * 300.0f / (2.0f * r)) < 1e-3f);
     in.goal = {300.0f, 0.0f};
-    const float ahead0 = air_speed_fit(in);
+    const float ahead0 = speed_fit(in);
     CHECK(ahead0 == 10.0f);  // ahead, accel 0: no fit
     in.accel = 1.0f;
-    const float steps = air_speed_fit(in);
+    const float steps = speed_fit(in);
     CHECK(std::fabs(steps - 8.1f) < 1e-3f);
     // branch 2 runs out of steps (turn rate 0.5, accel 0.5, 100 ahead): 10 x 0.9^22 (the first step below 0.1 x cruise),
     // then a second pass from there settles at 10 x 0.9^24, under the 0.1 x cruise floor of branch 1
     in.turn_rate = 0.5f;
     in.accel = 0.5f;
     in.goal = {100.0f, 0.0f};
-    const float below = air_speed_fit(in);
+    const float below = speed_fit(in);
     CHECK(below < 1.0f && std::fabs(below - 10.0f * static_cast<float>(std::pow(0.9, 24))) < 1e-3f);
     in.turn_rate = 2.0f;
     in.accel = 1.0f;
     in.goal = {2000.0f, 0.0f};
-    const float far = air_speed_fit(in);
+    const float far = speed_fit(in);
     CHECK(far == 10.0f);
     in.accel = 0.0f;
     in.goal = {-50.0f, 0.0f};
-    const float behind = air_speed_fit(in);
+    const float behind = speed_fit(in);
     CHECK(std::fabs(behind - 1.0f) < 1e-4f);
     in.team = true;
-    const float team = air_speed_fit(in);
+    const float team = speed_fit(in);
     CHECK(team == 10.0f);
     in.team = false;
     in.goal = {0.0f, 30.0f};
-    const float near = air_speed_fit(in);
+    const float near = speed_fit(in);
     CHECK(near == 10.0f);
     std::printf("speed fit (cruise 10, R %.1f): in the circle %.3f, ahead %.3f / accel 1 %.3f, below the floor %.4f, far %.3f, behind %.3f, team %.3f, "
                 "under 40 %.3f\n",
@@ -1122,7 +1123,7 @@ void test_scene_guard() {
         bool los_only_always = true;
         uint32_t asked = 0;
         bool to_g = true;  // the trim's line of fire ends at the plan's goal G (a guard block: G = C)
-        alamo::test::set_fire_test<V2>(alamo::test::engagement_of(sys), [&](ObjectId, V2, ObjectId, bool los_only, V2 g, float) {
+        alamo::test::set_fire_test<V2>(alamo::test::fake_world(sys), [&](ObjectId, V2, ObjectId, bool los_only, V2 g, float) {
             los_only_always = los_only_always && los_only;
             to_g = to_g && close2(g, c, 0.01f);
             ++asked;
@@ -1156,7 +1157,7 @@ void test_scene_guard() {
         scene_system(sys);
         CHECK(sys.add_unit(attacker(10, kO)));
         CHECK(sys.add_unit(attacker(900, kO + V2{400.0f, 0.0f}, 5.0f)));
-        alamo::test::set_fire_test<V2>(alamo::test::engagement_of(sys), [](ObjectId, V2 p, ObjectId, bool, V2, float) { return p.x - kO.x > 305.0f; });
+        alamo::test::set_fire_test<V2>(alamo::test::fake_world(sys), [](ObjectId, V2 p, ObjectId, bool, V2, float) { return p.x - kO.x > 305.0f; });
         MoveOrder o = attack_order({10}, 900, kO + V2{400.0f, 0.0f}, 5.0f, 150.0f);
         o.attack.guard = true;
         o.attack.units[0].range = 250.0f;
@@ -1173,7 +1174,7 @@ void test_scene_guard() {
         CHECK(sys.add_unit(attacker(10, kO)));
         CHECK(sys.add_unit(attacker(900, kO + V2{400.0f, 0.0f}, 5.0f)));
         uint32_t asked = 0;
-        alamo::test::set_fire_test<V2>(alamo::test::engagement_of(sys), [&asked](ObjectId, V2, ObjectId, bool, V2, float) {
+        alamo::test::set_fire_test<V2>(alamo::test::fake_world(sys), [&asked](ObjectId, V2, ObjectId, bool, V2, float) {
             ++asked;
             return true;
         });
@@ -1206,7 +1207,7 @@ void test_scene_staged_trim() {
     // only the trim's tests count: they are taken along the path (x >= 600 here); the item-6 test "every member can fire
     // from where it stands" (0x40edd0) is taken at the start point and aims at the object itself
     uint32_t asked = 0, at_g = 0, at_c = 0, at_cz = 0;
-    alamo::test::set_fire_test<V2>(alamo::test::engagement_of(sys), [&](ObjectId, V2 p, ObjectId, bool, V2 end, float z) {
+    alamo::test::set_fire_test<V2>(alamo::test::fake_world(sys), [&](ObjectId, V2 p, ObjectId, bool, V2 end, float z) {
         if (p.x - kO.x < 600.0f) return distance(p, c) <= 255.0f;
         ++asked;
         if (close2(end, g, 0.01f)) ++at_g;
@@ -1278,7 +1279,7 @@ void test_scene_guard_formation() {
     CHECK(sys.add_unit(attacker(10, kO + V2{0.0f, -25.0f})));
     CHECK(sys.add_unit(attacker(11, kO + V2{0.0f, 25.0f})));
     CHECK(sys.add_unit(attacker(900, kO + V2{100.0f, 0.0f}, 5.0f)));
-    alamo::test::set_fire_test<V2>(alamo::test::engagement_of(sys), [](ObjectId, V2, ObjectId, bool, V2, float) { return true; });
+    alamo::test::set_fire_test<V2>(alamo::test::fake_world(sys), [](ObjectId, V2, ObjectId, bool, V2, float) { return true; });
     MoveOrder o = attack_order({10, 11}, 900, kO + V2{100.0f, 0.0f}, 5.0f, 150.0f);
     o.flags = kMoveFlagGuardMove;
     o.attack.guard = true;
@@ -1306,7 +1307,7 @@ void test_scene_guard_trim_start() {
         scene_system(sys);
         CHECK(sys.add_unit(attacker(10, kO)));
         CHECK(sys.add_unit(attacker(900, kO + V2{400.0f, 0.0f}, 5.0f)));
-        alamo::test::set_fire_test<V2>(alamo::test::engagement_of(sys), [](ObjectId, V2, ObjectId, bool, V2, float) { return false; });
+        alamo::test::set_fire_test<V2>(alamo::test::fake_world(sys), [](ObjectId, V2, ObjectId, bool, V2, float) { return false; });
         MoveOrder o = attack_order({10}, 900, kO + V2{400.0f, 0.0f}, 5.0f, 150.0f);
         o.flags = kMoveFlagGuardMove;
         o.attack.guard = true;
@@ -1333,7 +1334,7 @@ void test_scene_workers() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_tactical_movement_b5_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // unbuffered: a crash keeps the log
     test_arc_tries();
     test_arc_step();

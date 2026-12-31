@@ -567,6 +567,15 @@ end
 // The thread gathers the members, then waits for the test to detach one of them (#828).
 inline const char* kPlanA2mMoveTo = R"(
 require("SynAICommands")
+function Default_Space_Conflict_Begin()
+  GlobalValue.Set("fleet_events", (GlobalValue.Get("fleet_events") or 0) * 10 + 1)
+end
+function MainForce_Space_Conflict_End()
+  GlobalValue.Set("fleet_events", (GlobalValue.Get("fleet_events") or 0) * 10 + 2)
+end
+function Default_Space_Conflict_End()
+  GlobalValue.Set("fleet_events", 99)
+end
 function Definitions()
   Category = "Conquer_Planet"
   TaskForce = { { "MainForce", "DenyHeroAttach", "HeroShip = 1", "Frigate = 1" } }
@@ -1000,6 +1009,7 @@ void test_stage_and_setup_a();
 void test_null_stage_and_plain_produce();
 void test_plan_target_wrapper();
 void test_collect_all_free_units_galactic();  // #81
+void test_move_to_space_conflict();
 void test_move_to_fleet_object();
 void test_move_to_fleet_save();  // #432
 void test_fleet_object_reelection();
@@ -1016,6 +1026,9 @@ void test_magic_spawn_hyperspace_veto();
 void test_magic_spawn_space_model_info();
 void test_ground_structure_slots();
 void test_fleet_distance_tokens();
+void test_has_tech_to_produce();
+void test_distance_to_nearest_friendly();
+void test_explicit_base_teams();
 void test_average_base_and_is_building_tokens();  // #692
 void test_isconnectedto_trade_route_attenuation();  // #436
 void test_anti_stealth_effectiveness();  // #245
@@ -1491,6 +1504,8 @@ void test_status_hash_covers_move_to();  // #119
 void test_lua_clock_float_multiply();     // #242
 void test_lost_members_survive_save();  // #122
 void test_type_info_mod_categories();
+void test_token_resolver_multiple_equation_sets();  // #2269
+void test_plan_runtime_staged_cap();                // #2269
 
 // Test functions (defined in the part files)
 

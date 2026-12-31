@@ -1,9 +1,10 @@
-// UTF-8 validation (#138): the one well-formedness rule the engine's UTF-8 readers share (save names, fleet and ship
+// UTF-8 validation and encoding (#138): the one well-formedness rule the engine's UTF-8 readers share (save names, fleet and ship
 // names, the save export's JSON strings). Well-formed is RFC 3629: no overlong forms, no surrogates (U+D800..U+DFFF),
 // nothing above U+10FFFF, no stray continuation bytes.
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 namespace alamo {
@@ -45,6 +46,23 @@ constexpr bool utf8_valid(std::string_view s) noexcept {
         i += n;
     }
     return true;
+}
+
+// Appends the code point (at most U+10FFFF, no surrogate) as UTF-8.
+inline void append_utf8(std::string& out, char32_t cp) {
+    const auto tail = [&](int shift) { out += static_cast<char>(0x80 | ((cp >> shift) & 0x3F)); };
+    if (cp < 0x80) {
+        out += static_cast<char>(cp);
+    } else if (cp < 0x800) {
+        out += static_cast<char>(0xC0 | (cp >> 6));
+        tail(0);
+    } else if (cp < 0x10000) {
+        out += static_cast<char>(0xE0 | (cp >> 12));
+        tail(6), tail(0);
+    } else {
+        out += static_cast<char>(0xF0 | (cp >> 18));
+        tail(12), tail(6), tail(0);
+    }
 }
 
 }  // namespace alamo

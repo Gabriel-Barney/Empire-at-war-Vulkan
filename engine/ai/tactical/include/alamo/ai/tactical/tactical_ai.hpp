@@ -175,8 +175,10 @@ public:
         if (kinds & FrameEvents::kAttackStates) out.attack_states.clear();
         if (kinds & FrameEvents::kDamaged) out.damaged.clear();
         if (kinds & FrameEvents::kAbilityFinished) out.ability_finished.clear();
+        if (kinds & FrameEvents::kAbilityAvailability) out.ability_availability.clear();
         if (kinds & FrameEvents::kUnloaded) out.unloaded.clear();
         if (kinds & FrameEvents::kProduced) out.produced.clear();
+        if (kinds & FrameEvents::kWeaponsOnline) out.weapons_online.clear();
     }
     // Direct execution of one AI order (the AI pipeline's handler). The host sets facts().order_refused for it.
     virtual commands::RejectReason execute(uint8_t player, const commands::EventData& ev) = 0;

@@ -150,6 +150,7 @@ bool Allocator::init(Context& ctx) {
     ci.instance = ctx.instance();
     ci.vulkanApiVersion = VK_API_VERSION_1_3;
     ci.pVulkanFunctions = &fns;
+    ci.preferredLargeHeapBlockSize = 64ull << 20;  // 64 MiB blocks avoid 256 MiB commit jumps on small resizes (#2269)
     // VMA then sizes its blocks by the driver's budget instead of 80% of each heap.
     if (ctx.caps().memory_budget) ci.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
     VmaAllocator vma = nullptr;
@@ -324,6 +325,9 @@ bool Allocator::create_image(const ImageDesc& d, Image& out) {
     if (d.name) {
         vmaSetAllocationName(vma_, a, d.name);
         ctx_->set_name(VK_OBJECT_TYPE_IMAGE, reinterpret_cast<uint64_t>(out.handle), d.name);
+        ctx_->set_name(VK_OBJECT_TYPE_IMAGE_VIEW, reinterpret_cast<uint64_t>(out.view), d.name);
+        if (out.attachment_view && out.attachment_view != out.view)
+            ctx_->set_name(VK_OBJECT_TYPE_IMAGE_VIEW, reinterpret_cast<uint64_t>(out.attachment_view), d.name);
     }
     return true;
 }

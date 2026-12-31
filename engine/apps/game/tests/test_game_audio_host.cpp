@@ -29,12 +29,11 @@
 #include "alamo/objects/object_types.hpp"            // aud1 t05
 #include "alamo/tactical/abilities/ability_types.hpp"  // aud1 t05
 #include "alamo/test/stub_battle_view.hpp"  // #811
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #ifdef ALAMO_GAME_HAVE_AUDIO
 #include "alamo/audio/audio_system.hpp"
 #include "alamo/audio/game_audio.hpp"  // #49 UnitSounds
-#endif
-#ifdef ALAMO_GAME_HAVE_LUA_AUDIO
 #include "alamo/lua/presentation.hpp"  // aud8 t05
 #endif
 
@@ -667,7 +666,7 @@ void test_control_point_lines() {
     CHECK(lines == 3);
 }
 
-// aud1 t07 (legacy docs/re/AUDIO.md §9.7): the tactical intro speech pick, its gate, and (with engine/audio) one queued line.
+// aud1 t07 (legacy docs/re/AUDIO.md §9.7): the tactical intro speech pick (when it is said: test_battle_audio.cpp).
 // ledger: verifies Faction.SpeechEvent_Tactical_Intro_Land_Attacker
 // ledger: verifies Faction.SpeechEvent_Tactical_Intro_Land_Defender
 // ledger: verifies Faction.SpeechEvent_Tactical_Intro_Space_Attacker
@@ -745,62 +744,7 @@ void test_intro_speech_t07() {
     f.attacker = false;
     CHECK(H::intro_speech_pick(rebel, f, present) == "LAND_DEF");
     CHECK(H::intro_speech_pick({}, f, present).empty());  // a faction without the fields says nothing
-
-    // Gate: 10 s x 30 fps of battle frames, no cinematic, no speech; never outside a campaign / in a linked battle.
-    CHECK(H::intro_speech_gate(false, 1000, false, false) == H::IntroGate::Stop);
-    CHECK(H::intro_speech_gate(true, 299, false, false) == H::IntroGate::Wait);
-    CHECK(H::intro_speech_gate(true, 300, false, false) == H::IntroGate::Speak);
-    CHECK(H::intro_speech_gate(true, 300, true, false) == H::IntroGate::Wait);
-    CHECK(H::intro_speech_gate(true, 300, false, true) == H::IntroGate::Wait);
-
-    // The tick: decided once per battle; a lower frame starts a new battle. Inactive host: nothing queued.
-    {
-        GameAudioHost idle;
-        int asked = 0;
-        const auto facts = [&asked](H::IntroSpeechFacts& x) {
-            ++asked;
-            x.land = false;
-            return true;
-        };
-        CHECK(idle.intro_speech_tick(10, true, false, facts, present).empty() && asked == 0);
-        CHECK(idle.intro_speech_tick(300, true, false, facts, present).empty() && asked == 1);
-        CHECK(idle.intro_speech_tick(301, true, false, facts, present).empty() && asked == 1);
-        CHECK(idle.intro_speech_tick(0, true, false, facts, present).empty() && asked == 1);
-        CHECK(idle.intro_speech_tick(300, true, false, facts, present).empty() && asked == 2);
-    }
-#ifdef ALAMO_GAME_HAVE_AUDIO
-    {
-        GameData data;
-        auto tree = make_tree(true);
-        tree->add("Data\\XML\\SpeechEvents.xml",
-                  "<SpeechEvents><SpeechEvent Name=\"GRS_INTRO_SPACE_DEFEND_R_00\"><Files> I_ENG.MP3 </Files></SpeechEvent>"
-                  "</SpeechEvents>");
-        tree->add("Data\\XML\\Factions.xml",
-                  "<Factions><Faction Name=\"Rebel\"><Strategic_Map_Music_Event> Gal_Rebel </Strategic_Map_Music_Event>"
-                  "<SpeechEvent_Tactical_Intro_Space_Defender> GRS_INTRO_SPACE_DEFEND_R_00 </SpeechEvent_Tactical_Intro_Space_Defender>"
-                  "</Faction></Factions>");
-        data.files = std::move(tree);
-        GameAudioHost h;
-        std::string err;
-        CHECK(h.init(data, AudioBackendKind::Null, 7, &err));
-        if (!h.active()) return;
-        h.music(MusicScene::Galactic, "Rebel");
-        const auto defender = [](H::IntroSpeechFacts& x) {
-            x.land = false;
-            x.attacker = false;
-            return true;
-        };
-        const uint64_t before = h.stats().speech;
-        CHECK(h.intro_speech_tick(299, true, false, defender, present).empty());
-        CHECK(h.intro_speech_tick(300, true, false, defender, present) == "GRS_INTRO_SPACE_DEFEND_R_00");
-        CHECK(h.stats().speech == before + 1);
-        CHECK(h.intro_speech_tick(400, true, false, defender, present).empty() && h.stats().speech == before + 1);
-        // Not the local player's battle side: decided, silent.
-        CHECK(h.intro_speech_tick(0, true, false, [](H::IntroSpeechFacts&) { return false; }, present).empty());
-    }
-#endif
 }
-
 
 // #62 t05 (legacy docs/re/AUDIO.md §9.7; MCX4_T13_RE_ANSWERS "GameObjectType.Corruption_1_Success_Speech_Event family"): the
 // slot whose Corruption_N_Type is the corruption's type gives the line; Commencing stops all speech first and falls back
@@ -1919,7 +1863,7 @@ void test_aud2() {
 // aud8 t05: object positions are fed only during battles. Leaving the battle scene drops them, so a Lua Play_SFX_Event in
 // galactic mode is not placed at the position its object id had in the battle.
 void test_galactic_lua_sfx_position() {
-#if defined(ALAMO_GAME_HAVE_AUDIO) && defined(ALAMO_GAME_HAVE_LUA_AUDIO)
+#ifdef ALAMO_GAME_HAVE_AUDIO
     auto tree = make_tree(true);
     tree->add("Data\\XML\\SFXEventsTest.xml", R"(<?xml version="1.0"?>
 <SFXEvents>
@@ -2842,10 +2786,15 @@ void test_copied_order_feedback_1914() {
 
     // Mutate and destroy every live object after capture to prove respond() never touches live state.
     store.destroy(hf);
+    // #2477: until the next select command the sim can still name dead or lost units.
+    const std::vector<objects::ObjectId> stale = {store.id(hb), synced_sel.front(), store.id(he)};
+    const auto selected = [&] { return capture_order_facts(store, &battle, types, 0, stale).synced_selection; };
+    CHECK(selected() == std::vector<uint32_t>{b_id});
     store.destroy(hb);
     store.destroy(hp);
     store.destroy(he);
     store.flush();
+    CHECK(selected().empty());
     battle.fields.clear();
 
 #ifdef ALAMO_GAME_HAVE_AUDIO
@@ -3002,7 +2951,7 @@ void test_copied_order_feedback_1914() {
 #endif
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_audio_host_tests") {
     test_copied_order_feedback_1914();  // #1914 (05c)
     test_ambient_moving_delays_49();  // #49
     test_ordered_battle_audio_05a();  // #1912 (05a)

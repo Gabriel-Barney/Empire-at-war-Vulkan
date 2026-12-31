@@ -41,6 +41,7 @@
 #include "alamo/render/world.hpp"
 #include "alamo/rhi/rhi.hpp"
 #include "alamo/vfs/vfs.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/render/test/gpu.hpp"
 #include "alamo/render/test/pass_log.hpp"
@@ -628,6 +629,9 @@ void land_map(Gpu& g, [[maybe_unused]] const std::string& src_dir, const char* r
 }
 
 int run_gpu(const std::string& src_dir) {
+    const bool do_vk = alamo::test::run_vulkan_part();
+    const bool do_rvk = alamo::test::run_retail_vulkan_part();
+    if (!do_vk && !do_rvk) return 0;
     const bool strict = render::setup_validation_env(src_dir);
     {
         rhi::Loader probe;
@@ -652,7 +656,7 @@ int run_gpu(const std::string& src_dir) {
     fd.recording_threads = jobs::JobSystem::default_worker_count() + 1;
     CHECK(g.alloc.init(g.ctx) && g.up.init(g.ctx, g.alloc) && g.ring.init(g.ctx, g.alloc, fd));
     g.timer.init(g.ctx, fd.frames_in_flight);
-    {
+    if (do_vk) {
         // ---- empty scene: the resolve and its history rules.
         render::Renderer r;
         render::RendererDesc rd;
@@ -678,14 +682,14 @@ int run_gpu(const std::string& src_dir) {
                     CHECK(frame(g, r, o, v, {}, so, st, clear) && st.smaa && !st.taa);
                     for (size_t i = 0; i < static_cast<size_t>(o.w) * o.h; ++i) flat = flat && rgb_close_to(o.data() + i * 4, clear, 0);
                 }
-                {  // #1950 native: SMAA writes the caller's image, so one image copy fewer than a frame without it (none for itself)
+                {  // #1950 #1955 the frame is drawn, not copied, into an 8-bit caller's image, with SMAA and without
                     render::test::ImageCopyCounter copies(g.ctx);
                     CHECK(frame(g, r, o, v, {}, so, st, clear) && st.smaa);
                     const uint32_t with = copies.take();
                     CHECK(frame(g, r, o, v, {}, {}, st, clear) && !st.smaa);
                     const uint32_t without = copies.take();
                     std::printf("gpu: image copies per frame: %u with SMAA, %u without\n", with, without);
-                    CHECK(with + 1 == without);
+                    CHECK(with == 1 && without == 1);  // the readback
                 }
                 render::RecordOptions scaled = so;  // render-scaled: anti-aliased at the scene's size, then stretched
                 scaled.render_scale = 0.5f;
@@ -716,10 +720,10 @@ int run_gpu(const std::string& src_dir) {
                 std::printf("gpu: MSAA counts 2 / 4 / 8 -> %u / %u / %u\n", r.msaa_samples(2), r.msaa_samples(4), r.msaa_samples(8));
             }
             CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.taa && st.taa_reset);  // first frame: no history
-            {  // #1952: resolve, depth history and sharpen write every pixel, so none of them loads or clears its target
+            {  // #1952: resolve, depth history, sharpen and output write every pixel, so none of them loads or clears its target
                 render::test::PassLog log(g.ctx);
                 CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.taa && !st.taa_reset);
-                CHECK(log.not_loaded() == 3);
+                CHECK(log.not_loaded() == 4);
             }
             CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.taa && !st.taa_reset);
             bool same = true;
@@ -784,11 +788,13 @@ int run_gpu(const std::string& src_dir) {
         o2.destroy(g);
         r.shutdown();
     }
-    const char* root = std::getenv("ALAMO_FOC_DATA");
-    if (root && *root) {
-        land_map(g, src_dir, root);
-    } else {
-        std::printf("real data: ALAMO_FOC_DATA not set, land map skipped\n");
+    if (do_rvk) {
+        const char* root = std::getenv("ALAMO_FOC_DATA");
+        if (root && *root) {
+            land_map(g, src_dir, root);
+        } else {
+            std::printf("real data: ALAMO_FOC_DATA not set, land map skipped\n");
+        }
     }
     g.ring.wait_idle();
     g.timer.shutdown();
@@ -801,9 +807,11 @@ int run_gpu(const std::string& src_dir) {
 
 }  // namespace
 
-int main() {
-    test_cpu();
-    if (run_gpu(ALAMO_RENDER_SOURCE_DIR) != 0) ++g_fail;  // a GPU failure (e.g. no context with validation required)
+ALAMO_TEST_MAIN("alamo_render_taa_tests") {
+    if (alamo::test::run_synthetic_part()) test_cpu();
+    if (alamo::test::run_vulkan_part() || alamo::test::run_retail_vulkan_part()) {
+        if (run_gpu(ALAMO_RENDER_SOURCE_DIR) != 0) ++g_fail;  // a GPU failure (e.g. no context with validation required)
+    }
     std::printf("%s (%d failures)\n", g_fail ? "FAILED" : "PASSED", g_fail);
     return g_fail ? 1 : 0;
 }

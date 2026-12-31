@@ -54,7 +54,7 @@ struct CopiedOrderFacts {
     // Retreat press in dedicated play (sim_gate.hpp route_retreat).
     bool local_retreat_cancellable = false;
     int32_t local_retreat_refusal = 0;
-    std::vector<uint32_t> synced_selection;   // local player's synced selection at capture tick (sorted)
+    std::vector<uint32_t> synced_selection;   // live, still-owned members of the synced selection at capture (sorted)
     std::vector<int32_t> hostile_players;     // sorted player indices hostile to local_player
     std::vector<CopiedOrderUnit> units;       // sorted ascending by id
     std::vector<tactical::abilities::SpaceField> space_fields;

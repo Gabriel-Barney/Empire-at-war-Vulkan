@@ -12,6 +12,7 @@
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/tactical/fog/fog_of_war.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/thread_parallel_for.hpp"  // SP5 batch sources
 
@@ -727,8 +728,6 @@ void test_order_independence() {
     CHECK(a == b);
 }
 
-}  // namespace
-
 // FogOfWar::service_sources (cell lists in parallel, grid changes in op order) gives exactly the state of the same ops
 // as source_remove / source_service calls, serially and at 4 / 8 threads, over many frames of moving, contained, removed
 // and re-added sources of allied and enemy owners, with a dense mask (both reveal_dense passes) and decay.
@@ -819,7 +818,9 @@ void test_batch_sources() {
     }
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_tactical_fog_tests") {
     test_geometry();
     test_circle();
     test_counts();

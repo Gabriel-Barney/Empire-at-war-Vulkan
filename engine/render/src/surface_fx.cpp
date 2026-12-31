@@ -122,6 +122,9 @@ bool parse_terrain_decal_fx(std::span<const uint8_t> xml, std::vector<DecalFxDef
 }
 
 bool SurfaceFxLibrary::load(const FileProvider& files) {
+    surface_fx_.clear();
+    decals_.clear();
+    tracks_.clear();
     bool any = false;
     std::vector<uint8_t> xml;
     if (files.read("Data\\XML\\SurfaceFX.xml", xml)) any |= parse_surface_fx(xml, surface_fx_);

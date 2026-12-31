@@ -7,12 +7,15 @@
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/core/run_coverage.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
+#include "class_rules.hpp"
+#include "classes/sensor_jamming.hpp"
 
 namespace alamo::tactical::abilities {
 
 using combat::CombatSystem;
 using combat::HardpointKind;
-using combat::ModList;
 
 // ================================================================================================
 // construction / objects
@@ -31,13 +34,15 @@ void AbilitySystem::set_host(AbilityHost h) {
     // s78n t04 (TACTICAL_COMBAT §5.4.4 item 3a): the Combat_Bonus validate 0x6f4ff0 resolves a non-empty Specific_Faction
     // by name into +0x1c0; no match logs the retail error and leaves it null (the ally test applies). [port] A host
     // without the faction registry (no faction_index) resolves nothing and logs nothing.
-    specific_faction_.assign(data_->specials.size(), -1);
+    named_faction_.assign(data_->specials.size(), -1);
     if (!host_.faction_index) return;
     for (size_t i = 0; i < data_->specials.size(); ++i) {
         const SpecialAbilityDesc& s = data_->specials[i];
-        if (s.cls != SpecialClass::CombatBonus || s.specific_faction.empty()) continue;
-        const int32_t f = host_.faction_index(s.specific_faction);
-        if (f >= 0) specific_faction_[i] = f;
+        const ClassRules* rules = class_rules(s.cls);
+        const std::string_view name = rules && rules->faction_name ? rules->faction_name(s) : std::string_view{};
+        if (name.empty()) continue;
+        const int32_t f = host_.faction_index(name);
+        if (f >= 0) named_faction_[i] = f;
         else alamo::log::warnf("abilities", "Error: (%s) Unrecognized faction given for Specific_Faction value.", s.name.c_str());
     }
 }
@@ -54,6 +59,11 @@ void squad_joint_half_extents(std::span<const SquadSlot> slots, float jiggle, fl
     }
     hx = (ux - lx) * 0.5f + jiggle;
     hy = (uy - ly) * 0.5f + jiggle;
+}
+
+void AbilitySystem::tick(uint32_t frame, const TreeSet& trees, SimRng& rng, const ParallelFor& pf) {
+    combat_->tick(frame, trees, rng, pf);
+    anim_follow_ups(frame, rng);  // the clips that follow a finished one-shot (hold loop / idle)
 }
 
 void AbilitySystem::reserve(uint32_t objects, uint32_t events) {
@@ -135,9 +145,9 @@ bool AbilitySystem::add_unit(const combat::UnitSpawn& s, uint32_t ability_desc, 
     // GRAVITY_CONTROL_FIELD first service, one synced Get_Int(0, interval - 1) as every behaviour with an interval
     // >= 2 draws at attach (TACTICAL_GAPS §6.4) [port: drawn here, after the SAP draws].
     if (d.gravity_field) n.gravity_due = frame + static_cast<uint32_t>(rng.range_int(0, 59));
-    update_emitter(n);
+    refresh_emitter(*this, n);
     const ObjectId nid = n.id;
-    if (Obj* p = obj(nid)) auras_unit_added(*p, frame);
+    if (Obj* p = obj(nid)) unit_added(*p, frame);
     if (Obj* p = obj(nid)) apply_automatic(*p, frame);
     if (Obj* p = obj(nid)) active_by_default(*p, frame);
     if (Obj* p = obj(nid)) sync_combat(*p);
@@ -188,7 +198,9 @@ bool AbilitySystem::set_owner(ObjectId id, int32_t owner) {
 }
 
 void AbilitySystem::remove(ObjectId id) {
-    spawn_object_removed(id);  // a Spawn_Ability's bomber or target (the removal broadcast)
+    for (Obj& u : objs_)  // the removal broadcast
+        for (SpecialState& sp : u.specials)
+            if (const ClassRules* rules = class_rules(desc(sp).cls); rules && rules->object_removed) rules->object_removed(sp, id);
     const int32_t i = find(id);
     if (i < 0) return;
     Obj& o = objs_[static_cast<size_t>(i)];
@@ -208,68 +220,6 @@ void AbilitySystem::remove(ObjectId id) {
 // ================================================================================================
 // state helpers
 // ================================================================================================
-
-const UnitAbilityRecord* AbilitySystem::own_record(const Obj& o, uint32_t t) const {
-    if (t >= kAbilitySlots) return nullptr;
-    const int16_t r = o.record[t];
-    return r < 0 ? nullptr : &desc(o).unit_abilities[static_cast<size_t>(r)];
-}
-
-const UnitAbilityRecord* AbilitySystem::record_of(const Obj& o, uint32_t t) const {
-    // 0x397d90: own slot when U = 1 or not a team container; otherwise the member's record.
-    if (info(t).per_unit || !o.is_container) return own_record(o, t);
-    for (ObjectId m : o.members)
-        if (const Obj* mo = obj(m))
-            if (!mo->dead)
-                if (const UnitAbilityRecord* r = own_record(*mo, t)) return r;
-    return own_record(o, t);
-}
-
-bool AbilitySystem::has(const Obj& o, uint32_t t) const {
-    if (t < 1 || t > kMaxAbilityType) return false;
-    if (o.is_container && !info(t).per_unit) {  // 0x3986b0: any member has it
-        for (ObjectId m : o.members)
-            if (const Obj* mo = obj(m))
-                if (!mo->dead && has(*mo, t)) return true;
-        return false;
-    }
-    return o.record[t] >= 0;
-}
-
-bool AbilitySystem::active_state(const Obj& o, uint32_t t) const {
-    // Is_Unit_Ability_Active (0x39b950) [H]
-    if (t < 1 || t > kMaxAbilityType) return false;
-    const AbilityTypeInfo& in = info(t);
-    if (o.is_container && !in.per_unit) {
-        bool any = false;
-        for (ObjectId m : o.members) {
-            const Obj* mo = obj(m);
-            if (!mo || mo->dead || !has(*mo, t)) continue;
-            any = true;
-            if (!active_state(*mo, t)) return false;
-        }
-        return any;
-    }
-    if (!has(o, t) || !record_of(o, t)) return false;
-    if (in.behavior != kBehaviorNone && in.mode == 0) return o.behavior[t] != 0;  // DEPLOY_TROOPERS (HUNT/LURE: M = 1)
-    if (t == kDeploy) return o.deployed != 0;                     // OI abilities: the deployed state
-    if (t == kBarrage) return o.active[t] != 0 || o.barrage != 0;  // ... or a barrage in progress
-    return o.active[t] != 0;  // JET_PACK's locomotor jump query is not modelled (slot byte, never written: M = 0)
-}
-
-bool AbilitySystem::in_nebula_lockout(const Obj& o, uint32_t frame) const {
-    if (o.nebula_frame == kNever) return false;
-    return static_cast<float>(frame - o.nebula_frame) / static_cast<float>(cfg_.fps) < cfg_.nebula_ability_disable_time;
-}
-
-bool AbilitySystem::alive_unit(ObjectId id) const { return combat_->alive(id); }
-
-Vec3 AbilitySystem::position(const Obj& o) const {
-    if (o.combat_unit) return combat_->position(o.id);
-    for (ObjectId m : o.members)  // container: its first live member [port]
-        if (alive_unit(m)) return combat_->position(m);
-    return Vec3{};
-}
 
 bool AbilitySystem::can(const Obj& o, uint32_t t, bool check_recharge, bool check_nebula, uint32_t frame) const {
     // Can_Activate_Unit_Ability (0x39b480), gates in order [H].
@@ -373,30 +323,6 @@ bool AbilitySystem::can(const Obj& o, uint32_t t, bool check_recharge, bool chec
     return true;
 }
 
-float AbilitySystem::own_recharge_bonus(const Obj& o) const {
-    // list 9 of the object's own ModifierSet only (owner player's set not merged), with its clamps.
-    if (!o.combat_unit) return 0.0f;
-    const combat::ModifierSet* set = combat_->modifiers_of(o.id);
-    return set ? combat::reduce_list(nullptr, set, ModList::AbilityRecharge) : 0.0f;
-}
-
-void AbilitySystem::start_active(Obj& o, uint32_t t) {
-    const UnitAbilityRecord* r = record_of(o, t);
-    if (r && desc(o).countdown) o.cd.start_active(t, r->expiration_seconds, cfg_.fps);
-}
-
-void AbilitySystem::start_recharge(Obj& o, uint32_t t) {
-    const UnitAbilityRecord* r = record_of(o, t);
-    if (r && desc(o).countdown) o.cd.start_recharge(t, r->recharge_seconds, own_recharge_bonus(o), cfg_.fps);
-}
-
-void AbilitySystem::deactivate_early(Obj& o, uint32_t t, uint32_t frame) {
-    const UnitAbilityRecord* r = record_of(o, t);
-    if (!r || !desc(o).countdown) return;
-    if (o.cd.deactivate_early(t, r->recharge_seconds, own_recharge_bonus(o), cfg_.fps))
-        event(AbilityEventKind::Ready, static_cast<uint8_t>(t), o.id, kNoObject, frame);
-}
-
 const char* ability_event_kind_name(AbilityEventKind k) {
     static constexpr const char* kNames[] = {
         "Activated",
@@ -436,6 +362,7 @@ const char* ability_event_kind_name(AbilityEventKind k) {
         "TrooperReleased",
         "BribeApplied",
         "StealthRevealed",
+        "Cancelled",
     };
     static_assert(std::size(kNames) == static_cast<size_t>(kLastAbilityEventKind) + 1);
     const auto i = static_cast<size_t>(k);
@@ -469,23 +396,6 @@ void AbilitySystem::event(AbilityEventKind k, uint8_t type, ObjectId id, ObjectI
     }
 }
 
-void AbilitySystem::sync_combat(Obj& o) {
-    // Mod_Multiplier (system B) reads the first two Unit_Abilities_Data entries where Is_Active. #417: one hand-over of
-    // the unit's state when either slot's activity changed.
-    if (!o.combat_unit || o.dead) return;
-    const AbilityObjectDesc& d = desc(o);
-    std::array<uint8_t, 2> act{0, 0};
-    bool changed = false;
-    for (size_t s = 0; s < 2; ++s) {
-        act[s] = combat_->ability_active(o.id, static_cast<int>(s)) ? uint8_t{1} : uint8_t{0};
-        if (s >= d.unit_abilities.size()) continue;
-        const uint8_t on = active_state(o, d.unit_abilities[s].combat.ability_type) ? uint8_t{1} : uint8_t{0};
-        changed = changed || on != act[s];
-        act[s] = on;
-    }
-    if (changed) combat_->set_ability_state(o.id, combat_ability_state(d, act));
-}
-
 void AbilitySystem::restore_combat_states() {
     for (const Obj& o : objs_) {
         if (!o.combat_unit || !combat_->has_unit(o.id)) continue;
@@ -493,32 +403,6 @@ void AbilitySystem::restore_combat_states() {
                                          combat_->ability_active(o.id, 1) ? uint8_t{1} : uint8_t{0}};
         combat_->restore_ability_state(o.id, combat_ability_state(desc(o), act));
     }
-}
-
-void AbilitySystem::update_emitter(Obj& o) {
-    // 4.3: radius = passive, overridden by unit ability 32's Effective_Radius, overridden by 63's
-    // while jamming; an emitter while 32 is active, the passive radius is > 0 or jamming runs.
-    if (!o.combat_unit || o.dead) return;
-    const float passive = combat_->data().units[combat_->desc_index(o.id)].passive_missile_shield_radius;
-    float r = passive;
-    if (const UnitAbilityRecord* r32 = own_record(o, kMissileShield))
-        if (r32->effective_radius > 0.0f) r = r32->effective_radius;
-    bool jamming = false;
-    for (const SpecialState& sp : o.specials)
-        if (sp.applied && data_->specials[sp.desc].cls == SpecialClass::SensorJamming) jamming = true;
-    if (jamming)
-        if (const UnitAbilityRecord* r63 = own_record(o, kSensorJamming))
-            if (r63->effective_radius > 0.0f) r = r63->effective_radius;
-    const bool emitter = active_state(o, kMissileShield) || passive > 0.0f || jamming;
-    combat_->set_emitter_radius(o.id, emitter ? r : 0.0f);
-}
-
-void AbilitySystem::immobilize(Obj& o, int32_t delta, uint32_t frame) {
-    // 0x3a8e50 (A1_READINGS §28.8): +1 / -1 clamped at 0.
-    const int32_t before = o.immobilize;
-    o.immobilize = std::max<int32_t>(0, before + delta);
-    if (before == 0 && o.immobilize > 0) event(AbilityEventKind::Immobilised, 0, o.id, kNoObject, frame);
-    if (before > 0 && o.immobilize == 0) event(AbilityEventKind::Released, 0, o.id, kNoObject, frame);
 }
 
 }  // namespace alamo::tactical::abilities

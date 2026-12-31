@@ -33,7 +33,6 @@
 // stub locomotor of the TacticalMode, not the battle's MovementSystem / CombatSystem (integrator ask in
 // legacy docs/PHASE4.md); the AI uses its own CommandPipeline::execute_direct whose handler is BattleAi::execute.
 #pragma once
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -164,8 +163,8 @@ public:
     // thread, without collecting it (saves: the save keeps it as the pending job; also loads, the battle's end, the
     // destructor). Every join takes the VMs back, so the next join on the sim thread owns them again.
     void lane_sync();
-    // The map controller runs on the simulation thread. Its order is due now, outside the AI job's batch.
-    commands::RejectReason script_attack_move(uint8_t player, const commands::EventData& ev);
+    // The object script runs on the simulation thread. Its order is due now, outside the AI job's batch.
+    commands::RejectReason script_order(uint8_t player, const commands::EventData& ev);
     size_t lane_pending() const { return lane_batch_.size(); }
     // #633: Lua Prevent_AI_Usage on object `id` (CampaignBattles' object-script hook). Lane off: TacticalAiWorld's answer
     // at once. Lane on: the owner's answer published at collect (no AI player / no free store / done), and on done
@@ -179,6 +178,9 @@ public:
     std::function<std::string_view(objects::ObjectHandle)> lane_ship_name(std::function<std::string_view(objects::ObjectHandle)> live);
     // #634: the AI bridge's Hide_Sub_Object lists for presentation: with the lane on, the copy published at collect.
     std::span<const std::string> hidden_sub_objects(objects::ObjectId id) const;
+#ifdef ALAMO_DEV_TOOLS
+    std::string unit_assignment(objects::ObjectId id) const;
+#endif
     size_t lane_pushes_pending() const { return lane_pushes_.size(); }  // #633 (tests)
     uint32_t lane_mismatches() const { return lane_mismatch_; }  // applied with another result than predicted [diagnostic]
     // ref5 t06 (host tests): captures the lane view now and runs `f` as lane code, so the host answers `f` asks for come from
@@ -220,13 +222,14 @@ private:
 public:
     // ---- TacticalAiHost ----
     void fill(ai::tactical::PerceptionWorld& w, std::vector<ai::tactical::TacticalAiObject>& objects) override;
-    // The battle's signal lists of the tick just run (FrameEvents; one call for the six lists).
+    // The battle's signal lists of the tick just run (FrameEvents).
     //   opportunity: hard points whose opportunity target changed to a new live target since the previous call (ascending
     //     unit id, then hard-point index [port: no in-tick order]); owner = the unit's team container when it has one.
     //   attack_states: s78f t08, CombatSystem::attack_state_events. damaged: skai t15, signal 0x18 (unit_damaged_signals).
     //   ability_finished: S7 t15 A1, BattleRecords::ability_finished_events (signal 0x29, in order).
     //   unloaded: a1j t01, BattleRecords::landings_unloaded() (owner, galactic id, units), then the lane applies' records.
     //   produced: q6 t19, BattleRecords::production_done (land and skirmish completions).
+    //   weapons_online: special weapon recharges, in BattleRecords order (signal 0x1f).
     void frame_events(uint32_t kinds, ai::tactical::FrameEvents& out) override;
     commands::RejectReason execute(uint8_t player, const commands::EventData& ev) override;
     // the rules of every fact family are this class's private answers below (wire_facts); with the AI lane on,
@@ -329,6 +332,7 @@ private:
     };
     std::vector<TypeFacts> type_facts_;
     void ensure_type_facts();
+    void fill_relations(ai::tactical::PerceptionWorld& w);
     const TypeFacts& type_facts(objects::TypeIndex t) const {
         return t < type_facts_.size() - 1 ? type_facts_[t] : type_facts_.back();
     }
@@ -370,7 +374,7 @@ private:
         float r = 0.0f;              // R
         float threat = 0.0f;         // the move's threat tolerance (kThreatOff = none)
         uint32_t next = 0;           // the next battle frame the formation update may re-path (+0x1d8)
-        // Follow mode: Default (Attack_Move / space Guard), Guard (s78n t25.4 land guard block re-plan), or
+        // Follow mode: Default (ordinary object follow), Guard (land or space guard block), or
         // SpaceAttack (#1529 [port] space non-fighter Attack_Target range-aware pursuit). Saved (battle.ai 8/11) and hashed.
         FollowKind kind = FollowKind::Default;
     };
@@ -603,7 +607,19 @@ private:
     class LaneThread;
     std::unique_ptr<LaneThread> lane_thread_;
     std::function<void()> lane_wait_;
-    WorldCounts lane_counts_;  // #636: world_counts() with the lane on, published at each join
+    struct Diagnostics {
+        WorldCounts counts;  // #636: world_counts() with the lane on, published at each join
+#ifdef ALAMO_DEV_TOOLS
+        // Simulation owner only. Publish the requested unit after the next completed AI update.
+        mutable objects::ObjectId requested = objects::kNoObjectId;
+        objects::ObjectId unit = objects::kNoObjectId;
+        std::string assignment;
+#endif
+    };
+    Diagnostics diagnostics_;
+#ifdef ALAMO_DEV_TOOLS
+    void publish_assignment();
+#endif
     BattleHangarGlue::RowCache hg_rows_;  // #646: the builder rows (BattleHangarGlue::builders)
     std::vector<int32_t> hg_cand_;  // #646: the capture's production candidates (types_used_ with a tactical queue)
     size_t hg_cand_used_ = static_cast<size_t>(-1);  // types_used_'s size when hg_cand_ was built
@@ -648,22 +664,18 @@ private:
     commands::RejectReason execute_live(uint8_t player, const commands::EventData& ev);  // execute_order + signals + count
     std::map<std::string, std::pair<uint32_t, uint32_t>> executed_;  // event name -> (applied, rejected) [diagnostic]
     std::vector<std::pair<uint64_t, int32_t>> opp_prev_;  // battle host: (unit id << 8 | hp, target), ascending key
-    // UnitAI data-pack re-projection stamps (A1_READINGS §14) of the listed UNIT_AI objects, drawn once per object
-    // (draw_unit_ai_stamps, two synced draws) when fill() first lists it; ascending id.
+    // UnitAI data-pack stamps (A1_READINGS §14), saved and hashed by object id from map load
+    // or the first perception fill that lists a later spawn.
     std::map<objects::ObjectId, int32_t> unit_ai_stamps_;
     // the second draw of the same pack (+0x34, UnitAiStamps::second: the attack-positioning stamp), same keys.
-    // Not hashed (it is read only through the AI world's attack-positioning records, which are); saved (battle.ai 7 / 8).
     std::map<objects::ObjectId, int32_t> unit_ai_second_;
     // signal 0xb (a new order replaces the unit's order) on every unit an executed AI / script order took.
     void order_signals(uint8_t player, const commands::EventData& ev);
     // battle host: the tactical AI VMs' hooks (script_hooks.hpp, by domain: special weapons, Divert, land strikes, damage
     // stats, fields, weather, shields, ...)
     lua::ScriptHooks script_hooks_;
-#ifdef ALAMO_LUA_HAVE_FOG
     // object_hidden (Find_Nearest's FOW_Object_Hidden test); fog = the battle's fog (FogOfWar.*).
     lua::FogScriptHooks fog_hooks_;
-#endif
 };
 
 }  // namespace alamo::sim
-#endif

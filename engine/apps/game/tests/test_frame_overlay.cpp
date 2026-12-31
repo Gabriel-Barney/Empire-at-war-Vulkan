@@ -12,6 +12,7 @@
 
 #include "../app/frame_overlay.hpp"
 #include "alamo/core/profile.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/ui/hud_font.hpp"
 
@@ -540,7 +541,7 @@ void test_frame_window_stats_caching() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_frame_overlay_tests") {
     test_fps_figures();
     test_frame_window_stats_caching();
     test_frame_time_graph();

@@ -14,6 +14,7 @@
 #include "alamo/game/mod_picker.hpp"
 #include "alamo/game/mod_picker_state.hpp"
 #include "alamo/game/mod_resolve.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/vfs/install_locations.hpp"
 #include "alamo/vfs/mod_registry.hpp"
@@ -213,18 +214,22 @@ void test_hint_agrees(const std::string& fixture, const std::string& foc) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_game_mod_picker_tests") {
     if (argc < 2) {
         std::printf("usage: alamo_game_mod_picker_tests <testdata/mod_fixture>\n");
         return 2;
     }
     const std::string fixture = argv[1], foc = fixture + "/corruption";
-    test_list(fixture, foc);
-    test_args();
-    test_active_row();
-    test_report(fixture, foc);
-    test_installed_rows();
-    test_hint_agrees(fixture, foc);
+    if (alamo::test::run_synthetic_part()) {
+        test_list(fixture, foc);
+        test_args();
+        test_active_row();
+        test_report(fixture, foc);
+        test_hint_agrees(fixture, foc);
+    }
+    if (alamo::test::run_retail_part()) {
+        test_installed_rows();
+    }
     std::printf(g_fail ? "alamo_game_mod_picker_tests: %d FAILED\n" : "alamo_game_mod_picker_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;
 }

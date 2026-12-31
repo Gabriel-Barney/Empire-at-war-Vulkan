@@ -1,0 +1,62 @@
+// The special-ability classes: ALAMO_SPECIAL_CLASS(name, XML element name), in SpecialClass order (records hold the number).
+// A line makes the enum value SpecialClass::name, its element name and its row of the rules table, k<name>Rules, which the
+// class's module under src/classes/ defines: a line without a module does not link.
+// Sections: n.n is legacy docs/re/ABILITIES_HARDPOINTS.md, §n.n is legacy docs/re/TACTICAL_GAPS.md.
+ALAMO_SPECIAL_CLASS(TractorBeam, "Tractor_Beam_Attack_Ability")  // 3.2
+ALAMO_SPECIAL_CLASS(IonCannonShot, "Ion_Cannon_Shot_Attack_Ability")  // 3.3
+ALAMO_SPECIAL_CLASS(LuckyShot, "Lucky_Shot_Attack_Ability")  // 3.4
+ALAMO_SPECIAL_CLASS(ConcentrateFire, "Concentrate_Fire_Attack_Ability")  // 3.5
+ALAMO_SPECIAL_CLASS(EnergyWeapon, "Energy_Weapon_Attack_Ability")  // 3.6
+ALAMO_SPECIAL_CLASS(Stealth, "Stealth_Ability")  // 3.7
+ALAMO_SPECIAL_CLASS(SensorJamming, "Sensor_Jamming_Ability")  // 3.8
+ALAMO_SPECIAL_CLASS(LaserDefense, "Laser_Defense_Ability")  // 3.10
+ALAMO_SPECIAL_CLASS(RedirectBlaster, "Redirect_Blaster_Ability")  // 4.6, TACTICAL_COMBAT 3.8
+ALAMO_SPECIAL_CLASS(AbsorbBlaster, "Absorb_Blaster_Ability")  // 4.6 [L]
+ALAMO_SPECIAL_CLASS(ForceSight, "Force_Sight_Ability")  // FOG_OF_WAR §3.3
+ALAMO_SPECIAL_CLASS(CombatBonus, "Combat_Bonus_Ability")  // TACTICAL_COMBAT §4.3
+ALAMO_SPECIAL_CLASS(EnhanceDefense, "Enhance_Defense_Ability")  // TACTICAL_COMBAT §5.4.4 3c
+ALAMO_SPECIAL_CLASS(BattlefieldModifier, "Battlefield_Modifier_Ability")  // §2.3.11
+ALAMO_SPECIAL_CLASS(ForceHealing, "Force_Healing_Ability")  // §2.3.1
+ALAMO_SPECIAL_CLASS(Berserker, "Berserker_Ability")  // §2.3.2
+ALAMO_SPECIAL_CLASS(ProximityMines, "Proximity_Mines_Ability")  // §2.3.3
+ALAMO_SPECIAL_CLASS(Earthquake, "Earthquake_Attack_Ability")  // §2.3.4
+ALAMO_SPECIAL_CLASS(Telekinesis, "Force_Telekinesis_Ability")  // §2.3.4
+ALAMO_SPECIAL_CLASS(GrenadeAttack, "Grenade_Attack_Ability")  // §2.3.5
+ALAMO_SPECIAL_CLASS(ForceLightning, "Force_Lightning_Ability")  // §2.3.6
+ALAMO_SPECIAL_CLASS(ForceWhirlwind, "Force_Whirlwind_Ability")  // §2.3.7
+ALAMO_SPECIAL_CLASS(StunWave, "Stun_Ability")  // §2.3.7
+ALAMO_SPECIAL_CLASS(ForceConfuse, "Force_Confuse_Ability")  // §2.3.7
+ALAMO_SPECIAL_CLASS(ArcSweep, "Arc_Sweep_Attack_Ability")  // §2.3.8
+ALAMO_SPECIAL_CLASS(GenericAttack, "Generic_Attack_Ability")  // §2.3.8
+ALAMO_SPECIAL_CLASS(EatAttack, "Eat_Attack_Ability")  // §2.3.8
+ALAMO_SPECIAL_CLASS(SuperLaser, "Super_Laser_Ability")  // §2.3.9
+ALAMO_SPECIAL_CLASS(DrainLife, "Drain_Life_Ability")  // §2.3.10
+ALAMO_SPECIAL_CLASS(LeechShields, "Leech_Shields_Ability")
+ALAMO_SPECIAL_CLASS(Blast, "Blast_Ability")
+ALAMO_SPECIAL_CLASS(ForceCloak, "Force_Cloak_Ability")
+ALAMO_SPECIAL_CLASS(Hack, "Hack_Ability")
+ALAMO_SPECIAL_CLASS(Repair, "Repair_Ability")
+ALAMO_SPECIAL_CLASS(VehicleThief, "Vehicle_Thief_Ability")
+ALAMO_SPECIAL_CLASS(MaximumFirepower, "Maximum_Firepower_Attack_Ability")
+ALAMO_SPECIAL_CLASS(EnableAbility, "Enable_Ability")
+ALAMO_SPECIAL_CLASS(BasePower, "Base_Power_Ability")  // §7.3
+ALAMO_SPECIAL_CLASS(RetreatPrevention, "Retreat_Prevention_Ability")  // §1.5 [M]
+ALAMO_SPECIAL_CLASS(TacticalBribe, "Tactical_Bribe_Ability")  // §2.3.12
+ALAMO_SPECIAL_CLASS(CorruptSystems, "Corrupt_Systems_Ability")
+ALAMO_SPECIAL_CLASS(BuzzDroids, "Buzz_Droids_Ability")
+ALAMO_SPECIAL_CLASS(Summon, "Summon_Ability")
+ALAMO_SPECIAL_CLASS(Spawn, "Spawn_Ability")
+ALAMO_SPECIAL_CLASS(ClusterBomb, "Cluster_Bomb_Ability")
+ALAMO_SPECIAL_CLASS(RemoteBomb, "Remote_Bomb_Ability")
+ALAMO_SPECIAL_CLASS(FlameThrower, "Personal_Flame_Thrower_Ability")
+ALAMO_SPECIAL_CLASS(ShieldFlare, "Shield_Flare_Ability")
+ALAMO_SPECIAL_CLASS(Infection, "Infection_Ability")
+ALAMO_SPECIAL_CLASS(Radioactive, "Radioactive_Contaminate_Ability")
+ALAMO_SPECIAL_CLASS(SaberThrow, "Saber_Throw_Ability")
+ALAMO_SPECIAL_CLASS(WeaponSwap, "Permanent_Weapon_Swap_Ability")
+ALAMO_SPECIAL_CLASS(Weatherproof, "Weatherproof_Ability")  // §7.4
+ALAMO_SPECIAL_CLASS(CancelSpecial, "Cancel_Special_Ability")
+ALAMO_SPECIAL_CLASS(Cable, "Cable_Ability")
+ALAMO_SPECIAL_CLASS(StarbaseUpgrade, "Starbase_Upgrade_Ability")
+ALAMO_SPECIAL_CLASS(GarrisonUpgrade, "Garrison_Upgrade_Ability")
+ALAMO_SPECIAL_CLASS(FindWeakness, "Find_Weakness_Ability")

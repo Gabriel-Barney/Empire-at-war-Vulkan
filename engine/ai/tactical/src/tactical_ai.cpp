@@ -361,11 +361,38 @@ void run_update(TacticalAiWorld::Impl& w, bool lane) {
             return now_events;
         };
         w.opportunity_events(take(FrameEvents::kOpportunity).opportunity);            // STRATEGIC_GAPS §5.3
-        w.target_in_range_events(take(FrameEvents::kAttackStates).attack_states);     // signal 0x1E
+        w.target_in_range_events(take(FrameEvents::kAttackStates).attack_states);     // signals 0x1E, 0x20
         w.unit_damaged_events(take(FrameEvents::kDamaged).damaged);                   // signal 0x18
         w.ability_signals(take(FrameEvents::kAbilityFinished).ability_finished);      // S7 t15 A1: signal 0x29
+        w.diversion_signals();                                                       // signal 0x2A
+        for (const auto& e : take(FrameEvents::kAbilityAvailability).ability_availability) {
+            const ObjectHandle unit = w.store.find(e.unit);
+            if (!w.store.alive(unit) || w.store.dying(unit)) continue;
+            const auto* t = w.tf_rec(w.tf_member_of(e.unit));
+            if (!t) continue;
+            const auto held = std::find(t->units.begin(), t->units.end(), unit) != t->units.end();
+            lua::AiEventArg member, ability;
+            member.kind = lua::AiEventArg::Object;
+            member.object = held ? unit : w.store.container(unit);
+            ability.kind = lua::AiEventArg::String;
+            ability.text = e.name;
+            // FoC 0x5fef41: both callbacks are synchronous. Neither releases an ability block.
+            const auto copy = *t;
+            w.tf_event(copy, e.cancelled ? "Unit_Ability_Cancelled" : "Unit_Ability_Ready", {member, ability});
+        }
         w.reinforcements_unloaded(take(FrameEvents::kUnloaded).unloaded);             // signal 0x19
         w.production_completed(take(FrameEvents::kProduced).produced);                // signal 0x22
+        // 0x5fe5d0, signal 0x1f: event 15 goes only to the force still holding the weapon.
+        for (const int32_t id : take(FrameEvents::kWeaponsOnline).weapons_online) {
+            const ObjectHandle weapon = w.store.find(id);
+            if (!w.store.alive(weapon) || w.store.dying(weapon)) continue;
+            const TfRec* tf = w.tf_rec(w.tf_member_of(id));
+            if (!tf) continue;
+            lua::AiEventArg arg;
+            arg.kind = lua::AiEventArg::Object;
+            arg.object = weapon;
+            w.tf_event(*tf, "Special_Weapon_Online", {arg});
+        }
         w.status_signals();                                  // S7 t21 / S7 t15 A1: ambush / ability status signals
         ALAMO_PROFILE_STEP(steps, "tac.perc.signals");
     }
@@ -631,6 +658,8 @@ std::string TacticalAiWorld::diagnostic_unit_owner(int32_t object_id) const {
             if (!in) continue;
             const auto pit = w.plans.find(tf.plan);
             std::string out = "plan " + (pit != w.plans.end() ? w.library.plans[pit->second.plan].name : std::string("?")) + via;
+            if (pit != w.plans.end() && pit->second.goal_type < w.defs.goals.size())
+                out += " goal " + w.defs.goals[pit->second.goal_type].name;
             const StatusRec* last = nullptr;  // the task force's newest block
             for (const auto& [sid, s] : w.statuses)
                 if (s.tf == tid) last = &s;

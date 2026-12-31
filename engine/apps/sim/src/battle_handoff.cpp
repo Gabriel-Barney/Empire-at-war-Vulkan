@@ -91,8 +91,7 @@ void BattleStartInputs::bind_galaxy(TacticalBattle& battle) {
             for (const uint32_t t : gs.planet_upgrades(p, planet)) {
                 if (!affiliated(p, t)) continue;
                 const auto ti = static_cast<objects::TypeIndex>(t);
-                if (dummy != objects::kNoBehavior &&
-                    (types.has_behavior(ti, objects::BehaviorSet::Generic, dummy) || types.has_behavior(ti, mode_set, dummy)))
+                if (types.object_has_behavior(ti, mode_set, dummy))
                     (p == lo || p == hi ? corrupt : absent).push_back({p, t});
             }
         }
@@ -151,7 +150,8 @@ void BattleWriteback::apply(BattleOutcome outcome, const BattleEndActions& actio
     end.winner = outcome.result.winner;
     end.attacker = outcome.conflict.attacker;
     end.defender = outcome.conflict.defender;
-    end.frames = outcome.frames;
+    end.frames = outcome.tactical.frames;
+    end.tactical = std::move(outcome.tactical);
     end.space = outcome.conflict.kind == galactic::ConflictKind::Space;
     end.planet = outcome.conflict.planet;
     end.bounty = std::move(outcome.bounty);
@@ -162,6 +162,22 @@ void BattleWriteback::apply(BattleOutcome outcome, const BattleEndActions& actio
     }
     actions.pop();
     actions.commit(outcome.result, outcome.automatic);
+}
+
+std::optional<CampaignBattles::QuitBattle> CampaignBattles::quit_battle(int32_t loser) const {
+    if (!battle_) return std::nullopt;
+    const auto& info = battle_->request().info;
+    QuitBattle quit;
+    quit.end.valid = true;
+    quit.end.attacker = info.attacker;
+    quit.end.defender = info.defender;
+    quit.end.winner = loser == info.attacker ? info.defender : info.attacker;
+    quit.end.frames = battle_->frame();
+    quit.end.space = info.kind == galactic::ConflictKind::Space;
+    quit.end.planet = info.planet;
+    quit.end.bounty = battle_->stats().bounty_by_player;
+    quit.losses = battle_->unit_losses();
+    return quit;
 }
 
 }  // namespace alamo::sim

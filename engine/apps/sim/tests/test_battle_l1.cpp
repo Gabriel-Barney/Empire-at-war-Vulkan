@@ -33,16 +33,20 @@
 #include "alamo/objects/object_types.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/sim/battle_catalog.hpp"
+#include "alamo/sim/battle_tables.hpp"
 #include "alamo/sim/campaign_battles.hpp"
+#include "alamo/sim/l1_loaders.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
 #include "alamo/tactical/movement/unit_params.hpp"
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"
-#endif
 #include "alamo/vfs/vfs.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/galactic_dummies.hpp"
+#include "shared_sim_data.hpp"
 
 using namespace alamo;
 using namespace alamo::sim;
@@ -535,6 +539,7 @@ Run run(const Data& d, int32_t workers, int follow = 0, bool via_command = false
         }
         const TacticalBattle* cb = b;
         for (const auto& e : cb->records().special_weapon_events()) {
+            if (e.kind == tactical::abilities::SwEventKind::TargetingOn) continue;  // the direct calls' alone (below)
             trace.u8(static_cast<uint8_t>(e.kind));
             trace.i32(e.id);
             trace.i32(e.value);
@@ -1785,7 +1790,6 @@ void test_deploy_extents(const Data& d) {
     opt.battle.order_interval = 0;
     opt.battle.fog = false;
     const auto dep_t = static_cast<objects::TypeIndex>(type_of(d, "L1_Deploy_Wide"));
-#ifdef ALAMO_SIM_HAVE_ANIM
     // One-bone skeleton, clips without tracks: only the frame counts matter (the Walk deploy window is the clip length).
     anim::AnimModel model;
     model.model = "L1_SYNTH.ALO";
@@ -1809,10 +1813,6 @@ void test_deploy_extents(const Data& d) {
     animation.set_model(dep_t, objects::ModeKind::Land, &model);
     animation.attach(host, true);
     opt.animation = &animation;
-    const bool transitions = true;
-#else
-    const bool transitions = false;
-#endif
     CampaignBattles battles(host, d.crules, *d.catalog,
                             [](const std::string& name, terrain::MapData& m) {
                                 if (name != "L1_Land_B") return false;
@@ -1921,11 +1921,10 @@ void test_deploy_extents(const Data& d) {
     CHECK(close_to(deployed.hx, 40.0f) && close_to(deployed.hy, 25.0f));
     CHECK(none_before.free_drops > 0 && none_before.free_drops == none_after.free_drops);
     CHECK(deployed.free_drops + 4 <= none_before.free_drops);
-    if (transitions) {  // 0x18 as deployed, 0x1A as undeployed
-        CHECK(deploying.any && deploying.same && undeploying.any && undeploying.same);
-        CHECK(close_to(deploying.hx, 40.0f) && close_to(deploying.hy, 25.0f) && deploying.free_drops == deployed.free_drops);
-        CHECK(close_to(undeploying.hx, 6.0f) && close_to(undeploying.hy, 6.0f) && undeploying.free_drops == none_before.free_drops);
-    }
+    // 0x18 as deployed, 0x1A as undeployed
+    CHECK(deploying.any && deploying.same && undeploying.any && undeploying.same);
+    CHECK(close_to(deploying.hx, 40.0f) && close_to(deploying.hy, 25.0f) && deploying.free_drops == deployed.free_drops);
+    CHECK(close_to(undeploying.hx, 6.0f) && close_to(undeploying.hy, 6.0f) && undeploying.free_drops == none_before.free_drops);
 }
 
 void test_deploy(const Data& d) {
@@ -1965,6 +1964,7 @@ struct PadRun {
     bool pool_added = false, pool_drop_refused = false;
     // cu9h t01 (HUD_GAPS §9.8): the skirmish bombing-run records at the first battle frame, per player: bomber type (-1 = no
     // record), frames until available, dial; any player available.
+    std::vector<bool> bombard_shown;  // #2247, by player
     std::vector<int32_t> run_type;
     std::vector<uint32_t> run_wait;
     std::vector<float> run_dial;
@@ -2045,6 +2045,8 @@ PadRun run_pads(const Data& d, int32_t workers, bool skirmish = false) {
                 out.run_wait.push_back(b->bombing_run_frames_until_available(p));
                 out.run_dial.push_back(b->bombing_run_cooldown_fraction(p));
                 out.run_available = out.run_available || b->bombing_run_available(p);
+                out.bombard_shown.push_back(b->bombardment_shown(p));
+                if (skirmish) CHECK(!b->bombardment_available(p) && b->bombardment_recharge(p) == 0.0f);  // the gate is closed
             }
             objects::SpawnParams sp;
             sp.type = static_cast<objects::TypeIndex>(type_of(d, "L1_Build_Pad"));
@@ -2189,6 +2191,9 @@ void test_pads(const Data& d) {
     CHECK(k.run_type.size() == 4u && with >= 1 && with < 4);
     CHECK(!k.run_available);
     for (const int32_t t : a.run_type) CHECK(t < 0);
+    // #2247: the same players' faction has a Bombardment_Required_Orbital_Ships type, so their bombardment switch shows; the
+    // Empire (no such ship) and Neutral have none. The campaign battle keeps the attacker-only rule (S10_Frigate in orbit).
+    for (size_t p = 0; p < k.run_type.size(); ++p) CHECK(k.bombard_shown[p] == (k.run_type[p] >= 0) && a.bombard_shown[p] == (p == 1));
 }
 // --- end Int-final ---
 
@@ -2918,19 +2923,11 @@ void test_foc() {
         std::printf("foc: ALAMO_FOC_DATA not set, skipped\n");
         return;
     }
-    vfs::VfsConfig vc;
-    vc.foc_root = root;
-    std::string err;
-    auto files = vfs::Vfs::create(vc, &err);
-    CHECK(files != nullptr);
-    if (!files) return;
-    data::GameDatabase db;
-    objects::ObjectTypeDatabase raw;
-    objects::GameObjectTypes types;
-    galactic::GalacticRules rules;
-    std::vector<std::string> diag;
-    CHECK(db.load(*files, {}, &diag) && raw.load(*files) && types.build(raw, files.get(), &diag));
-    CHECK(galactic::load_galactic_rules(*files, db, types, rules, &diag));
+    const alamo::sim::testing::SharedSimFocData* shared = alamo::sim::testing::shared_sim_foc_data();
+    if (!shared) return;
+    const objects::GameObjectTypes& types = shared->types;
+    const galactic::GalacticRules& rules = shared->rules;
+    const BattleCatalog& catalog = *shared->catalog;
     const std::vector<int32_t> inc = load_retreat_increments(rules);
     int32_t ones = 0;
     for (int32_t v : inc) ones += v == 1 ? 1 : 0;
@@ -2958,7 +2955,6 @@ void test_foc() {
     CHECK(ion != objects::kNone && types.get_float(ion, "Projectile_Fire_Recharge_Seconds") == 30.0f &&
           types.get_int(ion, "Projectile_Fire_Pulse_Count") == 3);
     CHECK(ds != objects::kNone && types.get_float(ds, "TSW_Attack_Distance_From_Target") == 5800.0f);
-    const BattleCatalog catalog(types, files.get(), &db.constants(), &diag);
     test_foc_destroyer_droid(types, catalog);  // s78n t26.1
     test_foc_walk_transition(types);  // s78n t26 closing review
     // TRU1 t03 / t01 (legacy docs/re/TRU1_GRAVITY_FIELD.md §1.7, §2): the shipped generators, an affected type, the Magnepulse's 47
@@ -3003,7 +2999,7 @@ void test_foc() {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_sim_l1_tests") {
     for (int i = 1; i < argc; ++i) {
         g_regen = g_regen || std::string(argv[i]) == "--regen";
         if (std::string(argv[i]) == "--golden-out" && i + 1 < argc) {  // wr1 t05
@@ -3015,26 +3011,30 @@ int main(int argc, char** argv) {
         std::printf("%s: --regen / --write-golden needs --golden-out DIR (wr1 t07: no stored goldens in the source tree)\n", "alamo_sim_l1_tests");
         return 2;
     }
-    const auto d = make_data();
-    test_battle(*d);
-    test_tsw_follow(*d);
-    test_tsw_lost(*d);
-    test_land(*d);
-    test_environment_pick();  // cu8g t02
-    test_environment(*d);     // cu8g t02 / t03
-    test_pads(*d);  // Int-final
-    test_pads_streams();  // #128 t02
-    test_weapons_streams();  // #128 t03
-    test_persist(*d);  // q6: persisted tactical built objects
-    test_jet(*d);   // S7 t10 / t14
-    test_deploy(*d);  // S7 t26
-    test_deploy_extents(*d);  // s78n t10 review
-    test_script_spawn(*d);  // q6 t12
-    test_script_control(*d);  // STY1 t01
-    test_sw_fire();   // command 25
-    test_gravity_field();  // TRU1 t03
-    test_blast_cap();      // ref5 t01
-    test_foc();
+    if (::alamo::test::run_synthetic_part()) {
+        const auto d = make_data();
+        test_battle(*d);
+        test_tsw_follow(*d);
+        test_tsw_lost(*d);
+        test_land(*d);
+        test_environment_pick();  // cu8g t02
+        test_environment(*d);     // cu8g t02 / t03
+        test_pads(*d);  // Int-final
+        test_pads_streams();  // #128 t02
+        test_weapons_streams();  // #128 t03
+        test_persist(*d);  // q6: persisted tactical built objects
+        test_jet(*d);   // S7 t10 / t14
+        test_deploy(*d);  // S7 t26
+        test_deploy_extents(*d);  // s78n t10 review
+        test_script_spawn(*d);  // q6 t12
+        test_script_control(*d);  // STY1 t01
+        test_sw_fire();   // command 25
+        test_gravity_field();  // TRU1 t03
+        test_blast_cap();      // ref5 t01
+    }
+    if (::alamo::test::run_retail_part()) {
+        test_foc();
+    }
     if (g_fail) {
         std::printf("alamo_sim_l1_tests: %d failure(s)\n", g_fail);
         return 1;

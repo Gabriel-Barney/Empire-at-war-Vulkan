@@ -3,8 +3,12 @@
 
 #include <utility>
 
+#include "alamo/core/run_coverage.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/conflict_rules.hpp"
 #include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/objects/game_object_types.hpp"
+#include "alamo/sim/story_session.hpp"
 
 namespace alamo::sim {
 
@@ -12,7 +16,13 @@ SessionDataStage session_data_stage(std::vector<std::string>* diag, std::vector<
     return [diag, battle_diag](const char* name, const std::function<bool(std::vector<std::string>&)>& step) {
         const std::string_view n(name);
         const bool battle = n == "conflict rules" || n == "battle catalog";
-        return step(battle && battle_diag ? *battle_diag : *diag);
+        auto& messages = battle && battle_diag ? *battle_diag : *diag;
+        const auto begin = messages.size();
+        const bool ok = step(messages);
+        if (auto* rec = coverage::recorder())
+            for (size_t i = begin; i < messages.size(); ++i)
+                rec->issue({IssueKind::LoaderDiagnostic, IssueSeverity::Warning, false, messages[i], "", kNoLayer, name});
+        return ok;
     };
 }
 
@@ -78,35 +88,24 @@ SessionResult assemble_session(const SessionParts& parts, const SessionInputs& i
     };
     if (opt.story && opt.story_before_battles && !start_story()) return fail(SessionResult::Failed::Story);
     // 3. Animation, then the battles glue.
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (opt.animation) {
         *parts.animation = std::make_unique<SimAnimation>(*in.types, *in.files);
         (*parts.animation)->attach(host, opt.animation_crc);
     }
-#endif
     CampaignBattleOptions bo = opt.battle;
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (opt.tactical_ai) bo.tactical_ai = opt.tactical_ai;
-#endif
     mark();
     if (hooks.battle_options && !hooks.battle_options(host, *gs, bo)) return fail(SessionResult::Failed::BattleOptions);
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (opt.animation) bo.animation = parts.animation->get();
-#endif
-#ifdef ALAMO_SIM_SESSION_HAVE_GALACTIC_AI
     if (parts.galactic_ai) parts.galactic_ai->wire_battle_options(bo, gs->players().size(), opt.galactic_resolver);
-#endif
     *parts.battles = std::make_unique<CampaignBattles>(host, *in.crules, *in.catalog, opt.map_loader, std::move(bo));
     CampaignBattles& battles = **parts.battles;
     mark();
     if (!battles.attach(diagnostics)) return fail(SessionResult::Failed::Battles);
-#ifdef ALAMO_SIM_SESSION_HAVE_GALACTIC_AI
     if (parts.galactic_ai) parts.galactic_ai->wire_conflicts(battles);
-#endif
     if (hooks.after_attach) hooks.after_attach(host, battles);
     if (opt.story && !opt.story_before_battles && !start_story()) return fail(SessionResult::Failed::Story);
     // 4. The galactic AI, last.
-#ifdef ALAMO_SIM_SESSION_HAVE_GALACTIC_AI
     if (opt.galactic_ai && parts.galactic_ai) {
         GalacticAiStart s = opt.galactic_ai_start;
         s.host = &host;
@@ -120,7 +119,6 @@ SessionResult assemble_session(const SessionParts& parts, const SessionInputs& i
         }
         r.galactic_ai_started = true;
     }
-#endif
     return r;
 }
 

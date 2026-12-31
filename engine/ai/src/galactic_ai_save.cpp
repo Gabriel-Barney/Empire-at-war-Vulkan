@@ -428,7 +428,7 @@ void GalacticSimTokenResolver::prepare_hash(const ParallelFor& pf, bool rebuild_
     // The entries stored since the last call, gathered across shards; their digests are then built on the fan-out
     // without holding any mutex (a nested fan-out must not hold a mutex: job_system.hpp DEADLOCK RULE). Callers run
     // between evaluations on the sim thread when nothing stores, and each range writes only its own entries' digests.
-    thread_local std::vector<std::pair<const CacheKey*, Entry*>> dirty;
+    auto& dirty = cache_.prepare_dirty;
     dirty.clear();
     const bool need_lock = cache_.locking_needed();
     for (CacheShard& sh : cache_.shards) {
@@ -624,6 +624,7 @@ bool GalacticSimTokenResolver::read(ByteReader& r) {
     last_surface_ = std::move(surface);
     frame_ = frame;
     logic_frame_ = logic_frame;
+    hooks_.refresh_story(static_cast<uint32_t>(logic_frame_));
     player_stamps_ = std::move(stamps);
     conflict_log_seen_ = log_seen;
     active_ = active;
@@ -1024,7 +1025,8 @@ bool GalacticAiWorld::read(ByteReader& r) {
             s.id = r.i32();
             visit(rec, s);  // a kind, result or op past its last value fails the read
             if (s.mode > 5 || !valid_planet_or_none(s.dest, planets)) r.fail();
-            if (!r.ok() || (s.kind == StatusKind::MoveTo && s.dest >= planets) || (!statuses.empty() && statuses.rbegin()->first >= s.id))
+            const bool move = s.kind == StatusKind::MoveTo || s.kind == StatusKind::MoveInConflict;
+            if (!r.ok() || (move && s.dest >= planets) || (!statuses.empty() && statuses.rbegin()->first >= s.id))
                 return false;
             const int32_t id = s.id;
             statuses.emplace_hint(statuses.end(), id, s);

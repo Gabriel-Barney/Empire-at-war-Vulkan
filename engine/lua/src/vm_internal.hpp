@@ -120,17 +120,18 @@ void fill_coverage(const ScriptCoverage& c, coverage::Tables& t);
 // "Name" for a global binding row, "Class.Name" for a method row (the unbound_hits / coverage spelling)
 std::string binding_label(const BindingInfo& row);
 
-// With coverage on, the hook also takes line events (one combined hook: a state has one) and counts them into
-// `coverage` until the entry that armed it restores.
+// A state has one hook, so line coverage and the debugger (debugger.hpp) share it: with either on it also takes line
+// events until the entry that armed it restores.
 struct BudgetSave {
     lua_Hook hook = nullptr;
     int mask = 0;
     int count = 0;
     bool armed = false;  // this entry armed the budget (restore puts the saved hook back)
     ScriptCoverage* coverage = nullptr;  // the line hook's target before this entry armed
+    bool debugged = false;  // this entry is on the debugger's list of running states
 };
-// budget <= 0 and no coverage: nothing armed
-BudgetSave arm_script_budget(lua_State* L, int budget, ScriptCoverage* coverage);
+// Before `vm` runs `L`: its script_budget, coverage and the debugger. With none of them nothing is armed.
+BudgetSave arm_script_budget(lua_State* L, LuaVm::Impl& vm);
 void restore_script_budget(lua_State* L, const BudgetSave& saved);
 inline bool is_runaway_error(std::string_view message) { return message.find(kRunawayTag) != std::string_view::npos; }
 
@@ -228,6 +229,11 @@ int tactical_evaluate_perception(Call& c, std::string_view name, int32_t player,
 // (AiTacticalScriptHost::evaluate_type_list, target at target_index). 1 = out filled, 0 = failed, -2 = no host / not handled.
 int tactical_evaluate_type_list(Call& c, int32_t player, int target_index,
                                 const std::vector<AiTacticalScriptHost::TypeListQuery>& entries, std::vector<uint8_t>& out);
+// lua_vm.cpp: the process-wide hooks of the patched Lua. Call before the first lua_State of a thread.
+void install_lua_hooks();
+// bindings.cpp: == and tostring() of engine userdata. They read only and run no Lua code.
+bool same_userdata(const Ud& a, const Ud& b);
+void describe_userdata(LuaVm::Impl& vm, const Ud& ud, char* buf, size_t cap);
 // refixf t03, bind_fog.cpp: FOW_Object_Hidden 0x35f470(player, object, force) through the attached fog hooks
 // (fog_bridge.hpp FogScriptHooks::object_hidden); false without fog.
 bool object_fogged_for(Call& c, int32_t player, objects::ObjectHandle h, bool force);
@@ -357,6 +363,8 @@ struct LuaVm::Impl {
     QueryCache query_cache;
 
     void message(std::string line);
+    void error(std::string line);
+    void record_failure(std::string_view text);
     void kill_thread(int32_t id);  // marks; removal happens in reap()
     void reap();
     // Starts a thread running the function at absolute stack index fn_index of `from` with `nargs`
@@ -377,6 +385,7 @@ struct Call {
     const Ud* self;  // the receiver (methods) or the global userdata (calls)
     int first;
     int nargs;
+    const char* label = "";  // qualified binding name for the runtime diagnostics
 
     int idx(int i) const { return first + i - 1; }
     bool has(int i) const { return i >= 1 && i <= nargs; }
@@ -397,7 +406,12 @@ struct Call {
     // argument) ignores the return value.
     int script_error_stop(const char* fmt, ...);
     // The original's warning 0x248620: logs "SCRIPT WARNING: <text>", sets no flag, returns 0 (nothing).
-    int script_warning(const char* fmt, ...);
+    enum class Warning { General, InvalidArgument };
+    int script_warning(Warning kind, const char* fmt, ...);
+    template <class... Args>
+    int script_warning(const char* fmt, Args... args) {
+        return script_warning(Warning::General, fmt, args...);
+    }
 };
 
 // Pushers. Wrappers are cached per VM: the same engine entity gives the SAME userdata every time, so
@@ -530,6 +544,10 @@ void push_engine_userdata(lua_State* L, const Ud& ud);   // new userdata with th
 void install_globals(lua_State* L, LuaVm::Impl& vm, bool with_script = true);
 // bind_engine.cpp: drops the GetEvent queue and the last event's parameters (LuaVm::pool_kill_threads).
 void reset_event_queue(lua_State* L);
+// bindings.cpp: sets registry[key] = nil without allocating or interning `key` when absent.
+void clear_registry_entry_noalloc(lua_State* L, std::string_view key);
+// bind_objects_proximity.cpp / lua_vm.cpp: per-VM Event_Object_In_Range registry table key.
+inline constexpr char kProxKey[] = "alamo.objects.prox";
 void install_math_library(lua_State* L, LuaVm::Impl& vm);  // math_lib.cpp
 
 // ---- N1 save / load (vm_persist.cpp) ----

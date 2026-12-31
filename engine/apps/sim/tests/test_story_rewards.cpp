@@ -30,13 +30,18 @@
 #include "alamo/objects/object_types.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/lua/story_events.hpp"
 #include "alamo/lua/story_model.hpp"
 #include "alamo/sim/scenario.hpp"
 #include "alamo/sim/story_rewards.hpp"
 #include "alamo/lua/presentation.hpp"  // #51 t03
 #include "alamo/sim/story_session.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
+#include "story_galaxy_fixture.hpp"
+#include "story_perception.hpp"
 #include "story_session_records.hpp"  // engine/apps/sim/src (#151)
+#include "shared_sim_data.hpp"
 
 using namespace alamo;
 using namespace alamo::sim;
@@ -45,98 +50,7 @@ using ::alamo::test::g_fail;
 using ::alamo::test::write_file;
 
 namespace story_test {
-using namespace alamo::galactic;
-enum : uint32_t { tPA, tPB, tPC, tPD, tSB1, tCorvette, tInfantry, tBarracks, tFighters, tCount };
-enum : PlanetIndex { rCore = 0, rA = 1, rB = 2, rC = 3, rD = 4 };
-enum : int32_t { pEmpire = 0, pUnder = 1, pNeutral = 2 };
-
-static GalacticRules rules() {
-    GalacticRules r;
-    FactionRules emp;
-    emp.name = "Empire";
-    emp.basic_ai = "BasicEmpire";
-    emp.can_control_planets = emp.is_playable = true;
-    FactionRules und;
-    und.name = "Underworld";
-    und.basic_ai = "AI_Player_Underworld";
-    und.can_control_planets = und.is_playable = und.benefits_from_corruption = true;
-    FactionRules neu;
-    neu.name = "Neutral";
-    neu.is_neutral = true;
-    emp.debug_switchable = und.debug_switchable = true;  // mcx6 SWITCH_SIDES (Is_Debug_Switchable_To)
-    r.factions = {emp, und, neu};
-    // mcx6 RANDOM_STORY constants (GameConstants Random_Story_*): one trigger type, at most 2 triggers, a credits reward.
-    r.constants.random_story_triggers = {"STORY_CONSTRUCT"};
-    r.constants.random_story_max_triggers = 2;
-    r.constants.random_story_rewards = {"CREDITS"};
-    r.constants.random_story_construction = {std::vector<std::string>{"Corvette"}, std::vector<std::string>{"Corvette"}};
-    r.difficulties = {{"Normal", 1.0f, 1.0f}};
-    r.types.resize(tCount);
-    const char* names[] = {"PlanetA", "PlanetB", "PlanetC", "PlanetD"};
-    for (uint32_t i = 0; i < 4; ++i) {
-        r.types[i].name = names[i];
-        r.types[i].kind = UnitKind::Planet;
-        r.types[i].credit_value = 10;
-        r.types[i].capture_bonus = 100;
-    }
-    auto unit = [&r](uint32_t id, const char* name, UnitKind k, int32_t cost, int32_t secs) -> TypeInfo& {
-        TypeInfo& t = r.types[id];
-        t.name = name;
-        t.kind = k;
-        t.build_cost = cost;
-        t.build_time_seconds = secs;
-        return t;
-    };
-    unit(tSB1, "SB1", UnitKind::StarBase, 1000, 15).base_level = 1;
-    TypeInfo& co = unit(tCorvette, "Corvette", UnitKind::SpaceUnit, 800, 10);
-    co.required_star_base = 1;
-    co.hyperspace = true;
-    co.hyperspace_speed = 2.0f;
-    co.ai_combat_power = 600.0f;
-    co.squadron_capacity = 2;
-    unit(tInfantry, "Infantry", UnitKind::GroundUnit, 300, 10).required_ground_base = 1;
-    unit(tBarracks, "Barracks", UnitKind::GroundStructure, 600, 20);
-    unit(tFighters, "Fighters", UnitKind::Squadron, 200, 2).required_star_base = 1;
-    return r;
-}
-
-static GalacticSetup setup() {
-    GalacticSetup s;
-    GalaxyMap& m = s.map;
-    m.campaign_name = "StoryTest";
-    const char* names[] = {"Core", "A", "B", "C", "D"};
-    const Vec3 pos[] = {{500, 500, 0}, {0, 0, 0}, {60, 0, 0}, {120, 0, 0}, {60, 80, 0}};
-    for (uint32_t i = 0; i < 5; ++i) {
-        m.planets.add(names[i]);
-        m.planets.position[i] = pos[i];
-        m.planets.flags[i] = i == 0 ? 0u : static_cast<uint32_t>(kPlanetHasPlanetBehavior);
-    }
-    auto route = [&m](const char* n, PlanetIndex a, PlanetIndex b) {
-        const uint32_t r = m.routes.add(n);
-        m.routes.point_a[r] = a;
-        m.routes.point_b[r] = b;
-        m.routes.hs_speed_factor[r] = 8.0f;
-    };
-    route("A_B", rA, rB);
-    route("B_C", rB, rC);
-    route("B_D", rB, rD);
-    s.planet_type = {kNoIndex, tPA, tPB, tPC, tPD};
-    PlayerSetup e;
-    e.faction = 0;
-    e.human = true;
-    e.credits = 5000.0f;
-    PlayerSetup u;
-    u.faction = 1;
-    u.ai = true;
-    u.difficulty = 0;
-    u.credits = 5000.0f;
-    PlayerSetup n;
-    n.faction = 2;
-    s.players = {e, u, n};
-    s.forces = {{pEmpire, rA, tSB1}, {pEmpire, rA, tBarracks}, {pUnder, rD, tCorvette}, {pUnder, rD, tInfantry}};
-    return s;
-}
-
+namespace {
 
 static const char* kPlotsFile =
     "<Story_Mode_Plots><Active_Plot>Story_Sty1.xml</Active_Plot><Suspended_Plot /></Story_Mode_Plots>\n";
@@ -691,6 +605,7 @@ static void test_mcx6_tactical_edits() {
     tac += ev("Tac_Random", "RANDOM_STORY", {});
     tac += ev("Tac_Pick", "PICK_PLANET", {"FILTER_ENEMY_ONLY", "tac_place"});
     tac += ev("Tac_Use", "STATISTIC_CHANGE", {"CREDIT_VALUE", "5", "TAC_PLACE"});
+    tac += ev("Tac_Skirmish", "SKIRMISH_RULES", {"1"});
     write_file(root / "Data/XML/Story_Mcx6_Tac.xml", tac + "</Story>\n");
     files = std::make_unique<DirectoryProvider>(path_to_utf8(root));  // the provider lists the folder when made
     jobs::JobSystem js(jobs::JobSystemConfig{0});
@@ -730,7 +645,7 @@ static void test_mcx6_tactical_edits() {
     if (!ss->tactical_model()) return;
     lua::StoryModel& tm = *ss->tactical_model();
     const size_t tac_plots = tm.plot_count(), gal_plots = ss->model(0).plot_count();
-    CHECK(tm.trigger_event_by_name("Tac_Random") == 1 && tm.trigger_event_by_name("Tac_Pick") == 1);
+    CHECK(tm.trigger_event_by_name("Tac_Random") == 1 && tm.trigger_event_by_name("Tac_Pick") == 1 && tm.trigger_event_by_name("Tac_Skirmish") == 1);
     CHECK(tm.plot_count() == tac_plots + 1 && ss->model(0).plot_count() == gal_plots && ss->random_story_count() == 1);
     CHECK(ss->definition_edits().size() == 2);
     for (const StorySession::DefinitionEdit& e : ss->definition_edits()) CHECK(e.tactical);
@@ -755,6 +670,7 @@ static void test_mcx6_tactical_edits() {
         CHECK(s2->read(pass2));
         const lua::StoryModel* t2 = s2->tactical_model();
         CHECK(t2 && t2->plot_count() == tac_plots + 1 && s2->model(0).plot_count() == gal_plots);
+        CHECK(s2->tutorial().skirmish_rules);
         bool substituted = false;
         if (t2)
             for (uint32_t p = 0; p < t2->plot_count(); ++p)
@@ -762,10 +678,145 @@ static void test_mcx6_tactical_edits() {
                     if (e.name == "Tac_Use") substituted = e.reward_params.size() > 2 && e.reward_params[2].text == "PlanetD";
         CHECK(substituted);
     }
-    // The battle ends: its tactical edits go with its plot set (the counter stays).
+    // The battle ends: its tactical edits go with its plot set (the counter stays), and SKIRMISH_RULES is off (#2189).
+    CHECK(ss->tutorial().skirmish_rules);
     ss->end_battle(pEmpire, host.frame());
+    CHECK(!ss->tutorial().skirmish_rules);
     CHECK(ss->definition_edits().empty() && ss->random_story_count() == 1);
     CHECK(host.end_game_mode());
+    std::error_code ec;
+    remove_all_long(root, ec);
+}
+
+static objects::ObjectHandle spawn_at(objects::ObjectStore& st, objects::TypeIndex type, int32_t owner, Vec3 p) {
+    objects::SpawnParams sp;
+    sp.type = type;
+    sp.owner = owner;
+    sp.position = p;
+    sp.facing = {1.0f, 0.0f, 0.0f};
+    return st.create(sp);
+}
+
+// #2179: a battle runs the plots of every file named (0x32e5f0, 0x455710 [H]), each for the player whose galactic plot named
+// it, then its own mission's for the local player (0x4d7820 [H]). They load in the order of the galactic plot table, in which
+// Gal_Zann.xml comes before Gal_E.xml. A plot file two of them list runs once, for the later one.
+static void test_battle_plots_of_every_player() {
+    std::unique_ptr<DirectoryProvider> files;
+    TypesWorld w;
+    const fs::path root = make_root("alamo_sim_story_battle_plots", files, w);
+    const auto plots = [&](const std::string& name, const std::string& entries) {
+        write_file(root / ("Data/XML/Story_Plots_" + name + ".xml"), "<Story_Mode_Plots>" + entries + "</Story_Mode_Plots>\n");
+    };
+    const auto plot = [&](const std::string& name, const std::string& events) {
+        write_file(root / ("Data/XML/" + name + ".xml"),
+                   "<Story>\n <Event Name=\"Begin\"><Event_Type>STORY_ELAPSED</Event_Type><Event_Param1>99999</Event_Param1></Event>\n" + events + "</Story>\n");
+    };
+    const auto own = [&](const std::string& who, const char* pay) {
+        plots("Gal_" + who, "<Active_Plot>Gal_" + who + ".xml</Active_Plot>");
+        plot("Gal_" + who, " <Event Name=\"Go\"><Event_Type>STORY_SPACE_TACTICAL</Event_Type><Event_Param1>Story_Plots_Tac_" + who + ".xml</Event_Param1><Perpetual>True</Perpetual></Event>\n");
+        plots("Tac_" + who, "<Active_Plot>Tac_" + who + ".xml</Active_Plot><Lua_Script>Shared</Lua_Script><Active_Plot>Shared.xml</Active_Plot>");
+        plot("Tac_" + who, ev("Pay", "CREDITS", {pay}) +
+                               " <Event Name=\"Friend\"><Event_Type>STORY_REINFORCE</Event_Type><Event_Param1>Any_Ship</Event_Param1></Event>\n"
+                               " <Event Name=\"Heard\"><Event_Type>STORY_SPEECH_DONE</Event_Type><Event_Param1>LINE</Event_Param1>"
+                               "<Story_Dialog>Report</Story_Dialog></Event>\n"
+                               " <Event Name=\"Near\"><Event_Type>STORY_UNIT_PROXIMITY</Event_Type><Event_Param1>Sim_Mothma</Event_Param1><Event_Param2>Sim_Dummy</Event_Param2><Event_Param3>100</Event_Param3></Event>\n");
+    };
+    own("E", "10");
+    own("Zann", "20");
+    plot("Shared", ev("Pay", "CREDITS", {"100"}));
+    plots("Mission", "<Active_Plot>Mission.xml</Active_Plot>");
+    plot("Mission", ev("Pay", "CREDITS", {"1000"}));
+    write_file(root / "Data/Scripts/Story/Shared.lua", "function Base_Definitions() ServiceRate = 0.1 end\nfunction main() while true do coroutine.yield(true) end end\n");
+    files = std::make_unique<DirectoryProvider>(path_to_utf8(root));  // the provider lists the folder when made
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    SimConfig cfg;
+    cfg.seed = 7;
+    cfg.story_crc = true;
+    const GalacticRules rules_keep = rules();
+    StoryStart st;
+    st.files = files.get();
+    st.plot_sets = {{pEmpire, "Story_Plots_Gal_E.xml"}, {pUnder, "Story_Plots_Gal_Zann.xml"}};
+    BattleRequest req;
+    req.info.kind = ConflictKind::Space;
+    req.info.planet = rA;
+    req.info.attacker = pEmpire;
+    req.info.defender = pNeutral;
+    const auto begin = [&](SimHost& host, StorySession& s, bool mission) {
+        StoryBattleStart bs;
+        bs.request = &req;
+        bs.store = &host.start_game(ModeKind::Space).primary();
+        bs.local_player = pEmpire;
+        if (mission) bs.plots_file = "Story_Plots_Mission.xml";
+        std::vector<std::string> diag;
+        const bool ok = s.begin_battle(bs, host.frame(), &diag);
+        for (const std::string& d : diag) std::printf("  battle plots diag: %s\n", d.c_str());
+        return ok;
+    };
+    const auto start = [&](SimHost& host) {
+        CHECK(host.start_galactic(rules_keep, setup()) != nullptr);
+        host.tick_once();
+        CHECK(host.start_story(st, nullptr) && host.story());
+        return host.story();
+    };
+    const auto pay = [](SimHost& host, StorySession& s) {  // what each player gets when every running plot pays
+        const GalacticSim& g = *host.galactic_mode()->sim();
+        const float e = g.credits(pEmpire), u = g.credits(pUnder);
+        s.tactical_model()->trigger_event_by_name("Pay");
+        return std::pair{g.credits(pEmpire) - e, g.credits(pUnder) - u};
+    };
+    const std::vector<TacticalPlots> named{{pUnder, "Story_Plots_Tac_Zann.xml"}, {pEmpire, "Story_Plots_Tac_E.xml"}};
+    const auto running = [](const StorySession& s) { return std::vector<TacticalPlots>(s.tactical_plots().begin(), s.tactical_plots().end()); };
+    SimHost host(w.types, js, cfg);
+    StorySession* ss = start(host);
+    if (!ss) return;
+    CHECK(begin(host, *ss, false) && ss->tactical_model());
+    if (!ss->tactical_model()) return;
+    CHECK(running(*ss) == named && ss->tactical_player() == pEmpire);
+    CHECK(pay(host, *ss) == std::pair(110.0f, 20.0f));  // the shared plot is the Empire's
+    CHECK(ss->tactical_model()->dispatch({lua::story_type::kReinforce, {.name = "Any_Ship", .owner = pUnder}}) == 1);  // "friendly" is judged by the plot's player
+    StoryUiNotification spoken;
+    spoken.kind = StoryUiEvent::SpeechDone;
+    spoken.player = pEmpire;
+    spoken.name = "LINE";
+    spoken.tactical = true;
+    ss->notify_ui(spoken);
+    objects::ObjectStore& field = host.modes().top_tactical()->primary();
+    for (const auto& [type, owner] : {std::pair{"Sim_Mothma", pEmpire}, std::pair{"Sim_Mothma", pUnder}, std::pair{"Sim_Dummy", pNeutral}})
+        CHECK(spawn_at(field, w.types.resolve_name(type), owner, {}));
+    ss->service(host.frame(), 1.0, false);
+    size_t heard = 0;
+    std::vector<std::string> near;
+    for (const lua::StoryFired& f : ss->tactical_model()->fired()) {
+        heard += f.event_name == "Heard" ? 1 : 0;
+        if (f.event_name == "Near") near.push_back(f.plot_name);
+    }
+    CHECK(heard == 2);
+    // Both tactical plots add to the same holocron. Their records outlive the battle and its scripts.
+    CHECK(story_perception(ss, static_cast<uint32_t>(host.frame())).goal_count == 2);
+    CHECK(near == std::vector<std::string>{"Tac_E.xml"});  // the local player's plots only (0x3271d0)
+    size_t shared_scripts = 0;
+    for (const std::string& line : {ss->log_text()})
+        shared_scripts += line.find("Story_Plots_Tac_E.xml (4 plots, 1 scripts)") != std::string::npos ? 1 : 0;
+    CHECK(shared_scripts == 1);
+    ss->end_battle(pEmpire, host.frame());
+    CHECK(host.end_game_mode());
+
+    std::vector<TacticalPlots> with_mission = named;
+    with_mission.push_back({pEmpire, "Story_Plots_Mission.xml"});
+    CHECK(begin(host, *ss, true) && running(*ss) == with_mission && ss->tactical_plots_file() == "Story_Plots_Mission.xml");
+    ByteWriter wr;
+    ss->write(wr);
+    StateHasher saved, loaded;
+    ss->hash(saved);
+    SimHost host2(w.types, js, cfg);
+    StorySession* s2 = start(host2);
+    if (!s2) return;
+    ByteReader pass1(wr.bytes()), pass2(wr.bytes());
+    CHECK(s2->read(pass1) && begin(host2, *s2, true) && s2->read(pass2));  // pass 1, the battle rebuilt, pass 2
+    s2->hash(loaded);
+    CHECK(running(*s2) == with_mission && saved.digest() == loaded.digest());
+    CHECK(story_perception(s2, static_cast<uint32_t>(host2.frame())).goal_count == 2);
+    CHECK(pay(host, *ss) == std::pair(1110.0f, 20.0f) && pay(host2, *s2) == std::pair(1110.0f, 20.0f));
     std::error_code ec;
     remove_all_long(root, ec);
 }
@@ -787,26 +838,18 @@ static void grab_tag(const std::string& t, const char* tag, std::set<std::string
 }
 
 static void test_coverage() {
-    const char* foc = std::getenv("ALAMO_FOC_DATA");
-    const char* eaw = std::getenv("ALAMO_EAW_DATA");
-    if (!foc && !eaw) {
+    const std::string foc = ::alamo::test::env_or_empty("ALAMO_FOC_DATA");
+    const std::string eaw = ::alamo::test::env_or_empty("ALAMO_EAW_DATA");
+    if (foc.empty() && eaw.empty()) {
         std::printf("  sty1 coverage: ALAMO_FOC_DATA / ALAMO_EAW_DATA unset, skipped\n");
         return;
     }
     std::set<std::string> rewards, generics;
     size_t xml_files = 0;
-    for (const char* base : {foc, eaw}) {
-        if (!base) continue;
-        vfs::VfsConfig cfg;
-        cfg.foc_root = base;
-        cfg.eaw_root = std::string();  // this game's own files only
-        std::string err;
-        auto vfs_files = vfs::Vfs::create(cfg, &err);
-        CHECK(vfs_files != nullptr);
-        if (!vfs_files) continue;
-        for (const std::string& path : vfs_files->list("Data\\XML\\*.XML")) {
+    auto scan_vfs = [&](const vfs::Vfs& vfs_files) {
+        for (const std::string& path : vfs_files.list("Data\\XML\\*.XML")) {
             std::vector<uint8_t> bytes;
-            if (!vfs_files->read(path, bytes)) continue;
+            if (!vfs_files.read(path, bytes)) continue;
             const std::string t(bytes.begin(), bytes.end());
             ++xml_files;
             if (t.find("Reward_Type") == std::string::npos && t.find("STORY_GENERIC") == std::string::npos) continue;
@@ -827,6 +870,18 @@ static void test_coverage() {
                 pos += 13;
             }
         }
+    };
+    if (!foc.empty()) {
+        if (const vfs::Vfs* shared_foc = ::alamo::sim::testing::shared_sim_foc_vfs()) scan_vfs(*shared_foc);
+    }
+    if (!eaw.empty()) {
+        vfs::VfsConfig cfg;
+        cfg.foc_root = eaw;
+        cfg.eaw_root = std::string();  // this game's own files only
+        std::string err;
+        auto vfs_files = vfs::Vfs::create(cfg, &err);
+        CHECK(vfs_files != nullptr);
+        if (vfs_files) scan_vfs(*vfs_files);
     }
     CHECK(xml_files > 100);
     std::printf("  sty1 coverage: %zu Reward_Type names, %zu STORY_GENERIC names in the shipped XML\n", rewards.size(), generics.size());
@@ -847,6 +902,61 @@ static void test_coverage() {
     std::printf("    STORY_GENERIC names (raised by lane C / the UI):");
     for (const std::string& g : generics) std::printf(" %s", g.c_str());
     std::printf("\n");
+}
+
+// #2521: the Game leaves read the global holocron, even for a chapter with no popup. Objectives are separate.
+static void test_story_goal_clock() {
+    std::unique_ptr<DirectoryProvider> files;
+    TypesWorld w;
+    const fs::path root = make_root("alamo_sim_story_goal_clock", files, w);
+    write_file(root / "Data/XML/Story_Sty1.xml", R"(<Story>
+        <Event Name="Add"><Event_Type>STORY_TRIGGER</Event_Type><Story_Dialog>Dialog</Story_Dialog>
+            <Story_Tag>Goal</Story_Tag><Story_Dialog_Popup>False</Story_Dialog_Popup></Event>
+        <Event Name="Done"><Event_Type>STORY_TRIGGER</Event_Type><Reward_Type>STORY_GOAL_COMPLETED</Reward_Type>
+            <Reward_Param1>Goal</Reward_Param1></Event>
+        <Event Name="Remove"><Event_Type>STORY_TRIGGER</Event_Type><Reward_Type>REMOVE_STORY_GOAL</Reward_Type>
+            <Reward_Param1>Goal</Reward_Param1></Event>
+        <Event Name="Popup"><Event_Type>STORY_TRIGGER</Event_Type><Story_Dialog>Dialog</Story_Dialog>
+            <Story_Dialog_Popup>True</Story_Dialog_Popup></Event>
+    </Story>)");
+    std::vector<uint8_t> first;
+    for (int32_t workers : {0, 4}) {
+        jobs::JobSystem js(jobs::JobSystemConfig{workers});
+        SimConfig cfg;
+        cfg.seed = 7;
+        SimHost host(w.types, js, cfg);
+        const GalacticRules rules_keep = rules();
+        CHECK(host.start_galactic(rules_keep, setup()));
+        StoryStart st;
+        st.files = files.get();
+        st.plot_sets = {{pEmpire, "Story_Plots_Sty1.xml"}};
+        host.tick_once();
+        CHECK(host.start_story(st, nullptr) && host.story());
+        if (!host.story()) return;
+        StorySession& story = *host.story();
+        auto& model = story.model(0);
+        const auto snapshot = [&host] { return story_perception(host.story(), static_cast<uint32_t>(host.frame())); };
+        CHECK(snapshot().goal_count == 0);
+        host.tick_once();
+        CHECK(model.trigger_event_by_name("Add") == 1);
+        CHECK(snapshot().goal_count == 1 && snapshot().seconds_since_popup == 0);
+        for (int i = 0; i < 90; ++i) host.tick_once();
+        model.add_objective("Battle info", true);
+        CHECK(model.trigger_event_by_name("Done") == 1);
+        CHECK(model.holocron().size() == 1 && model.holocron().entries().front().completed);
+        CHECK(snapshot().goal_count == 1 && snapshot().seconds_since_popup == 90.0f * (1.0f / 30.0f));
+        CHECK(model.trigger_event_by_name("Remove") == 1 && snapshot().goal_count == 0);
+        ByteWriter saved;
+        story.write(saved);
+        if (first.empty()) first = saved.bytes();
+        CHECK(first == saved.bytes());
+        CHECK(model.trigger_event_by_name("Popup") == 1 && snapshot().seconds_since_popup == 0);
+        ByteReader rd(saved.bytes());
+        CHECK(story.read(rd));
+        CHECK(snapshot().goal_count == 0 && snapshot().seconds_since_popup == 90.0f * (1.0f / 30.0f));
+    }
+    std::error_code ec;
+    remove_all_long(root, ec);
 }
 
 // the story ledger. Every name of retail's Reward_Type enum has a row; every row is a retail name or a Retail
@@ -872,15 +982,16 @@ static void test_story_ledger() {
         CHECK(find_story_reward(ui) && find_story_reward(ui)->owner == StoryRewardOwner::Ui);
     CHECK(find_story_reward("ENABLE_OVERWHELMING_ODDS") && find_story_reward("ENABLE_OVERWHELMING_ODDS")->owner == StoryRewardOwner::Retail);
     CHECK(find_retail_story_reward("no_such_reward") == nullptr && find_retail_story_reward("credits") != nullptr);
+    const auto event_types = lua::story_event_types();
     std::set<uint8_t> codes;
-    for (const StoryEventRow& e : story_event_table()) CHECK(codes.insert(e.code).second);
-    CHECK(story_event_table().size() == 60);
-    const StoryEventRow* win = find_story_event("story_win_battles");
-    CHECK(win && win->state == StoryEventState::Full && win->note.empty());  // the orbit record
-    for (const StoryEventRow& e : story_event_table()) CHECK(e.state != StoryEventState::Partial);
-    const StoryEventRow* inc = find_story_event("STORY_CORRUPTION_INCREASED");
-    CHECK(inc && inc->state == StoryEventState::Retail);
-    std::printf("  story ledger: %zu retail rewards, %zu missing; %zu event types\n", retail, missing, story_event_table().size());
+    for (const lua::StoryEventInfo* e : event_types) CHECK(codes.insert(e->code).second);
+    CHECK(event_types.size() == 60);
+    const lua::StoryEventInfo* win = lua::find_story_event_type("story_win_battles");
+    CHECK(win && win->support == lua::StorySupport::Full && win->note.empty());  // the orbit record
+    for (const lua::StoryEventInfo* e : event_types) CHECK(e->support != lua::StorySupport::Partial);
+    const lua::StoryEventInfo* inc = lua::find_story_event_type("STORY_CORRUPTION_INCREASED");
+    CHECK(inc && inc->support == lua::StorySupport::Retail);
+    std::printf("  story ledger: %zu retail rewards, %zu missing; %zu event types\n", retail, missing, event_types.size());
 }
 
 // #151: the story save records and their one field list each (src/story_session_records.hpp). The save bytes are the
@@ -961,15 +1072,6 @@ static void test_story_records_151() {
         changed([](auto& x) { x.fired_seen = 12; }, false);
     }
     std::printf("  story records: definition edit and plot set field lists ok\n");
-}
-
-static objects::ObjectHandle spawn_at(objects::ObjectStore& st, objects::TypeIndex type, int32_t owner, Vec3 p) {
-    objects::SpawnParams sp;
-    sp.type = type;
-    sp.owner = owner;
-    sp.position = p;
-    sp.facing = {1.0f, 0.0f, 0.0f};
-    return st.create(sp);
 }
 
 // mcx4 t09 (legacy docs/re/MCX4_GAL2_RE_ANSWERS.md Q5): the sandbox plot's spawner objectives in a campaign land battle. At story
@@ -1471,25 +1573,37 @@ static void test_sandbox_objective_lines_1239() {
     remove_all_long(root, ec);
 }
 
+}  // namespace
 }  // namespace story_test
 
-int main() {
+ALAMO_TEST_MAIN("alamo_sim_story_rewards_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    const log::Level prev_log_level = log::min_level();
+    struct RestoreLogLevel {
+        log::Level level;
+        ~RestoreLogLevel() { log::set_min_level(level); }
+    } restore_log{prev_log_level};
     log::set_min_level(log::Level::Error);
-    story_test::test_sty1_gate_refusals();
-    story_test::test_sty1_rewards();
-    story_test::test_lightning_block_table_51();  // #51 t03
-    story_test::test_reward_handlers_registered();  // ref5 t02
-    story_test::test_session_rows_have_handlers();
-    story_test::test_mcx6_rewards();
-    story_test::test_mcx6_tactical_edits();
-    story_test::test_sandbox_spawner_reward();
-    story_test::test_sandbox_leader_objectives_1214();
-    story_test::test_sandbox_objective_2_1239();
-    story_test::test_sandbox_objective_lines_1239();
-    story_test::test_coverage();
-    story_test::test_story_ledger();
-    story_test::test_story_records_151();
+    if (::alamo::test::run_synthetic_part()) {
+        story_test::test_sty1_gate_refusals();
+        story_test::test_sty1_rewards();
+        story_test::test_lightning_block_table_51();  // #51 t03
+        story_test::test_reward_handlers_registered();  // ref5 t02
+        story_test::test_session_rows_have_handlers();
+        story_test::test_mcx6_rewards();
+        story_test::test_mcx6_tactical_edits();
+        story_test::test_battle_plots_of_every_player();
+        story_test::test_sandbox_spawner_reward();
+        story_test::test_sandbox_leader_objectives_1214();
+        story_test::test_sandbox_objective_2_1239();
+        story_test::test_sandbox_objective_lines_1239();
+        story_test::test_story_ledger();
+        story_test::test_story_goal_clock();
+        story_test::test_story_records_151();
+    }
+    if (::alamo::test::run_retail_part()) {
+        story_test::test_coverage();
+    }
     if (g_fail) std::printf("FAILED\n");
     else std::printf("story rewards tests passed\n");
     return g_fail ? 1 : 0;

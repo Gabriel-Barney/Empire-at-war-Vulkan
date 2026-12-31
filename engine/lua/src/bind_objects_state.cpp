@@ -1,3 +1,4 @@
+#include "ability_access.hpp"
 #include "bind_objects_internal.hpp"
 
 namespace alamo::lua {

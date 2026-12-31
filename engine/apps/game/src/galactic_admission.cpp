@@ -7,6 +7,7 @@
 #include "alamo/galactic/special_systems.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/sim/campaign_battles.hpp"
+#include "alamo/sim/campaign_missions.hpp"
 
 namespace alamo::game {
 

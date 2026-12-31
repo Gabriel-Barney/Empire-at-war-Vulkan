@@ -15,6 +15,8 @@
 
 #include "alamo/commands/fleet_group.hpp"
 #include "alamo/data/xml.hpp"
+#define ALAMO_TEST_NO_CHECK_MACRO
+#include "alamo/test/support.hpp"
 #include "alamo/ui/camera.hpp"
 #include "alamo/ui/hotkeys.hpp"
 #include "alamo/ui/galactic_hud.hpp"
@@ -82,6 +84,10 @@ const char* kStage2Xml = R"(<?xml version="1.0"?>
   <CommandBarComponent Name="special_border_00"><Type>TextButton</Type><Base_Layer>2</Base_Layer>
     <Icon_Alternate_Texture_Name>i_special_border_full.tga i_special_border_left.tga i_special_border_center.tga i_special_border_right.tga</Icon_Alternate_Texture_Name></CommandBarComponent>
   <CommandBarComponent Name="tqueue00"><Type>TextButton</Type><No_Hidden_Collision>True</No_Hidden_Collision><Blank_Texture_Name>i_button_hologram.tga</Blank_Texture_Name>
+    <Build_Texture_Name>i_button_build.tga</Build_Texture_Name><Font_Name>EmpireAtWar-Medium</Font_Name><Font_Point_Size>6</Font_Point_Size></CommandBarComponent>
+  <CommandBarComponent Name="tqueue05"><Type>TextButton</Type><No_Hidden_Collision>True</No_Hidden_Collision><Blank_Texture_Name>i_button_hologram.tga</Blank_Texture_Name>
+    <Build_Texture_Name>i_button_build.tga</Build_Texture_Name><Font_Name>EmpireAtWar-Medium</Font_Name><Font_Point_Size>6</Font_Point_Size><Text_Offset>-3 -20</Text_Offset></CommandBarComponent>
+  <CommandBarComponent Name="tqueue06"><Type>TextButton</Type><No_Hidden_Collision>True</No_Hidden_Collision><Blank_Texture_Name>i_button_hologram.tga</Blank_Texture_Name>
     <Build_Texture_Name>i_button_build.tga</Build_Texture_Name><Font_Name>EmpireAtWar-Medium</Font_Name><Font_Point_Size>6</Font_Point_Size></CommandBarComponent>
   <CommandBarComponent Name="Build_00"><Type>TextButton</Type><Blank_Texture_Name>i_button_hologram.tga</Blank_Texture_Name>
     <Font_Name>EmpireAtWar-Medium</Font_Name><Font_Point_Size>7</Font_Point_Size><Text_Offset2>0 -20</Text_Offset2>
@@ -890,6 +896,10 @@ void test_wrap() {
     CHECK2(wrap_text(fonts, f, U"aaa bbb ccc", 70) == (std::vector<std::u32string>{U"aaa bbb", U"ccc"}));
     CHECK2(wrap_text(fonts, f, U"aaa bbb ccc", 0) == (std::vector<std::u32string>{U"aaa bbb ccc"}));
     CHECK2(wrap_text(fonts, f, U"abcdefghij", 40) == (std::vector<std::u32string>{U"abcd", U"efgh", U"ij"}));
+    CHECK2(wrap_columns(U"aaa bbb ccc", 9) == U"aaa bbb\nccc" && wrap_columns(U"aaa bbb ccc", 8) == U"aaa\nbbb ccc");  // shorter than the limit
+    CHECK2(wrap_columns(U"aaa bbb", 8) == U"aaa bbb" && wrap_columns(U"abcdefgh", 4) == U"abc\ndef\ngh");
+    CHECK2(wrap_columns(U"ab cd\nef gh ij", 6) == U"ab cd\nef\ngh ij");  // a space on the limit breaks before its word, as retail
+    CHECK2(wrap_columns(U"A small escort of STATS =====================", 56) == U"A small escort of STATS =====================");
     CHECK2(wrap_text(fonts, f, U"ab\ncd ef", 1000) == (std::vector<std::u32string>{U"ab", U"cd ef"}));
     CHECK2(wrap_text(fonts, f, U"aa   bb", 30) == (std::vector<std::u32string>{U"aa", U"bb"}));
     const HudCanvas c800 = HudCanvas::make(800, 600), c1024 = HudCanvas::make(1024, 768);
@@ -1395,30 +1405,14 @@ void test_buttons() {
                 "<Tool_Tip_Small_Font_Size>6</Tool_Tip_Small_Font_Size></GameConstants>"));
             const HudConstants hs = hud_constants_from(gs.root());
             CHECK2(hs.fonts.tooltip_small_face == "Tahoma" && near2(hs.fonts.tooltip_small_size, 6.0f));
-            {  // #1249 the simple object tooltip's lines (0x39d8f0) and panel (0x3b1b50)
-                ObjectTooltipInfo oi;
-                oi.name = U"AT-AT Walker";
-                oi.health = 0.756f;
-                const std::vector<std::u32string> in = {U"Stormtrooper", U"Scout", U"Stormtrooper"};
-                oi.contents = group_tooltip_contents(in);
-                CHECK2(oi.contents.size() == 2 && oi.contents[0].count == 2 && oi.contents[1].name == U"Scout");
-                ObjectTooltipWords ow;
-                std::vector<ObjectTooltipLine> ol = object_tooltip_lines(oi, ow);
-                CHECK2(ol.size() == 3 && ol[0].text == U"AT-AT Walker - 75%" && !ol[0].small &&
-                       ol[1].text == U"Contains: Stormtrooper x 2" && ol[1].small && ol[2].text == U"Contains: Scout");
-                oi.flagship = true;
-                oi.health = 1.5f;
-                CHECK2(object_tooltip_lines(oi, ow)[0].text == U"AT-AT Walker - 100% - Flagship");
-                oi.hardpoint = true;
-                CHECK2(object_tooltip_lines(oi, ow).size() == 1);  // a hard point: no contents
-                const float w[2] = {100.0f, 60.0f}, oth[2] = {14.0f, 10.0f};
-                const ObjectTooltipLayout ly = layout_object_tooltip(w, oth, true, 10.0f, 1000.0f, 800.0f, 50.0f, 60.0f);
+            {  // #1249 the hard-point tooltip's line (0x39d8f0) and panel (0x3b1b50)
+                CHECK2(hardpoint_tooltip_text(U"Hangar", 0.756f) == U"Hangar - 75%" && hardpoint_tooltip_text(U"Hangar", 1.5f) == U"Hangar - 100%");
+                const ObjectTooltipLayout ly = layout_object_tooltip(120.0f, 14.0f, 10.0f, 1000.0f, 800.0f, 50.0f, 60.0f);
                 CHECK2(near2(ly.pad_x, 3.5f) && near2(ly.pad_y, 2.8f) && near2(ly.x, 50.0f) && near2(ly.y, 92.0f));
-                CHECK2(near2(ly.bar_width, 100.0f) && near2(ly.bar_height, 4.0f) && near2(ly.width, 107.0f) &&
-                       near2(ly.height, 34.0f + 5.6f) && near2(ly.line_top[1], 92.0f + 2.8f + 14.0f));
-                CHECK2(near2(ly.bar_y, 92.0f + 2.8f + 24.0f + 3.0f));
-                const ObjectTooltipLayout edge = layout_object_tooltip(w, oth, false, 10.0f, 1000.0f, 800.0f, 990.0f, 790.0f);
-                CHECK2(near2(edge.x + edge.width, 980.0f) && near2(edge.y + edge.height, 784.0f));  // kept inside 0.98
+                CHECK2(near2(ly.bar_width, 100.0f) && near2(ly.bar_height, 4.0f) && near2(ly.width, 127.0f) && near2(ly.height, 24.0f + 5.6f));
+                CHECK2(near2(ly.text_y, 92.0f + 2.8f) && near2(ly.bar_y, 92.0f + 2.8f + 14.0f + 3.0f));
+                const ObjectTooltipLayout edge = layout_object_tooltip(60.0f, 14.0f, 10.0f, 1000.0f, 800.0f, 990.0f, 790.0f);
+                CHECK2(near2(edge.width, 107.0f) && near2(edge.x + edge.width, 980.0f) && near2(edge.y + edge.height, 784.0f));  // the bar, kept inside 0.98
             }
             // ledger: verifies GameConstants.Text_Reveal_Rate
             CHECK2(near2(h0.text_reveal_rate, 120.0f));  // Text_Reveal_Rate (FoC 120)
@@ -1600,6 +1594,11 @@ void test_radar() {
         ff.build(16, {}, 0, 0, fogged, 16, 16, s.space_fow, paint);
         CHECK2(texel(ff, 8, 8)[0] > 70 && texel(ff, 8, 8)[3] > s.space_fow.a && texel(ff, 0, 0)[0] == s.space_fow.r &&
                texel(ff, 0, 0)[3] == s.space_fow.a);
+        // #2247: two fields with a small gap run together on a coarse grid and stay apart at the radar's size on screen.
+        const RadarField pair[2] = {{-120.0f, 0.0f, 100.0f}, {120.0f, 0.0f, 100.0f}};
+        paint.fields = pair;
+        const auto gap_alpha = [&](uint32_t size) { return radar_field_layer(paint, size)[(static_cast<size_t>(size) / 2 * size + size / 2) * 4 + 3]; };
+        CHECK2(gap_alpha(32) > 0 && gap_alpha(320) == 0);
         // radar_field_layer alone: transparent without fields.
         CHECK2(radar_field_layer(RadarFieldPaint{}, 4) == std::vector<uint8_t>(64, 0));
     }
@@ -2230,6 +2229,32 @@ void test_garrison_respawn_counter() {
     CHECK2(on.quads >= 2 && on.dials == 1 && near2(on.fill, 75.0f));
 }
 
+void test_wing_buttons() {
+    ComponentTable table;
+    TextureAtlas atlas = stage2_atlas();
+    auto box = make_box_rasterizer();
+    FontCache fonts(*box);
+    CommandBar bar(CommandBar::Mode::Tactical);
+    bar.bind(table, atlas, fonts, nullptr);
+    bar.resize(1024, 768);
+    WingButtons buttons;
+    buttons.bind(bar);
+    const HudWing wings[] = {{}, {U"BOMBERS", U"F3", 1, {7, 9}, false}};
+    CHECK2(buttons.draw(bar, wings) == 1 && bar.hit_boxes().size() == 1);
+    const int32_t hit = bar.hit_test(100, 344);
+    CHECK2(hit >= 0);
+    RoutedInput input;
+    input.hud = {{HudPointerEvent::Kind::Click, Button::Left, hit, 100, 344}};
+    std::vector<HudAction> actions;
+    buttons.update(input, true, false, &actions);
+    const auto* selected = actions.size() == 1 ? actions.front().as<hud_act::WingSelect>() : nullptr;
+    CHECK2(selected && selected->wing == 1 && selected->ids == wings[1].ids && selected->shift && !selected->ctrl);
+    bar.clear_frame();
+    CHECK2(buttons.draw(bar, {}) == 0 && bar.hit_boxes().empty());
+    buttons.update(input, false, true, &actions);
+    CHECK2(actions.size() == 1);
+}
+
 // #477 tactical_sell (docs/re/TACTICAL_COMMANDBAR_COMPONENTS.md "Tactical sell"): the caption " TEXT_BUTTON_SELL <name>
 // ($ <refund>) "; the button at the object's projected point, as wide as its text; a left click sends TacticalSell
 // {object}; none without an open offer.
@@ -2255,6 +2280,21 @@ void test_tactical_sell_button() {
     hud.resize(1024, 768);
     const int32_t ci = t.find("tactical_sell");
     CHECK2(ci >= 0 && hud.sell_component() == ci);
+
+    CommandBar bar(CommandBar::Mode::Tactical);
+    bar.bind(t, atlas, fonts, nullptr);
+    bar.resize(1024, 768);
+    TacticalSell offer;
+    offer.bind(bar);
+    std::vector<commands::EventData> orders;
+    CHECK2(offer.draw(bar, {17, {512, 300}, U"Tower", 75}));
+    CHECK2(bar.hit_test(512, 300) == ci);
+    CHECK2(!offer.click({ci, Button::Right}, orders) && orders.empty());
+    CHECK2(offer.click({ci}, orders) && orders.size() == 1 && orders[0] == commands::ev::tactical_sell(17));
+    bar.clear_frame();
+    CHECK2(!offer.draw(bar, {}) && bar.hit_boxes().empty());
+    CHECK2(offer.click({ci}, orders) && orders.size() == 1);
+
     TacticalHudFrame fr;
     fr.world.view = top_view2(1024, 768);
     auto sell_box = [&]() -> const HudHitBox* {
@@ -2383,12 +2423,8 @@ void test_ability_palette() {
     atlas.add({"i_sa_twelve.tga", 160, 200, 24, 25, true});
     auto box = make_box_rasterizer();
     FontCache fonts(*box);
-    TacticalHud hud;
-    hud.init(t, atlas, fonts);
-    hud.resize(1024, 768);
-    TacticalHudFrame fr;
-    fr.world.view = top_view2(1024, 768);
-    fr.providers.abilities = [](const SelectedGroup& g, std::vector<HudAbility>& out) {
+    HudProviders providers;
+    providers.abilities = [](const SelectedGroup& g, std::vector<HudAbility>& out) {
         if (g.ids != std::vector<uint32_t>{5}) return;  // unit 9 has none
         HudAbility a;
         a.ability_type = 7;
@@ -2402,6 +2438,33 @@ void test_ability_palette() {
         a.recharge = 0.5f;
         out.push_back(a);
     };
+    CommandBar bar(CommandBar::Mode::Tactical);
+    bar.bind(t, atlas, fonts, nullptr);
+    bar.resize(1024, 768);
+    AbilityPalette palette;
+    palette.bind(bar);
+    const HudAbilityPalette request{5, {400, 300}};
+    CHECK2(palette.draw(bar, request, providers, request.click_px, 1, 0) == 2);
+    RoutedInput input;
+    input.hud = {{HudPointerEvent::Kind::Click, Button::Left, bar.hit_test(470, 300), 470, 300}};
+    HudAbilityButton selection;
+    selection.ability.ability_type = 7;
+    selection.users = {2, 5};
+    std::vector<commands::EventData> events;
+    palette.update(input, {&selection, 1}, false, events, nullptr);
+    const uint32_t combined[] = {2, 5};
+    CHECK2(events.size() == 1 && events.front() == ability_mode_event(combined, 7, true));
+    bar.clear_frame();
+    CHECK2(palette.draw(bar, request, providers, {591, 300}, 1, 0) == 0 && palette.closed());
+    palette.update(input, {}, false, events, nullptr);
+    CHECK2(events.size() == 1);
+
+    TacticalHud hud;
+    hud.init(t, atlas, fonts);
+    hud.resize(1024, 768);
+    TacticalHudFrame fr;
+    fr.world.view = top_view2(1024, 768);
+    fr.providers = providers;
     auto box_of = [&](int32_t id) -> const HudHitBox* {
         for (const HudHitBox& h : hud.hit_boxes())
             if (h.component == id) return &h;
@@ -2409,7 +2472,7 @@ void test_ability_palette() {
     };
     auto centre = [](const HudHitBox& h) { return Vec2f{0.5f * (h.min.x + h.max.x), 0.5f * (h.min.y + h.max.y)}; };
     hud.build(fr, {}, {});  // closed
-    CHECK2(hud.stats().palette_rows == 0 && !hud.palette_closed() && !box_of(kPaletteHitBase));
+    CHECK2(hud.stats().palette_rows == 0 && !hud.palette_closed() && hud.hit_test(440, 300) < 0);
     fr.palette.unit = 5;
     fr.palette.click_px = {400.0f, 300.0f};
     fr.cursor_px = {400.0f, 300.0f};
@@ -2419,8 +2482,8 @@ void test_ability_palette() {
     HudTextStyle st;
     st.font = fonts.component_font("Arial", 8.0f, FontUse::Button, hud.canvas().font_height());
     const float name_w = measure_text_block(fonts, hud.canvas(), U"TEXT_TWELVE_LONGER", 0.0f, st).width;
-    const HudHitBox *b0 = box_of(kPaletteHitBase), *t0 = box_of(kPaletteHitBase + 1), *b1 = box_of(kPaletteHitBase + 2),
-                    *t1 = box_of(kPaletteHitBase + 3);
+    const auto icon0 = hud.hit_test(440, 300), label0 = hud.hit_test(470, 300), icon1 = hud.hit_test(440, 322);
+    const HudHitBox *b0 = box_of(icon0), *t0 = box_of(label0), *b1 = box_of(icon1), *t1 = box_of(hud.hit_test(470, 322));
     CHECK2(b0 && t0 && b1 && t1);
     if (b0 && t0 && b1 && t1) {
         std::printf("ability palette: row 0 button (%.1f, %.1f), bar x %.1f..%.1f; row 1 button (%.1f, %.1f)\n", centre(*b0).x,
@@ -2441,15 +2504,15 @@ void test_ability_palette() {
     };
     const uint32_t users[1] = {5};
     {
-        auto [cmds, acts] = click_row(kPaletteHitBase + 1, Button::Left);  // row 0's bar: ability 7 on
+        auto [cmds, acts] = click_row(label0, Button::Left);  // row 0's bar: ability 7 on
         CHECK2(cmds.size() == 1 && acts.empty() && cmds[0] == ability_mode_event(users, 7, true));
     }
     {
-        auto [cmds, acts] = click_row(kPaletteHitBase, Button::Right);  // row 0's button, right: autofire
+        auto [cmds, acts] = click_row(icon0, Button::Right);  // row 0's button, right: autofire
         CHECK2(cmds.size() == 1 && cmds[0] == ability_autofire_event(users, 7, true));
     }
     {
-        auto [cmds, acts] = click_row(kPaletteHitBase + 2, Button::Left);  // row 1: ability 12 is targeted
+        auto [cmds, acts] = click_row(icon1, Button::Left);  // row 1: ability 12 is targeted
         CHECK2(cmds.empty() && acts.size() == 1 && acts[0].kind() == HudAction::Kind::BeginAbilityTargeting &&
                acts[0].as<hud_act::BeginAbilityTargeting>()->ability_type == 12 &&
                acts[0].as<hud_act::BeginAbilityTargeting>()->users == (std::vector<uint32_t>{5}));
@@ -2459,9 +2522,9 @@ void test_ability_palette() {
     CHECK2(hud.stats().palette_rows == 2 && !hud.palette_closed());
     fr.cursor_px = {400.0f + 40.0f + 151.0f, 300.0f};
     hud.build(fr, {}, {});
-    CHECK2(hud.stats().palette_rows == 0 && hud.palette_closed() && !box_of(kPaletteHitBase));
+    CHECK2(hud.stats().palette_rows == 0 && hud.palette_closed() && !box_of(icon0));
     {
-        auto [cmds, acts] = click_row(kPaletteHitBase, Button::Left);  // closed: a stale click does nothing
+        auto [cmds, acts] = click_row(icon0, Button::Left);  // closed: a stale click does nothing
         CHECK2(cmds.empty() && acts.empty());
     }
     fr.cursor_px = fr.palette.click_px;
@@ -2572,6 +2635,154 @@ void test_upgrade_sidebar_draw() {
     fr.sidebar = nullptr;
     hud.build(fr, {}, {});
     CHECK2(hud.stats().sidebar_slots == 0);
+}
+
+// #1841: the options of a builder that is not a build pad take the unit portraits' places s_select_NN, as many as
+// Tactical_Command_Bar_Buildable_Row_Count allows.
+void test_build_option_row() {
+    std::string xml = "<CommandBarComponents>";
+    for (int i = 0; i < 26; ++i) {
+        char name[16];
+        std::snprintf(name, sizeof name, "s_select_%02d", i);
+        xml += std::string("<CommandBarComponent Name=\"") + name + "\"><Type>TextButton</Type><Text_Offset2>0 -16</Text_Offset2>"
+               "<Blank_Texture_Name>i_button_hologram.tga i_button_build.tga</Blank_Texture_Name><Font_Name>EmpireAtWar-Medium</Font_Name>"
+               "<Tooltip_Text>QUEUE_FULL POP_CAP FUNDS</Tooltip_Text></CommandBarComponent>";
+    }
+    xml += "<CommandBarComponent Name=\"Build_00\"><Type>TextButton</Type></CommandBarComponent>"
+           "<CommandBarComponent Name=\"special_button_00\"><Type>TextButton</Type></CommandBarComponent>"
+           "<CommandBarComponent Name=\"sl_switch\"><Type>TextButton</Type><Hidden>True</Hidden></CommandBarComponent>"
+           "</CommandBarComponents>";
+    const data::XmlDocument doc = data::XmlDocument::parse(xml, "row.xml");
+    ComponentTable t;
+    CHECK2(doc.ok());
+    t.parse(doc.root());
+    const TextureAtlas atlas = stage2_atlas();
+    auto box = make_box_rasterizer();
+    FontCache fonts(*box);
+    TacticalHud hud;
+    hud.init(t, atlas, fonts);
+    hud.resize(1024, 768);
+    std::vector<HudUnit> units(2);
+    units[0].id = 5;
+    units[1].id = 6;
+    for (HudUnit& u : units) u.selected = true;
+    std::vector<HudTypeInfo> types(1);
+    types[0].icon_name = "i_icon_unit.tga";
+    std::vector<HudBuildOption> options(26);
+    for (size_t i = 0; i < options.size(); ++i) {
+        options[i].type_index = static_cast<uint16_t>(100 + i);
+        options[i].cost = static_cast<int32_t>(10 * i);
+    }
+    options[0].icon = "i_icon_unit.tga";
+    options[1].block = HudBuildOption::Block::Funds;
+    TacticalHudFrame f;
+    f.world.view = top_view2(1024, 768);
+    f.faction_alt = 1;
+    f.providers.abilities = [](const SelectedGroup&, std::vector<HudAbility>& out) { out.emplace_back().ability_type = 7; };
+    types[0].ability_slots[0] = 7;
+    const auto state = [&](const char* name) { return hud.buttons().find_state(static_cast<uint32_t>(t.find(name))); };
+    const auto click = [&](const char* name) {
+        const int32_t ci = t.find(name);
+        Vec2f c{-1e9f, -1e9f};
+        for (const HudHitBox& h : hud.hit_boxes())
+            if (h.component == ci) c = {0.5f * (h.min.x + h.max.x), 0.5f * (h.min.y + h.max.y)};
+        const Vec2f px = hud.canvas().canvas_to_pixel(c.x, c.y);
+        const auto x = static_cast<int32_t>(px.x), y = static_cast<int32_t>(px.y);
+        RoutedInput ri;
+        ri.hover_component = hud.hit_test(x, y);
+        ri.hud = {{HudPointerEvent::Kind::Press, Button::Left, ri.hover_component, x, y},
+                  {HudPointerEvent::Kind::Release, Button::Left, ri.hover_component, x, y},
+                  {HudPointerEvent::Kind::Click, Button::Left, ri.hover_component, x, y}};
+        std::vector<commands::EventData> cmds;
+        std::vector<HudAction> acts;
+        hud.update_input(ri, false, false, 1.0, cmds, &acts);
+        return std::pair{std::move(cmds), std::move(acts)};
+    };
+    const auto bought = [&](const char* name) {
+        const auto [cmds, acts] = click(name);
+        const auto* buy = acts.size() == 1 ? acts[0].as<hud_act::TacticalBuy>() : nullptr;
+        return cmds.empty() && buy && buy->builder == 777 ? static_cast<int32_t>(buy->type_index) : -1;
+    };
+    hud.build(f, units, types);
+    CHECK2(hud.stats().panel_slots == 2 && hud.stats().build_options == 0 && hud.stats().ability_buttons == 1);
+    CHECK2(state("s_select_00")->tooltip_index < 0);  // a portrait is not "queue full"
+
+    // A builder selected with units: its options, no portraits.
+    f.builder = 777;
+    f.build_options = options;
+    hud.build(f, units, types);
+    CHECK2(hud.stats().panel_slots == 0 && hud.stats().build_options == 24 && hud.stats().ability_buttons == 0);
+    // Retail (seen in a mod's instant action): the price is at the pad's lower middle, and the Empire has the first pad too.
+    const auto has_quad = [&](HudList list, Vec2f at, const AtlasEntry* art) {
+        for (uint32_t layer = 0; layer < 16; ++layer)
+            for (const HudQuad& q : hud.draw_list().items(layer, list))
+                if (near2(0.5f * (q.min.x + q.max.x), at.x, 8.0f) && near2(0.5f * (q.min.y + q.max.y), at.y, 2.0f) &&
+                    (!art || near2(q.uv0.y * 256.0f, static_cast<float>(art->y), 1.0f)))
+                    return true;
+        return false;
+    };
+    const Vec2f slot = hud.layout().placement(static_cast<uint32_t>(t.find("s_select_00"))).center;
+    CHECK2(has_quad(HudList::Alpha, slot, atlas.find("i_button_hologram.tga")) && !has_quad(HudList::Alpha, slot, atlas.find("i_button_build.tga")));
+    f.builder = commands::kNoObject;  // a portrait stands in the pad's place (#2254)
+    hud.build(f, units, types);
+    CHECK2(hud.stats().panel_slots == 2 && has_quad(HudList::Alpha, slot, atlas.find("i_icon_unit.tga")) &&
+           !has_quad(HudList::Alpha, slot, atlas.find("i_button_hologram.tga")) &&
+           !has_quad(HudList::Alpha, slot, atlas.find("i_button_build.tga")));
+    f.builder = 777;
+    hud.build(f, units, types);
+    CHECK2(has_quad(HudList::Text, {slot.x, slot.y - 16.0f}, nullptr) && !has_quad(HudList::Text, {slot.x, slot.y + 16.0f}, nullptr));
+    CHECK2(bought("s_select_00") == 100 && bought("s_select_23") == 123 && click("s_select_24").second.empty());
+    CHECK2(state("s_select_00")->text2 == U"0" && state("s_select_00")->tooltip_index < 0);  // its text is the pop-up's
+    CHECK2(state("s_select_01")->disabled && state("s_select_01")->tooltip_index == 2);
+    const auto subject = hud.build_subject(t.find("s_select_01"));
+    CHECK2(subject && subject->type_index == 101 && subject->cost == 10 && subject->row && !hud.build_subject(t.find("Build_00")));
+    // The icon keeps its picture's own size, and the cursor over an option changes nothing.
+    const auto pad_quads = [&] {
+        std::vector<HudQuad> out;
+        for (uint32_t layer = 0; layer < kHudLayers; ++layer)
+            for (const HudList list : {HudList::Alpha, HudList::Additive})
+                for (const HudQuad& q : hud.draw_list().items(layer, list))
+                    if (near2(0.5f * (q.min.x + q.max.x), slot.x, 2.0f) && near2(0.5f * (q.min.y + q.max.y), slot.y, 2.0f)) out.push_back(q);
+        return out;
+    };
+    const std::vector<HudQuad> still = pad_quads();
+    CHECK2(still.size() == 2 && near2(still[1].max.x - still[1].min.x, 30.0f));
+    RoutedInput over;
+    over.hover_component = t.find("s_select_00");
+    std::vector<commands::EventData> none;
+    hud.update_input(over, false, false, 1.0, none);
+    hud.build(f, units, types);
+    CHECK2(hud.buttons().visual(static_cast<uint32_t>(over.hover_component)) == ButtonVisual::MouseOver && pad_quads().size() == 2);
+    CHECK2(click("s_select_01").second.empty() && !state("Build_00")->text2.size());
+
+    // The first two places stay free for the weapon switch, in land and in space.
+    f.bombard.shown = true;
+    hud.build(f, units, types);
+    CHECK2(hud.stats().build_options == 22 && bought("s_select_02") == 100 && click("s_select_00").second.empty());
+    f.bombard.shown = false;
+    hud.buttons().state(static_cast<uint32_t>(t.find("sl_switch"))).hidden = false;
+    hud.build(f, units, types);
+    CHECK2(hud.stats().build_options == 22 && bought("s_select_02") == 100);
+    hud.buttons().state(static_cast<uint32_t>(t.find("sl_switch"))).hidden = true;
+
+    // A build pad's options are its ring, beside the portraits.
+    f.has_build_anchor = true;
+    f.build_anchor_px = {512.0f, 384.0f};
+    hud.build(f, units, types);
+    CHECK2(hud.stats().panel_slots == 2 && hud.stats().build_options == 1 && bought("Build_00") == 100);
+
+    // The builder gone: the places are portraits again, live and without the options' texts.
+    f.has_build_anchor = false;
+    options.assign(2, options[1]);  // both blocked
+    f.build_options = options;
+    hud.build(f, units, types);
+    CHECK2(state("s_select_00")->disabled);
+    f.builder = commands::kNoObject;
+    f.build_options = {};
+    hud.build(f, units, types);
+    CHECK2(hud.stats().panel_slots == 2 && !state("s_select_00")->disabled && !hud.build_subject(t.find("s_select_00")));
+    const auto [cmds, acts] = click("s_select_00");
+    CHECK2(acts.empty() && cmds.size() == 1 && cmds[0].type() == commands::EventType::Select);
 }
 
 // Drag-select box (Playtest 3): drawn from the drag threshold on, over exactly the bounds box_select uses on release.
@@ -2823,6 +3034,8 @@ void test_tactical_stage2() {
     hud.init(t, atlas, fonts);
     hud.resize(1280, 720);
     std::vector<HudTypeInfo> types(2);
+    types[0].ability_slots[0] = types[1].ability_slots[0] = 7;
+    types[1].ability_slots[1] = 12;
     std::vector<HudUnit> units(3);
     for (uint32_t i = 0; i < 3; ++i) {
         units[i].id = 20 + i;
@@ -2851,13 +3064,10 @@ void test_tactical_stage2() {
         }
     };
     fr.providers.build_queue = [](std::vector<HudQueueEntry>& out) {
-        HudQueueEntry e;
-        e.type_index = 33;
-        e.location = 900;
-        e.progress = 0.4f;
-        e.count = 2;
-        e.index = 1;
-        out.push_back(e);
+        // Two builders' units, then an upgrade: each queue has its own places, `index` counts the builder's orders.
+        out.push_back({.type_index = 31, .progress = 0.4f, .location = 901});
+        out.push_back({.type_index = 32, .progress = 0.9f, .location = 900, .cost = 60});
+        out.push_back({.type_index = 33, .progress = 0.1f, .location = 900, .queue = 1, .index = 1});
     };
     fr.providers.reinforcements = [](std::vector<HudReinforcement>& out) {
         HudReinforcement r;
@@ -2872,17 +3082,27 @@ void test_tactical_stage2() {
     CHECK2(hud.toggle_reinforce_list(true) == TacticalHud::ReinforceListToggle::Opened);  // #463: the list shown
     hud.build(fr, units, types);
     const TacticalHudStats& st = hud.stats();
-    CHECK2(st.panel_slots == 2 && st.ability_buttons == 2 && st.queue_entries == 1 && st.reinforcements == 1 && st.radar_events == 1);
-    {  // a build-queue stack reads its bare count; the reinforcement pad's L"x%d" (#1483) is not the queue's
-        const ButtonRuntime* q0 = hud.buttons().find_state(static_cast<uint32_t>(t.find("tqueue00")));
-        CHECK2(q0 && q0->text == U"2" && q0->build_fill == 100.0f);  // it waits: no dial over it
+    CHECK2(st.panel_slots == 2 && st.ability_buttons == 2 && st.queue_entries == 3 && st.reinforcements == 1 && st.radar_events == 1);
+    {  // 0x31a940: units from tqueue05, upgrades from tqueue00. The head of each has the dial and the percentage, under the icon.
+        const auto queue_state = [&](const char* name) { return hud.buttons().find_state(static_cast<uint32_t>(t.find(name))); };
+        const ButtonRuntime *units0 = queue_state("tqueue05"), *units1 = queue_state("tqueue06"), *upgrade = queue_state("tqueue00");
+        CHECK2(units0 && units0->text == U"40%" && near2(units0->build_fill, 40.0f));
+        CHECK2(units1 && units1->text.empty() && units1->build_fill == 100.0f);  // it waits: no dial over it
+        CHECK2(upgrade && upgrade->text == U"10%");
+        const Rgba8 red = HudConstants{}.right_queue_tint;  // red and see-through, both queues
+        CHECK2(units0->tint == red && units1->tint == red && upgrade->tint == red);
+        const Vec2f at = hud.layout().placement(static_cast<uint32_t>(t.find("tqueue05"))).center;
+        float text_y = 1.0e9f;
+        for (uint32_t layer = 0; layer < kHudLayers; ++layer)
+            for (const HudQuad& quad : hud.draw_list().items(layer, HudList::Text))
+                if (std::fabs(quad.min.x - at.x) < 15.0f && std::fabs(quad.min.y - at.y) < 40.0f) text_y = 0.5f * (quad.min.y + quad.max.y);
+        CHECK2(near2(text_y, at.y - 20.0f, 3.0f));
+        const auto subject = hud.build_subject(t.find("tqueue06"));
+        CHECK2(subject && subject->type_index == 32 && subject->cost == 60 && !subject->row);
         ButtonRuntime building;
-        HudQueueEntry e;
-        e.progress = 0.189f;
-        show_queue_progress(building, e);
+        show_queue_progress(building, {.progress = 0.189f}, true);
         CHECK2(building.text == U"18%" && near2(building.build_fill, 18.9f));
-        e.index = 1;
-        show_queue_progress(building, e);
+        show_queue_progress(building, {.progress = 0.189f}, false);
         CHECK2(building.text.empty() && building.build_fill == 100.0f);
     }
     CHECK2(st.buttons >= 2);  // b_retreat, b_option_t (b_hidden_t stays hidden)
@@ -3058,8 +3278,11 @@ void test_tactical_stage2() {
     }
     // The shared ability merges both groups' users and the best recharge.
     auto center_px = [&](const char* name) {
-        const ComponentPlacement& p = hud.layout().placement(static_cast<uint32_t>(t.find(name)));
-        const Vec2f px = hud.canvas().canvas_to_pixel(p.center.x, p.center.y);
+        const int32_t id = t.find(name);
+        Vec2f c = hud.layout().placement(static_cast<uint32_t>(id)).center;
+        for (const HudHitBox& h : hud.hit_boxes())  // a pair of ability buttons stands left of its places (#2282)
+            if (h.component == id) c = {0.5f * (h.min.x + h.max.x), 0.5f * (h.min.y + h.max.y)};
+        const Vec2f px = hud.canvas().canvas_to_pixel(c.x, c.y);
         return std::pair<int32_t, int32_t>{static_cast<int32_t>(px.x), static_cast<int32_t>(px.y)};
     };
     auto click = [&](const char* name, Button b, bool shift = false) {
@@ -3126,22 +3349,24 @@ void test_tactical_stage2() {
         auto [cmds, acts] = click("tqueue00", Button::Left);
         CHECK2(cmds.empty() && acts.size() == 1 && acts[0].kind() == HudAction::Kind::TacticalCancel &&
                acts[0].as<hud_act::TacticalCancel>()->location == 900 && acts[0].as<hud_act::TacticalCancel>()->type_index == 33 &&
-               acts[0].as<hud_act::TacticalCancel>()->queue == 0 && acts[0].as<hud_act::TacticalCancel>()->index == 1);
+               acts[0].as<hud_act::TacticalCancel>()->queue == 1 && acts[0].as<hud_act::TacticalCancel>()->index == 1);
         CHECK2(std::count(cancel_sfx.begin(), cancel_sfx.end(), std::string("GUI_Cancel_SFX")) == 1);
         hud.set_sfx_hook({});
     }
     {  // Tactical buy buttons: Build_00 enabled (cost text2), Build_01 blocked by funds (disabled, tooltip index 2).
-        const HudBuildOption opts[2] = {{41, "i_button_hologram.tga", 1200, 0, HudBuildOption::Block::None, {}},
-                                        {42, "i_button_hologram.tga", 3500, 2, HudBuildOption::Block::Funds, {}}};
+        const HudBuildOption opts[2] = {{41, "i_button_hologram.tga", 1200, 0, HudBuildOption::Block::None},
+                                        {42, "i_button_hologram.tga", 3500, 2, HudBuildOption::Block::Funds}};
         TacticalHudFrame f3 = fr;
         f3.builder = 777;
         f3.build_options = opts;
+        f3.has_build_anchor = true;  // Build_00 at anchor + (-54, -67)
+        f3.build_anchor_px = hud.canvas().canvas_to_pixel(100.0f, 200.0f);
         hud.build(f3, units, types);
         CHECK2(hud.stats().build_options == 2);
         const ButtonRuntime* b0 = hud.buttons().find_state(static_cast<uint32_t>(t.find("Build_00")));
         const ButtonRuntime* b1 = hud.buttons().find_state(static_cast<uint32_t>(t.find("Build_01")));
-        CHECK2(b0 && b1 && b0->text2 == U"1200" && !b0->disabled && b0->tooltip_index == 0 && b0->tooltip_key.empty() &&
-               b1->disabled && b1->tooltip_index == 2 && b1->text == U"2" && b1->tooltip_key.empty());  // index 0 + key
+        CHECK2(b0 && b1 && b0->text2 == U"1200" && !b0->disabled && b0->tooltip_index == -1 &&
+               b1->disabled && b1->tooltip_index == 2 && b1->text == U"2");
         auto buy_click = [&](const char* name, Button b) {
             const int32_t ci = t.find(name);
             Vec2f c{-1e9f, -1e9f};
@@ -3165,10 +3390,6 @@ void test_tactical_stage2() {
                a[0].as<hud_act::TacticalBuy>()->type_index == 41);
         CHECK2(buy_click("Build_01", Button::Left).empty());   // disabled
         CHECK2(buy_click("Build_00", Button::Right).empty());
-        // Anchored on the builder's pixel: Build_00 at anchor + (-54, -67).
-        f3.has_build_anchor = true;
-        f3.build_anchor_px = hud.canvas().canvas_to_pixel(100.0f, 200.0f);
-        hud.build(f3, units, types);
         bool at = false;
         for (const HudHitBox& h : hud.hit_boxes())
             if (h.component == t.find("Build_00"))
@@ -3333,37 +3554,47 @@ void test_tactical_stage2() {
 }  // namespace
 
 int run_stage2_tests() {
+    const bool do_syn = alamo::test::run_synthetic_part();
+    const bool do_retail = alamo::test::run_retail_part();
 #ifdef ALAMO_UI_HAVE_ASSETS
-    test_shell_models();
-    test_garrison_board_opacity();
-    test_shell_pick();
+    if (do_syn) {
+        test_shell_models();
+        test_garrison_board_opacity();
+        test_shell_pick();
+    }
 #ifdef ALAMO_UI_HAVE_VFS
-    test_real_shell();
-    test_real_shell_fleet_tabs();
+    if (do_retail) {
+        test_real_shell();
+        test_real_shell_fleet_tabs();
+    }
 #endif
 #else
-    std::printf("stage 2: alamo_assets not configured, shell tests skipped\n");
+    if (do_syn || do_retail) std::printf("stage 2: alamo_assets not configured, shell tests skipped\n");
 #endif
-    test_hotkeys();
-    test_wrap();
-    test_offset_render_lines();
-    test_command_bar();
-    test_buttons();
-    test_radar();
-    test_markers();
-    test_reinforcement_tray();
-    test_tactical_stage2();
-    test_tactical_fleet_tabs_fallback();  // #598
-    test_order_buttons();
-    test_bombing_run_button();
-    test_bombard_switch();
-    test_tsw_switch();
-    test_garrison_respawn_counter();  // #474
-    test_tactical_sell_button();  // #477
-    test_ability_palette();       // #296
-    test_bribe_display();         // #296
-    test_fly_texts();             // #664
-    test_upgrade_sidebar_draw();  // #478
-    test_drag_box();
+    if (do_syn) {
+        test_hotkeys();
+        test_wrap();
+        test_offset_render_lines();
+        test_command_bar();
+        test_buttons();
+        test_radar();
+        test_markers();
+        test_reinforcement_tray();
+        test_tactical_stage2();
+        test_tactical_fleet_tabs_fallback();  // #598
+        test_order_buttons();
+        test_bombing_run_button();
+        test_bombard_switch();
+        test_tsw_switch();
+        test_garrison_respawn_counter();  // #474
+        test_wing_buttons();
+        test_tactical_sell_button();  // #477
+        test_ability_palette();       // #296
+        test_bribe_display();         // #296
+        test_fly_texts();             // #664
+        test_upgrade_sidebar_draw();  // #478
+        test_build_option_row();  // #1841
+        test_drag_box();
+    }
     return g_fail2;
 }

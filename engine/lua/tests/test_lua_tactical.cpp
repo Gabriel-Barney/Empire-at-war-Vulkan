@@ -21,6 +21,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #if ALAMO_LUA_HAVE_ABILITIES
 #include "alamo/core/hash.hpp"
@@ -31,6 +32,8 @@
 #include "alamo/anim/anim_state.hpp"
 #include "alamo/anim/anim_types.hpp"
 #include "alamo/anim/clip.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #endif
 
 #include <lua.h>
@@ -40,6 +43,8 @@ using namespace alamo::lua;
 namespace fs = std::filesystem;
 
 using ::alamo::test::g_fail;
+
+namespace {
 
 static std::string run(LuaVm& vm, const std::string& code) {
     std::string err;
@@ -811,7 +816,9 @@ static void test_animation(const Db& db) {
 }
 #endif
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_lua_tactical_tests") {
     log::set_min_level(log::Level::Error);
     const Db db;
     CHECK(db.ok);

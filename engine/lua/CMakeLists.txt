@@ -259,6 +259,23 @@ alamo_lua_patch(lvm.c
   "        setclvalue(ra, ncl);\n        luaC_checkGC(L);\n        break;\n"
   "        setclvalue(ra, ncl);\n        ALAMO_CHECKGC();\n        break;\n")
 
+# The debugger and coverage line hook pushes nothing. Growing the stack for it would change Lua's byte count and GC
+# timing. coroutine.resume and coroutine.wrap go through alamo_lua_coresume since a coroutine starts with no hook.
+alamo_lua_patch(ldo.c
+    "    luaD_checkstack(L, LUA_MINSTACK);  /* ensure minimum stack size */\n    L->ci->top = L->top + LUA_MINSTACK;\n    L->allowhook = 0;"
+    "    if (event != LUA_HOOKLINE) luaD_checkstack(L, LUA_MINSTACK);  /* ensure minimum stack size */\n    L->ci->top = L->top + LUA_MINSTACK;\n    L->allowhook = 0;")
+alamo_lua_patch(lbaselib.c "static int auxresume (lua_State *L, lua_State *co, int narg) {\n"
+    "int (*alamo_lua_coresume) (lua_State *co, int narg) = lua_resume;\n\nstatic int auxresume (lua_State *L, lua_State *co, int narg) {\n")
+alamo_lua_patch(lbaselib.c "  status = lua_resume(co, narg);\n" "  status = alamo_lua_coresume(co, narg);\n")
+if(ALAMO_DEV_TOOLS)
+  # alamo_lua_raised hears of an error before it unwinds. alamo_lua_catches knows pcall and xpcall, and
+  # alamo_lua_rethrows the function coroutine.wrap returns.
+  alamo_lua_patch(ldebug.c "void luaG_errormsg (lua_State *L) {\n"
+    "void (*alamo_lua_raised) (lua_State *L) = NULL;\n\nvoid luaG_errormsg (lua_State *L) {\n  if (alamo_lua_raised) alamo_lua_raised(L);\n")
+  alamo_lua_patch(lbaselib.c "static const luaL_reg co_funcs[] = {\n"
+    "int alamo_lua_catches (lua_CFunction f) { return f == luaB_pcall || f == luaB_xpcall; }\nint alamo_lua_rethrows (lua_CFunction f) { return f == luaB_auxwrap; }\n\nstatic const luaL_reg co_funcs[] = {\n")
+endif()
+
 file(GLOB _lua_all_src RELATIVE "${ALAMO_LUA_DIR}/src" "${ALAMO_LUA_DIR}/src/*.c" "${ALAMO_LUA_DIR}/src/*.h")
 file(GLOB _lua_all_lib RELATIVE "${ALAMO_LUA_DIR}/src/lib" "${ALAMO_LUA_DIR}/src/lib/*.c")
 set(_lua_sources "")
@@ -350,8 +367,8 @@ target_sources(alamo_lua PRIVATE src/bind_ai.cpp)
 #     include/alamo/lua/ai_tactical_bridge.hpp ---
 target_sources(alamo_lua PRIVATE src/bind_ai_tactical.cpp)
 # --- end tactical AI family ---
-# --- story family (L1 stage 2 / S4): story plot model, include/alamo/lua/story_model.hpp ---
-target_sources(alamo_lua PRIVATE src/story_model.cpp src/story_state.cpp)
+# --- story family (L1 stage 2 / S4): story plot model, include/alamo/lua/story_model.hpp, and event types, story_events.hpp ---
+target_sources(alamo_lua PRIVATE src/story_model.cpp src/story_events.cpp src/story_state.cpp)
 # --- end story family ---
 # --- L1/S4 wave 2b (owner: L1/S4 agent): script gaps (special weapons, TSW, cinematics, markup, parent mode),
 #     include/alamo/lua/script_gaps.hpp; test exe alamo_lua_script_gaps_tests (family loop below) ---
@@ -387,6 +404,12 @@ target_include_directories(alamo_lua SYSTEM PRIVATE "${_lua_out}")
 # q6 t19 (legacy docs/re/LUA_SAVE.md): the per-owner script block (include/alamo/lua/script_save.hpp) on top of LuaVm::write /
 # read, shared by the story, GameScoring and object-script saves. Test exe alamo_lua_script_save_tests (family loop).
 target_sources(alamo_lua PRIVATE src/script_save.cpp)
+# The Lua debugger (docs/DEVELOPMENT.md "Debug a Lua script"). All but debug_server.cpp read Lua's internal structures.
+# Test exes alamo_lua_debug_tests, alamo_lua_debug_expr_tests and alamo_lua_debug_step_tests (family loop).
+if(ALAMO_DEV_TOOLS)
+  target_sources(alamo_lua PRIVATE src/debugger.cpp src/debug_expr.cpp src/debug_inspect.cpp src/debug_server.cpp)
+  target_link_libraries(alamo_lua PRIVATE ws2_32)
+endif()
 # --- end N1 save / load ---
 # --- L1 stage 2, family OBJECTS (owner: objects agent) -------------------------------------------
 # src/bind_objects.cpp + include/alamo/lua/object_bridge.hpp: Lua orders are EventData run through
@@ -420,23 +443,33 @@ endif()
 add_test(NAME alamo_lua_tests COMMAND alamo_lua_tests)
 set_tests_properties(alamo_lua_tests PROPERTIES TIMEOUT 120)
 
-# One test exe per binding family (L1 stage 2): tests/test_lua_<family>.cpp.
-foreach(_fam objects players story presentation tactical script_gaps fog script_remaining save gc script_save binding_effects binding_args binding_arity runaway)
-  add_executable(alamo_lua_${_fam}_tests tests/test_lua_${_fam}.cpp)
-  target_link_libraries(alamo_lua_${_fam}_tests PRIVATE alamo_lua alamo_lua_vm Threads::Threads alamo_test_support)
-  target_include_directories(alamo_lua_${_fam}_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-  if(TARGET alamo_vfs)
-    target_link_libraries(alamo_lua_${_fam}_tests PRIVATE alamo_vfs)
-    target_compile_definitions(alamo_lua_${_fam}_tests PRIVATE ALAMO_LUA_HAVE_VFS=1)
-  endif()
-  add_test(NAME alamo_lua_${_fam}_tests COMMAND alamo_lua_${_fam}_tests)
-  set_tests_properties(alamo_lua_${_fam}_tests PROPERTIES TIMEOUT 120)
+# Consolidated runner for the Lua binding-family tests (L1 stage 2): tests/test_lua_<family>.cpp.
+set(_lua_families
+  objects players story presentation tactical script_gaps fog script_remaining
+  save gc script_save binding_effects binding_args binding_arity runaway)
+if(ALAMO_DEV_TOOLS)
+  list(APPEND _lua_families debug debug_expr debug_step)
+endif()
+set(_lua_family_sources "")
+foreach(_fam IN LISTS _lua_families)
+  list(APPEND _lua_family_sources tests/test_lua_${_fam}.cpp)
 endforeach()
+add_executable(alamo_lua_family_tests ${_lua_family_sources})
+target_link_libraries(alamo_lua_family_tests PRIVATE alamo_lua alamo_lua_vm Threads::Threads alamo_test_runner)
+target_include_directories(alamo_lua_family_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+if(TARGET alamo_vfs)
+  target_link_libraries(alamo_lua_family_tests PRIVATE alamo_vfs)
+  target_compile_definitions(alamo_lua_family_tests PRIVATE ALAMO_LUA_HAVE_VFS=1)
+endif()
 # the GC schedule test checks 0 / 1 / 4 / 16 workers on engine/jobs (configured before lua) when it is built.
 if(TARGET alamo_jobs)
-  target_link_libraries(alamo_lua_gc_tests PRIVATE alamo_jobs)
-  target_compile_definitions(alamo_lua_gc_tests PRIVATE ALAMO_LUA_HAVE_JOBS=1)
+  target_link_libraries(alamo_lua_family_tests PRIVATE alamo_jobs)
+  target_compile_definitions(alamo_lua_family_tests PRIVATE ALAMO_LUA_HAVE_JOBS=1)
 endif()
+foreach(_fam IN LISTS _lua_families)
+  alamo_add_test_case(alamo_lua_family_tests alamo_lua_${_fam}_tests)
+  set_tests_properties(alamo_lua_${_fam}_tests PROPERTIES TIMEOUT 120)
+endforeach()
 
 # retail return counts of the bindings (docs/re/lua_api.json `returns`, read from the Ghidra decompile by
 # tools/gen_retail_returns.py; docs/MODS.md "Binding effect ledger"): the rules on a hand-made decompile. The table and the binding

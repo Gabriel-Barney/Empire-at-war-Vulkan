@@ -34,6 +34,7 @@
 #include "alamo/objects/type_remap.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 #if defined(ALAMO_AI_TACTICAL_HAVE_DATA) && defined(ALAMO_AI_TACTICAL_HAVE_TERRAIN)
@@ -927,27 +928,31 @@ static void test_zone_cell_order() {
     std::printf("zone cell order: OK\n");
 }
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_ai_tactical_tests") {
     const char* golden = nullptr;
     const char* write_golden = nullptr;
     for (int i = 1; i + 1 < argc; ++i) {
         if (std::strcmp(argv[i], "--golden") == 0) golden = argv[++i];
         else if (std::strcmp(argv[i], "--write-golden") == 0) write_golden = argv[++i];
     }
-    test_target_list_land();
-    test_target_list_space();
-    test_applies();
-    test_reachability();
-    test_select_target();
-    test_damage_tracking();
-    test_free_store();
-    test_credits();
-    test_component_saves();  // N1 stage 2
-    test_zone_cell_order();  // A1_READINGS §30.1
-    test_scenario(golden, write_golden);
+    if (::alamo::test::run_synthetic_part()) {
+        test_target_list_land();
+        test_target_list_space();
+        test_applies();
+        test_reachability();
+        test_select_target();
+        test_damage_tracking();
+        test_free_store();
+        test_credits();
+        test_component_saves();  // N1 stage 2
+        test_zone_cell_order();  // A1_READINGS §30.1
+        test_scenario(golden, write_golden);
+    }
+    if (::alamo::test::run_retail_part()) {
 #ifdef AI_TACTICAL_REAL_DATA
-    test_real_data();
+        test_real_data();
 #endif
+    }
     if (g_fail) {
         std::printf("alamo_ai_tactical_tests: %d failure(s)\n", g_fail);
         return 1;

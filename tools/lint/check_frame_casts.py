@@ -29,50 +29,83 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import repo_cache  # noqa: E402
 import sim_scope  # noqa: E402  (the one scope list: tests/simulation_paths.txt)
 
 INT_T = r'(?:std::)?(?:u?int(?:8|16|32|64)_t|unsigned(?:\s+int)?|int|long(?:\s+long)?|short|size_t)'
 CAST = re.compile(r'static_cast\s*<\s*' + INT_T + r'\s*>\s*\(|(?<![\w>)\]])\(\s*' + INT_T + r'\s*\)\s*\(|'
                   r'(?<![\w:<.>])(?:std::)?u?int(?:8|16|32|64)_t\s*\(|\bstd::l?lround\s*\(')
+_CAST_SCAN = re.compile(
+    r'static_cast\s*<\s*' + INT_T + r'\s*>\s*\('
+    r'|\(\s*' + INT_T + r'\s*\)\s*\('
+    r'|(?:std::)?u?int(?:8|16|32|64)_t\s*\('
+    r'|std::l?lround\s*\('
+)
+_CSTYLE_BAD_PREV = frozenset('>)]')
+_FUNC_BAD_PREV = frozenset(':<.>')
 FPS_NAME = re.compile(r'\b\w*(?:fps|Fps|FPS|FramesPerSecond|TicksPerSecond)\w*\b')
 FPS = re.compile(r'(?<![\w.])30\.0*[fF]?(?![\w.])|' + FPS_NAME.pattern)
 FLOATY = re.compile(r'(?<![\w.])\d+\.\d*(?:[eE][-+]?\d+)?[fF]?(?![\w.])|static_cast\s*<\s*(?:float|double)\s*>|'
                     r'\bstd::(?:round|lround|llround|ceil|floor|trunc)\b|'
                     r'\b\w*(?:sec|Sec|SEC|time|Time|delay|Delay|duration|Duration|interval|Interval|recharge|Recharge|'
                     r'wait|Wait|cooldown|Cooldown)\w*\b')
-DECL = re.compile(r'\b(?:const\s+)?(float|double|auto)\s+(\w+)\s*=\s*([^;{}]*);')
+DECL = re.compile(r'(?:const\s+)?(float|double|auto)\s+(\w+)\s*=\s*([^;{}]*);')
 REACH = 40
 HELPER = re.compile(r'\b(?:frames_trunc|frames_round|frames_ceil|trunc_i32)\s*\(')
 OK_MARK = '// frame-cast-ok:'
 
 
+_STRIP_RE = re.compile(
+    r'//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|"(?:\\[\s\S]|[^"\\\n])*(?:"|(?=\n|\Z))|\'(?:\\[\s\S]|[^\'\\\n])*(?:\'|(?=\n|\Z))'
+)
+_NON_NL = re.compile(r'[^\n]+')
+
+
+def _blank_spaces(m):
+    return ' ' * len(m.group(0))
+
+
+def _strip_repl(m):
+    s = m.group(0)
+    c = s[0]
+    if c == '/':
+        if len(s) >= 2 and s[1] == '/':
+            return ' ' * len(s)
+        return _NON_NL.sub(_blank_spaces, s)
+    if len(s) >= 2 and s[-1] == c:
+        return c + _NON_NL.sub(_blank_spaces, s[1:-1]) + c
+    return c + _NON_NL.sub(_blank_spaces, s[1:])
+
+
 def strip_code(text):
     """Comments and string / char literals blanked (newlines kept, so offsets and line numbers stay)."""
+    if 'R"' not in text and "'" not in text:
+        return _STRIP_RE.sub(_strip_repl, text)
     out = []
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if text.startswith('//', i):
-            j = text.find('\n', i)
-            j = n if j < 0 else j
-            out.append(' ' * (j - i))
-            i = j
-        elif text.startswith('/*', i):
-            j = text.find('*/', i + 2)
-            j = n if j < 0 else j + 2
-            out.append(''.join('\n' if ch == '\n' else ' ' for ch in text[i:j]))
-            i = j
-        elif c in '"\'':
-            j = i + 1
-            while j < n and text[j] != c and text[j] != '\n':
-                j += 2 if text[j] == '\\' else 1
-            j = min(j + 1, n)
-            out.append(c + ' ' * max(0, j - i - 2) + (c if j - i >= 2 else ''))
-            i = j
-        else:
-            out.append(c)
-            i += 1
-    return ''.join(out)
+    pos, n = 0, len(text)
+    while True:
+        m = _STRIP_RE.search(text, pos)
+        if m is None:
+            out.append(text[pos:])
+            return ''.join(out)
+        ms = m.start()
+        c = text[ms]
+        if c == '"' and ms > 0 and text[ms - 1] == 'R' and (ms == 1 or not (text[ms - 2].isalnum() or text[ms - 2] == '_') or text[ms - 2] in 'uUL'):
+            k = text.find('(', ms + 1)
+            delim = text[ms + 1:k] if k >= 0 else ''
+            end = text.find(')' + delim + '"', k + 1) if k >= 0 else -1
+            j = n if end < 0 else end + len(delim) + 2
+            out.append(text[pos:ms])
+            out.append(_NON_NL.sub(_blank_spaces, text[ms:j]))
+            pos = j
+            continue
+        if c == "'" and ms > 0 and text[ms - 1].isdigit():
+            out.append(text[pos:ms + 1])
+            pos = ms + 1
+            continue
+        out.append(text[pos:ms])
+        out.append(_strip_repl(m))
+        pos = m.end()
 
 
 def balanced(text, open_at):
@@ -106,11 +139,17 @@ def is_seconds_product(expr, floating=False):
 
 def findings_in(text):
     """[(line, cast text)] of the conversions the rule flags in one source text."""
+    if ('30.' not in text and 'fps' not in text and 'Fps' not in text and 'FPS' not in text
+            and 'FramesPerSecond' not in text and 'TicksPerSecond' not in text):
+        return []
     code = strip_code(text)
     lines = text.split('\n')
     # The two-step form: float / double / auto locals that hold seconds x FPS, by name and declaration line.
     held = []
     for d in DECL.finditer(code):
+        ds = d.start()
+        if ds > 0 and (code[ds - 1].isalnum() or code[ds - 1] == '_'):
+            continue
         init = d.group(3).strip()
         at = code.count('\n', 0, d.start()) + 1
         if CAST.match(init) or HELPER.match(init) or OK_MARK in lines[at - 1]:
@@ -119,9 +158,24 @@ def findings_in(text):
             held.append((re.compile(r'\b' + d.group(2) + r'\b'), at))
     out = []
     flagged_to = -1
-    for m in CAST.finditer(code):
-        if m.start() < flagged_to:
+    for m in _CAST_SCAN.finditer(code):
+        ms = m.start()
+        if ms < flagged_to:
             continue  # inside a conversion already reported
+        if ms > 0:
+            prev = code[ms - 1]
+            c0 = code[ms]
+            if c0 == '(':
+                if prev == '_' or prev.isalnum() or prev in _CSTYLE_BAD_PREV:
+                    continue
+            elif code.startswith('static_cast', ms):
+                pass
+            elif code.startswith('std::l', ms):
+                if prev == '_' or prev.isalnum():
+                    continue
+            else:
+                if prev == '_' or prev.isalnum() or prev in _FUNC_BAD_PREV:
+                    continue
         end = balanced(code, m.end() - 1)
         arg = without_helpers(code[m.end():end - 1])
         line = code.count('\n', 0, m.start()) + 1
@@ -144,7 +198,7 @@ def check(root):
     found, counts = [], {}
     for p in scanned(root):
         rel = p.relative_to(root).as_posix()
-        for line, cast in findings_in(p.read_text(encoding='utf-8', errors='replace')):
+        for line, cast in findings_in(repo_cache.read_text(p, encoding='utf-8', errors='replace')):
             found.append((rel, f'{rel}:{line}: {cast}'))
             counts[rel] = counts.get(rel, 0) + 1
     over, lower = sim_scope.over_baseline('frame_casts', counts)

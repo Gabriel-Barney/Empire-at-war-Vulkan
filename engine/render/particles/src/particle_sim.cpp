@@ -282,6 +282,7 @@ void ParticleWorld::free_system(SystemState& s) {
         totals_.died += e.died;
     }
     s.emitters.clear();
+    s.mesh.reset();
     s.alive = false;
     s.def.reset();
     free_systems_.push_back(static_cast<uint32_t>(&s - systems_.data()));
@@ -377,35 +378,45 @@ void ParticleWorld::update(float d) {
         ++totals_.system_steps;
         steps_.push_back({static_cast<uint32_t>(&s - systems_.data()), dd, false});
     }
-    // B.4 first step, in system order (a detail change may queue GPU clears); then the systems' steps, each into its own
-    // packet part, merged in system order: the packet and the world do not depend on the worker count.
+    // B.4 first step, in system order (a detail change may queue GPU clears); then the systems' steps, partitioned into
+    // bounded deterministic chunks merged in chunk order: identical packets at any worker count without per-system
+    // high-water buffer retention (#2269).
     for (const Step& st : steps_) smooth_scalars(systems_[st.index], st.d);
     const uint32_t n = static_cast<uint32_t>(steps_.size());
-    if (parts_.size() < n) parts_.resize(n);
-    const auto run = [&](uint32_t b, uint32_t e) {
-        for (uint32_t i = b; i < e; ++i) {
+    constexpr uint32_t kMaxChunks = 32;
+    const uint32_t num_chunks = n == 0 ? 0u : (parallel_ && n > 1 ? std::min<uint32_t>((n + 3u) / 4u, kMaxChunks) : 1u);
+    if (parts_.size() < num_chunks) parts_.resize(num_chunks);
+    const auto run_chunks = [&](uint32_t cb, uint32_t ce) {
+        for (uint32_t c = cb; c < ce; ++c) {
+            const uint32_t ib = static_cast<uint32_t>((static_cast<uint64_t>(c) * n) / num_chunks);
+            const uint32_t ie = static_cast<uint32_t>((static_cast<uint64_t>(c + 1) * n) / num_chunks);
             UpdatePacket* part = nullptr;
             if (pkt) {
-                part = &parts_[i];
+                part = &parts_[c];
                 part->emitters.clear();
                 part->spawns.clear();
             }
-            steps_[i].done = step_system(systems_[steps_[i].index], steps_[i].d, part);
+            for (uint32_t i = ib; i < ie; ++i)
+                steps_[i].done = step_system(systems_[steps_[i].index], steps_[i].d, part);
         }
     };
-    if (parallel_ && n > 1) parallel_(n, 4, run);
-    else run(0, n);
-    for (uint32_t i = 0; i < n; ++i) {
-        if (pkt) {
+    if (parallel_ && num_chunks > 1) parallel_(num_chunks, 1, run_chunks);
+    else if (num_chunks > 0) run_chunks(0, num_chunks);
+    if (pkt) {
+        for (uint32_t c = 0; c < num_chunks; ++c) {
             const auto base = static_cast<uint32_t>(pkt->emitters.size());
-            pkt->emitters.insert(pkt->emitters.end(), parts_[i].emitters.begin(), parts_[i].emitters.end());
-            for (SpawnRecord r : parts_[i].spawns) {
+            pkt->emitters.insert(pkt->emitters.end(), parts_[c].emitters.begin(), parts_[c].emitters.end());
+            for (SpawnRecord r : parts_[c].spawns) {
                 r.emitter += base;
                 pkt->spawns.push_back(r);
             }
+            // Release burst-spike capacity so a single mega-explosion doesn't pin memory across chunks.
+            if (parts_[c].spawns.capacity() > 1024) std::vector<SpawnRecord>{}.swap(parts_[c].spawns);
+            if (parts_[c].emitters.capacity() > 256) std::vector<PacketEmitter>{}.swap(parts_[c].emitters);
         }
-        if (steps_[i].done) free_system(systems_[steps_[i].index]);
     }
+    for (uint32_t i = 0; i < n; ++i)
+        if (steps_[i].done) free_system(systems_[steps_[i].index]);
     steps_.clear();
 }
 
@@ -420,6 +431,12 @@ std::vector<UpdatePacket> ParticleWorld::take_packets() {
         out.insert(out.begin(), std::move(p));
     }
     return out;
+}
+
+void ParticleWorld::discard_packets() {
+    for (UpdatePacket& p : packets_)
+        if (!p.clears.empty()) pending_clears_.insert(pending_clears_.end(), p.clears.begin(), p.clears.end());
+    packets_.clear();
 }
 
 bool ParticleWorld::step_system(SystemState& s, float d, UpdatePacket* pkt) {
@@ -608,11 +625,23 @@ bool ParticleWorld::step_system(SystemState& s, float d, UpdatePacket* pkt) {
             if (sc.running && !sc.stopped) scheduling = true;
         // Linked children are done when their parent is done (it can still start schedules).
         e.done = !scheduling && e.live == 0;
-        const Float3 pos = s.cur.translation();
-        if (e.trail.empty() || s.time - e.trail.back().time >= 0.1f) e.trail.push_back({s.time, pos});
-        else e.trail.back().pos = pos;
-        const float keep = e.def->lifetime + d + 0.1f;
-        while (e.trail.size() > 1 && e.trail.front().time < s.time - keep) e.trail.pop_front();
+        if (!e.def->object_space) {  // bounds() ignores object-space trails
+            const Float3 pos = s.cur.translation();
+            if (e.trail.empty()) {
+                e.trail.push({s.time, pos});
+            } else {
+                EmitterState::Sample& last = e.trail.back();
+                if (last.pos.x == pos.x && last.pos.y == pos.y && last.pos.z == pos.z) {
+                    last.time = s.time;  // stationary: keep a single inline sample
+                } else if (s.time - last.time >= 0.1f) {
+                    e.trail.push({s.time, pos});
+                } else {
+                    last.pos = pos;
+                }
+            }
+            const float keep = e.def->lifetime + d + 0.1f;
+            while (e.trail.size() > 1 && e.trail.front().time < s.time - keep) e.trail.pop_front();
+        }
     }
     for (size_t i = 0; i < s.emitters.size(); ++i) {
         const EmitterState& e = s.emitters[i];
@@ -636,8 +665,7 @@ Aabb ParticleWorld::bounds(const SystemState& s) const {
             box.max = {std::max(box.max.x, p.x + r), std::max(box.max.y, p.y + r), std::max(box.max.z, p.z + r)};
         };
         add(c);
-        if (!e.def->object_space)
-            for (const EmitterState::Sample& sm : e.trail) add(sm.pos);
+        if (!e.def->object_space) e.trail.for_each([&](const EmitterState::Sample& sm) { add(sm.pos); });
     }
     return box;
 }

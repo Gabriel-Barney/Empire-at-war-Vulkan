@@ -32,7 +32,7 @@ using objects::TypeIndex;
 
 namespace {
 
-constexpr char kMarkupKey[] = "alamo.markup";            // {next = n, [handle] = {amount = x, [1..k] = target ids}}
+constexpr char kMarkupKey[] = "alamo.markup";            // weak-key table: {next = n, [ud] = {amount = x, count = k, [1..k] = target ids}}
 constexpr char kMarkupHostKey[] = "alamo.markup.host";   // light userdata: ScriptMarkupHost*
 
 // Behaviour type ids (legacy docs/re/OBJECT_RUNTIME.md §4.3, behaviors.cpp; the tests check them against the name table).
@@ -284,15 +284,16 @@ int g_create_cinematic_transport(Call& c) {
     if (c.is_number(2)) player = detail::to_int(c.number(2));
     else c.script_error_stop("%s -- invalid type for parameter 2. Expected player id.", kName);
     Vec3 pos{};
-    bool have_pos = false;
-    if (const Ud* o = c.userdata(3, detail::cls_game_object()); o && detail::object_alive(*c.vm, *o)) {
+    const Ud* o = c.userdata(3, detail::cls_game_object());
+    if (o && detail::object_alive(*c.vm, *o)) {
         pos = st->position(detail::object_handle(*o));
-        have_pos = true;
     } else if (const Ud* p = c.userdata(3, cls_position())) {
         pos = position_of(*p);
-        have_pos = true;
+    } else {
+        // A dead object still has the right argument type.
+        return c.script_warning(o ? Call::Warning::General : Call::Warning::InvalidArgument,
+                                "%s -- unable to get a position from parameter 3", kName);
     }
-    if (!have_pos) return c.script_warning("%s -- unable to get a position from parameter 3", kName);
     auto number = [&c](int i, double fallback) {
         if (c.is_number(i)) return c.number(i);
         c.script_error_stop("Create_Cinematic_Transport -- invalid type for parameter %d. Expected number.", i);
@@ -363,7 +364,7 @@ int g_start_cinematic_space_retreat(Call& c) {
         units.push_back({h, (ty && t < ty->size()) ? ty->get(t, objects::tags::Max_Speed) : 0.0f, 0.0});
     }
     // 2. Sort by speed, descending (0x3727a0 [M]: Max_Speed), stable.
-    std::stable_sort(units.begin(), units.end(), [](const Entry& a, const Entry& b) { return a.speed > b.speed; });
+    std::ranges::stable_sort(units, std::ranges::greater{}, &Entry::speed);
     ObjectHandle marker;
     for (const ObjectHandle h : detail::script_objects(*st))
         if (st->active(h) && ascii_iequals(type_name(c, st->type(h)), "Attacker Entry Position")) {
@@ -403,7 +404,7 @@ int g_start_cinematic_space_retreat(Call& c) {
             const double dx = p.x - px, dy = p.y - py, dz = p.z - pz;
             e.dist = dx * dx + dy * dy + dz * dz;
         }
-        std::stable_sort(units.begin(), units.end(), [](const Entry& a, const Entry& b) { return a.dist < b.dist; });
+        std::ranges::stable_sort(units, {}, &Entry::dist);
     } else {
         c.script_warning("%s -- no ATTACKER ENTRY POSITION marker: units are not lined up", kName);  // [port]
     }
@@ -422,13 +423,18 @@ int g_start_cinematic_space_retreat(Call& c) {
 
 ScriptMarkupHost* markup_of(lua_State* L) { return detail::registry_ptr<ScriptMarkupHost>(L, kMarkupHostKey); }
 
-// Pushes the markup record table of the VM (created on first use).
+// Pushes the markup record table of the VM (created on first use, weak keys so unreferenced handles are collected).
 void push_markup_table(lua_State* L) {
     lua_pushstring(L, kMarkupKey);
     lua_rawget(L, LUA_REGISTRYINDEX);
     if (lua_type(L, -1) == LUA_TTABLE) return;
     lua_pop(L, 1);
     lua_newtable(L);
+    lua_newtable(L);
+    lua_pushstring(L, "__mode");
+    lua_pushstring(L, "k");
+    lua_rawset(L, -3);
+    lua_setmetatable(L, -2);
     lua_pushstring(L, kMarkupKey);
     lua_pushvalue(L, -2);
     lua_rawset(L, LUA_REGISTRYINDEX);
@@ -474,19 +480,26 @@ int g_apply_markup(Call& c) {
     push_markup_table(L);
     const int mt = lua_gettop(L);
     // The handle: argument 4 when it is a MarkupBlockStatus (exactly 4 arguments), else a new one.
-    int32_t handle = -1;
-    if (c.nargs == 4)
-        if (const Ud* hd = c.userdata(4, cls_markup())) handle = hd->id;
-    lua_rawgeti(L, mt, handle);
-    if (handle < 0 || lua_type(L, -1) != LUA_TTABLE) {
+    const bool reuse = c.nargs == 4 && c.userdata(4, cls_markup()) != nullptr;
+    if (reuse) {
+        lua_pushvalue(L, c.idx(4));
+    } else {
+        const int32_t next_id = detail::to_int(table_number(L, mt, "next")) + 1;
+        set_table_number(L, mt, "next", next_id);
+        Ud u;
+        u.cls = cls_markup();
+        u.id = next_id;
+        detail::push_engine_userdata(L, u);
+    }
+    const int ud_idx = lua_gettop(L);
+    lua_pushvalue(L, ud_idx);
+    lua_rawget(L, mt);
+    if (lua_type(L, -1) != LUA_TTABLE) {
         lua_pop(L, 1);
-        if (handle < 0) {
-            handle = detail::to_int(table_number(L, mt, "next")) + 1;
-            set_table_number(L, mt, "next", handle);
-        }
         lua_newtable(L);
-        lua_pushvalue(L, -1);
-        lua_rawseti(L, mt, handle);
+        lua_pushvalue(L, ud_idx);
+        lua_pushvalue(L, -2);
+        lua_rawset(L, mt);
     } else {
         // Reusing a handle removes its previous markup from every recorded target, then clears the records.
         const int rec = lua_gettop(L);
@@ -529,11 +542,8 @@ int g_apply_markup(Call& c) {
         lua_rawseti(L, rec, ++count);
     }
     set_table_number(L, rec, "count", count);
-    lua_settop(L, mt - 1);
-    Ud u;
-    u.cls = cls_markup();
-    u.id = handle;
-    detail::push_engine_userdata(L, u);
+    lua_pop(L, 1);      // rec
+    lua_remove(L, mt);  // mt; ud stays on top
     return 1;
 }
 

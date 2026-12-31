@@ -17,19 +17,18 @@
 #include <set>
 #include <string_view>
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+#include "skirmish_result.hpp"
 #include "alamo/ai/ai_definitions.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/ai/perception_equations.hpp"
 #include "alamo/core/ascii.hpp"
-#include "alamo/core/compat_issue.hpp"
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/data/game_database.hpp"
 #include "alamo/game/open_game_data.hpp"  // ref4 t05
+#include "audit_out.hpp"
 #include "alamo/data/values.hpp"
 #include "alamo/galactic/campaign.hpp"
-#include "alamo/galactic/conflicts.hpp"
 #include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/game/skirmish_rules.hpp"  // AI types, default forces, map planet type (shared with alamo_game)
 #include "alamo/jobs/crc_recorder.hpp"
@@ -40,20 +39,15 @@
 #include "alamo/sim/map_spawn.hpp"     // skai: TypeCrcIndex (--ai-log map objects)
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/sim/save_session.hpp"  // N1 stage 2: skirmish_save_*
-#include "alamo/sim/session_assembly.hpp"
+#include "alamo/sim/battle_recipe.hpp"
 #include "alamo/sim/sim_anim.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/vfs/mod_environment.hpp"
 #include "alamo/vfs/vfs.hpp"
-#ifdef ALAMO_HEADLESS_HAVE_GALACTIC_AI
 #include "alamo/ai/galactic_ai.hpp"         // make_galactic_ai_type_info
 #include "alamo/ai/galactic_ai_tokens.hpp"  // GalacticSimTokenResolver
-#endif
-#else
-#include "alamo/objects/game_object_types.hpp"  // N1 stage 2 stubs
-#endif
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 namespace {
 
 using namespace alamo;
@@ -427,8 +421,7 @@ bool foc_load(Session& s, const MapRunOptions& opt, std::vector<std::string>& di
         skipped = true;
         return false;
     }
-    IssueSink issues;  // the VFS findings (nothing reads them here yet)
-    game::OpenedGameData opened = game::open_game_data(root, opt.game_args, issues);  // ref4 t05
+    game::OpenedGameData opened = alamo_headless::open_audit_data(root, opt.game_args);
     if (!opened.ok()) {  // the VFS error or the D1 base-EaW refusal
         diag.push_back(opened.error);
         return false;
@@ -759,9 +752,7 @@ std::string ai_state_text(sim::SimHost& host, const ai::tactical::TacticalAiWorl
 // start, with no hooks (an AI player's CreditsUnnormalized reads its credits, not a galactic budget) [port]; the galactic
 // players with `ai` set count as having a galactic AI (CampaignBattleOptions::has_galactic_ai unset). The option keeps the
 // resolver alive (shared_ptr in the callback).
-void add_galactic_context([[maybe_unused]] const Session& s, [[maybe_unused]] const galactic::GalacticSim& gs,
-                          [[maybe_unused]] sim::CampaignBattleOptions& bo) {
-#ifdef ALAMO_HEADLESS_HAVE_GALACTIC_AI
+void add_galactic_context(const Session& s, const galactic::GalacticSim& gs, sim::CampaignBattleOptions& bo) {
     struct Context {
         std::vector<ai::GalacticAiTypeInfo> types;
         std::unique_ptr<ai::GalacticSimTokenResolver> res;
@@ -774,7 +765,6 @@ void add_galactic_context([[maybe_unused]] const Session& s, [[maybe_unused]] co
         c->res->refresh(g->frame());
         return c->res.get();
     };
-#endif
 }
 
 }  // namespace
@@ -829,21 +819,10 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
     if (opt.pp_latency >= 0) s.ai->pp_latency = static_cast<uint32_t>(opt.pp_latency);
     opt.flags.apply_ai(*s.ai);  // #1515: --ai-lane [--ai-lane-k], --ai-amortize
     const uint64_t max_ticks = opt.ticks_set ? opt.ticks : 30 * 600;
-    struct Out {
+    struct Out : alamo_headless::SkirmishResult {
         CrcLog crc;
         std::string text;
-        uint64_t ticks = 0;
-        size_t lua_errors = 0;
-        size_t retail_lua_errors = 0;  // of lua_errors, the ones retail raises too (kRetailLuaErrors)
-        // S10 land outcome: from the battle summary (TacticalBattle::summary) - battle frames, winner faction, victory.
-        bool ended = false, starbase_lost = false;
-        unsigned long battle_frames = 0;
-        std::string winner, victory;
-        // t50 (land skirmish): the battle's BattleStats as last seen while it ran (the summary only exists once it has ended).
-        unsigned long prebuilt = 0, pads = 0, structures = 0, shots = 0;
-        uint64_t orders = 0;
-        // per side, the 2-D distance of its first start-force unit from its spawn-point marker (-1: none)
-        double start_off[2] = {-1.0, -1.0};
+        unsigned long structures = 0;
         unsigned long attack_reissues = 0, attack_stops = 0, attack_skips = 0;  // s78n t20 stage A (BattleStats)
         // cmb1 t01 / t04 (BattleStats): land auto attack blocks pushed / popped, guard re-plans (moving, arrived, unseen) and
         // position guards
@@ -887,24 +866,14 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
                 so.scoring_script = std::string(*scoring);
             }
         }
-        sim::CampaignBattleOptions& bo = so.battle;
-        bo.conflict.human_choice = galactic::BattleChoice::Fight;
-        bo.conflict.fight_ai_battles = true;
-        bo.battle.max_frames = s.map_host ? 0 : opt.battle_max_frames;  // skai: a skirmish has no time limit (it ends at --ticks)
-        bo.battle.skirmish = s.skirmish;
-        bo.battle.skirmish_map = s.map_host;        // skai: team markers, income, skirmish victory
-        bo.battle.control_point_domination = s.map_host && s.land && opt.control_points;  // ccpgt t02
-        bo.battle.skip_human_units = s.human >= 0;  // skai: the idle human gets no stand-in orders
-        bo.battle.settings = opt.flags.battle;  // #1515
+        sim::skirmish_run(so, map, {.skirmish = s.skirmish, .map_rules = s.map_host, .land = s.land,
+                                    .control_points = opt.control_points, .human = s.human,
+                                    .max_frames = opt.battle_max_frames, .settings = opt.flags.battle});
+        so.battle.ai_stat = [&out](std::string_view key, uint32_t count) { out.observe_stat(key, count); };
         so.tactical_ai = s.ai;
-        const terrain::MapData* mp = &map;
-        so.map_loader = [mp](const std::string&, terrain::MapData& m) {
-            m = *mp;
-            return true;
-        };
         sim::SessionHooks hooks;
         hooks.battle_options = [&s](sim::SimHost&, galactic::GalacticSim& g, sim::CampaignBattleOptions& b) {
-            sim::load_tactical_systems(*s.files, s.rules, &s.db.constants(), b, alamo::headless::clash_speech_frames(*s.files));  // Int-final: weather, retreat, strikes data
+            sim::load_battle_data(b, *s.files, s.rules, s.db.constants(), nullptr, alamo::headless::clash_speech_frames(*s.files));  // Int-final: weather, retreat, strikes data
             add_galactic_context(s, g, b);  // a1j t07
             return true;
         };
@@ -926,7 +895,7 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
         if (!sr.ok()) return false;
         sim::SimHost& host = *host_holder;
         // Outcome sweeps only print the final CRC. Comparisons and saved logs still need every tick.
-        const bool outcome_crc = opt.outcome_crc && !opt.check_workers && opt.golden.empty() && opt.crc_out.empty();
+        const bool outcome_crc = opt.checks.outcome_crc && !opt.check_workers && opt.golden.empty() && opt.crc_out.empty();
         if (outcome_crc) host.set_crc_cadence(64);
         sim::CampaignBattles& battles = *battles_holder;
         galactic::GalacticSim* gs = sr.gs;
@@ -1032,7 +1001,7 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
             if (const sim::BattleAi* a = battles.tactical_ai()) take_counts(*a);  // #636: the lane's copy (its job may still run)
             if (const sim::TacticalBattle* tb = battles.battle()) {
                 const sim::BattleStats& bs = tb->stats();
-                if (opt.report_fielded)
+                if (opt.checks.report_fielded)
                     if (const sim::TacticalMode* tmode = host.tactical()) {
                         const objects::ObjectStore& fst = tmode->primary();
                         for (int32_t p = 0; p < 2; ++p)
@@ -1219,15 +1188,18 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
         }
         out.crc = host.crc_log();
         out.ticks = t;
+        out.rejected = rejected;
+        out.decisions = decisions;
+        out.final_crc = out.crc.records.empty() ? 0 : out.crc.records.back().combined;
         char buf[512];
         std::snprintf(buf, sizeof buf, "skirmish-ai %s workers %d: %" PRIu64 " ticks (%.0f ms), AI orders %" PRIu64 " rejected %" PRIu64
                                        ", %zu decisions, %zu Lua errors, final CRC %016" PRIx64 "\n",
                       kind.c_str(), workers, t, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(),
-                      orders, rejected, decisions, lua_errors, out.crc.records.empty() ? 0 : out.crc.records.back().combined);
+                      orders, rejected, decisions, lua_errors, out.final_crc);
         out.text = buf;
         out.lua_errors = lua_errors;
         out.orders = orders;
-        if (opt.report_fielded) {  // "  fielded p<slot> <faction> <TYPE> x<count> walked <distance>", type name order
+        if (opt.checks.report_fielded) {  // "  fielded p<slot> <faction> <TYPE> x<count> walked <distance>", type name order
             std::map<std::pair<int32_t, std::string>, std::pair<uint32_t, double>> by_type;
             for (const auto& [id, f] : fielded) {
                 auto& acc = by_type[{f.owner, f.type}];
@@ -1235,6 +1207,7 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
                 acc.second += f.walked;
             }
             for (const auto& [k, v] : by_type) {
+                if (!opt.checks.skirmish_result.empty()) out.fielded.push_back({k.second, v.first, v.second});
                 const size_t fi = static_cast<size_t>(k.first) < s.setup.players.size() ? s.setup.players[static_cast<size_t>(k.first)].faction : s.rules.factions.size();
                 const std::string fac = fi < s.rules.factions.size() ? s.rules.factions[fi].name : std::string("?");
                 std::snprintf(buf, sizeof buf, "  fielded p%d %s %s x%u walked %.0f\n", k.first, fac.c_str(), k.second.c_str(), v.first,
@@ -1245,6 +1218,7 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
         for (const std::string& e : error_list) {
             const bool retail = is_retail_lua_error(e);
             if (retail) ++out.retail_lua_errors;
+            else if (!opt.checks.skirmish_result.empty()) out.other_errors.push_back(e);
             out.text += (retail ? "  Lua error (retail, documented): " : "  Lua error: ") + e + "\n";
         }
         if (const sim::ObjectScriptHost* os = host.object_scripts()) {  // q6: diagnostics only (nothing hashed)
@@ -1273,18 +1247,8 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
             if (!script_state.empty()) out.text += "  last " + script_state;
             for (const std::string& m : host.scoring_messages()) out.text += "  scoring: " + m + "\n";
         }
-        for (const std::string& l : battles.log()) {
-            out.text += "  " + l + "\n";
-            const size_t c = l.find(": "), w = l.find(", winner "), v = l.find(", victory ");
-            if ((l.rfind("land battle ", 0) == 0 || l.rfind("space battle ", 0) == 0) && c != std::string::npos &&
-                w != std::string::npos && v != std::string::npos) {
-                out.ended = true;
-                out.starbase_lost = l.find("+ starbase") != std::string::npos;
-                out.battle_frames = std::strtoul(l.c_str() + c + 2, nullptr, 10);
-                out.winner = l.substr(w + 9, v - (w + 9));
-                out.victory = l.substr(v + 10, l.find(',', v + 10) - (v + 10));
-            }
-        }
+        out.battle = battles.last_battle_end().tactical;
+        for (const std::string& l : battles.log()) out.text += "  " + l + "\n";
         const bool first_run = log_text.empty();
         if (first_run)
             for (const std::string& l : battles.ai_log()) log_text += l + "\n";
@@ -1294,7 +1258,10 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
             log_text = "(battle running at tick " + std::to_string(t) + ") " + a->summary() + "\n";
             for (const ai::tactical::TacticalAiDecision& dec : a->world().decision_log())
                 log_text += "  " + std::to_string(dec.frame) + " p" + std::to_string(dec.player) + " " + dec.text + "\n";
-            for (const auto& [k, n] : a->world().stats()) log_text += "  stat " + k + " " + std::to_string(n) + "\n";
+            for (const auto& [k, n] : a->world().stats()) {
+                out.observe_stat(k, n);
+                log_text += "  stat " + k + " " + std::to_string(n) + "\n";
+            }
         }
         if (first_run && !ai_log.empty()) log_text += (foc ? map_objects_text(s.types, map) : std::string()) + state_text + idle_text;
         size_t shown = 0;
@@ -1329,49 +1296,49 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
     // --fail-on-lua-errors.
     // skai t15 (Gabriel, 2026-11-16, docs/SIMULATION.md "Retail Lua errors in outcome tests"): a Lua error that retail raises
     // too, shown from the binary in docs/re and listed in kRetailLuaErrors, is reported but allowed.
-    if ((kind == "foc-station" || opt.fail_on_lua_errors) && first.lua_errors > first.retail_lua_errors) {
+    if ((kind == "foc-station" || opt.checks.fail_on_lua_errors) && !first.lua_ok()) {
         std::printf("Lua errors: %zu (%zu retail, documented; no other allowed)\n", first.lua_errors, first.retail_lua_errors);
         good = false;
     } else if (first.retail_lua_errors != 0) {
         std::printf("Lua errors: %zu, all retail (documented, allowed)\n", first.retail_lua_errors);
     }
-    if (opt.expect_battle_end) {  // S10 land outcome: a real result before the frame limit
-        // q6 land end chain: a skirmish has no battle time limit (max_frames 0), so its limit is the run's tick count.
-        const unsigned long limit = s.map_host ? static_cast<unsigned long>(max_ticks) : static_cast<unsigned long>(opt.battle_max_frames);
-        const bool ended_ok = first.ended && first.battle_frames < limit && first.winner != "-";
+    const unsigned long limit = s.map_host ? static_cast<unsigned long>(max_ticks) : static_cast<unsigned long>(opt.battle_max_frames);
+    if (!opt.checks.skirmish_result.empty()) {
+        std::ofstream result(alamo::path_from_host_string(opt.checks.skirmish_result), std::ios::binary);
+        result << first.json(opt.checks.expect_battle_end, limit);
+        result.close();
+        if (!result) {
+            std::fprintf(stderr, "--skirmish-result: cannot write %s\n", opt.checks.skirmish_result.c_str());
+            return 2;
+        }
+    }
+    if (opt.checks.expect_battle_end) {
+        const bool ended_ok = first.ended_before(limit);
         std::printf("battle outcome: %s, winner %s, victory %s, %lu of %lu frames\n", ended_ok ? "ended" : "NOT ENDED",
-                    first.winner.c_str(), first.victory.c_str(), first.battle_frames, limit);
+                    first.battle ? first.battle->winner.value_or("-").c_str() : "", first.battle ? first.battle->victory_name().c_str() : "",
+                    first.battle ? static_cast<unsigned long>(first.battle->frames) : 0ul, limit);
         if (!ended_ok) good = false;
         // t41: the shipped Want_To_Retreat_From_Space keeps a defender holding a station in the fight, however outnumbered.
         // t48: once the station is dead BaseLevel is 0 and the survivors may leave.
-        if (kind == "foc-station" && first.victory == "all-retreated" && !first.starbase_lost) good = false;
-        if (s.land && !s.map_host) {  // [q6: the campaign-rules land battle only; a skirmish never proposes PreDefend] Script_ evaluators (AI_GALACTIC_2 §4.4): the goals gated by Script_TargetHasProperty /
-                       // Script_GetDistanceToNearestWithProperty must be proposed in the land battle
-            for (const char* fn : {"Need_To_Secure_Contestable_Land", "Need_To_Secure_Contestable_Escorted_Land",
-                                   "Need_To_PreDefend_Structure"}) {
-                const std::string key = std::string("  stat ~ proposed ") + fn + " ";
-                unsigned long n = 0;
-                for (size_t at = log_text.find(key); at != std::string::npos; at = log_text.find(key, at + 1))
-                    n += std::strtoul(log_text.c_str() + at + key.size(), nullptr, 10);
-                std::printf("  proposed %s: %lu\n", fn, n);
-                if (n == 0) good = false;
-            }
+        if (kind == "foc-station" && !first.station_held()) good = false;
+        if (s.land && !s.map_host) {
+            for (size_t i = 0; i < first.goals.size(); ++i)
+                std::printf("  proposed %s: %lu\n", first.goals[i].data(), first.proposals[i]);
+            if (!first.all_proposed()) good = false;
         }
     }
-    if (opt.expect_combat) {  // an AI that never acts (no orders) or never fights (no shots) fails
-        const bool combat_ok = first.orders > 0 && first.shots > 0;
+    if (opt.checks.expect_combat) {  // an AI that never acts (no orders) or never fights (no shots) fails
+        const bool combat_ok = first.combat();
         std::printf("combat: %s (%" PRIu64 " AI orders, %lu shots)\n", combat_ok ? "ok" : "NONE", first.orders, first.shots);
         if (!combat_ok) good = false;
     }
-    if (opt.expect_skirmish_base) {  // t50: the land skirmish starts from its base and the shipped AI plays from it
+    if (opt.checks.expect_skirmish_base) {  // t50: the land skirmish starts from its base and the shipped AI plays from it
         // skai t08 (SKAI_T06_LAND_RUNS 2, retail Utapau frame 0): every slot pad but the five generic <FACTION>_BUILD_PADs starts
         // built - 10 structures per slot on _MP_LAND_UTAPAU, 20 in all - the AI issues orders, shots are fired, no Lua errors.
         // Whether the battle reaches a result in the frame limit is not asked here (the _end tests do).
         // s78n t20 / skai t07 (SKIRMISH_SETUP §2.2; retail: all squads within 41 of the last TEAM_tt spawn marker): each side's
         // start companies stand on its own spawn-point marker (the free placement ring search around it).
-        const bool start_ok = first.start_off[0] >= 0.0 && first.start_off[0] <= 100.0 && first.start_off[1] >= 0.0 && first.start_off[1] <= 100.0;
-        const bool base_ok = kind == "foc-land" && first.prebuilt >= 20 && first.pads >= first.prebuilt && first.shots > 0 && first.orders > 0 &&
-                             first.lua_errors == first.retail_lua_errors && start_ok;
+        const bool base_ok = kind == "foc-land" && first.land_base();
         std::printf("skirmish start: first start-force unit %.0f / %.0f from the spawn-point markers\n", first.start_off[0], first.start_off[1]);
         std::printf("skirmish base: %s (%lu pre-built of %lu pads, %lu structures started, %lu shots, %" PRIu64 " AI orders, %zu Lua errors)\n",
                     base_ok ? "ok" : "MISSING", first.prebuilt, first.pads, first.structures, first.shots, first.orders, first.lua_errors);
@@ -1475,38 +1442,20 @@ std::string skirmish_save_map(const SkirmishSaveData& d) { return d.s.map; }
 bool skirmish_save_start(const SkirmishSaveData& d, const sim::SessionParts& parts, jobs::JobSystem& js, const sim::SimConfig& cfg,
                          bool anim, const BattleFlags& flags, SkirmishSaveRun& run, std::string& err) {
     const Session& s = d.s;
-#ifndef ALAMO_SIM_HAVE_ANIM
-    if (anim) {
-        err = "skirmish: this build has no animation (engine/anim)";
-        return false;
-    }
-#endif
     // The session (sim::assemble_session) as skirmish_ai_run's: host, galaxy, animation, battles glue.
     sim::SessionOptions so;
     so.config = cfg;
-#ifdef ALAMO_SIM_HAVE_ANIM
     so.animation = anim;
     so.animation_crc = true;
-#endif
-    sim::CampaignBattleOptions& bo = so.battle;  // as skirmish_ai_run
-    bo.conflict.human_choice = galactic::BattleChoice::Fight;
-    bo.conflict.fight_ai_battles = true;
-    bo.battle.max_frames = 30 * 480;
-    bo.battle.skirmish = s.skirmish;
-    bo.battle.settings = flags.battle;  // #1515
+    sim::skirmish_save_run(so, d.map, s.skirmish, flags.battle);
     if (s.ai) {
         auto ts = std::make_shared<sim::TacticalAiSetup>(*s.ai);
         flags.apply_ai(*ts);
         so.tactical_ai = std::move(ts);
     }
-    const terrain::MapData* mp = &d.map;
-    so.map_loader = [mp](const std::string&, terrain::MapData& m) {
-        m = *mp;
-        return true;
-    };
     sim::SessionHooks hooks;
     hooks.battle_options = [&s](sim::SimHost&, galactic::GalacticSim& g, sim::CampaignBattleOptions& b) {
-        sim::load_tactical_systems(*s.files, s.rules, &s.db.constants(), b, alamo::headless::clash_speech_frames(*s.files));
+        sim::load_battle_data(b, *s.files, s.rules, s.db.constants(), nullptr, alamo::headless::clash_speech_frames(*s.files));
         add_galactic_context(s, g, b);  // a1j t07
         return true;
     };
@@ -1559,24 +1508,3 @@ bool skirmish_save_start(const SkirmishSaveData& d, const sim::SessionParts& par
     return true;
 }
 // --- end N1 stage 2 ---
-#else
-int skirmish_ai_run(const MapRunOptions&, const std::string&, const std::string&, const std::string&) {
-    std::fprintf(stderr, "--skirmish-ai: this build has no tactical AI (engine/ai/tactical + engine/lua)\n");
-    return 2;
-}
-// --- N1 stage 2 (owner: n2-host): no tactical AI in this build ---
-struct SkirmishSaveData {};
-std::shared_ptr<SkirmishSaveData> skirmish_save_load(const std::string&, const std::string&, const std::vector<std::string>&,
-                                                     const std::string&, bool& skipped, std::string& err) {
-    skipped = true;
-    err = "this build has no tactical AI (engine/ai/tactical + engine/lua)";
-    return nullptr;
-}
-uint64_t skirmish_save_fingerprint(const SkirmishSaveData&) { return 0; }
-std::string skirmish_save_map(const SkirmishSaveData&) { return {}; }
-bool skirmish_save_start(const SkirmishSaveData&, const alamo::sim::SessionParts&, alamo::jobs::JobSystem&, const alamo::sim::SimConfig&, bool,
-                         const BattleFlags&, SkirmishSaveRun&, std::string& err) {
-    err = "this build has no tactical AI";
-    return false;
-}
-#endif

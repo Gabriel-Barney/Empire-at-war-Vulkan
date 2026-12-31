@@ -13,6 +13,7 @@
 #include <unordered_set>
 
 #include "alamo/audio/decode.hpp"
+#include "alamo/core/heartbeat.hpp"
 #include "alamo/core/hash.hpp"
 #include "ma_include.hpp"
 #include "memory_file.hpp"
@@ -380,6 +381,7 @@ struct MiniaudioBackend::Impl {
     }
 
     void loader_loop() {
+        diagnostics::WatchThread watch(diagnostics::ThreadRole::Audio);
         for (;;) {
             LoadReq req;
             bool has_req = false;
@@ -396,6 +398,7 @@ struct MiniaudioBackend::Impl {
                     break;
                 }
             }
+            diagnostics::Work busy;
             retired.clear();  // ma_sound_uninit runs off the main thread
             if (!has_req) continue;
             LoadDone res;
@@ -820,5 +823,6 @@ double MiniaudioBackend::output_latency_seconds() const {  // OI host
 
 uint32_t MiniaudioBackend::sample_rate() const { return ma_engine_get_sample_rate(&impl_->engine); }
 size_t MiniaudioBackend::cached_samples() const { return impl_->cache.size(); }
+std::string MiniaudioBackend::last_error() const { return impl_->error; }
 
 }  // namespace alamo::audio

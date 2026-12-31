@@ -16,6 +16,7 @@ set VVL_INS=%TC%\vvl
 
 if exist vvl\bin\VkLayer_khronos_validation.json (
   findstr /x /c:"%VVL_TAG%" vvl\VERSION.txt >nul 2>&1 && (
+    del /q "%VVL_INS%\*.pdb" "%VVL_INS%\bin\*.pdb" 2>nul
     > vvl.log echo vvl present %VVL_TAG%
     echo VVL_DONE>> vvl.log
     exit /b 0
@@ -60,6 +61,7 @@ set CMAKE_POLICY_VERSION_MINIMUM=3.5
   cmake --build "%VVL_BLD%" --config Release 2>&1 || goto :fail
   echo === install
   cmake --install "%VVL_BLD%" --config Release 2>&1 || goto :fail
+  del /q "%VVL_INS%\*.pdb" "%VVL_INS%\bin\*.pdb" 2>nul
   dir /b "%VVL_INS%\bin" 2>&1
   >"%VVL_INS%\VERSION.txt" echo %VVL_TAG%
   echo === cleanup source and build trees

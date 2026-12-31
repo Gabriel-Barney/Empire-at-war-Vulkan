@@ -7,11 +7,12 @@
 #include <cstdio>
 #include <vector>
 
-#include "alamo/test/engagement_fns.hpp"
+#include "alamo/test/fake_world.hpp"
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
 
@@ -657,7 +658,7 @@ void test_t23_same_formation() {
         MovementSystem sys{MovementConfig{}};
         land_system(sys, 120);
         const V2 base = cell_center(30, 60);
-        alamo::test::engagement_of(sys).attack_range_fn = ([](ObjectId id) { return id == 2 ? 80.0f : 100.0f; });  // the rear one ranks in front
+        alamo::test::fake_world(sys).attack_range_fn = ([](ObjectId id) { return id == 2 ? 80.0f : 100.0f; });  // the rear one ranks in front
         UnitDesc a = inf ? unit(1, base + V2{40.0f, 0.0f}, 2, 1.0f, 6.0f) : vehicle(1, base + V2{40.0f, 0.0f}, 0);
         UnitDesc b = inf ? unit(2, base, 2, 0.8f, 6.0f) : vehicle(2, base, 0, 10.0f, 6.0f, 0.8f);
         CHECK(sys.add_unit(a) && sys.add_unit(b));
@@ -748,7 +749,7 @@ void test_t23_starvation() {
         const V2 at = cell_center(30, 60);
         // s78n t26 review round 2 (MOVEMENT §4.3 "Correction, s78n t19" [H]): rows rank by attack range (shortest in front), no longer by max speed: the slow front one
         // keeps the front row with the shorter range
-        alamo::test::engagement_of(sys).attack_range_fn = ([](ObjectId id) { return id == 1 ? 80.0f : 100.0f; });
+        alamo::test::fake_world(sys).attack_range_fn = ([](ObjectId id) { return id == 1 ? 80.0f : 100.0f; });
         UnitDesc front = vehicle(1, at, 0, 10.0f, with_detour ? 24.0f : 6.0f, 0.8f);
         if (with_detour) front.collision_class = kUccGiantVehicle;  // a Giant never overtakes (0x683260)
         CHECK(sys.add_unit(front));
@@ -1278,8 +1279,6 @@ void test_mov3_forced_goal_obstacle() {
     CHECK(near2(free_g) >= 1 && near2(forced_g) == 0);
 }
 
-}  // namespace
-
 // ---------------------------------------------------------------- s78n t24 (RE f8afef8d): the role slots
 // A MovingVsMoving record's stored answers (+0x84 M / +0x88 S) and flags (+0xbd / +0xbe) belong to the role slots: a role
 // change (the decision's chooser result, the Pass failure swap, the Path Around retries) hands the old M slot's values
@@ -1459,7 +1458,9 @@ void test_mov2_tracker_snapshot() {
     CHECK(arrived != 0 && moving_at_arrival && static_after);
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_tactical_movement_b3_tests") {
     test_step0_halt_brake();
     test_step0_crush_no_locomotor();
     test_step0_squad_final_facing();

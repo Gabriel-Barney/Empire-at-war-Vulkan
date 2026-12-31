@@ -98,7 +98,7 @@ bars / brackets / control group of selected-or-hovered units) fed by HudUnit (hu
   - **Port (#296).** `SurfaceSettings::status_icon` parses Status_Icon_Name and `surface_status_icon` is the rule.
     `CombatSystem::surface_icon_step` folds a unit's SurfaceFX_Name entries (`UnitDesc::surface_fx_icons`: all of them,
     also those without a sim term) for its current surface, and `TacticalBattle::unit_hud_status` passes it on.
-    [port] The sim keeps no string: `TacticalHudFeed` holds it per unit and applies the step when the surface under the
+    [port] The sim keeps no string: `TacticalHudReader` holds it per unit and applies the step when the surface under the
     unit changes. A unit is followed only while it has the status record (selected or hovered), so a change in between
     is applied when it is next shown. The first sight applies the step too (retail's first update makes the instances
     and does not evaluate).
@@ -149,7 +149,7 @@ Port (#477):
   This is code 4 (the right button up) dispatching action 10 to 0x41f70 case 9 (see "The right click"; #477 had the
   left click, which selects in retail). [port] Any other world click closes it (retail's close path besides death is not
   traced), and so do the sell click, the offer ending (sold, dead, changed owner) and a new battle.
-- **Draw.** `TacticalHud::build_sell` draws tactical_sell at the projected point with the caption `sell_button_text`
+- **Draw.** `TacticalSell::draw` draws tactical_sell at the projected point with the caption `sell_button_text`
   (" TEXT_BUTTON_SELL <Text_ID name> ($ <refund>) ") in the component's font, colour and outline. [port] the button is the
   Icon_Texture_Name (Mouse_Over_Texture_Name while hovered) stretched to the text's width at its atlas height x Scale; the
   drag offset is not ported.
@@ -280,7 +280,7 @@ command bar's ability buttons for those kinds also act on it.
 [0] and the list selector ([3] == 1 -> [4]), so a palette click acts as the command bar's button for that kind. 0x30edf0,
 the autofire toggle, reads the same data. The clones' own click handler is not traced (vtable).
 
-Port (`TacticalHud::build_palette`, `HudAbilityPalette`, test `test_ability_palette`):
+Port (`AbilityPalette::draw`, `AbilityPalette::update`, `HudAbilityPalette`, test `test_ability_palette`):
 - **Rows.** The host passes the unit and the click pixel. The rows are `providers.abilities` over the unit alone, the
   first two, each with its icon, recharge dial, active (selected) look and name (`HudAbility::name_key`). [port] A slot is
   the command-bar button order (ascending ability type), as for st_ability_icon (#476); the 0x2f62f0 gates are not
@@ -290,7 +290,7 @@ Port (`TacticalHud::build_palette`, `HudAbilityPalette`, test `test_ability_pale
   no longer the player's.
 - **Click.** A left or right click on a row's button or bar is `ability_button_click` for that ability, with users = the
   selection's users of it plus the unit. [port] The row under the cursor draws the Mouse_Over textures (the rows are hit
-  ids `kPaletteHitBase`, not components).
+  ids allocated by the command bar, separate from components).
 - **bribe_display 0x339: both.** The galactic use (0x3e1500 fills it with the drag cost, red when above the credits; 0x3dd890
   places it) belongs to the galactic HUD. Tactical [H]:
   - **When.** 0x2ad280 (the hover handler) hides it (0x3d28d0) for every object, except while a Tactical_Bribe targeting
@@ -365,6 +365,82 @@ Port: `TacticalBattle::tsw_planet_ok`, `SpecialWeaponSystem::first_tsw`, the Tac
 `handle_command` (op 1 is refused: the port's TSW is in state 0 only before its first service and after its release),
 `ui::HudTswSwitch` (`TacticalHud::apply_tsw_switch`), `game::tsw_switch` and `App::tsw_press`, which acts at once instead
 of after the switch's animation and sends op 2 only (state 0 takes the refusal path, for the reason above).
+
+### Fogged objects (#2276, #2281) [H]
+
+- **Squadron and hero icon (`st_grab_bar` + `st_health_bar`), `0x311ab0`:** always shown for an ally of the local player. Any
+  other single object's is hidden when `FOW_Object_Hidden` `0x35f470` hides it. A TEAM's is hidden when every member is
+  fogged or stealthed (`0x39b140`), so one seen member keeps it.
+- **Status record of the selected or hovered object, `0x31de70`:** every part is hidden while `0x35f470` hides the object.
+- **Card `0x2e2910` and hard-point reticles `0x3ed90` / `0x3f330`:** none while `0x35f470` hides the object.
+- **The model (`0x53ddc0`):** the object's own render object is hidden (`0x264c80`, bit 0). A type with
+  `Last_State_Visible_Under_FOW` or `Initial_State_Visible_Under_FOW` leaves a grey copy in the scene (`0x4eb020`,
+  "FoggedModelManager"). The copy is not pickable (`0x264670(copy, 0)` clears bit 7, which the scene pick `0x12c9c0` needs).
+- **Cursor and right click (`0x2ad280`):** an attack (5) needs a target whose own render object is not hidden
+  (`0x264cb0`), that is not stealthed, and whose type is attackable (+0x41). Otherwise the click is a ground move (4). So a
+  station in the fog is drawn, is not hovered, and a right click on it is a move.
+
+**Map markers (#2281).** A campaign station stands on its `Is_Marker` object (`Orbital Special Structure Position`,
+`Space Station Position`), whose type names a station model for the editor. The port does not draw it and its picks refuse it.
+Retail attacks a Golan-I on such a spot (live, 2026-12-27). How retail hides the marker is not traced [M].
+
+### Selection cards (`s_select_NN`, #2282) [H]
+
+`0x31b590` fills the cards, `0x30e660` places the ability buttons. The port is `selection_cards` (engine/ui/src/selection_cards.cpp).
+
+- **One card per selected unit.** A member of a TEAM container whose type has Is_Homogeneous (+0x28, default Yes) has none; the
+  container has one: its type's Icon_Name, its members' mean health (`0x405230`) and no shield bar. Its type (`0x3973b0`) is the
+  company's Create_Team_Type, else the company (set at `0x2a5a60`); in Thrawn's Revenge every such type has an icon.
+- **Blocks.** Units with the same first Unit_Abilities_Data entry (`0x374b50(type, 0)`) stand together. The block without a usable
+  first ability comes first, then the blocks by ability number. A column has two cards, and a block starts a new column.
+- **Stacks.** While the blocks need more than the 24 slots, the largest group of one type in the same ability state (`0x2de9f0`:
+  ready, on, recharging, not usable) becomes one card with "x%d" and no bars.
+- **Buttons.** A block's first ability is at `special_button` number first column + last column, which is over the block's middle. The
+  second ability is at the next number, and both then move 14 canvas units to the left. `special_border` pieces frame each block.
+- **Clicks** (`0x346b90`). The card carries the unit, its block and its count.
+  - Shift held (`0x20e2d0`), `0x30d010`: the selection without the card's unit (and its team), or without its type for a stack.
+  - Else `0x30da30`. A stack: every selected unit of the type. One unit, one block (HUD +0x203c counts them): this unit. One unit,
+    several blocks: every selected unit of its block.
+  - Each sends a Select event, so the rings, bars and cards follow the synced selection (#2279). There is no Ctrl case and no handler
+    for a double click: the second click acts on the cards that the first one left.
+
+In space the squadron's icon carries the group's digit as the grab bar's text (`st_grab_bar` Text_Offset). A single fighter has no bar:
+`0x31de70` skips a unit whose parent is a team.
+
+[port] A named ship does not stack with others of its type (#157). Ctrl on a card selects its first unit. The fleet-group panel
+(`fleet_selection_cards`) keeps one entry per type and group. Not done: the small icon that retail puts on a card while the unit's
+ability is on or recharging (`0x3108b0`).
+
+### Selecting in a pause (#2284) [H]
+
+Select, SelectAll and ControlGroup are scheduled events. In single player the main loop `0x5d990` runs `0x3b08c0` on every pass, which
+gives the waiting events the current frame's number, and `0x2c0c70`, which executes them. Only then `0x27c5f0` asks whether a frame is
+due, and a battle's pause (`0x140b153d0`, byte 0xb0b0 of the frame timer `0x140b0a320`) stops there. So a selection, a recalled group and
+a group assigned in the pause show at once.
+
+Port: the simulation runs commands on its ticks, so `game::predicted_selection` gives the shown selection until the tick has run.
+
+## Hero bars of a battle (`good_hero_frame` 0x27d, `evil_hero_frame` 0x294, #2282) [H]
+
+`0x318720` walks every object of the mode each frame and collects the heroes, `0x31af30` puts them into the slots.
+
+- **Who.** A type with Is_Named_Hero (+0x13) or Show_Hero_Head (+0x17). One of:
+  - a unit whose container (+0x2b0) has no TRANSPORT slot (+0x337). A hero's container is its team, so a hero on board a company's
+    transport ship qualifies too: Lando in the Lady Luck, whose own type has Is_Named_Hero No (seen in Thrawn's Revenge);
+  - a transport with the flag itself; the cargo of one with Display_Contained_Hero_Grab_Bars (+0x96);
+  - a garrisoned hero (+0xf8), shown with the object that holds it.
+  There is no test of fog or stealth. An enemy hero has its portrait from the start of the battle.
+- **Which bar.** Allied to the local player (`0x39a2c0`, the player's own too): slots 0x27e..0x288. Everybody else: 0x295..0x29f.
+  11 slots each, in the order of the walk, with no sort.
+- **Health.** The container's (`0x396df0`) when there is one [M: the argument is not in the decompile], the unit's otherwise. A team's
+  is the mean of its members (`0x405230`).
+- **Frame.** Alternate mesh `min(count, 6) - 1`: `_ALT0`..`_ALT5` are six widths.
+- **Glow.** One instance of the particle system `p_hero_empire_fx.alo` per slot, for both bars (`0x2fa890`). It shows on a hero with an
+  enabled `<Abilities>` entry of Activation_Style 2 (Combat_Automatic) in a battle, 4 (Space_Automatic) in space or 5 (Ground_Automatic)
+  on land. On the galactic map it never shows. The file has one emitter: a ring every 0.75 s, 2 s of life, 45 to 75 units, additive.
+
+[port] A hero aboard a ship that has a portrait itself gets none (Han Solo in the Millennium Falcon). By the walk above retail shows both
+[M], but no picture of it exists yet. Heroes that ride inside a flagship (Attach_To_Flagship_During_Space_Battle) have none either.
 
 ## 2. Port today and changes, ranked (smallest and most certain first)
 

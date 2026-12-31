@@ -9,13 +9,6 @@
 namespace alamo_game_app {
 
 // ------------------------------------------------------------------------------------------------ screens / panels
-uint32_t App::display_planet_type(const galactic::GalacticSim& g, PlanetIndex p) const {
-    const uint32_t own = p < g.planets().size() ? g.planets()[p].type : galactic::kNoIndex;
-    if (!session_ || session_->spec().kind != SessionKind::Skirmish) return own;
-    const uint32_t t = g.rules().find_type(skirmish_map_planet_type(g.rules(), session_->spec().skirmish_map, session_->skirmish_map_planet()));
-    return t != galactic::kNoIndex ? t : own;
-}
-
 // [port: Gabriel] the window's monitor refresh rate (re-read every 2 s at 60 Hz: the window may move to another
 // monitor) and the frame rate cap it sets for "Display refresh rate". Live play only: smoke / hidden runs are uncapped.
 void App::update_display_rate(bool force) {
@@ -86,35 +79,6 @@ void App::on_activation_changed() {
         display_.restore_device.clear();
         update_display_rate(true);
     }
-}
-
-// [port: Gabriel] render interpolation between the last two sim snapshots (InterpMode::Smooth), so motion stays smooth
-// at any refresh rate / frame rate above the tick rate: alpha = time since the last tick over the last tick interval
-// (clamped to 1..2 pacing periods). Smoke and hidden runs draw the current snapshot (alpha 1, the original behaviour).
-float App::render_alpha() {
-    if (bench_fixed()) return bench_alpha();  // BM2a: (counted frame within the tick + 1) / frames per tick
-    // #1910 (11a): dedicated replay interpolates strictly from PublishedSnapshot::timing on the monotonic clock,
-    // clamping late ticks to 1.0 and resetting on discontinuities (Rule 4).
-    if (bench_dedicated()) {
-        const auto pub = bview_.latest_publication();
-        return pub ? render::snapshot_alpha(pub->timing, motion_.now_ns()) : 1.0f;
-    }
-    // BM2a: a real-time benchmark interpolates like live play.
-    const bool dedicated = !session_ && game::live_session_host_ptr(session_ui_.live_sim) != nullptr;
-    if ((!live_input() && !bench_active()) || (!session_ && !bview_.active() && !dedicated)) return 1.0f;
-    const auto interpolate = [this](uint32_t p) {
-        return demo_session() && !bench_active() ? driver_.demo.interpolation(now_s_, p) : motion_.alpha(p);
-    };
-    if (bview_.active()) {
-        const auto pub = bview_.latest_publication();  // #2065: dedicated: the owner's tick times, as the threaded bench
-        if (dedicated) return pub ? render::snapshot_alpha(pub->timing, motion_.now_ns()) : 1.0f;
-        if (pub && pub->timing.period_ms > 0) return interpolate(pub->timing.period_ms);
-    }
-    // #2065: the dedicated galaxy's drain stamps (one owner tick per Begin: the gap is the effective period)
-    if (dedicated) return motion_.alpha(std::clamp(motion_.tick_interval_ms(), 8.0, 200.0));
-    if (!session_) return 1.0f;
-    const uint32_t pace = session_->host().pacing().period_ms();
-    return interpolate(pace);
 }
 
 bool App::skirmish_map_is_land(const std::string& map) const {
@@ -259,19 +223,7 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
             case K::BattleEndContinue:
                 session_ui_.story_ui.generic("battle_end_closed");  // L1/S4 wave 1: legacy docs/re/STORY.md 4.1 step 6, GENERIC "battle_end_closed"
                 if (session_ui_.transition.continue_game()) audio_.galactic_resume();  // the win / lose music ends with the screen
-                if (auto* live = game::live_session_host_ptr(session_ui_.live_sim); live && !session_ && live->campaign_poll()) {
-                    (void)live->resume_galaxy_after_battle_end();
-                } else if (session_ && session_->spec().kind == SessionKind::Skirmish) {
-                    session_ui_.transition.skirmish_ended = true;
-                    flow_.on(ScreenEvent::MainMenu);
-                    if (opt_.smoke.empty()) session_.reset();  // smoke runs keep it for the CRC check
-                    open_main_menu();
-                } else if (live && !session_) {  // #2044: a dedicated skirmish's summary closed
-                    session_ui_.transition.skirmish_ended = true;
-                    end_session();
-                    flow_.on(ScreenEvent::MainMenu);
-                    open_main_menu();
-                }
+                continue_after_results();
                 break;
             case K::MessageBoxResult:
                 if (a.tag == "tutorial_quit") {
@@ -320,17 +272,12 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
             // P4 host: the answer goes through the command stream; its result comes at the command phase
             // (GameSession::port_event). The story summary's Abandon is permanently disabled (P4_SIM_SYSTEMS §9.1).
             case K::AutoResolve:  // the retreat dialog's Autoresolve (tactical)
-                if (session_) (void)session_->auto_resolve_battle();
-                else if (game::live_session_host_ptr(session_ui_.live_sim)) (void)submit(game::tactical_auto_resolve_event());  // #2041
+                auto_resolve_now();
                 std::printf("battle: auto-resolve requested\n");
                 break;
             default: break;  // retreat (its command was sent), planet info / story / holocron closes: nothing to do
         }
     }
-}
-
-void App::show_battle_end(bool dialog) {
-    show_battle_end(session_ ? game::capture_battle_end_facts(*session_, local_player()) : game::BattleEndFacts{}, dialog);
 }
 
 void App::show_battle_end(const game::BattleEndFacts& end, bool dialog) {
@@ -431,7 +378,7 @@ game::ArUnitRecord App::summary_record(int32_t owner, uint32_t type) const {
 
 void App::add_losses(ui::BattleEndInfo& info, std::span<const game::BattleLossRecord> dead, int32_t me) const {
     const auto lists = game::list_battle_losses(dead, me, [this](uint32_t t) {
-        const bool hero = t < data_.rules.types.size() && (data_.rules.types[t].named_hero || data_.rules.special.type(t).named_hero);
+        const bool hero = data_.rules.is_named_hero(t);
         return game::LostType{summary_record(-1, t).cost, hero, type_label(data_, ui_.text, t)};
     });
     std::vector<ui::BattleEndUnit>* const rows[2] = {&info.your_losses, &info.enemy_losses};
@@ -479,8 +426,8 @@ void App::screen_line(std::u32string text, ui::Rgba8 color) {
 
 // ------------------------------------------------------------------------------------------------ N1 / t09 saves
 std::string App::session_title() const {
-    if (!running_spec()) return {};
-    const SessionSpec& s = *running_spec();  // #2068 dedicated play too
+    if (!active_spec()) return {};
+    const SessionSpec& s = *active_spec();  // #2068 dedicated play too
     if (s.kind == SessionKind::Skirmish) return s.skirmish_map;
     if (const data::CampaignDef* c = data_.db.find_campaign(s.campaign); c && !c->text_id.empty() && ui_.text.find(c->text_id))
         return utf8_of(txt(c->text_id, {}));
@@ -508,21 +455,33 @@ void App::save_message(std::u32string caption, const std::string& detail) {
 }
 
 // [port-text: retail's English for TEXT_SAVE_FAILED, its stand-in (the key is on the lines that use it)]
+static constexpr std::u32string_view kSaveFailed = U"Failed to save game. Check available disk space.";
+static constexpr std::u32string_view kCannotSave = U"The game cannot be saved now";  // [port-text: no retail key]
 
 void App::save_game_as(const std::string& typed) {
     if (typed == kAutoSaveName) return;  // retail rejects the reserved name (the box is cleared, nothing saved)
-    if (save_game_dedicated(typed)) return;  // #2041
     // [port-text: the detail lines go through port_text inside save_message]
-    if (!session_ || demo_session()) return save_message(port_text(kCannotSave), "no game is running");
+    if (!has_game() || demo_session()) return save_message(port_text(kCannotSave), "no game is running");
     // [port-text: the detail lines go through port_text inside save_message]
     if (menu_.saves.directory.empty()) return save_message(txt("TEXT_SAVE_FAILED", kSaveFailed), "no saved games folder");
-    std::string path, err;
-    if (!save_game(*session_, menu_.saves.directory, typed, session_title(), unix_now(), &path, &err)) {
-        const bool refused = !session_->check_save().empty();  // cached: no second save
-        save_message(refused ? port_text(kCannotSave) : txt("TEXT_SAVE_FAILED", kSaveFailed), err);
+    // [port-text: the detail lines go through port_text inside save_message]
+    if (!menu_.saves.pending_name.empty()) return save_message(port_text(kCannotSave), "a save is already in progress");
+    game::SaveCheckpointRequest request;
+    request.name = typed;
+    request.title = session_title();
+    request.saved_at = unix_now();
+    request.dir = menu_.saves.directory;
+    const auto result = running_game().save(std::move(request));
+    if (result.status == game::SaveStatus::Pending) menu_.saves.pending_name = typed;
+    else report_save(result);
+}
+
+void App::report_save(const game::GameSaveResult& result) {
+    if (result.status != game::SaveStatus::Saved) {
+        save_message(result.status == game::SaveStatus::Refused ? port_text(kCannotSave) : txt("TEXT_SAVE_FAILED", kSaveFailed), result.error);
     } else {
         ++menu_.saves.written;
-        std::printf("saves: saved %s at tick %" PRIu64 "\n", path.c_str(), session_->host().frame());
+        std::printf("saves: saved %s at tick %" PRIu64 "\n", result.path.c_str(), result.tick);
         screen_line(txt("TEXT_SAVED_OK", U"Game Saved"), ui::Rgba8{255, 255, 255, 255});
     }
     ui_.front.refresh_saves();
@@ -531,39 +490,6 @@ void App::save_game_as(const std::string& typed) {
 // Load from the main menu or the in-game menu: the save is rebuilt and loaded into a new session first; only when that
 // worked does it replace the running session (a failed load leaves the current game / menu as it was).
 bool App::load_saved_game(const std::string& name) { return load_save_file(save_path(menu_.saves.directory, name)); }
-
-bool App::load_save_file(const std::string& path, const commands::CommandRecording* replay, bool allow_different_data) {
-    if (!replay)
-        if (const auto dedicated = load_save_dedicated(path, allow_different_data)) return *dedicated;  // #2041
-    std::string err;
-    bool different_data = false;
-    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
-    SimOwnerPark park(live ? live->owner() : nullptr);  // a dedicated game shares js_ with the load
-    if (!park.ok()) {
-        // [port-text: the detail lines go through port_text inside save_message]
-        save_message(port_text(U"The saved game could not be loaded"), "timed out waiting to park the running simulation");
-        return false;
-    }
-    std::unique_ptr<GameSession> s =
-        path.empty() ? nullptr
-                     : load_game(data_, *js_, path, &err, replay, nullptr, nullptr, allow_different_data, &different_data,
-                                 ui_.story_text_lookup());
-    if (!s && different_data && !replay) {
-        show_different_data_load(path, err);
-        return false;
-    }
-    if (!s) {
-        // [port-text: the detail lines go through port_text inside save_message]
-        save_message(port_text(U"The saved game could not be loaded"), path.empty() ? std::string("no save name") : err);
-        return false;
-    }
-    if (s->loaded_with_different_data()) {  // D3: the session is marked; bugs in it are not port bugs
-        std::printf("saves: %s loaded with different data (not supported)\n", path.c_str());
-        control().notes.push_back("loaded with different data: " + path + " (continuing an outdated save on a newer mod version is not supported)");
-    }
-    park.release();
-    return enter_session(std::move(s), path, replay);
-}
 
 // mcx3 t05 (D3): the save is this game's but its data (a mod's version) differs: offer Load anyway, and say that
 // continuing an outdated save on a newer mod version is not supported.
@@ -610,7 +536,7 @@ void App::auto_resolve_result(const render::GalacticPanelSnapshot& panels, const
                 ui::kAutoResolveTextColor);
     if (chosen)
         for (const auto& [owner, t] : e.losses)
-            if (t < data_.rules.types.size() && (data_.rules.types[t].named_hero || data_.rules.special.type(t).named_hero))
+            if (data_.rules.is_named_hero(t))
                 screen_line(ui::auto_resolve_hero_loss_text(&ui_.text, type_label(data_, ui_.text, t), planet), ui::kAutoResolveTextColor);
     if (chosen) show_auto_resolve_end(e);
 }
@@ -787,9 +713,9 @@ void App::update_radar() {
     const render::FogRenderer& fog = bview_.fog();
     if (!bview_.active()) return;
     auto& radar = session_ui_.battle.radar;
-    // Space asteroid fields (RadarMap.xml Space_Asteroid_Field_Color): the battle's SpaceFieldIndex, read once per battle.
+    // Space asteroid fields (RadarMap.xml Space_Asteroid_Field_Color): the battle's SpaceFieldIndex, read once per battle,
+    // when the models it asks for are there (#2247: before that a field has no box and would keep its larger radius).
     if (!radar.fields_built) {
-        radar.fields_built = true;
         if (bview_.space()) {
             // #1069: each field object's ellipse from its drawn model box (half extents, without Scale_Factor: 0x362580
             // copies the ModelClass box as is [H]) at its position, using BattleView::StartInfo (zero live sim reads).
@@ -808,8 +734,13 @@ void App::update_radar() {
             };
             radar.fields = radar_asteroid_fields(si.space_fields, box);
         }
-        radar.fields_dirty = !radar.fields.empty();
+        radar.fields_built = bview_.models_finished();
+        if (!radar.fields_built) radar.fields.clear();
     }
+    ui::RadarFieldPaint paint = radar_world_box();  // the radar's world box (build_tactical_hud's map_min / max)
+    radar_.paint_fields(radar, paint, ui_.tactical_hud.radar_view().pixels);
+    if (const auto* image = radar_.pictures(radar).fields)
+        gpu_.hud.set_dynamic_page(ui::kHudPageRadarFields, image->width(), image->height(), image->rgba(), image->generation());
     if (!radar.take_update(!fog.processed().empty(), fog.stats().uploads)) return;
     uint32_t w = 0, h = 0;
     std::span<const uint8_t> vis;
@@ -819,7 +750,6 @@ void App::update_radar() {
         if (static_cast<size_t>(w) * h != fog.processed().size()) return;
         vis = fog.processed();  // the FowGrid order (row 0 = max y), which RadarImage::build takes as is (#1143)
     }
-    ui::RadarFieldPaint paint = radar_world_box();  // the radar's world box (build_tactical_hud's map_min / max)
     if (!bview_.space() && w > 0 && h > 0) {  // #320: land fog covers the playable box, inside the square radar rect
         const terrain::FowGridDesc& fd = fog.grid().desc();
         paint.fog_box = true;
@@ -830,7 +760,7 @@ void App::update_radar() {
     }
     if (!radar.terrain_built) build_radar_terrain();  // normally built by begin_battle
     radar_.paint(radar, paint, vis, w, h, bview_.space());
-    if (const auto* image = radar_.picture(radar))
+    if (const auto* image = radar_.pictures(radar).map)
         gpu_.hud.set_dynamic_page(ui::kHudPageRadar, image->width(), image->height(), image->rgba(), image->generation());
 }
 
@@ -845,13 +775,7 @@ void App::galactic_screens() {
     session_ui_.holocron.sample(*panels);
     std::vector<StoryMovie> movies;
     std::vector<StoryDialogMeta> meta;
-    std::vector<ui::StoryDialogInfo> dialogs;
-    if (session_) {
-        sync_story_scripts(*session_, data_, session_ui_.story_scripts, session_ui_.story_loads);  // GALACTIC_DIALOGS §2.8: scripts load with their plots
-        dialogs = new_story_dialogs(*session_, session_ui_.story_scripts, ui_.text, session_ui_.playback.dialog_cursor(), &movies, &meta);
-    } else if (game::live_session_host_ptr(session_ui_.live_sim)) {
-        dialogs = take_live_story_dialogs(&movies, &meta);
-    }
+    auto dialogs = take_live_story_dialogs(&movies, &meta);
     bool offer = false;  // a random-plot offer opened (its talking head plays in the dialog's portrait)
     for (size_t k = 0; k < dialogs.size(); ++k) {
         ui::StoryDialogInfo& i = dialogs[k];
@@ -884,7 +808,7 @@ void App::galactic_screens() {
             // Marked loaded at once (the movie's size) so the page loader never looks for a texture of that name.
             if (page >= 0) ui_.pages.set_loaded(static_cast<uint16_t>(page), advisor_movie_.width(), advisor_movie_.height());
         } else {
-            std::fprintf(stderr, "story movie %s: %s\n", m.name.c_str(), err.c_str());
+            log::warnf("video", "story movie %s: %s", m.name.c_str(), err.c_str());
         }
     }
     // The open story dialog's script clock (wall time, presentation only): lines appear at their WAITs, SFX / DIALOG cues
@@ -925,7 +849,7 @@ void App::galactic_screens() {
         if (e.how == 1) auto_resolve_result(*panels, e);
     // q6 t34 (legacy docs/re/Q6_T27_ELIM_END_TIMING.md §2 [H]): a ready monitor shows the end screen only while no message box is up and
     // no Bink movie is open; the advisor hint texts hold it through the Light_Loop they keep open.
-    if ((!session_ || session_->spec().kind == SessionKind::Campaign) && !session_ui_.campaign_over && end_screen_clear() && end_stats_ready())
+    if ((!active_spec() || active_spec()->kind == SessionKind::Campaign) && !session_ui_.campaign_over && end_screen_clear() && end_stats_ready())
         if (const int32_t o = panels->advisor.victory_outcome; o != 0) show_campaign_end(o > 0);  // Int-verify
 }
 
@@ -949,32 +873,7 @@ void App::show_campaign_end(bool victory) {
     if (!panels) return;
     session_ui_.campaign_over = true;
     // ui1 t05 (legacy docs/re/GAME_SCORING.md §7): the dialog's values come from the GameScoring script (galactic stats, tactical = false).
-    ScoringStats stats;
-    if (!session_) {
-        if (const auto* live = game::live_session_host_ptr(session_ui_.live_sim))
-            if (const auto cend = live->campaign_end()) {
-                stats.ok = cend->scoring_ok;
-                stats.military = cend->military;
-                stats.conquest = cend->conquest;
-                stats.kill = cend->kill;
-                stats.title_key = cend->title_key;
-            }
-    } else {
-        sim::SimHost& host = session_->host();
-        double v = 0.0;
-        std::string t;
-        bool num = false;
-        auto stat = [&](const char* id, double& out) {
-            if (host.scoring_game_stat(local_player(), id, false, v, t, num) && num) {
-                out = v;
-                return true;
-            }
-            return false;
-        };
-        stats.ok = stat("IDC_MILITARY_EFFICIENCY_STATIC", stats.military) && stat("IDC_CONQUEST_EFFICIENCY_STATIC", stats.conquest) &&
-                   stat("IDC_KILL_EFFICIENCY_STATIC", stats.kill);
-        if (stats.ok && host.scoring_game_stat(local_player(), "IDC_TITLE_STATIC", false, v, t, num) && !num) stats.title_key = t;
-    }
+    const auto stats = campaign_stats();
     ui::CampaignScoreInfo score = campaign_score(*panels, ui_.text, victory, session_ui_.tally, stats);
     // mcx4 t14 (MCX4_T14_RE_ANSWERS "Faction.Victory_Text family"): the local faction's victory / defeat text (the list's
     // first line [M: the control]) and win / lose image (land or space by the unsynced UI random).
@@ -1032,8 +931,7 @@ void App::next_end_movie() {
 void App::open_holocron(ui::InfoPage page) {
     const auto panels = galactic_panels();
     if (!panels) return;
-    ui::DroidLogInfo dl = session_ ? session_ui_.holocron.droid_log(*session_, data_, ui_.text, session_ui_.droid_rows, session_ui_.droid_row_colors)
-                                   : session_ui_.holocron.droid_log(*panels, data_, ui_.text, session_ui_.droid_rows, session_ui_.droid_row_colors);  // #2039
+    auto dl = session_ui_.holocron.droid_log(*panels, data_, ui_.text, session_ui_.droid_rows, session_ui_.droid_row_colors);
     dl.hints = session_ui_.presenter.any_advisor();  // HUD_GAPS §10.2: checked when any mode's advisor hints are on
     info_ui_.dialogs.set_droid_log(std::move(dl));
     info_ui_.dialogs.set_data_chart(session_ui_.holocron.chart(*panels, data_, ui_.text));
@@ -1047,32 +945,16 @@ void App::open_holocron(ui::InfoPage page) {
 // record marks it read (0x1089e0; its row dims from now on). Opening stops the holocron flash and holds the ticks until it
 // closes (the summary's galactic pause in single player).
 void App::open_story_summary() {
-    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
-    if (!session_ && !live) return;
-    HolocronSummaryView v;
-    std::string campaign_name;
-    if (session_) {
-        sync_story_scripts(*session_, data_, session_ui_.story_scripts, session_ui_.story_loads);
-        v = holocron_summary(*session_, session_ui_.story_scripts, ui_.text, session_ui_.summary_completed, session_ui_.summary_entry);
-        campaign_name = session_->spec().campaign;
-    } else {
-        sync_live_story_scripts();
-        v = holocron_summary_from_records(live->holocron_records(), session_ui_.story_scripts, ui_.text,
-                                          session_ui_.summary_completed, session_ui_.summary_entry);
-        campaign_name = live->snapshot().spec.campaign;
-    }
-    const data::CampaignDef* c = data_.db.find_campaign(campaign_name);
+    const auto* spec = active_spec();
+    if (!spec) return;
+    sync_live_story_scripts();
+    auto v = story_summary();
+    const auto* c = data_.db.find_campaign(spec->campaign);
     v.info.show_completed_tab = completed_tab_shown(c ? c->raw_value("Show_Completed_Tab") : std::string_view(), c != nullptr);  // ledger: consumes Campaign.Show_Completed_Tab
     session_ui_.summary_rows = std::move(v.row_ids);
     if (v.info.selected >= 0 && static_cast<size_t>(v.info.selected) < session_ui_.summary_rows.size())
         session_ui_.summary_entry = session_ui_.summary_rows[static_cast<size_t>(v.info.selected)];
-#ifdef ALAMO_SIM_HAVE_STORY
-    if (v.selected_index != SIZE_MAX) {
-        if (session_)
-            if (sim::StorySession* story = session_->host().story()) story->mark_holocron_read(v.selected_index);
-        if (!session_) (void)live->mark_holocron_read(v.selected_index);
-    }
-#endif
+    if (v.selected_index != SIZE_MAX) mark_chapter_read(v.selected_index);
     if (!info_ui_.dialogs.show_story_summary(v.info)) {
         control().notes.push_back("story summary dialog missing");
         return;
@@ -1082,7 +964,6 @@ void App::open_story_summary() {
 }
 
 bool App::story_controls_locked() const {
-#ifdef ALAMO_SIM_HAVE_STORY
     if (session_ui_.presenter.controls_locked()) return true;  // the LOCK_CONTROLS reward (distinct from the Lua call, §5.1)
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     if (screen() == Screen::Battle && bview_.active()) {
@@ -1091,12 +972,7 @@ bool App::story_controls_locked() const {
         }
     }
 #endif
-    if (sim::StorySession* story = session_ ? session_->host().story() : nullptr)
-        if (const lua::PresentationLog* log = story->presentation()) return log->state().controls_locked;
-    if (!session_ && game::live_session_host_ptr(session_ui_.live_sim) != nullptr)
-        return session_ui_.live_story.state.controls_locked;
-#endif
-    return false;
+    return lua_controls_locked();
 }
 
 // #1056 (docs/re/STORY_OVERLAY_KEYS_AND_SAVE.md): the key-down handler 0x61fe0 asks the story overlay first (0x44b3a0), which
@@ -1106,138 +982,7 @@ bool App::story_controls_locked() const {
 bool App::story_keys_swallowed() const {
     if (ui_.gui.has_focus()) return false;
     if (story_.linked().input_held()) return true;
-#ifdef ALAMO_SIM_HAVE_STORY
-    if (sim::StorySession* story = session_ ? session_->host().story() : nullptr)
-        if (const lua::PresentationLog* log = story->presentation()) return log->state().controls_locked;
-    if (!session_ && game::live_session_host_ptr(session_ui_.live_sim) != nullptr)
-        return session_ui_.live_story.state.controls_locked;
-#endif
-    return false;
-}
-
-// ui1 t01 (legacy docs/re/UI.md §3.1 gives the pointer set, not the rules; [port] legacy docs/PHASE4.md "UI1 cursor"): the object under the
-// cursor (the order translator's world pick) sets the hover kind - own (SELECT), enemy of the local player (ATTACK),
-// other owned objects friendly, unowned neutral - and, with a selection: can_attack = a selected unit can hit the
-// target at all (combat can_hit is not NoTarget), in_range = one of those can hit it from where it stands or can move
-// (a mobile unit walks into range), garrisonable = a selected unit may enter it (Can_Garrison), passable = the ground
-// point under the cursor is passable for a selected land unit (any; space: always).
-void App::fill_cursor_hover(ui::CursorContext& c) {
-    using H = ui::CursorContext::Hover;
-    const uint32_t w = targets_.width, h = targets_.height;
-    const ui::View v = ui::make_view(bview_.camera_params(w, h), w, h);
-    const tactical::Ray ray = ui::pixel_ray(v, controls_.world.mouse_x(), controls_.world.mouse_y());
-    const std::vector<uint32_t>& sel = session_ui_.orders.selection();
-    auto fill_published = [&]() {
-        // #1934: dedicated/published cursor hover using immutable PublishedPickView + StartInfo passability.
-        const auto pub = bview_.latest_publication();
-        const auto pv = pub ? published_pick_view(*pub) : nullptr;
-        if (!pv) return;
-        const auto poses = displayed_poses_from_objects(bview_.frame().objects);
-        const auto hit = game::pick_displayed_world(*pv, poses, v, ray);
-        if (!hit) {
-            c.hover = H::Ground;
-            if (!c.selection || bview_.space()) return;
-            const terrain::MapData* m = bview_.scene() ? &bview_.scene()->map() : nullptr;
-            if (!m) return;
-            tactical::Vec3 p{};
-            if (!ui::ray_ground(ray, [m](float x, float y) { return m->terrain.sample_height(x, y); }, p)) return;
-            const auto& lp = bview_.start_info().land_passability;
-            bool any_land = false;
-            for (const uint32_t u : sel) {
-                const game::PublishedPickObject* po = pv->find(u);
-                if (!po || !po->has_movement) continue;
-                any_land = true;
-                if (lp.passable_world(p.x, p.y, po->movement_mask)) return;
-            }
-            c.passable = !any_land;
-            return;
-        }
-        bview_.set_hover(static_cast<uint32_t>(hit->id));
-        const game::PublishedPickObject* target = pv->find(static_cast<uint32_t>(hit->id));
-        if (!target) return;
-        const int32_t me = local_player();
-        if (target->owner == me) c.hover = H::Own;
-        else if (target->owner >= 0 && pv->is_enemy(target->owner)) c.hover = H::Enemy;
-        else if (target->owner >= 0) c.hover = H::Friendly;
-        else c.hover = H::Neutral;
-        if (c.hover == H::Own && me >= 0) c.sellable = target->sellable;
-        if (!c.selection) return;
-        if (c.hover == H::Enemy) {
-            bool attack = false, range = false;
-            for (const uint32_t u : sel) {
-                const game::PublishedPickObject* po = pv->find(u);
-                if (!po || po->owner != me || !po->can_attack) continue;
-                attack = true;
-                if (po->has_movement) range = true;
-            }
-            c.can_attack = attack;
-            c.in_range = range || attack;
-        } else {
-            for (const uint32_t u : sel) {
-                if (u != hit->id && pv->can_garrison(u, static_cast<uint32_t>(hit->id))) {
-                    c.garrisonable = true;
-                    break;
-                }
-            }
-        }
-    };
-    if (bench_live_battle() || !session_) { fill_published(); return; }
-    const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
-    const sim::TacticalBattle* tb = battle();
-    if (!tm || !tb) { fill_published(); return; }
-    tactical::QueryContext qc;
-    const auto hit = ui::pick_world(tm->trees().all(), v, ray, tactical::kSkipDead, qc, world_pick_tests());
-    const sim::LiveBattleReadView rv(*tb);  // #811
-    if (!hit) {
-        c.hover = H::Ground;
-        if (!c.selection || bview_.space()) return;
-        const terrain::MapData* m = bview_.scene() ? &bview_.scene()->map() : nullptr;
-        if (!m) return;
-        tactical::Vec3 p{};
-        if (!ui::ray_ground(ray, [m](float x, float y) { return m->terrain.sample_height(x, y); }, p)) return;
-        bool any_land = false;
-        for (const uint32_t u : sel) {
-            const auto id = static_cast<objects::ObjectId>(u);
-            if (!rv.has_movement(id)) continue;
-            any_land = true;
-            if (rv.passability().passable_world({p.x, p.y}, rv.movement_mask(id))) return;  // passable stays true
-        }
-        c.passable = !any_land;
-        return;
-    }
-    const auto target = static_cast<tactical::combat::ObjectId>(hit->id);
-    bview_.set_hover(static_cast<uint32_t>(hit->id));  // Mouse_Over_Highlight_Scale
-    const int32_t owner = rv.combat_owner(target);
-    const int32_t me = local_player();
-    if (owner == me) c.hover = H::Own;
-    else if (owner >= 0 && rv.is_enemy(me, owner)) c.hover = H::Enemy;
-    else if (owner >= 0) c.hover = H::Friendly;
-    else c.hover = H::Neutral;
-    // #477 (0x2ad280 hover action 10): an own object with a sell offer gives POINTER_TACTICAL_SELL, selection or not.
-    if (c.hover == H::Own && me >= 0)
-        c.sellable = rv.sell_refund(tm->primary(), static_cast<uint8_t>(me), static_cast<objects::ObjectId>(hit->id)).has_value();
-    if (!c.selection) return;
-    if (c.hover == H::Enemy) {
-        bool attack = false, range = false;
-        for (const uint32_t u : sel) {
-            const auto uid = static_cast<tactical::combat::ObjectId>(u);
-            if (rv.combat_owner(uid) != me) continue;
-            const tactical::combat::CanHit r = rv.can_hit(uid, target);
-            if (r == tactical::combat::CanHit::NoTarget) continue;
-            attack = true;
-            if (r == tactical::combat::CanHit::Yes || r == tactical::combat::CanHit::LineBlocked ||
-                rv.has_movement(static_cast<objects::ObjectId>(u)))
-                range = true;
-        }
-        c.can_attack = attack;
-        c.in_range = range;
-    } else {
-        for (const uint32_t u : sel)
-            if (u != hit->id && rv.can_garrison(static_cast<objects::ObjectId>(u), static_cast<objects::ObjectId>(hit->id))) {
-                c.garrisonable = true;
-                break;
-            }
-    }
+    return lua_controls_locked();
 }
 
 void App::update_cursor(ui::HudDrawList& dl) {
@@ -1287,52 +1032,7 @@ void App::update_cursor(ui::HudDrawList& dl) {
         bview_.set_hover(0);  // fill_cursor_hover sets the object under the cursor
         if (!c.over_ui && bview_.active()) fill_cursor_hover(c);
         // A running pick: the targeted-ability cursor (valid on a hit object / any ground point) or the landing-point one.
-        if (!c.over_ui && bview_.active()) {
-            const auto live_tm = [&]() -> const sim::TacticalMode* {
-                if (bench_live_battle()) return nullptr;
-                const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
-                return tm;
-            };
-            const sim::TacticalMode* tm = live_tm();
-            const auto tb = tm ? sim::live_battle_view(battle()) : std::optional<sim::LiveBattleReadView>{};
-            const ui::TargetingController& targeting = session_ui_.battle.targeting.picks().ability();
-            if (session_ui_.battle.targeting.picks().is(game::WorldPick::Ability)) {
-                bool hit_friendly = false;
-                if (targeting.target_kind() == ui::TargetKind::Object) {
-                    const ui::View v = ui::make_view(bview_.camera_params(targets_.width, targets_.height), targets_.width, targets_.height);
-                    const tactical::Ray ray = ui::pixel_ray(v, controls_.world.mouse_x(), controls_.world.mouse_y());
-                    if (tm && tb) {
-                        tactical::QueryContext qc;
-                        const auto hit = ui::pick_world(tm->trees().all(), v, ray, tactical::kSkipDead, qc, world_pick_tests());
-                        c.target_valid = hit.has_value();  // no object under the cursor: the pick keeps waiting
-                        hit_friendly = hit && !tb->is_enemy(local_player(), tb->combat_owner(static_cast<tactical::combat::ObjectId>(hit->id)));
-                    } else if (const auto pub = bview_.latest_publication()) {
-                        if (const auto pv = published_pick_view(*pub)) {
-                            const auto poses = displayed_poses_from_objects(bview_.frame().objects);
-                            const auto hit = game::pick_displayed_world(*pv, poses, v, ray);
-                            c.target_valid = hit.has_value();
-                            const game::PublishedPickObject* po = hit ? pv->find(static_cast<uint32_t>(hit->id)) : nullptr;
-                            hit_friendly = po && !pv->is_enemy(po->owner);
-                        }
-                    }
-                }
-                c.targeting = ui::ability_pick_cursor(targeting.target_kind(), targeting.ability_type(), bview_.space(), hit_friendly);
-            } else if (session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement)) {
-                c.targeting = ui::CursorContext::Targeting::Reinforcement;
-                const uint32_t held = ui_.tactical_hud.dragged_reinforcement();
-                c.reserve_drag = bview_.space() && held && held == session_ui_.battle.targeting.picks().reinforcement_unit();
-                c.target_valid = session_ui_.battle.targeting.drop_valid();
-            } else if (session_ui_.battle.targeting.picks().strike()) {
-                // POINTER_BOMBING_RUN_TARGET (HUD_GAPS §9.5); #717 0x2f5c80 gives the bombardment pick the same cursor (0x21)
-                c.targeting = ui::CursorContext::Targeting::BombingRun;
-            } else if (session_ui_.battle.targeting.picks().is(game::WorldPick::SpecialWeapon)) {  // POINTER_ATTACK_WITH_SPECIAL_WEAPON_n / _INVALID
-                c.targeting = ui::CursorContext::Targeting::SpecialWeapon;
-                c.special_weapon = session_ui_.battle.targeting.picks().special_weapon_pointer();
-                // #460 (0x491f80 / 0x386220 [H]): _INVALID unless the object under the cursor is a valid target.
-                const auto hovered = static_cast<objects::ObjectId>(bview_.hover());
-                c.target_valid = tm && tb && hovered != 0 && tb->sw_can_target(*tm, session_ui_.battle.targeting.picks().special_weapon(), hovered);
-            }
-        }
+        if (!c.over_ui && bview_.active()) target_cursor(c);
         // HUD_GAPS §1.4: repair cursor for a damaged friendly hard point when the selection can repair it.
         const auto hardpoints = session_ui_.battle.hud.hardpoints();
         if (!c.over_ui && c.selection && c.targeting == ui::CursorContext::Targeting::None && !hardpoints.empty() && bview_.active()) {
@@ -1359,41 +1059,22 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
     hf.time = now_s_;
     hf.cursor_px = {static_cast<float>(controls_.world.mouse_x()), static_cast<float>(controls_.world.mouse_y())};
     hf.dialog_has_focus = ui_.gui.has_focus();
-    // Hero roster (battle): the local player's named heroes on the map, and the types with Show_Hero_Head.
-    std::vector<ui::HeroEntry> heroes;
+    std::vector<ui::HeroEntry> heroes, enemy_heroes;
+    std::vector<ui::HudQuad> glow;
     panels.hero_types.clear();
-    if (screen() == Screen::Battle && bview_.active())
-        for (const render::SnapshotObject& o : bview_.frame().objects)
-            if (o.owner == local_player() && o.type < data_.types.size() && heroes.size() < 11 &&
-                game::shows_hero_head(data_.types.get_bool(o.type, "Is_Named_Hero"),
-                                      data_.types.get_bool(o.type, "Show_Hero_Head"))) {  // ledger: consumes GameObjectType.Show_Hero_Head
-                ui::HeroEntry e;
-                e.object = static_cast<uint32_t>(o.id);
-                e.icon = type_icon(o.type);
-                e.health = o.health_fraction;
-                e.selected = std::binary_search(session_ui_.orders.selection().begin(), session_ui_.orders.selection().end(), static_cast<uint32_t>(o.id));
-                // FIXPASS_GALACTIC §2.3: container = the hero's team container (AbilitySystem team membership); none ->
-                // kNoObject (a double click then selects every object of the hero's type).
-                e.container = commands::kNoObject;
-                bool container_resolved = false;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
-                if (const auto pub = bview_.latest_publication()) {
-                    if (const auto hc = published_hud_copy(*pub)) {
-                        if (const uint32_t c = hc->container_of(static_cast<uint32_t>(o.id)); c != 0) e.container = c;
-                        container_resolved = true;
-                    }
-                }
+    if (screen() == Screen::Battle && bview_.active()) {
+        const std::vector<game::HudHero>& roster = session_ui_.battle.hud.heroes;
+        const auto entries = [&](bool ally) {
+            return game::battle_hero_entries(roster, ally, bview_.space(), ui_.hud_types, session_ui_.orders.selection(),
+                                             [this](uint32_t t) { return type_label(data_, ui_.text, t); });
+        };
+        heroes = entries(true);
+        enemy_heroes = entries(false);
+        for (const game::HudHero& h : roster) panels.hero_types.emplace_back(h.object, h.type);
+        if (!roster.empty()) glow = ui_.hero_glow(*data_.files, now_s_);
+    }
 #endif
-                if (!container_resolved) {
-                    if (const sim::TacticalBattle* b = battle())
-                        if (const tactical::combat::ObjectId c = sim::LiveBattleReadView(*b).container_of(static_cast<tactical::combat::ObjectId>(o.id));
-                            c != tactical::combat::kNoObject)
-                            e.container = static_cast<uint32_t>(c);
-                }
-                e.tooltip = type_label(data_, ui_.text, o.type);
-                panels.hero_types.emplace_back(e.object, o.type);
-                heroes.push_back(e);
-            }
     // HUD_GAPS §3.2: the galactic roster (good set) every frame - the local player's named heroes on the map, then the
     // ones being built / awaiting respawn, max 11.
     const bool galactic = screen() == Screen::Galactic;
@@ -1412,7 +1093,15 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
     hf.good = true;
     hf.tactical = screen() == Screen::Battle;
     hf.heroes = heroes;
+    hf.glow = glow;
     panels.heroes.build(hf);
+    ui::HeroPanelFrame ef = hf;
+    ef.open = !enemy_heroes.empty();
+    ef.good = false;
+    ef.heroes = enemy_heroes;
+    panels.enemy_heroes.build(ef);
+    for (const ui::HeroPanel* bar : {&panels.heroes, &panels.enemy_heroes})
+        if (const int32_t frame = bar->active_shell(); frame >= 0) ui_.panel_shells.set_alt(static_cast<uint32_t>(frame), bar->frame_alt());
     // P4 host: the open special dialog (captured into GalacticPanelSnapshot) feeds its panel from the immutable snapshot.
     const uint32_t kind = panel_kind();
     const auto* sd = gp && gp->actions.special_dialog.open ? &gp->actions.special_dialog : nullptr;

@@ -15,7 +15,9 @@
 #include "alamo/game/battle_summary.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/objects/type_fields.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
+#include "shared_game_data.hpp"
 
 using namespace alamo;
 
@@ -73,14 +75,19 @@ void test_rules() {
     CHECK(game::battle_end_bounty_shown(350, false) == 350 && game::battle_end_bounty_shown(350, true) == 350);
 }
 
-void test_data(const char* foc) {
-    game::GameData data;
+void test_data() {
     std::string err;
-    if (!game::load_game_data(foc, {}, data, &err)) {
+    const game::GameData* data_ptr = alamo::test::shared_foc_data(&err);
+    if (!data_ptr) {
+        if (err.empty()) {
+            std::printf("alamo_game_battle_summary_tests: ALAMO_FOC_DATA not set: data checks skipped\n");
+            return;
+        }
         std::printf("FAIL load_game_data: %s\n", err.c_str());
         ++g_fail;
         return;
     }
+    const game::GameData& data = *data_ptr;
     const game::BountyTable table = game::load_bounty_table(data.db.constants(), data.types);
     CHECK(table.entries.size() == 11);  // GameConstants: Infantry .. LandHero
     if (table.entries.size() == 11) {
@@ -153,13 +160,13 @@ void test_losses() {
     CHECK(none.kills == 0 && none.losses == 0);
 }
 
-int main() {
-    test_rules();
-    test_losses();
-    if (const char* foc = std::getenv("ALAMO_FOC_DATA"); foc && *foc) {
-        test_data(foc);
-    } else {
-        std::printf("alamo_game_battle_summary_tests: ALAMO_FOC_DATA not set: data checks skipped\n");
+ALAMO_TEST_MAIN("alamo_game_battle_summary_tests") {
+    if (alamo::test::run_synthetic_part()) {
+        test_rules();
+        test_losses();
+    }
+    if (alamo::test::run_retail_part()) {
+        test_data();
     }
     if (g_fail) {
         std::printf("alamo_game_battle_summary_tests: %d FAILED\n", g_fail);

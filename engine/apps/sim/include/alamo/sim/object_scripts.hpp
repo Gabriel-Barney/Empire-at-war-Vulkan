@@ -138,6 +138,9 @@ public:
     size_t live() const;
     size_t live(const objects::ObjectStore& store) const;
     bool has_script(const objects::ObjectStore& store, objects::ObjectHandle h) const;
+    // Directed script sweep only. Probe a declared On_Death after the battle kill, before
+    // the next script service releases the instance. Live play never calls this probe.
+    bool sweep_death(const objects::ObjectStore& store, objects::ObjectHandle h);
     const lua::LuaVm* vm_of(const objects::ObjectStore& store, objects::ObjectHandle h) const;
     // §1.5: the type instance of `t` (Execute_Script_On_Type), null when the type has none.
     const lua::LuaVm* type_vm(objects::TypeIndex t) const;

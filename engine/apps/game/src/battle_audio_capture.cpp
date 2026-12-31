@@ -7,7 +7,7 @@
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/battle_records.hpp"
-#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/abilities/ability_events.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/tactical/hangar/engine_loops.hpp"
 
@@ -140,6 +140,19 @@ BattleAudioTickBatch BattleAudioCapture::tick(const sim::BattleReadView& rv, con
     for (const tactical::combat::DeathEvent& d : rv.deaths())
         if (store.exists(store.find(d.id)) && (tick.owner_of(d.id) == input.local_player || tick.owner_of(d.killer) == input.local_player))
             out.combat_involved = true;
+    // #2269: periodically prune flushed/gone object IDs from per-battle tracking maps.
+    if ((rv.frame() & 63u) == 0u) {
+        const auto gone_kv = [&store](const auto& kv) { return !store.exists(store.find(kv.first)); };
+        const auto gone_id = [&store](objects::ObjectId id) { return !store.exists(store.find(id)); };
+        std::erase_if(seen_.shield_up, gone_kv);
+        std::erase_if(seen_.turrets, gone_kv);
+        std::erase_if(seen_.tsw_approach, gone_kv);
+        std::erase_if(seen_.pad_loops, gone_kv);
+        std::erase_if(seen_.base_shield_on, gone_kv);
+        std::erase_if(seen_.point_progress, gone_kv);
+        std::erase_if(seen_.sighted, gone_id);
+        std::erase_if(seen_.land_damage_stage, gone_kv);
+    }
     return out;
 }
 
@@ -505,13 +518,7 @@ void BattleAudioCapture::base_attacked(const Tick& tick) {
         if (!store.exists(vh) || d.source_owner < 0) continue;
         const TypeIndex vt = store.type(vh);
         const int32_t vo = store.owner(vh);
-        const BehaviorTypeId a = kBase[space ? 2 : 0], b = kBase[space ? 3 : 1];
-        // The object's behaviours in this mode = the generic <Behavior> list plus the mode's own list (shipped bases
-        // name DUMMY_GROUND_STRUCTURE / DUMMY_STAR_BASE in the generic one).
-        const auto has = [&](BehaviorTypeId id) {
-            return id != kNoBehavior && (types.has_behavior(vt, set, id) || types.has_behavior(vt, BehaviorSet::Generic, id));
-        };
-        const bool is_base = has(a) || has(b);
+        const bool is_base = types.object_has_behavior(vt, set, kBase[space ? 2 : 0]) || types.object_has_behavior(vt, set, kBase[space ? 3 : 1]);
         const bool ally = vo >= 0 && vo != local_player && !rv.is_enemy(local_player, vo);
         if (!GameAudioHost::base_attacked(is_base, rv.is_enemy(d.source_owner, vo), vo, local_player, ally,
                                           ally && types.get_bool(vt, "Is_Community_Property")))

@@ -15,6 +15,7 @@
 
 #include "alamo/core/file_provider.hpp"
 #include "alamo/galactic/economy.hpp"
+#include "alamo/galactic/galactic_ids.hpp"
 #include "alamo/galactic/special_data.hpp"  // P4 sim
 
 namespace alamo::data {
@@ -25,8 +26,6 @@ class GameObjectTypes;
 }
 
 namespace alamo::galactic {
-
-inline constexpr uint32_t kNoIndex = 0xFFFFFFFFu;
 
 // How a type takes part in the galaxy: from its DUMMY_* behaviours and PLANET, never from its XML element tag
 // (D4; legacy docs/re/MCX1_RE_ANSWERS.md Q7; galactic_unit_kind below).
@@ -210,6 +209,8 @@ struct GalacticRules {
     std::shared_ptr<TypeNameIndex> type_names = std::make_shared<TypeNameIndex>();
     // 0x373490: the planet type's Planet_Restricted_Unit_Types or categories keep `type` off it.
     bool planet_restricts(uint32_t planet_type, uint32_t type) const;
+    // Is_Named_Hero of the type or of a company's first member (heroes travel as *_Team companies).
+    bool is_named_hero(uint32_t type) const { return type < types.size() && (types[type].named_hero || special.type(type).named_hero); }
     uint32_t neutral_faction() const;                       // first Is_Neutral faction, kNoIndex if none
     // modc t03 [port, inferred from the S10 probe, REMAINING_GAPS 3.3]: the faction whose player owns a tactical map's
     // native objects when their own faction has no player: the first faction (FactionFiles.xml order) that is neither

@@ -390,6 +390,9 @@ struct MapData {
 
     bool is_space() const { return !terrain.present; }
     uint32_t passability_at(uint32_t x, uint32_t y) const;
+    // The look-at the map is saved with (0x4d80b0 / 0x3b8cd0 [H]): mini 02 of its camera chunk (space 0x105, land 0x10C),
+    // else mini 03 of 0x103. False, and `at` as it was, for a map with neither.
+    bool camera_look_at(float (&at)[3]) const;
     // The playable box in world XY (what the FOW grid covers, legacy docs/re/DECORATIONS.md 2.2): land 0x103
     // 05/06, else the terrain extent; space 0x103 04/05 (default +-5000). False only for a land map
     // with neither a box nor a terrain grid.

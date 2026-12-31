@@ -316,15 +316,17 @@ bool GalacticSimTokenResolver::Impl::resolve_player(int32_t pl, std::string_view
         case token_key_hash("HASTECHTOPRODUCE"):
             if (k == "HASTECHTOPRODUCE")
                 return cached(token_spec(TokenScope::Player, "HASTECHTOPRODUCE"), true, pl, params, [&](double& v) {
-                    const ParamResolved& pr = param_resolved_memo(params, rules, uid_for(params));
+                    const ParamResolvedRef pr_ref = param_resolved(params);
+                    const ParamResolved& pr = *pr_ref;
                     if (!pr.has_type) return false;
                     bool any = false;
                     for (const uint32_t t : pr.type_ids_sorted) {
                         const gal::TypeInfo& ti = rules.types[t];
-                        if (ti.tech_level > ps.tech_level) continue;
                         const bool aff = ti.affiliation.empty() ||
                                          std::find(ti.affiliation.begin(), ti.affiliation.end(), ps.faction) != ti.affiliation.end();
-                        if (aff) {
+                        if (!aff) continue;
+                        // FoC 0x668c02: an initial lock substitutes the explicit unlock for the level test.
+                        if (ti.build_initially_locked ? sim.type_unlocked(pl, t) : ti.tech_level <= ps.tech_level) {
                             any = true;
                             break;
                         }
@@ -425,7 +427,8 @@ bool GalacticSimTokenResolver::Impl::resolve_player(int32_t pl, std::string_view
         case token_key_hash("HASUNIT"):
             if (k == "HASUNIT")
                 return cached(token_spec(TokenScope::Player, "HASUNIT"), true, pl, params, [&](double& v) {
-                    const ParamResolved& pr = param_resolved_memo(params, rules, uid_for(params));
+                    const ParamResolvedRef pr_ref = param_resolved(params);
+                    const ParamResolved& pr = *pr_ref;
                     if (!pr.has_type) return false;
                     auto n = static_cast<int32_t>(pr.count);
                     if (!pr.type_ids_sorted.empty()) {

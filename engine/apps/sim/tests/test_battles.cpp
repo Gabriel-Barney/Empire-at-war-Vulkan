@@ -12,6 +12,9 @@
 
 #include <set>
 
+#include "alamo/sim/battle_tables.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/hangar/hangar_system.hpp"
 #include "alamo/test/battle_map_builder.hpp"
 #include "battle_test_fixture.hpp"
 #include "alamo/sim/battle_ai.hpp"
@@ -25,6 +28,8 @@
 #include "alamo/core/log.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"  // #128
 #include "alamo/tactical/tree_set.hpp"
+#include "alamo/test/runner.hpp"
+#include "shared_sim_data.hpp"
 
 namespace {
 
@@ -75,6 +80,8 @@ void test_battle_writeback() {
         BattleWriteback sink{losses, end, active, render};
         galactic::BattleResult result;
         result.winner = 2;
+        result.victory = galactic::kVictoryAllRetreated;
+        result.starbase_destroyed = true;
         galactic::ConflictInfo info;
         info.planet = 5;
         info.attacker = 1;
@@ -89,6 +96,8 @@ void test_battle_writeback() {
         };
         actions.notify = [&](int32_t winner) {
             CHECK(end.valid && end.winner == winner && end.planet == 5 && end.bounty_of(1) == 77);
+            CHECK(end.tactical && end.tactical->winner == "Rebel" && end.tactical->frames == 123);
+            CHECK(end.tactical && end.tactical->starbase_lost && end.tactical->victory == galactic::kVictoryAllRetreated);
             steps.push_back(2);
         };
         actions.fog = [] { return BattleFog{false, true}; };
@@ -100,7 +109,7 @@ void test_battle_writeback() {
             CHECK(resolved == automatic && final.winner == (automatic ? 1 : 2));
             steps.push_back(4);
         };
-        sink.apply({result, {{1, 19, 18, false}}, info, 123, {0, 77}, automatic}, actions);
+        sink.apply({result, {{1, 19, 18, false}}, info, {123, "Rebel", result.victory, result.starbase_destroyed}, {0, 77}, automatic}, actions);
         CHECK(end.frames == 123 && end.space && losses.size() == (automatic ? 2u : 1u));
         CHECK(!losses.empty() && losses[0].original_type == 18);
         if (automatic) {
@@ -156,12 +165,10 @@ void test_land_battle(const Data& d) {
     CHECK(land_logged);
     // Whoever won holds the surface alone.
     CHECK((a.under_surface > 0) != (a.empire_surface > 0));
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     // AI attacker (Underworld): credits halved for the land battle, the leftovers returned afterwards.
     std::printf("  credits: before %.1f, in battle %.1f, after %.1f\n", static_cast<double>(a.credits_before),
                 static_cast<double>(a.credits_in_battle), static_cast<double>(a.credits_after));
     CHECK(a.credits_in_battle == 0.5f * a.credits_before && a.credits_after == a.credits_before);
-#endif
     const Run b = run_campaign(d, {.land = true, .fight = true, .workers = 4, .ticks = 3000});
     CHECK(!first_divergence(a.crc, b.crc).diverged);
 }
@@ -270,6 +277,8 @@ QueueRun run_orders(const Data& d, int32_t workers, uint64_t ticks) {
             }
             CHECK(fid != objects::kNoObjectId && cid != objects::kNoObjectId && eid != objects::kNoObjectId);
             if (fid == objects::kNoObjectId || cid == objects::kNoObjectId || eid == objects::kNoObjectId) break;
+            // the test is about the queue: F has to outlive its orders
+            alamo::sim::TacticalBattleTestAccess::combat(*b).make_invulnerable(fid, 1000000, b->frame());
             SimRng& rng = host.random().synced();
             const Vec3 p0 = st.position(st.find(fid));
             const Vec3 e0 = st.position(st.find(eid));
@@ -935,26 +944,17 @@ void test_foc() {
         std::printf("foc battle: ALAMO_FOC_DATA not set, skipped\n");
         return;
     }
-    vfs::VfsConfig vc;
-    vc.foc_root = root;
-    std::string err;
-    auto files = vfs::Vfs::create(vc, &err);
-    CHECK(files != nullptr);
-    if (!files) return;
-    data::GameDatabase db;
-    objects::ObjectTypeDatabase raw;
-    objects::GameObjectTypes types;
-    galactic::GalacticRules rules;
-    galactic::ConflictRules crules;
-    std::vector<std::string> diag;
-    CHECK(db.load(*files, {}, &diag) && raw.load(*files) && types.build(raw, files.get(), &diag));
-    CHECK(galactic::load_galactic_rules(*files, db, types, rules, &diag));
-    CHECK(galactic::load_conflict_rules(*files, db, types, rules, crules, &diag));
-    const BattleCatalog catalog(types, files.get(), &db.constants(), &diag);
+    const alamo::sim::testing::SharedSimFocData* shared = alamo::sim::testing::shared_sim_foc_data();
+    if (!shared) return;
+    const vfs::Vfs* files = shared->files;
+    const data::GameDatabase& db = shared->db;
+    const objects::GameObjectTypes& types = shared->types;
+    const galactic::GalacticRules& rules = shared->rules;
+    const galactic::ConflictRules& crules = shared->crules;
+    const BattleCatalog& catalog = *shared->catalog;
     std::printf("foc battle: contrast rows %zu, hardpoint records %zu, priority sets %zu, damage types %u\n", crules.contrast.size(),
                 catalog.hardpoint_records(), catalog.priority_sets().size(), catalog.damage().damage_count());
     CHECK(crules.contrast.size() == 11 && catalog.hardpoint_records() > 100 && !catalog.priority_sets().empty());
-#ifdef ALAMO_SIM_HAVE_ANIM
     {  // #109: SimAnimation::preload (the battle setup's map models, loaded through a ParallelFor) gives model_for the
        // models it would load itself, and the same stats: a preloaded model counts at its first use.
         std::vector<objects::TypeIndex> land;
@@ -993,11 +993,9 @@ void test_foc() {
                     sa.models, sa.models_with_clips);
         CHECK(same && with_model > 10 && sa.models == sb.models && sa.models_with_clips == sb.models_with_clips);
     }
-#endif
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     {  // the hosts' loader on the shipped data - the tags are found (not the defaults' fallback) and read
         TacticalAiSetup ts;
-        const vfs::Vfs* vp = files.get();
+        const vfs::Vfs* vp = files;
         load_tactical_ai_data(ts, *files, &db.constants(), [vp](std::string_view g) { return vp->list(g); });
         const data::GameConstants& gc = db.constants();
         CHECK(gc.get("Production_Speed_Factor") && gc.get("Max_Ground_Forces_On_Planet") && gc.get("Use_Reinforcement_Points") &&
@@ -1013,7 +1011,6 @@ void test_foc() {
                     static_cast<double>(ts.constants.space_reinforcement_collision_check_distance), ts.space_plans.size(),
                     ts.land_plans.size(), ts.difficulties.size());
     }
-#endif
     {  // a1g t04 follow-up (TACTICAL_GAPS §4.2.1 worked example): the Rebel_Infantry_Squad drop shape and layout
         const objects::TypeIndex rq = types.resolve_name("Rebel_Infantry_Squad");
         CHECK(rq != objects::kNone && rq < types.size());
@@ -1315,7 +1312,6 @@ void test_foc() {
     }
 }
 
-#ifdef ALAMO_SIM_HAVE_ANIM
 // ---- R3 anim: flinch / death clips / corpses in synthetic battles (SimAnimation with synthetic clip models) ----
 
 // One-bone skeleton, clips without tracks (bound: ALA bones 0 + 1): only frame counts / fps matter here.
@@ -1944,7 +1940,6 @@ void test_death_clone_removal() {
         CHECK(!first_divergence(h.crc, w4.crc).diverged && w4.life == h.life);
     }
 }
-#endif
 
 // --- P4 tactical: campaign Black Market gate (ABILITIES_HARDPOINTS 2.4, P4_SIM_SYSTEMS 1.5) -------------------------
 // The space campaign on the bm data: at battle frame 10 the gate state of every frigate / corvette's POWER_TO_WEAPONS
@@ -2397,7 +2392,6 @@ void test_control_point_domination(const Data& d, bool domination) {
 // battle with an animated S4_Post (two Idle and two Transition_Ownership variants, so every capture-point play draws a
 // variant): off the synced draws; on, each point draws from its own stream - the run differs and is identical at
 // 0 / 1 / 4 / 15 workers and in every service run mode.
-#ifdef ALAMO_SIM_HAVE_ANIM
 uint64_t run_capture_streams(const Data& d, uint32_t streams, uint32_t workers, tactical::services::RunMode run_mode, uint32_t& plays) {
     jobs::JobSystem js(jobs::JobSystemConfig{static_cast<int32_t>(workers)});
     SimConfig cfg = campaign_sim_config();
@@ -2457,10 +2451,8 @@ uint64_t run_capture_streams(const Data& d, uint32_t streams, uint32_t workers, 
     animation.detach(host);
     return all.digest();
 }
-#endif
 
 void test_capture_streams(const Data& d) {
-#ifdef ALAMO_SIM_HAVE_ANIM
     const uint32_t bit = 1u << static_cast<uint32_t>(tactical::services::StreamId::Garrison);
     const auto par = BattleSettings{}.mode;
     uint32_t p_off = 0, p_on = 0, p = 0;
@@ -2476,10 +2468,6 @@ void test_capture_streams(const Data& d) {
     }
     for (const auto m : {tactical::services::RunMode::Serial, tactical::services::RunMode::Reverse})
         CHECK(run_capture_streams(d, bit, 4, m, p) == on);
-#else
-    (void)d;
-    std::printf("  garrison streams: skipped (no engine/anim)\n");
-#endif
 }
 
 // Campaign galaxy (build_campaign_setup of S10_GC): players Empire 0 (human), Underworld 1, Neutral 2 and the Hostile
@@ -2607,6 +2595,51 @@ void test_campaign_hostile(const Data& d) {
     CHECK(posts.count(800) && posts[800] == 4 && posts.count(1000) && posts[1000] == 3);
     posts = campaign_battle_posts(d, true);
     CHECK(posts.size() == 1 && posts.count(600) && posts[600] == 0);
+}
+
+// Skirmish remap (0x29531f): an absent faction can leave a non-discardable decoration behind.
+// ledger: verifies GameObjectType.Is_Discardable
+std::string decoration_types(std::string xml) {
+    xml.insert(xml.find("</S10>"),
+               " <Prop Name=\"S4_Keep\"><Is_Decoration>Yes</Is_Decoration><Is_Discardable>No</Is_Discardable></Prop>\n"
+               " <Prop Name=\"S4_Default\"><Is_Decoration>Yes</Is_Decoration></Prop>\n"
+               " <Prop Name=\"S4_Plain\"><Is_Decoration>No</Is_Decoration><Is_Discardable>No</Is_Discardable></Prop>\n");
+    return xml;
+}
+
+void test_skirmish_decorations(const Data& d, bool neutral) {
+    auto setup = make_setup(d, true);
+    if (!neutral) setup.players.pop_back();
+    DirectBattle db(d, setup);
+    CHECK(db.ok());
+    if (!db.ok()) return;
+    auto m = land_map();
+    test::BattleMapBuilder map(m);
+    map.place("S4_Keep", 600.0f, 1800.0f, 5);     // absent playable faction
+    map.place("S4_Default", 700.0f, 1800.0f, 5);  // discardable by default
+    map.place("S4_Plain", 800.0f, 1800.0f, 5);    // not a decoration
+    map.place("S4_Keep", 900.0f, 1800.0f, 0);     // existing owner
+    map.place("S4_Keep", 1000.0f, 1800.0f, 9);    // invalid faction
+    BattleConfig cfg;
+    cfg.skirmish = cfg.skirmish_map = cfg.map_battle = true;
+    cfg.skirmish_slots = {{0, 0}, {1, 1}};
+    galactic::BattleRequest r;
+    r.info.kind = galactic::ConflictKind::Land;
+    r.info.planet = 1;
+    r.info.defender = 0;
+    r.info.attacker = 1;
+    const TacticalBattle& b = db.start(std::move(r), std::move(m), cfg);
+    const auto& st = db.mode().primary();
+    std::map<int, int32_t> owners;
+    const auto keep = d.types.resolve_name("S4_Keep");
+    for (const auto h : st.all_objects())
+        if (st.alive(h) && st.type(h) == keep)
+            owners[static_cast<int>(std::lround(st.position(h).x))] = st.owner(h);
+    CHECK(owners.contains(900) && owners.at(900) == 0);
+    CHECK(!owners.contains(1000));
+    if (neutral) CHECK(owners.contains(600) && owners.at(600) == 2);
+    else CHECK(!owners.contains(600));
+    CHECK(b.map_load_stats().owner_drops == (neutral ? 3u : 4u));
 }
 // --- end S10 map owners ---
 
@@ -3268,7 +3301,6 @@ void test_campaign_upgrade_persist(bool sandbox) {
     CHECK(at_kill == 0);
 }
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 // #662 (#544 t03; 0x727d30 prices through 0x496d80 and checks through 0x497140 with no skirmish test [H]): in the campaign
 // station battle a BattleAi (no AI player: its facts only) finds the Empire's star base a builder of S10_Base_Upgrade, the
 // _Campaign row's type, and can build it now; S10_Tech_Upgrade (the Underworld row only) it cannot. The type's perceived
@@ -3367,7 +3399,6 @@ void test_campaign_ai_build_facts() {
     }
     CHECK(asked);
 }
-#endif
 
 // #222 (legacy docs/re/BKG1_RE_ANSWERS.md §7.3 [H]): the S10 space skirmish battle. At frame 2 the Empire orders
 // S10_Base_Upgrade (Tactical_Build_Cost_Multiplayer 100, 30 frames) at its star base and cancels it at frame 17, mid-build.
@@ -3375,7 +3406,6 @@ void test_campaign_ai_build_facts() {
 // cancel 0x498820 refunds 0x499000's paid fraction clamp(1 - remaining / total, 0, 1) x 100. As a human the enqueue
 // charges 100 and the cancel refunds all of it. Both refunds go through the battle's notify hook (0x498820 calls
 // Add_Credits with the AI notify on, legacy docs/re/A2K_T10_CREDIT_NOTIFY_RE.md Q3); the human's charge does not (0x496a20).
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 // #822: an AI order issuer with no follows, cap or statistics (the Production order reads none of them).
 struct NoFollowIssuer final : AiOrderIssuer {
     void follow_drop(const std::vector<objects::ObjectId>&) override {}
@@ -3386,7 +3416,6 @@ struct NoFollowIssuer final : AiOrderIssuer {
     void stale_target() override {}
     void order_refused(objects::ObjectId) override {}
 };
-#endif
 
 void test_production_cancel_refund(bool ai) {
     auto d = make_data({.prod = true});
@@ -3414,15 +3443,10 @@ void test_production_cancel_refund(bool ai) {
     if (!uf.empty()) CHECK(gs->move_fleet(1, uf[0], 1) == commands::RejectReason::None);
     const uint32_t base1 = type_of(*d, "S10_Star_Base_1"), up = type_of(*d, "S10_Base_Upgrade");
     auto order = [&](TacticalBattle& b, TacticalMode& tm, const commands::EventData& ev) {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
         if (ai) {  // #822: the battle AI's order entry (ai_order: Production with ai = true)
             NoFollowIssuer issuer;
             return b.ai_order(tm, 0, ev, issuer, host.random().synced());
         }
-#else
-        (void)b;
-        (void)tm;
-#endif
         return host.execute_direct(0, commands::CommandSource::Player, ev);
     };
     objects::ObjectId station = objects::kNoObjectId;
@@ -4082,6 +4106,86 @@ void test_oi_objects_scheduling() {
 }
 // --- end OI objects ---
 
+void test_catalog_weapon_damage() {
+    namespace tc = tactical::combat;
+    struct Scale final : tc::CombatHooks {
+        bool fire_gate(tc::ObjectId, const tc::HardpointDesc* hp, int32_t&, float& damage) override {
+            if (!hp || hp->name_crc != name_crc("HP_Test")) return false;
+            damage = 2.0f;
+            return true;
+        }
+    };
+    const auto run = [](const std::string& value, float expected) {
+        WorldPatches patches;
+        patches.hardpoints = [&](std::string xml) {
+            const std::string field = value.empty() ? "" : "<Projectile_Damage>" + value + "</Projectile_Damage>";
+            xml.insert(xml.rfind("</HardPoints>"),
+                       "<HardPoint Name=\"HP_Test\"><Variant_Of_Existing_Type>HP_S10_Laser_A</Variant_Of_Existing_Type>" +
+                           field + "<Damage_Type>Damage_Laser</Damage_Type></HardPoint>");
+            return xml;
+        };
+        patches.types = [](std::string xml) {
+            const std::string guns = "HP_S10_Laser_A, HP_S10_Laser_B";
+            xml.replace(xml.find(guns), guns.size(), "HP_Test, HP_S10_Laser_B");
+            xml.insert(xml.find("</Projectile>"), "<Behavior>PROJECTILE</Behavior><Max_Rate_Of_Turn>4</Max_Rate_Of_Turn>");
+            xml.insert(xml.find("</Projectile>") + std::string("</Projectile>").size(),
+                       "<Projectile Name=\"HP_Derived\"><Variant_Of_Existing_Type>S10_Laser_Proj</Variant_Of_Existing_Type></Projectile>"
+                       "<Projectile Name=\"HP_Land\"><LandBehavior>PROJECTILE</LandBehavior></Projectile>");
+            xml.insert(xml.find("</Projectile>"), "<Max_Secs_For_AE_Delayed_Damage>0</Max_Secs_For_AE_Delayed_Damage>"
+                                                 "<Max_Secs_For_AE_Delayed_Damage>0.75</Max_Secs_For_AE_Delayed_Damage>");
+            return xml;
+        };
+        const auto d = make_data({}, patches);
+        std::vector<uint32_t> idx;
+        const BattleTables bt = d->catalog->build_battle({type_of(*d, "S10_Frigate")}, idx);
+        const auto& guns = bt.combat.units[idx[0]].hardpoints;
+        CHECK(guns.size() == 2);
+        if (guns.size() != 2) return;
+        const auto& hp = bt.combat.hardpoints[guns.front()];
+        const auto derived = d->catalog->projectile_desc(type_of(*d, "HP_Derived"));
+        CHECK(derived.generic_projectile && derived.max_rate_of_turn == 4.0f);
+        CHECK(!d->catalog->projectile_desc(type_of(*d, "HP_Land")).generic_projectile);
+        CHECK(hp.projectile >= 0);
+        if (hp.projectile < 0) return;
+        CHECK(bt.combat.projectiles[static_cast<size_t>(hp.projectile)].blast.max_delay_secs == 0.75f);
+        CHECK(d->catalog->projectile_desc(type_of(*d, "S10_Blaster_Proj")).blast.max_delay_secs == 0.0f);
+        CHECK(hp.projectile_damage == expected && hp.damage_type == bt.combat.damage.damage_index("Damage_Laser"));
+        tc::CombatConfig cfg;
+        cfg.mode = tc::GameMode::Space;
+        cfg.opportunity_fire = false;
+        Scale scale;
+        tc::CombatSystem cs(bt.combat, cfg, std::vector<tc::PlayerInfo>(2));
+        cs.set_hooks(&scale);
+        tactical::TreeSet trees(2);
+        SimRng rng(26);
+        for (int owner = 0; owner < 2; ++owner) {
+            tc::UnitSpawn unit;
+            unit.id = static_cast<tc::ObjectId>(owner + 1);
+            unit.desc = idx[0];
+            unit.owner = owner;
+            unit.position.x = owner == 0 ? 0.0f : 600.0f;
+            unit.facing = {1.0f, 0.0f, 0.0f};
+            CHECK(cs.add_unit(unit, 1, rng));
+            tactical::TreeMembership m;
+            m.owner = owner;
+            const float x = unit.position.x;
+            CHECK(trees.add(static_cast<tactical::EntityHandle>(unit.id), {{x - 60, -60, -60}, {x + 60, 60, 60}}, 1u, m));
+        }
+        cs.order_attack(1, 2);
+        for (uint32_t f = 1; f <= 180 && cs.projectile_count() == 0; ++f) cs.tick(f, trees, rng, serial_for);
+        CHECK(cs.projectile_count() > 0);
+        if (cs.projectile_count()) {
+            const auto shot = cs.projectile(0);
+            CHECK(shot.shooter == 1 && shot.target == 2);
+            CHECK(shot.damage == 2.0f * (expected > 0.0f ? expected : 150.0f));
+        }
+    };
+    run("4.25", 4.25f);
+    run("0", 0.0f);
+    run("-2", -2.0f);
+    run("", 0.0f);
+}
+
 // S8 t10 follow-up (LOB_SOLVER §3.5 "MARKER removal", ABILITIES_HARDPOINTS §2.9): command 57 (special ability with a
 // Dummy_Barrage_Target at a ground point) with PLACE_REMOTE_BOMB. The marker has no lifetime: it stays after the apply
 // consumed the pending ability, while the thrower waits for its toss (the [port] cleanup of other markers would drop it
@@ -4285,10 +4389,8 @@ void test_battle_preload_gaps() {
         tm_base.primary().bind_sync_rng(&random.synced());
         auto& tm = static_cast<TacticalMode&>(tm_base);
         TacticalBattle battle(cat, gs, d->crules, req, BattleConfig{}, pf);
-#ifdef ALAMO_SIM_HAVE_ANIM
         SimAnimation anim(d->types, cf);
         battle.set_animation(&anim);
-#endif
         battle.setup(tm, space_map(), random.synced(), 4, pf);
 
         Snapshot snap;
@@ -4302,10 +4404,8 @@ void test_battle_preload_gaps() {
             for (const uint32_t sec : {tFrigClone, tBreakoff, tDebrisFX, tOwnDeathFX, tCloneEndFX, tHpExpl, tPingProp, tLureFX})
                 CHECK(cat.avoid_model(sec, true) != nullptr);
 #endif
-#ifdef ALAMO_SIM_HAVE_ANIM
             for (const uint32_t sec : {tFrigClone, tBreakoff, tDebrisFX, tOwnDeathFX, tCloneEndFX, tHpExpl, tPingProp, tLureFX})
                 CHECK(anim.model_for(static_cast<objects::TypeIndex>(sec), ModeKind::Space) != nullptr);
-#endif
             CHECK(cf.reads() == 0u);
         }
 
@@ -4325,10 +4425,8 @@ void test_battle_preload_gaps() {
             CHECK(cat.avoid_model(tScriptShip, true) != nullptr);
             CHECK(cat.avoid_model(tScriptClone, true) != nullptr);
 #endif
-#ifdef ALAMO_SIM_HAVE_ANIM
             CHECK(anim.model_for(static_cast<objects::TypeIndex>(tScriptShip), ModeKind::Space) != nullptr);
             CHECK(anim.model_for(static_cast<objects::TypeIndex>(tScriptClone), ModeKind::Space) != nullptr);
-#endif
             CHECK(cf.reads() == 0u);
         }
 
@@ -4723,8 +4821,6 @@ void test_service_modes(const Data& d, bool land) {
     }
 }
 
-}  // namespace
-
 
 // galab t03 (GALAB_ABILITIES_RE §4.3): the planet-bonus upgrade objects at the start of a campaign battle. B (Empire) holds
 // two Galaxy_Wide_Upgrade bonuses (an Empire upgrade, an Underworld one); C (Underworld) holds an Underworld upgrade and its
@@ -5027,7 +5123,7 @@ FlagshipRun flagship_run(const Data& d, const FlagshipCase& k) {
             out.stale_refused = !b->read_part(TacticalBattle::SavePart::State, rs);
             out.stale_refused = out.stale_refused && warnings.size() == 1 && warnings[0].find("battle.state") != std::string::npos &&
                                 warnings[0].find("save version 34;") != std::string::npos &&
-                                warnings[0].find("reads only version 36") != std::string::npos;
+                                warnings[0].find("reads only version 38") != std::string::npos;
             // #961: the module parts read only version 3 (1 and 2 were read before): each part stamped with them is refused
             // before anything is read, and the warning names the part's chunk and the version.
             out.parts_old_refused = true;
@@ -5188,10 +5284,123 @@ void test_flagship_contents() {
     g_temp_prefix = prefix;
 }
 
-int main(int argc, char** argv) {
+// #2147 (0x2bd500, 0x2a00b0, 0x2bf2d0 [H]): the Underworld fleet that attacks S10_B carries three companies of two troopers
+// and an ace with a ship of his own. Its cap is 2, so two companies start and the third waits in the reserve. Each flies as
+// one ferry (no population at the start) and the ace's ship (2). The first company loses both ships: it is gone and a
+// loss. The second loses its ferry: only the ace is left of it. The third is called in and lives.
+namespace {
+std::string ferry_types(std::string t) {
+    const std::string dmg = "<Projectile_Damage>150</Projectile_Damage>";  // nobody dies but by the test
+    if (const size_t q = t.find(dmg); q != std::string::npos) t.replace(q, dmg.size(), "<Projectile_Damage>0</Projectile_Damage>");
+    if (const size_t p = t.find("</S10>"); p != std::string::npos)
+        t.insert(p, " <TransportUnit Name=\"S10_Ferry\"><Variant_Of_Existing_Type>S10_Corvette</Variant_Of_Existing_Type>"
+                    "<Behavior>SELECTABLE, TRANSPORT</Behavior><CategoryMask>Transport</CategoryMask><Population_Value>0</Population_Value></TransportUnit>\n"
+                    " <SpaceUnit Name=\"S10_Ace_Ship\"><Variant_Of_Existing_Type>S10_Corvette</Variant_Of_Existing_Type>"
+                    "<Population_Value>2</Population_Value></SpaceUnit>\n"
+                    " <GroundInfantry Name=\"S10_Ace\"><Variant_Of_Existing_Type>S10_Trooper</Variant_Of_Existing_Type>"
+                    "<Unique_Space_Unit>S10_Ace_Ship</Unique_Space_Unit></GroundInfantry>\n"
+                    " <GroundCompany Name=\"S10_Riders\"><Company_Units>S10_Trooper, S10_Trooper, S10_Ace</Company_Units>"
+                    "<Company_Transport_Unit>S10_Ferry</Company_Transport_Unit><Hyperspace>Yes</Hyperspace>"
+                    "<Hyperspace_Speed>1.5</Hyperspace_Speed><Population_Value>3</Population_Value></GroundCompany>\n");
+    return t;
+}
+}  // namespace
+
+void test_companies_fly_as_transports() {
+    const char* prefix = g_temp_prefix;
+    g_temp_prefix = "alamo_sim_battle_tests_ferry";
+    {
+        auto d = make_data({}, {.types = ferry_types});
+        const uint32_t ferry = type_of(*d, "S10_Ferry"), ship = type_of(*d, "S10_Ace_Ship"), ace = type_of(*d, "S10_Ace"),
+                       trooper = type_of(*d, "S10_Trooper"), riders = type_of(*d, "S10_Riders");
+        d->crules.factions[d->rules.find_faction("Underworld")].space_unit_cap = 2.0f;
+        jobs::JobSystem js(jobs::JobSystemConfig{0});
+        SimConfig cfg = campaign_sim_config();
+        SimHost host(d->types, js, cfg);
+        galactic::GalacticSim* gs = host.start_galactic(d->rules, make_setup(*d, false));
+        CHECK(gs != nullptr);
+        if (!gs) return;
+        CampaignBattleOptions opt;
+        opt.conflict.human_choice = galactic::BattleChoice::Fight;
+        opt.battle.max_frames = 600;
+        CampaignBattles battles(host, d->crules, *d->catalog, load_space_b, opt);
+        std::vector<std::string> diag;
+        CHECK(battles.attach(&diag));
+        std::vector<objects::ObjectHandle> company;
+        for (int i = 0; i < 3; ++i) company.push_back(gs->spawn_unit(1, 2, riders));
+        CHECK(gs->launch_units(1, 2, company) == commands::RejectReason::None);
+        const std::vector<uint32_t> fleet = gs->fleets_at(2, 1);
+        CHECK(fleet.size() == 1 && gs->move_fleet(1, fleet.front(), 1) == commands::RejectReason::None);
+        const auto ships_of = [&](TacticalMode& tm, objects::ObjectHandle c) {  // {ferry, ace's ship}, null when missing
+            std::array<objects::ObjectHandle, 2> out{};
+            const objects::ObjectStore& st = tm.primary();
+            for (const objects::ObjectHandle o : st.all_objects())
+                if (st.alive(o) && st.parent_mode_id(o) == gs->store().id(c)) {
+                    const auto t = static_cast<uint32_t>(st.type(o));
+                    CHECK(t == ferry || t == ship);
+                    out[t == ferry ? 0 : 1] = o;
+                }
+            return out;
+        };
+        bool fought = false, back = false, killed = false;
+        for (uint64_t t = 0; t < 30000 && !back; ++t) {
+            host.tick_once();
+            back = fought && host.modes().depth() == 1;
+            TacticalBattle* b = battles.battle();
+            TacticalMode* tm = host.tactical();
+            if (back || !b || !tm || b->frame() < 1) continue;
+            const objects::ObjectStore& st = tm->primary();
+            if (!fought) {
+                fought = true;
+                for (const objects::ObjectHandle o : st.all_objects())
+                    CHECK(static_cast<uint32_t>(st.type(o)) != trooper && static_cast<uint32_t>(st.type(o)) != ace);
+                for (size_t i = 0; i < 2; ++i) CHECK(st.alive(ships_of(*tm, company[i])[0]) && st.alive(ships_of(*tm, company[i])[1]));
+                CHECK(!st.alive(ships_of(*tm, company[2])[0]));
+                float ships = 0.0f;  // the plain ships' share of the cap: 2
+                for (const objects::ObjectHandle o : st.all_objects())
+                    if (st.alive(o) && st.owner(o) == 1 && static_cast<uint32_t>(st.type(o)) != ferry && static_cast<uint32_t>(st.type(o)) < d->crules.types.size())
+                        ships += static_cast<float>(d->crules.type(static_cast<uint32_t>(st.type(o))).population);
+                CHECK(ships == 6.0f && b->population_used(1) == ships);
+                size_t waiting = 0;
+                for (const TacticalBattle::Reserve& r : b->reserves(1))
+                    if (r.type == riders) {
+                        ++waiting;
+                        CHECK(r.population == 3.0f && r.units == 2);
+                    }
+                CHECK(waiting == 1);
+                SimRng rng(1u);
+                CHECK(b->order_reinforce(*tm, 1, gs->store().id(company[2]), 1000.0f, 1000.0f, rng, true) == commands::RejectReason::None);
+                CHECK(st.alive(ships_of(*tm, company[2])[0]) && st.alive(ships_of(*tm, company[2])[1]));
+                CHECK(b->population_used(1) == 8.0f);
+            }
+            if (!killed && b->frame() >= 20) {
+                killed = true;
+                const auto first = ships_of(*tm, company[0]), second = ships_of(*tm, company[1]);
+                std::vector<objects::ObjectId> ids;
+                for (const objects::ObjectHandle o : {first[0], first[1], second[0]}) ids.push_back(st.id(o));
+                for (const objects::ObjectId id : ids) TacticalBattleTestAccess::kill(*b, *tm, id);
+            }
+        }
+        CHECK(fought && killed && back);
+        CHECK(!gs->store().alive(company[0]) && gs->store().alive(company[1]) && gs->store().alive(company[2]));
+        const std::vector<uint32_t>* left = gs->company_survivors(company[1]);
+        CHECK(left && *left == std::vector<uint32_t>{ace});
+        CHECK(!gs->company_survivors(company[2]));
+        size_t losses = 0;
+        for (const BattleHostState::RemovalRecord& r : battles.last_battle_losses()) {
+            CHECK(r.object_type != ferry);
+            losses += r.object_type == riders ? 1u : 0u;
+        }
+        CHECK(losses == 1);
+    }
+    g_temp_prefix = prefix;
+}
+
+}  // namespace
+
+ALAMO_TEST_MAIN_ARGS("alamo_sim_battle_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_battle_tests";
-    test_battle_writeback();
     std::string service_modes;  // --service-modes space|land: only the SP5 services-graph check of that battle
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--service-modes" && i + 1 < argc) service_modes = argv[++i];
@@ -5224,119 +5433,123 @@ int main(int argc, char** argv) {
         std::printf("alamo_sim_battle_tests --service-modes %s: all passed\n", service_modes.c_str());
         return 0;
     }
-    test_valid_target();
-    auto d = make_data();
-    std::printf("space battle\n");
-    test_space_battle(*d);
-    {
-        std::vector<uint32_t> index;
-        const auto tables = d->catalog->build_battle({type_of(*d, "S10_Frigate")}, index);
-        CHECK(tables.hardpoint_effects.size() == 2);
-        // The second hardpoint inherits the event from the first.
-        for (const auto& hp : tables.hardpoint_effects) CHECK(hp.fire_sfx == "Laser_Fire");
+    if (::alamo::test::run_synthetic_part()) {
+        test_valid_target();
+        test_battle_writeback();
+        auto d = make_data();
+        std::printf("space battle\n");
+        test_space_battle(*d);
+        {
+            std::vector<uint32_t> index;
+            const auto tables = d->catalog->build_battle({type_of(*d, "S10_Frigate")}, index);
+            CHECK(tables.hardpoint_effects.size() == 2);
+            // The second hardpoint inherits the event from the first.
+            for (const auto& hp : tables.hardpoint_effects) CHECK(hp.fire_sfx == "Laser_Fire");
+        }
+        std::printf("land battle\n");
+        test_land_battle(*d);
+        // SP5 services graph: its own ctest entries (--service-modes space / land), see test_service_modes.
+        std::printf("retreat\n");
+        test_retreat(*d);
+        std::printf("auto-resolve only\n");
+        test_auto_only(*d);
+        std::printf("galab: planet-bonus upgrade objects at a campaign battle's start\n");
+        test_galactic_upgrade_spawns();
+        std::printf("#754: Attach_To_Flagship_During_Space_Battle fleet contents ride in the fleet lead (flag off / on)\n");
+        test_flagship_contents();
+        std::printf("#2147: ground companies fly in a space battle as transports\n");
+        test_companies_fly_as_transports();
+        std::printf("corruption upgrade spawns (#68)\n");
+        test_corruption_upgrade_spawns();
+        std::printf("human orders + order queue (integration fixes, [port: Gabriel])\n");
+        test_orders_and_queue(*d);
+        std::printf("fog of war battles\n");
+        {
+            auto dfog = make_data({.fog = true});
+            test_fog_battle(*dfog);
+        }
+        std::printf("fog of war: Battlefield_Modifier reveal multiplier (FOW t01)\n");
+        {
+            auto dbm = make_data({.fog = true, .fog_bm = true});
+            test_fog_bm_battle(*dbm);
+        }
+        std::printf("fog of war: land setup phase manager (FOWF t05)\n");
+        {
+            auto dsetup = make_data({.fog_setup = true});
+            test_fog_setup_battle(*dsetup);
+        }
+        std::printf("anim battles (R3: flinch, death clips, corpses)\n");
+        test_anim_battles();
+        std::printf("flinch intensity: projectile and explosion weights (#362)\n");
+        test_flinch_intensity();
+        std::printf("death clone removal, headless and with the anim service (refixf t04)\n");
+        test_death_clone_removal();
+        std::printf("s78k t05: slot 47 tests the clip before the draw (animation world)\n");
+        test_attack_idle_clip_order();
+        test_presence_idle();  // s78l t03
+        // #365: the tree-box query. Range 20 is below the closest trooper spacing (about 22) but within the spacing plus a
+        // trooper's box half-extent (6), so only box overlaps write records.
+        test_presence_idle(20.0f);
+        test_presence_idle(0.0f, 2.0f);  // #365: GameConstants Unit_Presence_Relaxation_Time (2 s = 60 frames, not the 5 s default)
+        std::printf("black market gate (P4 tactical)\n");
+        test_black_market_battle();
+        std::printf("battle host BT pass: land split, HIJACK reserve, ResumeGame, map picker\n");
+        test_bt_pass(*d);
+        std::printf("S10 map owners: faction lookup, Hostile natives, attacker landing point [probe 2026-10-29]\n");
+        {
+            auto dmo = make_data({.s4 = true}, {.types = decoration_types});
+            test_map_owners(*dmo);
+            test_skirmish_decorations(*dmo, true);
+            test_skirmish_decorations(*dmo, false);
+            test_campaign_hostile(*dmo);
+            std::printf("ccpgt t02: Capture Control Points (0x15 domination timer)\n");
+            test_control_point_domination(*dmo, true);
+            test_control_point_domination(*dmo, false);
+            test_capture_streams(*dmo);  // #128 t02
+        }
+        std::printf("skirmish station production: Production at the star base, upgrade object, station upgrade\n");
+        test_station_production();
+        test_station_production(1.5f);  // Easy AI build time
+        test_campaign_station_production(false);  // #660
+        test_campaign_station_production(true);
+        test_campaign_station_production(false, true);
+        test_production_check_rest();  // #663
+        test_campaign_upgrade_persist(false);  // #661
+        test_campaign_upgrade_persist(true);
+        test_campaign_ai_build_facts();  // #662
+        std::printf("#222: tactical production cancel refunds (AI: progress x cost; human: the charged cost)\n");
+        test_production_cancel_refund(true);  // the battle AI's order entry
+        test_production_cancel_refund(false);
+        std::printf("mcx4 t04: tactical production queues and the skirmish tech upgrade\n");
+        test_tactical_tech_upgrade();
+        test_battle_dropping_presentation();  // #50 t09
+        test_skirmish_redelivery();      // skm1 t07
+        test_skirmish_garrison_upgrade();  // tru3 t05
+        test_standin_slots();            // aitac t08
+        test_land_upgrade_production_done();  // s78n t20 step 5
+        std::printf("cu8g t05: Battlefield_Modifier gates at the battle (skirmish vs campaign, empty list, apply / remove / reverse)\n");
+        test_battlefield_modifier_gates();
+        std::printf("a1g t04 follow-up: land company drop layout, oriented boxes, reinforcement radii\n");
+        test_land_drop_rules();
+        std::printf("S8 t02 / S7 t13: obstacle footprints follow their objects (land stamps, space static entries)\n");
+        test_runtime_obstacles(false);
+        for (const bool teams : {false, true}) test_remote_bomb_marker(teams);  // S8 t10 follow-up, #2118
+        test_catalog_weapon_damage();
+        test_turret_bone_tables();
+        test_battle_preload_gaps();
+        test_runtime_obstacles(true);
+        std::printf("t41: the final tick's deaths are in the battle's loss records\n");
+        test_final_tick_losses(*d);
+        std::printf("#733: hit particles attached to their victim (Particle_Attach_To_Collision) and turned to the hit normal\n");
+        test_hit_particles();
+        std::printf("story t06: tactical victory monitor (hold, queued tests, ENABLE_VICTORY, VICTORY reward)\n");
+        test_victory_monitor(*d);
+        std::printf("OI objects: behaviour Initialise draws + scheduling\n");  // OI objects
+        test_oi_objects_scheduling();
     }
-    std::printf("land battle\n");
-    test_land_battle(*d);
-    // SP5 services graph: its own ctest entries (--service-modes space / land), see test_service_modes.
-    std::printf("retreat\n");
-    test_retreat(*d);
-    std::printf("auto-resolve only\n");
-    test_auto_only(*d);
-    std::printf("galab: planet-bonus upgrade objects at a campaign battle's start\n");
-    test_galactic_upgrade_spawns();
-    std::printf("#754: Attach_To_Flagship_During_Space_Battle fleet contents ride in the fleet lead (flag off / on)\n");
-    test_flagship_contents();
-    std::printf("corruption upgrade spawns (#68)\n");
-    test_corruption_upgrade_spawns();
-    std::printf("human orders + order queue (integration fixes, [port: Gabriel])\n");
-    test_orders_and_queue(*d);
-    std::printf("fog of war battles\n");
-    {
-        auto dfog = make_data({.fog = true});
-        test_fog_battle(*dfog);
+    if (::alamo::test::run_retail_part()) {
+        test_foc();
     }
-    std::printf("fog of war: Battlefield_Modifier reveal multiplier (FOW t01)\n");
-    {
-        auto dbm = make_data({.fog = true, .fog_bm = true});
-        test_fog_bm_battle(*dbm);
-    }
-    std::printf("fog of war: land setup phase manager (FOWF t05)\n");
-    {
-        auto dsetup = make_data({.fog_setup = true});
-        test_fog_setup_battle(*dsetup);
-    }
-#ifdef ALAMO_SIM_HAVE_ANIM
-    std::printf("anim battles (R3: flinch, death clips, corpses)\n");
-    test_anim_battles();
-    std::printf("flinch intensity: projectile and explosion weights (#362)\n");
-    test_flinch_intensity();
-    std::printf("death clone removal, headless and with the anim service (refixf t04)\n");
-    test_death_clone_removal();
-    std::printf("s78k t05: slot 47 tests the clip before the draw (animation world)\n");
-    test_attack_idle_clip_order();
-    test_presence_idle();  // s78l t03
-    // #365: the tree-box query. Range 20 is below the closest trooper spacing (about 22) but within the spacing plus a
-    // trooper's box half-extent (6), so only box overlaps write records.
-    test_presence_idle(20.0f);
-    test_presence_idle(0.0f, 2.0f);  // #365: GameConstants Unit_Presence_Relaxation_Time (2 s = 60 frames, not the 5 s default)
-#endif
-    std::printf("black market gate (P4 tactical)\n");
-    test_black_market_battle();
-    std::printf("battle host BT pass: land split, HIJACK reserve, ResumeGame, map picker\n");
-    test_bt_pass(*d);
-    std::printf("S10 map owners: faction lookup, Hostile natives, attacker landing point [probe 2026-10-29]\n");
-    {
-        auto dmo = make_data({.s4 = true});
-        test_map_owners(*dmo);
-        test_campaign_hostile(*dmo);
-        std::printf("ccpgt t02: Capture Control Points (0x15 domination timer)\n");
-        test_control_point_domination(*dmo, true);
-        test_control_point_domination(*dmo, false);
-        test_capture_streams(*dmo);  // #128 t02
-    }
-    std::printf("skirmish station production: Production at the star base, upgrade object, station upgrade\n");
-    test_station_production();
-    test_station_production(1.5f);  // Easy AI build time
-    test_campaign_station_production(false);  // #660
-    test_campaign_station_production(true);
-    test_campaign_station_production(false, true);
-    test_production_check_rest();  // #663
-    test_campaign_upgrade_persist(false);  // #661
-    test_campaign_upgrade_persist(true);
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
-    test_campaign_ai_build_facts();  // #662
-#endif
-    std::printf("#222: tactical production cancel refunds (AI: progress x cost; human: the charged cost)\n");
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
-    test_production_cancel_refund(true);  // the battle AI's order entry
-#endif
-    test_production_cancel_refund(false);
-    std::printf("mcx4 t04: tactical production queues and the skirmish tech upgrade\n");
-    test_tactical_tech_upgrade();
-    test_battle_dropping_presentation();  // #50 t09
-    test_skirmish_redelivery();      // skm1 t07
-    test_skirmish_garrison_upgrade();  // tru3 t05
-    test_standin_slots();            // aitac t08
-    test_land_upgrade_production_done();  // s78n t20 step 5
-    std::printf("cu8g t05: Battlefield_Modifier gates at the battle (skirmish vs campaign, empty list, apply / remove / reverse)\n");
-    test_battlefield_modifier_gates();
-    std::printf("a1g t04 follow-up: land company drop layout, oriented boxes, reinforcement radii\n");
-    test_land_drop_rules();
-    std::printf("S8 t02 / S7 t13: obstacle footprints follow their objects (land stamps, space static entries)\n");
-    test_runtime_obstacles(false);
-    for (const bool teams : {false, true}) test_remote_bomb_marker(teams);  // S8 t10 follow-up, #2118
-    test_turret_bone_tables();
-    test_battle_preload_gaps();
-    test_runtime_obstacles(true);
-    std::printf("t41: the final tick's deaths are in the battle's loss records\n");
-    test_final_tick_losses(*d);
-    std::printf("#733: hit particles attached to their victim (Particle_Attach_To_Collision) and turned to the hit normal\n");
-    test_hit_particles();
-    std::printf("story t06: tactical victory monitor (hold, queued tests, ENABLE_VICTORY, VICTORY reward)\n");
-    test_victory_monitor(*d);
-    std::printf("OI objects: behaviour Initialise draws + scheduling\n");  // OI objects
-    test_oi_objects_scheduling();
-    test_foc();
     if (g_fail) {
         std::printf("%d check(s) FAILED\n", g_fail);
         return 1;

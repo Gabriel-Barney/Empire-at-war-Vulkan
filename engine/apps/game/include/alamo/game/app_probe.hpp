@@ -28,6 +28,7 @@
 #include "alamo/ui/targeting.hpp"
 #include "alamo/game/script_driver.hpp"
 #include "alamo/game/screen_flow.hpp"
+#include "alamo/game/story_present.hpp"
 #include "alamo/ui/camera.hpp"
 #include "alamo/ui/galactic_hud.hpp"
 #include "alamo/ui/load_screen.hpp"
@@ -92,6 +93,7 @@ struct DrawnPlanet {
     alamo::objects::TypeIndex type;
     alamo::Vec3 position;
     bool fogged;
+    bool own_fleet;  // one of the local player's fleets orbits it
 };
 
 struct ProbeDrawStats {
@@ -152,12 +154,18 @@ public:
     virtual const alamo::ui::EncyclopediaPanel& encyclopedia() const = 0;
     virtual uint64_t encyclopedia_shown() const = 0;                   // encyclopedia pop-ups shown so far
     virtual const std::vector<alamo::ui::GalacticScreenText>& screen_text() const = 0;  // this frame's galactic text feed
+    virtual alamo::game::StoryPresenter& story_presenter() = 0;                         // the story's text lines, on any screen
     virtual size_t display_mode_count() const = 0;
     virtual uint64_t holocron_updates() const = 0;
     virtual size_t holocron_chapters() const = 0;  // story chapters the holocron lists
     virtual bool market_open() const = 0;          // the black market panel
     // Front-end and info-screen actions, as their buttons do them.
     virtual void menu_action(const alamo::ui::MenuAction& action) = 0;
+#ifdef ALAMO_DEV_TOOLS
+    virtual bool ab_start_session(const alamo::game::SessionChoice& choice, const std::string& environment) = 0;
+    virtual bool ab_load_save(const std::string& path) = 0;
+    virtual bool ab_console(const std::string& command) = 0;
+#endif
     virtual bool show_battle_end(const alamo::ui::BattleEndInfo& info) = 0;  // false: the dialog is missing
     virtual void open_holocron(alamo::ui::InfoPage page) = 0;
     virtual void open_story_summary() = 0;

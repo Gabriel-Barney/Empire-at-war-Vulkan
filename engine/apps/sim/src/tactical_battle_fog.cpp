@@ -6,15 +6,15 @@
 #include <algorithm>
 #include <cmath>
 
-#include "alamo/core/ascii.hpp"
 #include "alamo/core/dmath.hpp"
+#include "alamo/galactic/campaign.hpp"
 
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
 
-#ifdef ALAMO_LUA_HAVE_FOG
 #include "alamo/lua/fog_bridge.hpp"  // bind_script_fog
-#endif
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 
@@ -79,13 +79,7 @@ void TacticalBattle::fog_begin(TacticalMode& mode, uint32_t players) {
     fog_state_.enabled = true;
     // the setup reveal's "powered" = the target player's base power (TACTICAL_GAPS §7.3, Base_Power_Ability).
     fog_state_.system.set_base_power([this](int32_t player) { return combat_ && combat_->has_base_power(player); });
-    // fog follow-up (S9): Force Sight channelling = Reveal_All for the owner, undone at its end (FOG_OF_WAR §3.3).
     fog_state_.pings.clear();
-    abilities_->set_fog_reveal_all([this](int32_t player, bool on) {
-        if (!fog_state_.enabled) return;
-        if (on) fog_state_.system.reveal_all(player);
-        else fog_state_.system.undo_reveal_all(player);
-    });
 }
 
 void TacticalBattle::fog_after_deploy(TacticalMode& mode) {
@@ -147,7 +141,7 @@ fw::FogObject TacticalBattle::fog_object_of(const objects::ObjectStore& store, o
     // [port] Without model data for the type (no model files, synthetic data): the mode's per-type half extent around the
     // position, as before.
     if (fog_state_.mode) {
-        const TacticalMode::ModelRef m = fog_state_.mode->model_ref(t, true);
+        const TacticalMode::ModelRef& m = fog_state_.mode->model_ref(t, true);
         if (m.known) {
             o.has_model = m.model != nullptr;
             if (m.model) {
@@ -192,11 +186,11 @@ void TacticalBattle::fog_footprint_samples(const objects::ObjectStore& store, ob
         if (!squad.empty()) tactical::abilities::squad_joint_half_extents(squad, jiggle, hx, hy);
     } else {
         if (!(ex > 0.0f) || !(ey > 0.0f)) {
-            if (catalog_->files() && ascii_trim(types.get(t, space_ ? objects::tags::Space_Model_Name : objects::tags::Land_Model_Name)).empty()) {
+            if (catalog_->files() && !types.has_model(t, space_ ? objects::ModeKind::Space : objects::ModeKind::Land)) {
                 hx = hy = 0.0f;  // no model for the mode (0x3729f0 null)
             } else {
                 float mx = 0.0f, my = 0.0f;
-                const TacticalMode::ModelRef m = fog_state_.mode->model_ref(t, false);
+                const TacticalMode::ModelRef& m = fog_state_.mode->model_ref(t, false);
                 if (m.known) {
                     if (m.model) {
                         mx = std::fabs(m.model->bound_h.x);
@@ -376,11 +370,7 @@ bool TacticalBattle::fog_point_fogged(int32_t player, float x, float y, bool for
 }
 
 // the story VMs' fog handle and Reward_Enable_FOW (TacticalBattle::fog() is read-only).
-#ifdef ALAMO_LUA_HAVE_FOG
 void TacticalBattle::bind_script_fog(lua::FogScriptHooks& out) { out.fog = fog_rw(); }
-#else
-void TacticalBattle::bind_script_fog(lua::FogScriptHooks&) {}
-#endif
 
 bool TacticalBattle::fog_reward_enable(bool has_param, int32_t value) {
     fw::FogOfWar* f = fog_rw();

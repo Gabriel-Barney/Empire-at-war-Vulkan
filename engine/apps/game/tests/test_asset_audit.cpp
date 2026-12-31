@@ -12,6 +12,8 @@
 
 #include "alamo/game/asset_audit.hpp"
 #include "alamo/game/mod_check.hpp"
+#include "alamo/terrain/ted.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/vfs/vfs.hpp"
 
@@ -90,6 +92,20 @@ void test_bytes() {
     CHECK(alamo::game::audit_asset_bytes("model", model(true), false, &rule, &eq) == 0 && rule.empty() && !eq);
     CHECK(alamo::game::audit_asset_bytes("model", model(false), false, &rule, &eq) == 2 && eq);
     CHECK(rule.find("connections") != std::string::npos && rule.find("MCX2_T02") != std::string::npos);
+    const auto make_effect = [](const Bytes& nested) {
+        const Bytes part = cat({chunk(0, {1}, false), chunk(1, nested, true)});
+        const Bytes emitter = chunk(0x1540, cat({chunk(0, str("blue"), false), chunk(1, part, true),
+            chunk(2, part, true), chunk(3, part, true), chunk(4, part, true), chunk(5, part, true)}), true);
+        return chunk(0x1500, cat({chunk(0, str("effect"), false), chunk(1, {0}, false),
+                                  chunk(2, {1}, false), chunk(0x1520, emitter, true)}), true);
+    };
+    const Bytes effect = make_effect(chunk(0, chunk(1, {}, false), true));
+    CHECK(alamo::game::audit_asset_bytes("model", effect, false, &rule, &eq) == 2 && eq);
+    CHECK(rule.find("0x1500") != std::string::npos);
+    CHECK(alamo::game::audit_asset_bytes("model", make_effect({1, 2}), false, &rule, &eq) == 2 && !eq);
+    CHECK(alamo::game::audit_asset_bytes("model", make_effect(chunk(42, {}, false)), false, &rule, &eq) == 2 && !eq);
+    CHECK(alamo::game::audit_asset_bytes("model", cat({effect, {0}}), false, &rule, &eq) == 2 && !eq);
+    CHECK(alamo::game::audit_asset_bytes("model", chunk(0x1500, {1, 2}, true), false, &rule, &eq) == 2 && !eq);
     CHECK(alamo::game::audit_asset_bytes("texture", tga(), false, &rule, &eq) == 0);
     CHECK(alamo::game::audit_asset_bytes("texture", Bytes{'D', 'D', 'S', ' ', 1}, false, &rule, &eq) == 2 && !eq);
     CHECK(alamo::game::audit_asset_bytes("texture", Bytes{'8', 'B', 'P', 'S', 0, 1}, false, &rule, &eq) == 2 && eq);
@@ -99,6 +115,53 @@ void test_bytes() {
     CHECK(!alamo::game::asset_salvage_confirmed("texture: partial cubemap: 3 faces present, the others are black"));
     CHECK(!alamo::game::asset_salvage_confirmed("text_salvaged: DAT record 3 does not fit the file; kept 3 of 9 entries"));
     CHECK(alamo::game::audit_asset_bytes("animation", Bytes{}, false, &rule, &eq) == 2 && eq && rule.find("empty") != std::string::npos);
+}
+
+void test_map_masks() {
+    const fs::path root = fs::temp_directory_path() / "alamo_audit_map_masks";
+    const fs::path foc = root / "corruption", mod = root / "Mods" / "Masks";
+    const fs::path maps = "Data/Art/Maps";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    alamo::terrain::MapData map;
+    map.info.present = true;
+    map.info.format = 513;
+    map.info.map_type = 2;
+    map.info.counts[0] = 2;
+    const Bytes ted = alamo::terrain::write_ted(map);
+    // A complete 4x4 DXT1 image. Only one path masks an unreferenced base map.
+    Bytes dds;
+    for (uint32_t v : {0x20534444u, 124u, 0x1007u, 4u, 4u, 0u, 0u, 1u}) put32(dds, v);
+    dds.resize(76);
+    for (uint32_t v : {32u, 4u, 0x31545844u}) put32(dds, v);
+    dds.resize(108);
+    put32(dds, 0x1000);
+    dds.resize(136);
+    write(foc / maps / "_MP_SPACE_OLD.TED", ted);
+    write(foc / maps / "_MP_SPACE_BAD.TED", ted);
+    write(foc / maps / "_MP_SPACE_STORY.TED", ted);
+    write(mod / maps / "_MP_SPACE_STORY.TED", dds);
+    write(mod / "Data/Scripts/mission.lua", str("map = '_MP_SPACE_STORY'"));
+    write(mod / maps / "_MP_SPACE_OLD.TED", dds);
+    write(mod / "Data/XML/GameConstants.xml", str("<GameConstants><Quickmatch_Map_Exclusion_List>"
+          "_MP_SPACE_OLD.TED, _MP_SPACE_STORY.TED</Quickmatch_Map_Exclusion_List></GameConstants>"));
+    write(mod / maps / "_MP_SPACE_NEW.TED", dds);
+    dds.pop_back();
+    write(mod / maps / "_MP_SPACE_BAD.TED", dds);
+    std::string err;
+    const std::vector<std::string> args{"MODPATH=" + mod.string()};
+    auto v = alamo::vfs::mount_game(foc.string(), args, &err);
+    CHECK(v != nullptr);
+    if (!v) return;
+    alamo::game::AssetAuditOptions opt;
+    opt.cache_dir = root.string();
+    for (int pass = 0; pass < 2; ++pass) {
+        const auto audit = alamo::game::audit_mod_assets(*v, opt);
+        CHECK(audit.rejected_count == 4 && audit.retail_equivalent == 1);
+        const auto* old = find(audit.rejected, "_MP_SPACE_OLD.TED");
+        CHECK(old && old->retail_equivalent && old->rule.find("DDS") != std::string::npos);
+    }
+    fs::remove_all(root, ec);
 }
 
 void test_mod_folder() {
@@ -197,8 +260,9 @@ void test_mod_folder() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_asset_audit_tests") {
     test_bytes();
+    test_map_masks();
     test_mod_folder();
     std::printf("%s\n", g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;

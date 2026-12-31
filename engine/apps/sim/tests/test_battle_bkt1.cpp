@@ -26,6 +26,8 @@
 
 #include <cstring>
 #include <functional>
+#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/test/runner.hpp"
 
 namespace {
 
@@ -1288,7 +1290,6 @@ void test_locked_lead(const Data& d) {
     CHECK(waited && unlocked_replanned && unlock_frames <= 31);
 }
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 // ---- t02: the land guard follow -----------------------------------------------------------------------------------
 
 std::unique_ptr<BattleAi> guard_ai(TacticalBattle& b, TacticalMode& tm, ClashSession& s, const Data& d, ai::AiDefinitions& defs,
@@ -1759,7 +1760,6 @@ void test_guard_hidden_drop() {
     CHECK(ordered && arrived && stand_d >= 40.0f);
     CHECK(hidden_plan && dropped && drop_d < 40.0f && no_block);
 }
-#endif  // ALAMO_SIM_HAVE_TACTICAL_AI
 
 // ---- t07: a third-party unit idles on land ------------------------------------------------------------------------
 
@@ -1900,7 +1900,7 @@ void test_third_party_idle(const Data& d, bool neutral = false) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_sim_bkt1_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_bkt1_tests";
     auto d = squad_data_patched("_bkt1", bkt1_types);
@@ -1919,13 +1919,11 @@ int main() {
     test_redirect_face_land(*d);
     std::printf("#1205: an ordered attack on a target behind the attacker turns it before it fires\n");
     test_attack_turn_land(*d);
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     std::printf("bkt1 t02: land guard follow - Land_Guard_Range caps R; a hidden guarded object (C 3)\n");
     test_guard_r_cap();
     test_guard_hidden_drop();
     test_guard_follow_save();  // #116: a battle save / load mid land guard follow
     test_guard_waypoint_pop();  // #490: a guard with a shift-queued waypoint below it
-#endif
     std::printf("#1205 gap 2: a TURRET structure slews before it fires\n");
     test_structure_turret_slew(*d);
     std::printf("bkt1 t07: a third-party unit idles on land\n");

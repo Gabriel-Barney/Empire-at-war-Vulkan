@@ -42,6 +42,7 @@
 #include "alamo/ui/load_screen.hpp"
 #include "alamo/ui/picking.hpp"
 #include "alamo/ui/render_bridge.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/render/test/gpu.hpp"
 #ifdef ALAMO_UI_HAVE_VFS
@@ -1310,9 +1311,9 @@ void test_real(Gpu& g, [[maybe_unused]] const std::string& src_dir) {
         market.resize(W, H);
         pshells.apply(heroes.layout());
         pshells.apply(market.layout());
-        const ui::HeroEntry hero_list[3] = {{6001, "i_button_darth_vader.tga", 0.8f, -1.0f, true, 0, {}, alamo::commands::kNoObject, alamo::commands::kNoObject, {}},
-                                            {6002, "i_button_boba_fett.tga", 0.35f, -1.0f, false, 0, {}, alamo::commands::kNoObject, alamo::commands::kNoObject, {}},
-                                            {6003, "i_button_captain_firmus_piett.tga", 0.0f, 0.6f, false, 0, {}, alamo::commands::kNoObject, alamo::commands::kNoObject, {}}};
+        const ui::HeroEntry hero_list[3] = {{6001, "i_button_darth_vader.tga", 0.8f, -1.0f, true, false, 0, {}, alamo::commands::kNoObject, alamo::commands::kNoObject, {}},
+                                            {6002, "i_button_boba_fett.tga", 0.35f, -1.0f, false, false, 0, {}, alamo::commands::kNoObject, alamo::commands::kNoObject, {}},
+                                            {6003, "i_button_captain_firmus_piett.tga", 0.0f, 0.6f, false, false, 0, {}, alamo::commands::kNoObject, alamo::commands::kNoObject, {}}};
         ui::HeroPanelFrame hf;
         hf.open = true;
         hf.good = false;
@@ -1518,6 +1519,9 @@ void test_real(Gpu&, const std::string&) { std::printf("real gui: alamo_vfs not 
 #endif
 
 void run(const std::string& src_dir) {
+    const bool do_vk = alamo::test::run_vulkan_part();
+    const bool do_rvk = alamo::test::run_retail_vulkan_part();
+    if (!do_vk && !do_rvk) return;
     const bool strict = render::setup_validation_env(src_dir);
     {
         rhi::Loader probe;
@@ -1547,17 +1551,19 @@ void run(const std::string& src_dir) {
     const bool hinit = g.hud.init(g.ctx, g.alloc, g.up, hd);
     CHECK(hinit);
     if (hinit) {
-        render::Renderer rr;
-        render::RendererDesc rd;
-        rd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
-        rd.depth_format = VK_FORMAT_D32_SFLOAT;
-        CHECK(rr.init(g.ctx, g.alloc, g.up, rd));
-        rr.set_frame_ring(&g.ring);
-        test_synthetic(g, rr, src_dir);
-        test_image_page_staging(g, rr);
-        g.ring.wait_idle();
-        rr.shutdown();
-        test_real(g, src_dir);
+        if (do_vk) {
+            render::Renderer rr;
+            render::RendererDesc rd;
+            rd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
+            rd.depth_format = VK_FORMAT_D32_SFLOAT;
+            CHECK(rr.init(g.ctx, g.alloc, g.up, rd));
+            rr.set_frame_ring(&g.ring);
+            test_synthetic(g, rr, src_dir);
+            test_image_page_staging(g, rr);
+            g.ring.wait_idle();
+            rr.shutdown();
+        }
+        if (do_rvk) test_real(g, src_dir);
     }
     g.ring.wait_idle();
     g.hud.shutdown();
@@ -1569,7 +1575,7 @@ void run(const std::string& src_dir) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_ui_gui_draw_tests") {
     run(ALAMO_UI_SOURCE_DIR);
     if (g_fail) {
         std::printf("alamo_ui_gui_draw_tests: %d failure(s)\n", g_fail);

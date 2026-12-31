@@ -28,10 +28,10 @@
 #include "alamo/core/save_compare.hpp"
 #include "alamo/core/save_file.hpp"
 #include "alamo/galactic/victory.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/lua/story_model.hpp"
-#endif
+#include "alamo/sim/campaign_missions.hpp"
+#include "alamo/sim/story_session.hpp"
 
 namespace campaign_save_fixtures {
 
@@ -334,7 +334,6 @@ inline void collect_tick_data(TransitionSession& s, TransitionRunResult& r) {
             r.admitted_commands.push_back(std::move(entry));
         }
     }
-#ifdef ALAMO_SIM_HAVE_STORY
     if (const StorySession* story = s.host->story()) {
         if (story->plot_set_count() > 0) {
             const lua::StoryModel& gm = story->model(0);
@@ -356,7 +355,6 @@ inline void collect_tick_data(TransitionSession& s, TransitionRunResult& r) {
             if (tm->flag("CT_TAC_FLAG") > 0) r.saw_tac_flag = true;
         }
     }
-#endif
 }
 
 inline void drive_scenario_tick(TransitionSession& s, const CampaignScenario& sc, const battle_fixture::Data& d,
@@ -370,7 +368,7 @@ inline void drive_scenario_tick(TransitionSession& s, const CampaignScenario& sc
         if (s.vote_seen_frame == 0) s.vote_seen_frame = frame;
     }
     if (s.active_battle()) s.saw_battle = true;
-    if (s.battles->linked_banner_up()) {
+    if (s.battles->missions().linked_banner_up()) {
         s.saw_banner = true;
         if (s.banner_seen_frame == 0) s.banner_seen_frame = frame;
     }
@@ -431,7 +429,7 @@ inline void drive_scenario_tick(TransitionSession& s, const CampaignScenario& sc
             break;
         }
         case CampaignKind::LinkedBattleP13: {
-            if (s.battles->linked_banner_up() && !s.linked_begin_sent && frame >= s.banner_seen_frame + 15) {
+            if (s.battles->missions().linked_banner_up() && !s.linked_begin_sent && frame >= s.banner_seen_frame + 15) {
                 commands::EventData ev(commands::EventType::ResumeGame);
                 ev.set("flag", 0);  // Begin linked battle
                 CHECK(s.host->submit(0, ev).ok());
@@ -450,7 +448,6 @@ inline void drive_scenario_tick(TransitionSession& s, const CampaignScenario& sc
             break;
         }
         case CampaignKind::ScriptedWaits: {
-#ifdef ALAMO_SIM_HAVE_STORY
             const StorySession* story = s.host->story();
             if (!story || story->plot_set_count() == 0) break;
             const lua::StoryModel& gm = story->model(0);
@@ -482,7 +479,6 @@ inline void drive_scenario_tick(TransitionSession& s, const CampaignScenario& sc
                 s.dialog_done_sent = true;
                 s.wait_stage_frame = frame;
             }
-#endif
             break;
         }
         case CampaignKind::CorruptionMission: {
@@ -541,7 +537,7 @@ inline std::string save_point_label(const TransitionSession& s, const CampaignSc
             break;
         case CampaignKind::LinkedBattleP13:
             if (frame == 12) return want("before_linked_trigger");
-            if (s.battles->linked_banner_up() && !s.linked_begin_sent && frame == s.banner_seen_frame + 6)
+            if (s.battles->missions().linked_banner_up() && !s.linked_begin_sent && frame == s.banner_seen_frame + 6)
                 return want("during_p13_banner");
             if (b && b->frame() == 50) return want("mid_linked_battle");
             if (s.post_return_tick > 0 && frame == s.post_return_tick + 2) return want("after_linked_return");
@@ -666,10 +662,9 @@ inline TransitionRunResult run_campaign_scenario(const battle_fixture::Data& d, 
     }
     r.outcome.victory_p0 = galactic::victory_outcome(*s->gs, 0);
     r.outcome.victory_p1 = galactic::victory_outcome(*s->gs, 1);
-    r.outcome.linked_skipped_dialog = s->battles->linked_presentation().last_battle_skipped_dialog;
-    r.outcome.linked_pres_a = s->battles->linked_presentation().presentation_a;
-    r.outcome.linked_pres_b = s->battles->linked_presentation().presentation_b;
-#ifdef ALAMO_SIM_HAVE_STORY
+    r.outcome.linked_skipped_dialog = s->battles->missions().linked_presentation().last_battle_skipped_dialog;
+    r.outcome.linked_pres_a = s->battles->missions().linked_presentation().presentation_a;
+    r.outcome.linked_pres_b = s->battles->missions().linked_presentation().presentation_b;
     if (const StorySession* story = s->host->story(); story && story->plot_set_count() > 0) {
         const lua::StoryModel& gm = story->model(0);
         for (const char* fl : {"LinkedClosed", "MovieWaitDone", "SpeechWaitDone", "DialogWaitDone",
@@ -677,7 +672,6 @@ inline TransitionRunResult run_campaign_scenario(const battle_fixture::Data& d, 
             if (gm.has_flag(fl)) r.outcome.flags[fl] = gm.flag(fl);
         }
     }
-#endif
     return r;
 }
 
@@ -808,7 +802,6 @@ inline void write_campaign_transition_story_files(const fs::path& root) {
                "</Story>\n");
 }
 
-#ifdef ALAMO_SIM_HAVE_STORY
 struct VmLeakTracker {
     static inline std::mutex mu;
     static inline std::unordered_map<uint64_t, bool> live;
@@ -829,11 +822,11 @@ struct VmLeakTracker {
         }
     }
 };
-#endif
 
 inline std::string run_all_campaign_transition_fixtures(const battle_fixture::Data& base_data,
                                                         const battle_fixture::Data& s4_data,
-                                                        const DirectoryProvider& story_files, uint32_t workers) {
+                                                        const DirectoryProvider& story_files, uint32_t workers,
+                                                        size_t shard_index = 0, size_t shard_total = 1) {
     const CampaignScenario kScenarios[] = {
         {"campaign_vote_autoresolve", CampaignKind::BattleVoteAutoResolve, 500, false},
         {"campaign_vote_fight_space", CampaignKind::BattleVoteFightSpace, 600, false},
@@ -845,11 +838,16 @@ inline std::string run_all_campaign_transition_fixtures(const battle_fixture::Da
         {"campaign_victory_win", CampaignKind::CampaignVictoryWin, 320, false},
         {"campaign_victory_defeat", CampaignKind::CampaignVictoryDefeat, 320, false},
     };
+    const size_t total_count = std::size(kScenarios);
+    const size_t base = total_count / shard_total;
+    const size_t rem = total_count % shard_total;
+    const size_t sc_begin = shard_index * base + std::min(shard_index, rem);
+    const size_t sc_end = sc_begin + base + (shard_index < rem ? 1 : 0);
 
     std::ostringstream crc_out;
-    for (const CampaignScenario& sc : kScenarios) {
+    for (size_t si = sc_begin; si < sc_end; ++si) {
+        const CampaignScenario& sc = kScenarios[si];
         const battle_fixture::Data& d = sc.use_s4_data ? s4_data : base_data;
-#ifdef ALAMO_SIM_HAVE_STORY
         {
             std::lock_guard<std::mutex> lk(VmLeakTracker::mu);
             VmLeakTracker::live.clear();
@@ -857,10 +855,8 @@ inline std::string run_all_campaign_transition_fixtures(const battle_fixture::Da
             VmLeakTracker::closed = 0;
         }
         const auto prev_hook = lua::set_lua_vm_trace_hook(&VmLeakTracker::hook);
-#endif
         const TransitionRunResult cont = run_campaign_scenario(d, story_files, sc, workers, false);
         const TransitionRunResult save = run_campaign_scenario(d, story_files, sc, workers, true);
-#ifdef ALAMO_SIM_HAVE_STORY
         lua::set_lua_vm_trace_hook(prev_hook);
         size_t leaked = 0, vms_created = 0, vms_closed = 0;
         {
@@ -870,7 +866,6 @@ inline std::string run_all_campaign_transition_fixtures(const battle_fixture::Da
             vms_closed = VmLeakTracker::closed;
         }
         CHECK(leaked == 0 && vms_created == vms_closed);
-#endif
 
         std::string labels_str;
         for (size_t i = 0; i < save.save_labels.size(); ++i) {

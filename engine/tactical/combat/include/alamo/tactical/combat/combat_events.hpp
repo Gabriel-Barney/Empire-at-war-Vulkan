@@ -170,6 +170,8 @@ public:
     // The targeting service turned `id` (the facing snap 0x394440 or the [port] turn step): the new facing (a level unit
     // vector) for the host's locomotor (serial phase D). Default: nothing.
     virtual void facing_set(ObjectId /*id*/, Vec3 /*facing*/) {}
+    // 0x62d400: the turn request alone uses the bonus on a crush-flee path.
+    virtual float infantry_turn_multiplier(ObjectId /*id*/) const { return 1.0f; }
     // #1248 (Service_Space 0x633ae0 [H]): the space targeting service asks the locomotor (behaviour 1) to turn in place to
     // `yaw_deg` (vf +0x218, the direction (cos, sin, 0) of the yaw). The host skips a suspended locomotor (vf +0x210
     // 0x42cd10: pack +0x260; [port] speed factor 0) and otherwise hands it to its turn-in-place (MovementSystem::
@@ -195,13 +197,12 @@ public:
     virtual void request_deploy(ObjectId /*id*/, uint32_t /*frame*/) {}
 };
 
-// signal 0x1E (slot 31 entering targeting state 4 the first time) - its only listener is the AI task force
-// (TaskForceClass::Add_Force 0x5f9a90 -> 0x5fe5d0 case 0x1E: task-force Lua event 12 Target_In_Range(unit, target),
-// raised synchronously). `unit` = the object the signal is raised on (a team member's: its container), `target` = the
-// formation attack target when it has one, else the current target.
+// Task force range signals (0x5fe5d0): entering targeting state 4 (0x1E) or a hardpoint's first successful
+// primary shot (0x20). A team member reports on its container. The formation attack target takes precedence.
 struct AttackStateEvent {
     ObjectId unit = kNoObject;
     ObjectId target = kNoObject;
+    bool hardpoint = false;
 };
 
 // Unit flags (subset of the original's +0x3a0..+0x3b4 bytes).
@@ -584,6 +585,13 @@ struct SaberLaunch {
     Vec3 from;
     Vec3 fire_at;
     ObjectId target = kNoObject;   // its radius joins the max travel (0 when gone)
+};
+
+// r3h t06 (TRU1_A_RE_ANSWERS Set_State 0x56b540 item 6): the generators whose Set_State got past its early outs in the
+// last tick (unit order), with the new state (on) - the host plays SHIELD_ON / SHIELD_OFF. Presentation input, not saved.
+struct BaseShieldSetState {
+    ObjectId id = kNoObject;
+    bool on = false;
 };
 
 struct CombatStats {  // diagnostics (not hashed)

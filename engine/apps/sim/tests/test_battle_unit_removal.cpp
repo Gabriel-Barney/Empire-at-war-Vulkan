@@ -18,15 +18,15 @@
 //
 // Every unit here is outside a TEAM container; the space units and the garrison occupant are movable start forces with
 // DAMAGE_TRACKING on, so a site that does not tell damage tracking shows it by the missing step (the pad's objects are
-// built in the battle and never tracked: bt_adopt_built enables no DAMAGE_TRACKING). DamageTracking exists only with
-// engine/ai's tactical part (ALAMO_SIM_HAVE_AI_TACTICAL). Structures (not movable) are not covered: a death or silent kill
-// of one adds ObjectRemoved after Movement.
+// built in the battle and never tracked: adopt_unit enables no DAMAGE_TRACKING). Structures (not movable) are not
+// covered: a death or silent kill of one adds ObjectRemoved after Movement.
 #include "battle_test_fixture.hpp"
 
 #include <functional>
 #include <string_view>
 
 #include "tactical_battle_test_access.hpp"
+#include "alamo/test/runner.hpp"
 
 namespace {
 
@@ -86,20 +86,6 @@ std::string line(const std::vector<S>& s) {
     std::string out;
     for (const S x : s) out += std::string(out.empty() ? "" : ", ") + step_name(x);
     return out.empty() ? "(none)" : out;
-}
-
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
-constexpr bool kTracking = true;
-#else
-constexpr bool kTracking = false;
-#endif
-
-// `steps` with S::DamageTracking dropped when the build has no damage tracking
-std::vector<S> rows(std::initializer_list<S> steps) {
-    std::vector<S> out;
-    for (const S s : steps)
-        if (s != S::DamageTracking || kTracking) out.push_back(s);
-    return out;
 }
 
 // One cause: the unit, the expected steps and flags.
@@ -188,12 +174,11 @@ objects::ObjectId spawn(TacticalBattle& b, TacticalMode& tm, objects::TypeIndex 
     return h ? tm.primary().id(h) : objects::kNoObjectId;
 }
 
-// a live battle unit: movable or not, with damage tracking or not (DAMAGE_TRACKING is enabled only for the battle's start
-// forces: the deploy in tactical_battle.cpp, not bt_adopt_built - a script spawn or a pad build is never tracked)
+// Only deployment enables damage tracking. Single scripted units and pad objects skip it.
 void check_unit(TacticalBattle& b, objects::ObjectId id, bool want_movable, bool want_tracked) {
     bool alive = false, retreated = false, movable = false, tracked = false;
     const bool unit = TA::unit_flags(b, id, alive, retreated, movable, tracked);
-    const bool ok = unit && alive && !retreated && movable == want_movable && tracked == (want_tracked && kTracking);
+    const bool ok = unit && alive && !retreated && movable == want_movable && tracked == want_tracked;
     if (!ok)
         std::printf("    unit %u: unit %d alive %d retreated %d movable %d tracked %d\n", static_cast<unsigned>(id), unit ? 1 : 0,
                     alive ? 1 : 0, retreated ? 1 : 0, movable ? 1 : 0, tracked ? 1 : 0);
@@ -215,11 +200,11 @@ void test_space(const Data& d) {
     const auto jumper = static_cast<objects::TypeIndex>(type_of(d, "UR_Jumper"));
     CHECK(jumper != objects::kNone);
     std::vector<TA::RemovalNote> trace;
-    Cause death{"death", {}, rows({S::Hangar, S::Destroy, S::Hover, S::Movement, S::DamageTracking, S::Presented, S::Container}), false, false};
-    Cause silent{"silent kill (Despawn)", {}, rows({S::Hangar, S::Abilities, S::Hover, S::Movement, S::Container, S::Destroy}), false, false};
-    Cause hs_death{"hyperspace out (death)", {}, rows({S::Presented, S::Abilities, S::DamageTracking, S::Container, S::Destroy}), false, false};
-    Cause hs_retreat{"hyperspace out (retreat)", {}, rows({S::Abilities, S::DamageTracking, S::Container, S::Destroy}), true, true};
-    Cause retreat{"retreat", {}, rows({S::Hangar, S::Abilities, S::Movement, S::DamageTracking, S::Container}), true, true};
+    Cause death{"death", {}, {S::Hangar, S::Destroy, S::Hover, S::Movement, S::DamageTracking, S::Presented, S::Container}, false, false};
+    Cause silent{"silent kill (Despawn)", {}, {S::Hangar, S::Abilities, S::Hover, S::Movement, S::Container, S::Destroy}, false, false};
+    Cause hs_death{"hyperspace out (death)", {}, {S::Presented, S::Abilities, S::DamageTracking, S::Container, S::Destroy}, false, false};
+    Cause hs_retreat{"hyperspace out (retreat)", {}, {S::Abilities, S::DamageTracking, S::Container, S::Destroy}, true, true};
+    Cause retreat{"retreat", {}, {S::Hangar, S::Abilities, S::Movement, S::DamageTracking, S::Container}, true, true};
     bool started = false, retreated = false;
     const auto forces = [&d](galactic::GalacticSetup& s) {  // the jumpers are start forces (damage tracking on)
         const uint32_t j = type_of(d, "UR_Jumper");
@@ -271,9 +256,9 @@ void test_land(const Data& d) {
           turret_t != objects::kNone);
     const uint32_t empire = d.rules.find_faction("Empire");
     std::vector<TA::RemovalNote> trace;
-    Cause garrison{"garrison kill", {}, rows({S::Presented, S::Destroy, S::Movement, S::Container}), false, false};
-    Cause replace{"pad replace (UC)", {}, rows({S::Abilities, S::Container, S::Destroy}), false, false};
-    Cause sale{"pad sale", {}, rows({S::Abilities, S::Container, S::Destroy}), false, false};
+    Cause garrison{"garrison kill", {}, {S::Presented, S::Destroy, S::Movement, S::Container}, false, false};
+    Cause replace{"pad replace (UC)", {}, {S::Abilities, S::Container, S::Destroy}, false, false};
+    Cause sale{"pad sale", {}, {S::Abilities, S::Container, S::Destroy}, false, false};
     objects::ObjectId pad = objects::kNoObjectId;
     bool sold = false;
     battle(
@@ -323,7 +308,7 @@ void test_land(const Data& d) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_sim_unit_removal_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_unit_removal_tests";
     const auto d = make_data({}, {.types = removal_types});

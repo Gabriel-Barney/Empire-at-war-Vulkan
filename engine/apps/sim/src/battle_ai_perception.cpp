@@ -1,6 +1,6 @@
 #include "battle_ai_impl.hpp"
+#include "story_perception.hpp"
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include <algorithm>
 #include <map>
 #include <ranges>
@@ -11,6 +11,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/game_modes.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/movement/land_path.hpp"    // line_passable (attack position terrain check)
 
 namespace alamo::sim {
@@ -26,6 +27,30 @@ constexpr objects::BehaviorTypeId kTeam = 0x16, kHideWhenFogged = 0x19, kIndigen
 constexpr objects::BehaviorTypeId kTacticalSuperWeapon = 0x2C, kSpecialWeapon = 0x2F, kDummyGroundBase = 0x5B,
                                   kDummyStarBaseBeh = 0x5C, kDummyGroundStructureBeh = 0x5F, kDummyOrbitalStructure = 0x60;
 }  // namespace
+
+namespace battle_ai_detail {
+void combat_hard_points(const tc::CombatSystem& cs, int32_t id, float unit_power, std::vector<at::PerceptionHardPoint>& hps) {
+    hps.clear();
+    if (!cs.has_unit(id)) return;
+    const uint32_t n = cs.hardpoint_count(id);
+    const tc::UnitDesc& ud = cs.data().units[cs.desc_index(id)];
+    uint32_t weapons = 0;
+    for (uint32_t k = 0; k < n; ++k) weapons += tc::is_weapon(cs.hardpoint_kind(id, k)) ? 1u : 0u;
+    const float power = weapons > 0 ? unit_power / static_cast<float>(weapons) : 0.0f;
+    for (uint32_t k = 0; k < n; ++k) {
+        at::PerceptionHardPoint hp;
+        hp.type = static_cast<int32_t>(cs.hardpoint_kind(id, k));
+        const uint32_t hd = k < ud.hardpoints.size() ? ud.hardpoints[k] : 0xFFFFFFFFu;
+        hp.weapon_range = hd < cs.data().hardpoints.size() ? cs.data().hardpoints[hd].fire_range : 0.0f;
+        hp.power = power;
+        const float mx = cs.hardpoint_max(id, k);
+        hp.health = mx > 0.0f ? cs.hardpoint_health(id, k) / mx : 1.0f;
+        hp.destroyable = true;
+        hp.destroyed = cs.hardpoint_destroyed(id, k);
+        hps.push_back(hp);
+    }
+}
+}  // namespace battle_ai_detail
 
 // ---- perception snapshot ------------------------------------------------------------------------------------------
 
@@ -64,6 +89,27 @@ void BattleAi::ensure_type_facts() {
         f.dummy_orbital_structure = has(kDummyOrbitalStructure);
         f.dummy_star_base = has(kDummyStarBaseBeh);
     }
+}
+
+// #1841: on every fill, since a script's Make_Ally / Make_Enemy changes the battle's table: retail's perception (0x656400 ->
+// 0x2823e0 [H]) and Lua read the players' own. The AI scripts' world follows the changes.
+void BattleAi::fill_relations(at::PerceptionWorld& w) {
+    const size_t n = host_->players();
+    const bool first = w.relation.size() != n * n;
+    if (first) w.relation.assign(n * n, 0);
+    for (size_t a = 0; a < n; ++a)
+        for (size_t q = 0; q < n; ++q) {
+            if (a == q) continue;
+            const auto p = static_cast<int32_t>(a), other = static_cast<int32_t>(q);
+            const auto now = static_cast<uint8_t>(b_->bt_relation(p, other));
+            uint8_t& known = w.relation[a * n + q];
+            if (known == now) continue;
+            known = now;
+            if (!first)
+                world_->player_world().set_relation(p, other, now == 0   ? lua::PlayerRelation::Ally
+                                                              : now == 1 ? lua::PlayerRelation::Enemy
+                                                                         : lua::PlayerRelation::Neutral);
+        }
 }
 
 void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& out) {
@@ -105,14 +151,6 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
         // a type without a converted CategoryMask field resolves its names with the types' data-loaded
         // GameObjectCategoryType converter (mod categories), as the tactical AI's perception does.
         const auto mask = at::category_mask_from(types.enums());
-        // battle host: type flag +0x29 = listed in some type's Squadron_Units (0x377500), sorted for lookup.
-        std::vector<uint32_t> squadron_members;
-        for (size_t t = 0; t < types.size(); ++t)
-            for (const std::string_view n : types.get(static_cast<objects::TypeIndex>(t), objects::tags::Squadron_Units))
-                if (const objects::TypeIndex m = types.resolve_name(n); m != objects::kNone && m < types.size())
-                    squadron_members.push_back(static_cast<uint32_t>(m));
-        std::sort(squadron_members.begin(), squadron_members.end());
-        squadron_members.erase(std::unique(squadron_members.begin(), squadron_members.end()), squadron_members.end());
         w.types.resize(types.size());
         for (size_t t = 0; t < types.size(); ++t) {
             const auto ti = static_cast<objects::TypeIndex>(t);
@@ -121,24 +159,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
             pt.category = types.get(ti, objects::tags::CategoryMask);
             if (pt.category == 0)
                 for (const std::string_view n : types.get_list(ti, objects::tags::CategoryMask)) pt.category |= mask(n);
-            pt.combat_power = types.get(ti, objects::tags::AI_Combat_Power);
-            // A1_READINGS §29 [H]: in a tactical mode 0x370e60 scales a company / squadron type whose first member has
-            // Create_Team by clamp(Max_Squad_Size / member count, 0, 1) (the load-time power is the members' sum).
-            {
-                auto trimmed = [](std::string_view v) {
-                    while (!v.empty() && (v.front() == ' ' || v.front() == '	')) v.remove_prefix(1);
-                    while (!v.empty() && (v.back() == ' ' || v.back() == '	')) v.remove_suffix(1);
-                    return v;
-                };
-                std::span<const std::string_view> list = types.get(ti, objects::tags::Company_Units);
-                if (list.empty()) list = types.get(ti, objects::tags::Squadron_Units);
-                const objects::TypeIndex first = list.empty() ? objects::kNone : types.resolve_name(trimmed(list.front()));
-                if (first != objects::kNone && first < types.size() && types.get(first, objects::tags::Create_Team)) {
-                    float r = static_cast<float>(types.get(ti, objects::tags::Max_Squad_Size)) / static_cast<float>(list.size());
-                    r = r < 0.0f ? 0.0f : (r > 1.0f ? 1.0f : r);
-                    pt.combat_power = pt.combat_power * r;
-                }
-            }
+            pt.combat_power = types.tactical_combat_power(ti);
             pt.is_hero = types.get(ti, objects::tags::Is_Named_Hero);
             pt.bombing_run_prevention_radius = types.get(ti, objects::tags::Bombing_Run_Prevention_Radius);  // float field
             pt.community_property = types.get(ti, objects::tags::Is_Community_Property);
@@ -153,7 +174,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
             static const objects::BehaviorTypeId kStarBase = objects::behavior_type_id("DUMMY_STAR_BASE");
             static const objects::BehaviorTypeId kGroundBase = objects::behavior_type_id("DUMMY_GROUND_BASE");
             pt.pp_excluded = types.get(ti, objects::tags::Create_Team) || types.get(ti, objects::tags::Cinematic_Object_Only) ||
-                             std::binary_search(squadron_members.begin(), squadron_members.end(), static_cast<uint32_t>(t)) ||
+                             types.squadron_member(ti) ||
                              (kStarBase != objects::kNoBehavior && types.has_behavior(ti, objects::BehaviorSet::Union, kStarBase)) ||
                              (kGroundBase != objects::kNoBehavior && types.has_behavior(ti, objects::BehaviorSet::Union, kGroundBase));
             static const objects::BehaviorTypeId kUc = objects::behavior_type_id("TACTICAL_UNDER_CONSTRUCTION");
@@ -174,7 +195,6 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
             // --- end A2 tactical ---
         }
         w.players.resize(players);
-        w.relation.assign(static_cast<size_t>(players) * players, 0);
         for (uint32_t a = 0; a < players; ++a) {
             at::PerceptionPlayerInfo& pi = w.players[a];
             pi.id = static_cast<int32_t>(a);
@@ -191,13 +211,6 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
             static constexpr const char* kLevels[3] = {"Easy", "Normal", "Hard"};
             const int32_t d = pi.is_human ? -1 : world_->difficulty(static_cast<int32_t>(a));
             pi.ai_difficulty = d >= 0 && d <= 2 ? kLevels[d] : "";
-            for (uint32_t bq = 0; bq < players; ++bq) {
-                if (a == bq) continue;
-                const bool hostile = c.is_enemy(static_cast<int32_t>(a), static_cast<int32_t>(bq));
-                // an ally (relation 0: a skirmish team mate) is friendly to the perception, as the combat table says.
-                const bool ally = !hostile && b_->bt_relation(static_cast<int32_t>(a), static_cast<int32_t>(bq)) == 0;
-                w.relation[static_cast<size_t>(a) * players + bq] = static_cast<uint8_t>(hostile ? 1 : ally ? 0 : 2);
-            }
         }
         // S9 hard points (AI_TACTICAL_PERCEPTION �sec. 4): kind, weapon range, health; power = the unit's AI_Combat_Power
         // shared by its weapon hard points [port M].
@@ -220,6 +233,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
             };
         }
     }
+    fill_relations(w);
     for (uint32_t a = 0; a < players && a < w.players.size(); ++a) {
         w.players[a].credits = a < g.players().size() ? g.credits(static_cast<int32_t>(a)) : 0.0f;
         w.players[a].pad_price_factor = b_->pad_price_factor(static_cast<int32_t>(a));  // b0147: the Score / Commit pad price
@@ -273,6 +287,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
     // (which, when 1, holds back the opening unit builds).
     w.land_control = b_->config().skirmish && b_->config().control_point_domination && !b_->is_space();
     w.interventions_enabled = b_->config().interventions_enabled;  // mcx8 t09 Game.InterventionsEnabled (game settings flags)
+    w.story = story_perception(host_->story(), static_cast<uint32_t>(host_->frame()));
     if (!w.parent_rep_type) {
         // The parent-mode (galactic) object by id (0x28aa50), not found -> -1; its type [M: 0x3973b0 on the galactic
         // object; the port's galactic units / companies are their own representative type, no TRANSPORT carried type].
@@ -579,9 +594,8 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
         for (uint32_t i = b; i < e; ++i) build(i);
     });
     // UnitAI data pack (A1_READINGS §14): two synced draws per UNIT_AI object, F + Get_Int(0, 300) - 300 then
-    // F + Get_Int(0, 150) - 150. [port] drawn when fill() first lists the object (store order, after the battle tick
-    // of its creation frame), not inside the object's construction.
-    // the second draw (+0x34) is kept too (unit_ai_second_), for the attack-positioning step.
+    // F + Get_Int(0, 150) - 150. Map objects already have both stamps. For later spawns, draw them
+    // in store order when fill() first lists the object.
     std::vector<objects::ObjectId> stamped;
     stamped.reserve(listed.size());
     for (size_t i = 0; i < listed.size(); ++i) {
@@ -593,10 +607,6 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
             s.reprojection_check = it->second;
             const auto sit = unit_ai_second_.find(id);
             s.second = sit != unit_ai_second_.end() ? sit->second : it->second;  // [port] a pre-mcx6 save kept only the first
-        } else if (const auto ms = b_->take_unit_ai_stamps(id)) {
-            // #414: already drawn at UNIT_AI vf7 Attach during bt_map_load
-            s.reprojection_check = ms->reprojection_check;
-            s.second = ms->second;
         } else {
             s = at::draw_unit_ai_stamps(host_->random().synced(), b_->frame());
         }
@@ -635,4 +645,3 @@ bool BattleAi::attack_position_line_clear(int32_t object_id, const at::Vec3f& a,
 }
 
 }  // namespace alamo::sim
-#endif

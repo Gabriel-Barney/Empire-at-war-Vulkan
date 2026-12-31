@@ -95,9 +95,12 @@ public:
 
     const CombatConfig& config() const { return cfg_; }
     uint32_t player_count() const { return static_cast<uint32_t>(players_.size()); }
-    // Relation matrix (attacker player +0x370[id]); default: different players are enemies.
-    void set_enemy(int32_t a, int32_t b, bool enemy);
-    bool is_enemy(int32_t a, int32_t b) const;
+    // The battle's relation table (player a's +0x370[b]: 0 friendly, 1 enemy, 2 neutral), read live by every test, so a
+    // change during the battle holds from the next one. One direction per entry. Default: different players are enemies.
+    void set_relation(int32_t a, int32_t b, uint8_t relation);
+    int32_t relation(int32_t a, int32_t b) const;  // -1 for a player outside the table
+    void set_enemy(int32_t a, int32_t b, bool enemy) { set_relation(a, b, enemy ? 1 : 0); }
+    bool is_enemy(int32_t a, int32_t b) const { return relation(a, b) == 1; }
     // skm2 t01 (SKIRMISH_SETUP 1.1, AI_GALACTIC §1.2 Set_Difficulty 0x4b0dc0): the AI player's new DifficultyAdjustments
     // multipliers. PlayerInfo takes the new values, then every live unit of `player` has its hull and shield scaled by new /
     // old Health_ / Shield_Multiplier (in unit id order) and each destroyable hard point with health > 0 by new / old
@@ -317,6 +320,7 @@ private:
         int32_t cooldown = 0;
         int32_t pulses = 0;
         uint8_t destroyed = 0, disabled = 0;
+        bool primary_in_range = false;  // +0x6d, rearmed by a failed primary Fire_At
         ObjectId target = kNoObject;
         int32_t target_hp = -1;
         // S9 opportunity fire (+0x50), hashed in hash_extended
@@ -702,6 +706,8 @@ private:
     // false = no table / ALT outside the table / empty entry.
     bool host_fire_bones(const Unit& host, std::vector<GarrisonFireBone>& out) const;
     bool fire_hardpoint(Unit& u, Hardpoint& h, uint32_t frame, SimRng& rng);
+    bool fire_primary_hardpoint(Unit& u, Hardpoint& h, uint32_t frame, SimRng& rng);
+    void emit_attack_event(const Unit& u, ObjectId target, bool hardpoint);
     void fire_unit_weapon(Unit& u, uint32_t frame, SimRng& rng);
     // S8 t08 (TACTICAL_COMBAT §3.1.1): Is_Deployed_Or_Deploying (0x39a390) and the deploy transition (0x39a400 / 0x39b2a0),
     // both for a Deploys type with a locomotor only; the own-weapon gate 0x54c910 and the hardpoint gate 0x384850 (`t`:
@@ -730,6 +736,7 @@ private:
     bool own_launch_point(const Unit& u, Vec3& out) const;  // the turret aim's launch point [port]
 
     // projectiles / damage
+    void add_projectile(const Projectile& p);
     void sweep(uint32_t pi, QueryContext& ctx);
     SweepHit sweep_segment(const Projectile& p, Vec3 delta, QueryContext& ctx) const;  // ray p.pos -> p.pos + delta
     // `segment` (rockets): the step's P -> N vector; the impact is p.pos + segment x t (else p.pos + dir x (speed x t)).
@@ -788,7 +795,7 @@ private:
     const CombatData* data_;
     CombatConfig cfg_;
     std::vector<PlayerInfo> players_;
-    std::vector<uint8_t> enemy_;  // [a * n + b]
+    std::vector<uint8_t> relation_;  // [a * n + b]
     std::vector<uint8_t> sw_hp_enabled_;  // per player, player tactical data +0x2f0 (starts 1)
     std::vector<ModifierSet> player_mods_;
     std::vector<Unit> units_;  // sorted by id
@@ -848,7 +855,7 @@ private:
     std::vector<ObjectId> cough_events_;  // #688 presentation only
     std::vector<ShotEvent> shot_events_;  // OI fog
     std::vector<LobEvent> lob_events_;    // S8 t30
-    std::vector<AttackStateEvent> attack_events_;  // s78f t08 (signal 0x1E)
+    std::vector<AttackStateEvent> attack_events_;  // signals 0x1E and 0x20
     // ---- OI abilities ----
     std::vector<SurvivorEvent> survivor_events_;
     std::vector<std::pair<int32_t, ObjectId>> base_power_;  // (player, source), insertion order
@@ -862,9 +869,8 @@ private:
     std::vector<BaseShieldSetState> bshield_sets_;  // this tick's Set_State calls (base_shield_set_states)
     std::vector<Repairer> repairs_;
     ObstacleCellFn obstacle_cell_;                              // OI tactical / S8 t01: LAND_OBSTACLE aim walk
-    const tactical::EngagementQueries* eng_ = &tactical::no_engagement();  // scan range, shield sides (host)
+    const tactical::EngagementQueries* eng_ = &tactical::no_engagement();  // scan range, shield sides, garrison holders (host)
     PreciseHitFn precise_hit_;                                  // projectile segment entry test
-    std::function<ObjectId(ObjectId)> garrison_host_;           // garrison host query
     std::function<float(int32_t)> credits_get_;
     std::function<void(int32_t, float)> credits_add_;
     void service_repairs(Unit& u, uint32_t frame);

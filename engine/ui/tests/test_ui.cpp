@@ -15,6 +15,7 @@
 #include "alamo/ui/input.hpp"
 #include "alamo/ui/orders.hpp"
 #include "alamo/ui/picking.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -204,8 +205,10 @@ void test_camera() {
     // The original clamps (free_rotation off; [port: Gabriel] free rotation is the default, test_controls).
     CameraTuning clamped;
     clamped.free_rotation = false;
-    // Space_Mode pose (SPACE_AND_OPEN D.7 2): yaw 0, pitch 50, distance 1000 -> eye 766 above, 643 behind.
     TacticalCameraController space(space_mode_defaults(), UiConstants{}.tactical, clamped);
+    CHECK(space.distance() == 1900.0f && space.target_distance() == 1900.0f);  // #2182: a battle starts at Distance_Max
+    // Space_Mode pose (SPACE_AND_OPEN D.7 2): yaw 0, pitch 50, distance 1000 -> eye 766 above, 643 behind.
+    space.set_distance(1000.0f);
     CameraParams p = space.params(4.0f / 3.0f);
     CHECK(near(p.eye.x, 0.0f) && near(p.eye.y, -642.788f, 0.01f) && near(p.eye.z, 766.044f, 0.01f));
     CHECK(near(p.fov_x, 55.0f * kDegToRad, 1e-6f));
@@ -244,7 +247,7 @@ void test_camera() {
     space.rotate(5000.0f, 0.0f);  // wrapped to (-180, 180], then clamped to +-1000
     CHECK(near(space.yaw_deg(), -40.0f));
     space.reset();
-    CHECK(space.pitch_deg() == 50.0f && space.distance() == 1000.0f && space.yaw_deg() == 0.0f);
+    CHECK(space.pitch_deg() == 50.0f && space.distance() == 1900.0f && space.yaw_deg() == 0.0f);
     // bounds: camera box +-4600 with the -300 buffers -> a negative buffer enlarges: look-at within +-4900
     space.set_bounds({-4600, -4600, 4600, 4600});
     space.set_look_at({10000, -10000, 0});
@@ -302,6 +305,7 @@ void test_camera() {
         Bindings keys;
         auto run = [&](const CameraTuning& tu, const InputFrame& f, float dt) {
             TacticalCameraController c(space_mode_defaults(), UiConstants{}.tactical, tu);
+            c.set_distance(1000.0f);
             InputState in;
             frame(c, in, keys, f, dt);
             return c.look_at();
@@ -340,7 +344,7 @@ void test_camera() {
         s.f.buttons_down = button_bit(Button::Left);  // drag-select pending: no edge scroll
         CHECK(run(full, s.f, 0.5f).x == 0.0f);
         s.f.buttons_down = 0;
-        CHECK(near(TacticalCameraController().scroll_speed(), 750.0f, 0.01f));
+        CHECK(near(TacticalCameraController().scroll_speed(), 2500.0f * 3e-4f * 1900.0f, 0.01f));
     }
     // Scroll smoothing (§2.2), per-second form at 30 updates / s: +0.08 x T per update up to T, then / 1.5 per update,
     // 0 once below 0.1 speed units per update (3 / s).
@@ -405,6 +409,7 @@ void test_camera() {
     // a middle click without movement resets; the wheel is ignored during a drag.
     {
         TacticalCameraController c;
+        c.set_distance(1000.0f);
         Bindings keys;
         InputState in;
         Script s;
@@ -436,14 +441,15 @@ void test_camera() {
         CHECK(c.yaw_deg() == 0.0f && c.pitch_deg() == 50.0f);  // middle click: reset
         s.wheel(1.0f);  // wheel zooms (one notch = 500 units)
         frame(c, in, keys, s.f, 1.0f);
-        CHECK(c.target_distance() == 500.0f);
+        CHECK(c.target_distance() == 1400.0f);
         settle(c);
-        CHECK(near(c.distance(), 500.0f, 0.01f));
+        CHECK(near(c.distance(), 1400.0f, 0.01f));
         {  // #469: the alternate scheme - the right button drags from its first moved pixel, the middle does not drag
            // and its release always resets the camera.
             CameraTuning alt;
             alt.alternate_mouse = true;
             TacticalCameraController a(space_mode_defaults(), UiConstants{}.tactical, alt);
+            a.set_distance(1000.0f);
             InputState ia;
             Script sa;
             sa.move(400, 300);
@@ -504,6 +510,7 @@ void test_camera() {
         CameraTuning push;
         push.absolute_scrolling = false;
         TacticalCameraController q(space_mode_defaults(), UiConstants{}.tactical, push);
+        q.set_distance(1000.0f);
         InputState in3;
         Script s3;
         s3.down(Button::Middle);
@@ -2243,7 +2250,7 @@ void test_camera_margin() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_ui_tests") {
     test_input();
     test_camera();
     test_camera_p1();

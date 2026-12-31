@@ -10,10 +10,7 @@ bool detail::object_has_model(Call& c, ObjectHandle h) {
     if (!st || !ty || !st->exists(h)) return false;
     const TypeIndex t = st->type(h);
     if (t >= ty->size() || ty->has_behavior(t, objects::BehaviorSet::Union, objects::beh::Marker)) return false;
-    const objects::TextTag& tag = st->mode() == objects::ModeKind::Space      ? objects::tags::Space_Model_Name
-                                  : st->mode() == objects::ModeKind::Galactic ? objects::tags::Galactic_Model_Name
-                                                                              : objects::tags::Land_Model_Name;
-    return !ty->get(t, tag).empty();
+    return ty->has_model(t, st->mode());
 }
 
 ObjectHandle detail::spawn_attached_effect(Call& c, ObjectHandle parent, TypeIndex type, int32_t owner, float z_offset, bool layer_z) {

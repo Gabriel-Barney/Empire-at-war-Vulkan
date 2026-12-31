@@ -34,7 +34,7 @@
     DERIVED(teams_.team_pos_boxes, "scratch inside one call (bt_team_positions)") \
     DERIVED(teams_.container_by_id, "a lookup over teams_.containers, noted at each push and rebuilt in finalize_load") \
     DERIVED(teams_.containers_noted, "how many containers teams_.container_by_id covers") \
-    DERIVED(removal_trace_, "#819: test-only trace sink (null in engine runs, never read by the sim)") \
+    DERIVED(unit_trace_, "#819, #2307: test-only arrival and removal trace sinks (null in engine runs)") \
     SAVED(events_.consumed, state, "unhashed: follow-up candidate (#797): consume_events' positions in this tick's combat event lists") \
     DERIVED(deployment_.deploy_unload, "scratch inside one call or tick") \
     DERIVED(deployment_.drop_face, "scratch inside one call or tick") \
@@ -205,12 +205,10 @@
     REBUILT(map_state_.map_stats, "made by the map load in setup(), the same on a rebuild") \
     REBUILT(map_state_.slot_memory, "set by the host that starts the battle, the same on a rebuild; relinked in the load finalize step") \
     REBUILT(map_state_.slot_memory_write, "set by the host: on for a new battle, off for a rebuild; read only by setup()") \
-    REBUILT(map_state_.have_focus, "made by the map load in setup(); a save-load rebuild clears the focus (#72 t01)") \
-    REBUILT(map_state_.focus, "made by the map load in setup(); a save-load rebuild clears the focus (#72 t01)") \
-    REBUILT(map_state_.focus_player, "made by the map load in setup(); a save-load rebuild clears the focus (#72 t01)") \
+    REBUILT(map_state_.start_looks, "made by the map load in setup(); a save-load rebuild clears them (#72 t01)") \
     SAVED(bt_.markers, state, "unhashed: follow-up candidate (#797): owned MARKER objects") \
     REBUILT(bt_.players, "made by setup() from the battle inputs, the same on a rebuild") \
-    DERIVED(map_state_.map_unit_ai_stamps, "#414: scratch of the map load (UNIT_AI vf7 Attach stamps), consumed by BattleAi::fill and cleared by read_part(State)") \
+    DERIVED(map_state_.map_unit_ai_stamps, "#414: scratch of the map load (UNIT_AI vf7 Attach stamps), transferred to battle.ai before the first save") \
     REBUILT(pads_.records, "set by the host that starts the battle, the same on a rebuild; relinked in the load finalize step") \
     REBUILT(pads_.restore, "set by the host: on for a new battle, off for a rebuild; read only by setup()") \
     REBUILT(pads_.start_types, "#916: setup() takes it from the planet's records; a rebuild gets the saved battle's list from the host (battles chunk v6)") \
@@ -276,15 +274,6 @@
     REBUILT(services_.mode, "set by the host that starts the battle, the same on a rebuild") \
     REBUILT(services_.parallel_min, "set by the host that starts the battle, the same on a rebuild") \
     REBUILT(services_.streams, "set by the host that starts the battle, the same on a rebuild") \
-    DERIVED(services_.checker, "made with the graph")
-
-#ifdef ALAMO_SIM_HAVE_ANIM
-#define ALAMO_TACTICAL_BATTLE_LEDGER_ANIM(SAVED, REBUILT, DERIVED) DERIVED(own_clone_models_, "made on first use")
-#else
-#define ALAMO_TACTICAL_BATTLE_LEDGER_ANIM(SAVED, REBUILT, DERIVED)
-#endif
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
-#define ALAMO_TACTICAL_BATTLE_LEDGER_AI(SAVED, REBUILT, DERIVED) SAVED(damage_tracking_, part, hashed)
-#else
-#define ALAMO_TACTICAL_BATTLE_LEDGER_AI(SAVED, REBUILT, DERIVED)
-#endif
+    DERIVED(services_.checker, "made with the graph") \
+    DERIVED(own_clone_models_, "made on first use") \
+    SAVED(damage_tracking_, part, hashed)

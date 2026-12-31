@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "alamo/core/compat_issue.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using alamo::CompatIssue;
@@ -88,7 +89,7 @@ void merge_order() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_core_compat_issue_tests") {
     names();
     dedup();
     merge_order();

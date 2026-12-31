@@ -1,5 +1,8 @@
 #include "tactical_battle_internal.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 
@@ -56,11 +59,7 @@ cmd::RejectReason TacticalBattle::apply_order(TacticalMode& mode, uint8_t player
                                               std::span<const objects::ObjectId> selection, SimRng& rng, AiOrderIssuer* ai) {
     using R = cmd::RejectReason;
     using T = cmd::EventType;
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (ai) return ai_order(mode, player, ev, *ai, rng);  // #147: the AI's rules (they pass the rest back here)
-#else
-    (void)ai;
-#endif
     const auto finite = [](float f) { return f - f == 0.0f; };
     // Wire ids -> object ids (kNoObject / out-of-range ids dropped); the order_* functions filter ownership.
     const auto ids_of = [](const std::vector<uint32_t>& wire) {
@@ -279,7 +278,7 @@ cmd::RejectReason TacticalBattle::handle_command(TacticalMode& mode, uint8_t pla
         return R::Unhandled;
     const char* list = (t == T::TacticalSpecialAbility || t == T::TacticalSpecialAbilityWithDummyTarget) ? "users" : "units";
     if (!ev.queued()) {
-        if (!fleet_state_.orders_empty()) fleet_state_.clear_queues(owned_ids(mode, player, ev.ids(list)));
+        if (!fleet_state_.orders_empty()) end_for_order(NewOrder::AbilityCommand, owned_ids(mode, player, ev.ids(list)));
         return handle_ability(mode, player, ev, rng);
     }
     const std::vector<objects::ObjectId> ids = owned_ids(mode, player, ev.ids(list));

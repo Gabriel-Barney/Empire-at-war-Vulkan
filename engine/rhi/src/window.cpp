@@ -110,7 +110,8 @@ bool Window::create(const WindowDesc& desc) {
         log::errorf("rhi", "RegisterClassExW failed (%lu)", GetLastError());
         return false;
     }
-    const DWORD style = desc.resizable ? WS_OVERLAPPEDWINDOW : (WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX);
+    const DWORD framed = desc.resizable ? WS_OVERLAPPEDWINDOW : (WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX);
+    const DWORD style = desc.borderless ? WS_POPUP : framed;
     RECT r{0, 0, static_cast<LONG>(desc.width), static_cast<LONG>(desc.height)};
     AdjustWindowRect(&r, style, FALSE);
     const std::wstring title = widen(desc.title);

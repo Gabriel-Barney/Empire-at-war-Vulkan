@@ -276,7 +276,7 @@ bool CombatSystem::launch_projectile(const ProjectileLaunch& l, uint32_t frame) 
         if (pd.max_flight_distance > 0.0f) p.max_travel = pd.max_flight_distance + radius + abs_f(aim.z - l.from.z);
         add_rocket(p, aim, l.from);
     }
-    projectiles_.push_back(p);
+    add_projectile(p);
     ++stats_.shots;
     return true;
 }

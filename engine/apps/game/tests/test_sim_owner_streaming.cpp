@@ -26,6 +26,7 @@
 #include "alamo/render/snapshot_fill.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/test/galactic_dummies.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/vfs/vfs.hpp"
 
@@ -317,7 +318,7 @@ void test_concurrent_vfs_and_scene_retirement(const fs::path& root) {
 
         // Draw BEFORE retiring scene or destroying session.
         render::InterpolatedFrame frame;
-        render::interpolate(nullptr, *held_pub->snapshot, 1.0f, render::InterpMode::Original, frame);
+        render::interpolate(nullptr, held_pub->snapshot, 1.0f, render::InterpMode::Original, frame);
         render::SimInstanceBuilder builder(*held_pub->table);
         const auto ap = held_pub->appearance;
         builder.set_hidden_mesh_source([ap](objects::ObjectId id) { return ap->hidden_sub_objects(id); });
@@ -346,7 +347,7 @@ void test_concurrent_vfs_and_scene_retirement(const fs::path& root) {
 
     // Draw again from held_pub AFTER session and scene retirement.
     render::InterpolatedFrame frame_after;
-    render::interpolate(nullptr, *held_pub->snapshot, 1.0f, render::InterpMode::Original, frame_after);
+    render::interpolate(nullptr, held_pub->snapshot, 1.0f, render::InterpMode::Original, frame_after);
     render::SimInstanceBuilder builder_after(*held_pub->table);
     const auto ap = held_pub->appearance;
     builder_after.set_hidden_mesh_source([ap](objects::ObjectId id) { return ap->hidden_sub_objects(id); });
@@ -483,7 +484,7 @@ void test_slot_isolation_nested_waits_and_zero_worker() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_sim_owner_streaming_tests") {
     const fs::path root = fs::temp_directory_path() / "alamo_sim_owner_streaming_10s";
     std::error_code ec;
     remove_all_long(root, ec);

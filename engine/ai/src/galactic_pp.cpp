@@ -8,6 +8,7 @@
 #include "alamo/ai/pp_marshallers.hpp"  // ref5 t05
 #include "alamo/core/profile.hpp"
 #include "alamo/galactic/auto_resolve.hpp"
+#include "alamo/lua/object_bridge.hpp"
 
 namespace alamo::ai {
 
@@ -1091,66 +1092,7 @@ private:
 
 }  // namespace
 
-// ================================================================ Impl: team expansion, solve, reservations
-
-// Team spec lhs (0x66fcc0, §1.3) [H]: a category mask when every name is a GameObjectCategoryType name (types in
-// type order: flags +0x67 / +0x29 / +0x21 clear, no behaviour 0x5C / 0x5B, mask overlap, the TF unit filter); else a
-// '|' list of type names. Excluded types (-Name) are removed.
-const std::vector<uint32_t>& GalacticAiWorld::Impl::team_type_list(uint32_t plan, uint32_t tf, uint32_t team) {
-    const auto key = std::make_tuple(plan, tf, team);
-    const auto it = team_types.find(key);
-    if (it != team_types.end()) return it->second;
-    const TaskForceDef& d = library.plans[plan].task_forces[tf];
-    const TeamDef& t = d.teams[team];
-    const auto& rules = sim.rules();
-    std::vector<uint32_t> out;
-    uint64_t mask = 0;
-    bool is_mask = !t.names.empty();
-    for (const std::string& n : t.names) {
-        const uint64_t b = category_bit(n);
-        if (b == 0 && !ai_iequal(n, "None")) is_mask = false;
-        mask |= b;
-    }
-    uint64_t filter = 0;
-    for (const std::string& n : d.masks) filter |= category_bit(n);
-    if (is_mask) {
-        for (size_t ty = 0; ty < rules.types.size(); ++ty) {
-            const gal::TypeInfo& x = rules.types[ty];
-            const bool unit_like = x.kind == gal::UnitKind::SpaceUnit || x.kind == gal::UnitKind::Squadron ||
-                                   x.kind == gal::UnitKind::GroundUnit || x.kind == gal::UnitKind::GroundStructure;
-            const bool clone = ty < tinfo.size() && tinfo[ty].death_clone;
-            // AI_GALACTIC_2 §1.3 + STRATEGIC_GAPS §1.2 [H]: flags +0x67 Create_Team, +0x29 squadron member, +0x21
-            // Cinematic_Object_Only clear, and no behaviour 0x5C / 0x5B (DUMMY_STAR_BASE / DUMMY_GROUND_BASE).
-            const bool flagged = ty < tinfo.size() && (tinfo[ty].create_team || tinfo[ty].squadron_member ||
-                                                       tinfo[ty].cinematic_only || tinfo[ty].dummy_base);
-            // [port] kept on top: the galactic unit kinds the port's sim produces, no IsDeathClone, no TRANSPORT
-            // behaviour (a free-store transport is a company's carrier in the port, not a plan unit). The former
-            // "cost > 0 unless a hero" rule (no such rule in §1.3) is gone since A2f t02: zero-cost types are listed as
-            // in the original; the Production veto on Setup C t = 1e18 (R1) keeps a produced one out of the plan, a
-            // free-store one may still join.
-            const bool port_out = ty < tinfo.size() && tinfo[ty].transport_behavior;
-            if (!unit_like || clone || flagged || port_out) continue;
-            const uint64_t m = mask_of(static_cast<uint32_t>(ty));
-            if ((mask & m) == 0) continue;
-            if (filter != 0 && (filter & m) != filter) continue;
-            out.push_back(static_cast<uint32_t>(ty));
-        }
-    } else {
-        for (const std::string& n : t.names) {
-            const uint32_t ty = rules.find_type(n);
-            // flags +0x67 / +0x29 / +0x21 clear [H] (+ TRANSPORT behaviour [port], see above)
-            if (ty == gal::kNoIndex || (ty < tinfo.size() && (tinfo[ty].create_team || tinfo[ty].squadron_member ||
-                                                             tinfo[ty].cinematic_only || tinfo[ty].transport_behavior)))
-                continue;
-            if (std::find(out.begin(), out.end(), ty) == out.end()) out.push_back(ty);
-        }
-    }
-    for (const std::string& x : d.excluded_types) {
-        const uint32_t ty = rules.find_type(x);
-        out.erase(std::remove(out.begin(), out.end(), ty), out.end());
-    }
-    return team_types.emplace(key, std::move(out)).first->second;
-}
+// ================================================================ Impl: solve, reservations
 
 bool GalacticAiWorld::Impl::solve_potential_plan(PlayerAi& pa, uint32_t plan, uint32_t goal_type, int32_t target,
                                                  PotentialPlanRec& out, bool first_solve) {
@@ -1237,10 +1179,10 @@ bool GalacticAiWorld::Impl::solve_potential_plan(PlayerAi& pa, uint32_t plan, ui
     return true;
 }
 
-// The galactic free store is derived: the player's live units no task force holds (free_units).
+// A free unit also needs to be in a fleet or on a planet before it can be reserved.
 bool GalacticAiWorld::Impl::on_free_store(int32_t player, objects::ObjectId id) const {
     const ObjectHandle u = store.find(id);
-    if (!store.alive(u) || store.owner(u) != player || tf_owns(u)) return false;
+    if (!is_free_unit(u, player)) return false;
     const uint32_t f = fleet_of_unit(u);
     if (f != gal::kNoFleet) return sim.fleets()[f].alive && sim.fleets()[f].owner == player;
     return planet_of_unit(u) != kInvalidPlanet;
@@ -1298,6 +1240,9 @@ bool GalacticAiWorld::Impl::pp_stolen(int32_t handle) const {
 // 0x6c27d0 (PP, unit) for a unit leaving a task force of plan `plan_id`: +0x30 = 0 if it is the plan's PP, and the unit
 // leaves PP+0x108 (later re-asserts skip it). The galactic free store takes it back by itself (derived).
 void GalacticAiWorld::Impl::pp_unit_left(int32_t plan_id, ObjectHandle u) {
+    // Release admits the unit afresh. A script cannot remove it while a task force holds it
+    // (0x57edbc removes only an existing free-store entry).
+    if (store.alive(u) && script_prevents_ai(u)) story.objects->state(store.id(u)).prevent_ai_usage = false;
     const auto pit = plans.find(plan_id);
     if (pit == plans.end() || pit->second.pp < 0) return;
     const auto it = pps.find(pit->second.pp);

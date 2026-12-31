@@ -18,7 +18,9 @@
 #include "alamo/meg/meg.h"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
+#include "shared_game_data.hpp"
 
 namespace fs = std::filesystem;
 using alamo::game::SkirmishMapCatalog;
@@ -327,18 +329,21 @@ void test_map_lists_skip_empty() {
 
 // The shipped data (ALAMO_FOC_DATA): legacy docs/re/UI.md 9.4 "Vanilla result after the patches: 24 land and 24 space maps, all official, no custom".
 void test_real_data() {
-    const char* root = std::getenv("ALAMO_FOC_DATA");
-    if (!root || !*root) {
-        std::printf("skirmish maps: ALAMO_FOC_DATA not set, real-data part skipped\n");
+    std::string err;
+    const alamo::game::GameData* data = alamo::test::shared_foc_data(&err);
+    if (!data) {
+        if (err.empty()) {
+            std::printf("skirmish maps: ALAMO_FOC_DATA not set, real-data part skipped\n");
+            return;
+        }
+        std::printf("FAIL load_game_data: %s\n", err.c_str());
+        ++g_fail;
         return;
     }
-    alamo::vfs::VfsConfig cfg;
-    cfg.foc_root = root;
-    std::string err;
-    auto v = alamo::vfs::Vfs::create(cfg, &err);
-    CHECK(v != nullptr);
-    if (!v) return;
-    const SkirmishMapCatalog cat = alamo::game::build_skirmish_map_catalog(*v);
+    CHECK(data->vfs != nullptr);
+    if (!data->vfs) return;
+    const alamo::vfs::Vfs& v = *data->vfs;
+    const SkirmishMapCatalog cat = alamo::game::build_skirmish_map_catalog(v);
     const auto rows = alamo::game::skirmish_map_rows(cat, false);
     size_t land = 0, space = 0;
     for (const auto& e : rows) {
@@ -360,7 +365,7 @@ void test_real_data() {
         alamo::terrain::MapData md;
         alamo::terrain::ParseOptions opt;
         opt.environments_only = true;
-        const bool ok = alamo::terrain::load_map(*v, map, md, &err, opt);
+        const bool ok = alamo::terrain::load_map(v, map, md, &err, opt);
         std::printf("skirmish maps: %s mini 09 = \"%s\"\n", map, md.info.planet_name.c_str());
         CHECK(ok && md.info.planet_name == planet);
     }
@@ -368,13 +373,17 @@ void test_real_data() {
 
 }  // namespace
 
-int main() {
-    test_preview();
-    test_fake_install();
-    test_map_lists_skip_empty();
-    test_load_map_icon();
-    test_map_label();
-    test_real_data();
+ALAMO_TEST_MAIN("alamo_game_skirmish_maps_tests") {
+    if (alamo::test::run_synthetic_part()) {
+        test_preview();
+        test_fake_install();
+        test_map_lists_skip_empty();
+        test_load_map_icon();
+        test_map_label();
+    }
+    if (alamo::test::run_retail_part()) {
+        test_real_data();
+    }
     std::printf(g_fail ? "alamo_game_skirmish_maps_tests: %d failure(s)\n" : "alamo_game_skirmish_maps_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;
 }

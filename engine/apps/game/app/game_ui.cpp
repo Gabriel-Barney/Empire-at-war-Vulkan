@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -12,9 +13,13 @@
 
 #include "alamo/assets/texture.hpp"
 #include "alamo/core/ascii.hpp"
+#include "alamo/core/log.hpp"
 #include "alamo/data/game_database.hpp"
 #include "alamo/data/values.hpp"
 #include "alamo/game/host_text.hpp"
+#ifdef ALAMO_PARTICLES_HAVE_SIM
+#include "alamo/render/particles/particle_still.hpp"
+#endif
 #include "alamo/vfs/vfs.hpp"
 
 #include <windows.h>
@@ -60,7 +65,7 @@ private:
 };
 
 void report_gui_fallback(const char* path, const std::string& why, const std::string& where) {
-    std::fprintf(stderr, "gui_fallback: %s did not load (%s); using the next layer's copy %s\n", path, why.c_str(),
+    log::warnf("gui_fallback", "%s did not load (%s); using the next layer's copy %s", path, why.c_str(),
                  where.c_str());
 }
 
@@ -101,8 +106,8 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
         }
         gui_data = ui::GuiData{};
     }
-    if (!gui_data.script.merge(ui::kPortDialogsRc, &e)) std::fprintf(stderr, "port dialogs: %s\n", e.c_str());  // camera / controls
-    if (!gui_data.script.extend(ui::kPortDialogExtensionsRc, &e)) std::fprintf(stderr, "port dialog controls: %s\n", e.c_str());  // v-sync mode
+    if (!gui_data.script.merge(ui::kPortDialogsRc, &e)) log::warnf("ui", "port dialogs: %s", e.c_str());  // camera / controls
+    if (!gui_data.script.extend(ui::kPortDialogExtensionsRc, &e)) log::warnf("ui", "port dialog controls: %s", e.c_str());  // v-sync mode
     std::vector<uint8_t> mtd;
     constexpr const char* kMtd = "Data\\Art\\Textures\\MT_CommandBar.mtd";
     while (true) {
@@ -155,8 +160,8 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
         const std::string language = ui::retail_language_for_langid(GetUserDefaultLangID());
         std::string log;
         if (!ui::load_master_text(*data.files, language, text, &log))
-            std::fprintf(stderr, "MasterTextFile not loaded: keys shown as text\n");
-        if (!log.empty()) std::fprintf(stderr, "%s", log.c_str());
+            log::warnf("ui", "MasterTextFile not loaded: keys shown as text");
+        if (!log.empty()) alamo::log::write(alamo::log::Level::Warn, "ui", log);
         std::printf("text: %s, %zu strings\n", text.language.c_str(), text.size());
     }
     // [port] dev tool, off by default: ALAMO_PSEUDO_LOC=1 makes every MasterTextFile string 35 % longer (overflow check)
@@ -183,7 +188,7 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
     front.init(gui, ui::build_campaign_menu(data.db), std::move(providers));
 
     // HUD tables and shells.
-    if (!components.load(*data.files, &e)) std::fprintf(stderr, "CommandBarComponents: %s\n", e.c_str());
+    if (!components.load(*data.files, &e)) log::warnf("ui", "CommandBarComponents: %s", e.c_str());
     const render::TextureSource tex = [&gpu](std::string_view n, assets::TextureRole role) { return gpu.cache->texture(n, role); };
     auto loader = [&gpu](std::string_view n) { return gpu.cache->model(n); };
     {
@@ -205,7 +210,7 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
         }
         std::vector<std::string> missing;
         galactic_shells.load(components, loader, names, &missing);
-        for (const std::string& m : missing) std::fprintf(stderr, "galactic HUD: shell %s missing\n", m.c_str());
+        for (const std::string& m : missing) log::warnf("ui", "galactic HUD: shell %s missing", m.c_str());
         galactic_shells_ok = !galactic_shells.empty() && galactic_drawer.upload(gpu.renderer, galactic_shells, tex, &e);
     }
     {
@@ -214,11 +219,12 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
         const std::string names[] = {"i_main_skirmish", "pause_shell", "i_main_reinforce"};
         std::vector<std::string> missing;
         tactical_shells.load(components, loader, names, &missing);
-        for (const std::string& m : missing) std::fprintf(stderr, "tactical HUD: shell %s missing\n", m.c_str());
+        for (const std::string& m : missing) log::warnf("ui", "tactical HUD: shell %s missing", m.c_str());
         tactical_shells_ok = !tactical_shells.empty() && tactical_drawer.upload(gpu.renderer, tactical_shells, tex, &e);
     }
     radar_drawer.set_loader(loader, tex);  // models are uploaded the first time a ping names them (prepare)
     radar_models_ok = true;
+    story_arrow_drawer.set_loader(loader, tex, data.files.get());
     galactic_drawer.wait_uploads(gpu.up);
     tactical_drawer.wait_uploads(gpu.up);
     // The command bar is always shown; the fleet organiser only with a selected planet ([port]: no planet selection yet),
@@ -280,6 +286,29 @@ void GameUi::resize(uint32_t w, uint32_t h, int32_t ui_scale_pct) {
     tactical_hud.layout().update(tactical_hud.canvas(), components);
 }
 
+std::vector<ui::HudQuad> GameUi::hero_glow([[maybe_unused]] const FileProvider& files, [[maybe_unused]] double seconds) {
+    std::vector<ui::HudQuad> out;
+#ifdef ALAMO_PARTICLES_HAVE_SIM
+    if (!hero_glow_) {
+        hero_glow_ = render::particles::ParticleLibrary(&files).get("p_hero_empire_fx.alo");  // [name-ok: the engine's one glow, for every faction]
+        if (!hero_glow_) hero_glow_ = std::make_shared<render::particles::SystemDef>();
+    }
+    for (const render::particles::StillParticle& p : render::particles::still_particles(*hero_glow_, seconds)) {
+        const ui::GuiImage image = pages.resolve(p.emitter->color_texture);
+        if (!image.valid) continue;  // asked for now, there on a later frame
+        ui::HudQuad& q = out.emplace_back();
+        q.min = {-0.5f * p.size, -0.5f * p.size};
+        q.max = {0.5f * p.size, 0.5f * p.size};
+        q.uv0 = {p.u0, p.v0};
+        q.uv1 = {p.u1, p.v1};
+        q.page = image.page;
+        const auto byte = [](float v) { return static_cast<uint8_t>(std::lround(v * 255.0f)); };
+        q.color = {byte(p.color[0]), byte(p.color[1]), byte(p.color[2]), byte(p.color[3])};
+    }
+#endif
+    return out;
+}
+
 void GameUi::upload_pages(GpuCore& gpu, render::PlanetPortraits* portraits, double budget_ms) {
     const auto t0 = budget_ms > 0.0 ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     uint32_t disk_loaded = 0;
@@ -316,6 +345,7 @@ void GameUi::shutdown(GpuCore& gpu) {
     galactic_drawer.destroy(gpu.renderer);
     tactical_drawer.destroy(gpu.renderer);
     radar_drawer.destroy(gpu.renderer);
+    story_arrow_drawer.destroy(gpu.renderer);
     panel_drawer.destroy(gpu.renderer);
 }
 

@@ -31,12 +31,7 @@
     // while it straddles one, else 1 (A2 "Speed": a plain factor after the SPEED multiplier, not a modifier entry).
     ObjectId base_shield_straddled(ObjectId id) const;
     float base_shield_speed_factor(ObjectId id) const;
-    // r3h t06 (TRU1_A_RE_ANSWERS Set_State 0x56b540 item 6): the generators whose Set_State got past its early outs in the
-    // last tick (unit order), with the new state (on) - the host plays SHIELD_ON / SHIELD_OFF. Presentation input, not saved.
-    struct BaseShieldSetState {
-        ObjectId id = kNoObject;
-        bool on = false;
-    };
+    using BaseShieldSetState = combat::BaseShieldSetState;
     std::span<const BaseShieldSetState> base_shield_set_states() const { return bshield_sets_; }
     // Hardpoint repair (command 45, RepairHardpointEvent 0x4308b0 -> 0x387d40; TACTICAL_GAPS §1.12): adds `player`
     // to the hardpoint's repairer list (no duplicates, no cancel, no ownership / credit check here). Serviced per
@@ -89,11 +84,6 @@
     // (targeting scan, inside_min_range, formation goal promotion). Unset, or NoFootprint for the target: the
     // half-extent rule. Not saved (the host installs it at setup).
     void set_obstacle_cell_query(ObstacleCellFn query) { obstacle_cell_ = std::move(query); }
-    // ---- garrison fire (LOB_SOLVER §5.1 "Garrison fire bones in detail") ----
-    // The garrison host of a garrisoned unit (obj +0x2b0: the parent, the grandparent for a team member), kNoObject when
-    // not inside. Read in the serial unit phase only. Unset: no garrison fire bones (the shooter's own muzzle bone).
-    // Not saved (the host installs it at setup).
-    void set_garrison_host_query(std::function<ObjectId(ObjectId unit)> fn) { garrison_host_ = std::move(fn); }
     // The model ALT the unit shows (Land_Damage_Thresholds / _Alternates over its hull fraction); 0 for an unknown id.
     int32_t model_alt(ObjectId id) const;
     // The gun bones of `host`'s current ALT entry in the host's current pose (world position and x-axis yaw,

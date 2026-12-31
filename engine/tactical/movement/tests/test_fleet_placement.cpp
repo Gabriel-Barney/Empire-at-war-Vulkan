@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "alamo/tactical/movement/fleet_placement.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -264,7 +265,7 @@ void test_member_offset_type() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_tactical_fleet_placement_tests") {
     test_lists_and_rows();
     test_size();
     test_capital_grid();

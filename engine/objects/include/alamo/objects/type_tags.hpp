@@ -9,6 +9,7 @@
 // tools/lint/check_tag_reads.py keeps the string reads in sim code from growing (target 0). New tags: add a row to
 // ALAMO_TYPE_TAGS (one tag family per commit).
 #pragma once
+#include <array>
 #include <cstdint>
 #include <string_view>
 
@@ -107,6 +108,7 @@ struct SubObjectsTag {
     X(Float, Deployed_Walk_Speed, 0.0f)                                                                               \
     X(Bool, Walk_Transition, false)                                                                                   \
     X(Float, Movement_Animation_Speed, 0.25f)                                                                         \
+    X(Float, Walk_Animation_Speed, 0.25f)                                                                             \
     X(Float, Stopped_Rate_Of_Turn, 0.0f)                                                                              \
     X(Int, Movement_Directions_Count, 0)                                                                              \
     X(Float, Rotation_Animation_Speed, 0.0f)                                                                          \
@@ -157,6 +159,7 @@ struct SubObjectsTag {
     X(Bool, Is_Named_Hero, false)                                                                                     \
     X(Bool, Is_Generic_Hero, false)                                                                                   \
     X(Bool, Attach_To_Flagship_During_Space_Battle, false)                                                            \
+    X(Bool, Can_Participate_In_Space_Battle, true)                                                                    \
     X(Bool, Build_Requires_Initial_Placement, false)                                                                  \
     X(List, Required_Special_Structures, 0)                                                                           \
     X(List, Required_Orbiting_Units, 0)                                                                               \
@@ -303,6 +306,7 @@ struct SubObjectsTag {
     X(Float, Projectile_Max_Lifetime, 0.0f)                                                                           \
     X(Float, Projectile_Blast_Area_Damage, 0.0f)                                                                      \
     X(Float, Projectile_Blast_Area_Range, 0.0f)                                                                       \
+    X(Float, Max_Secs_For_AE_Delayed_Damage, 0.0f)                                                                    \
     X(Bool, Projectile_Blast_Area_Dropoff, false)                                                                     \
     X(Int, Projectile_Blast_Area_Dropoff_Tiers, 5)                                                                    \
     X(Float, Projectile_Bomb_Fall_Accel_Rate, 0.0f)                                                                   \
@@ -461,6 +465,7 @@ struct SubObjectsTag {
     X(Bool, MoveAttackWhileStopped, false)                                                                            \
     X(List, Space_Escort_Unit_Types, 0)                                                                               \
     X(Bool, Is_Decoration, false)                                                                                     \
+    X(Bool, Is_Discardable, true)                                                                                     \
     X(Text, Tactical_Additional_Structure_Type, "")                                                                   \
     X(Text, Place_Other_Type_At_Every_Specific_Marker_Position, "")                                                   \
     X(Text, Base_Position, "")                                                                                        \
@@ -623,6 +628,13 @@ namespace tags {
 #define ALAMO_TYPE_TAG_DECL(kind, name, def) ALAMO_TYPE_TAG_DECL_##kind(name, def)
 ALAMO_TYPE_TAGS(ALAMO_TYPE_TAG_DECL)
 #undef ALAMO_TYPE_TAG_DECL
+// The (type, count) lists of what a type spawns, by tech level (GameObjectTypes::get_type_counts).
+inline constexpr std::array<ListTag, 6> Starting_Spawned_Units = {
+    Starting_Spawned_Units_Tech_0, Starting_Spawned_Units_Tech_1, Starting_Spawned_Units_Tech_2,
+    Starting_Spawned_Units_Tech_3, Starting_Spawned_Units_Tech_4, Starting_Spawned_Units_Tech_5};
+inline constexpr std::array<ListTag, 6> Reserve_Spawned_Units = {
+    Reserve_Spawned_Units_Tech_0, Reserve_Spawned_Units_Tech_1, Reserve_Spawned_Units_Tech_2,
+    Reserve_Spawned_Units_Tech_3, Reserve_Spawned_Units_Tech_4, Reserve_Spawned_Units_Tech_5};
 }  // namespace tags
 
 }  // namespace alamo::objects

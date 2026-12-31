@@ -6,6 +6,10 @@
 
 namespace alamo::sim {
 
+// [port] #2185, #2217: live play flies retail's planned paths and steers only a battle with this many ships or more, where
+// planning no longer fits the tick (docs/DECISIONS.md "Live play and battle saves").
+inline constexpr uint32_t kLiveSteeringShips = 100;
+
 // #1515: how a battle runs its tick (SP5, docs/SIMULATION.md "Services chain") and the opt-in simulation modes, set by the
 // host where it builds the battle (BattleConfig::settings): alamo_headless from its flags, alamo_game's live-play modes,
 // tests per battle. Not saved: a load passes the same settings again.
@@ -31,12 +35,10 @@ struct BattleSettings {
     // --svc-streams). 0 = every service on the synced RNG (retail order; the goldens). A default is switched only after
     // the Q4 harness A/B (DECISIONS "Parallel sim redesign").
     uint32_t streams = 0;
-    // MovementConfig::space_plan_spread (DECISIONS "Space re-plan bursts spread over 8 ticks"): 8; 0 = off (retail: every
-    // request in its tick). Only a tick with more than 256 space path requests is affected, which no golden or parity
-    // scenario reaches. Changes per-seed outcomes of such battles.
-    uint32_t space_plan_spread = 8;
     bool space_steering = false;  // MovementConfig::space_steering (--space-steering): 2D navgrid + ORCA/RVO
+    uint32_t space_steering_ships = 0;  // MovementConfig::space_steering_ships
     bool parallel_combat = false; // CombatConfig::parallel_units (--parallel-combat): parallel weapons + per-unit RNG
+    friend bool operator==(const BattleSettings&, const BattleSettings&) = default;
 };
 
 }  // namespace alamo::sim

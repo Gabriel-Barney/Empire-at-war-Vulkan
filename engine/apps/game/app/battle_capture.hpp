@@ -2,6 +2,7 @@
 // Runs strictly on the simulation owner's JobSystem (never GpuCore::js) and pins immutable versions of
 // SnapshotTypeTable and BeamStyleTable into every PublishedSnapshot.
 #pragma once
+#include <optional>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -29,25 +30,21 @@
 #include "alamo/render/transient_effects.hpp"
 #include "alamo/render/weather_fx.hpp"
 #include "battle_overlays.hpp"
+#ifdef ALAMO_DEV_TOOLS
+#include "battle_debug.hpp"
+#endif
 
 namespace alamo::game {
 
-struct BattleCaptureConfig {
+struct BattleStartInfo;
+
+struct BattleCaptureResources {
     std::shared_ptr<const render::SnapshotTypeTable> table;
     std::shared_ptr<const render::BeamStyleTable> beam_styles;
-    const objects::GameObjectTypes* types = nullptr;
-    int32_t local_player = 0;
-    bool space = true;
-    bool standalone = false;
-    bool fleet_groups_option = false;
-    int32_t faction_icon = 3;
-    uint64_t generation = 1;
-    uint64_t mode_instance = 1;
     std::string status_bones = "B_HEAD, Turret_00, B_Turret_00, B_Turret, B_Turret_Base, ROOT";
     render::TargetPoseConstants target_poses;
-#ifdef ALAMO_GAME_HAVE_CONTROLS
-    std::span<const ui::HudTypeInfo> hud_types;
-    const ui::HudConstants* hud_consts = nullptr;
+#ifdef ALAMO_DEV_TOOLS
+    std::shared_ptr<const BattleDebugRequest> debug;
 #endif
 };
 
@@ -63,6 +60,7 @@ struct BattleCaptureInput {
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     const TacticalHudView* hud_view = nullptr;
     std::span<const ui::HudUnit> hud_drawn;
+    const HudFocus* hud_focus = nullptr;  // null: the battle's own selection, nothing hovered
 #endif
     std::vector<render::SnapshotEvent> events;
 };
@@ -91,7 +89,9 @@ struct BattleCaptureOutput {
 
 class BattleCapture {
 public:
-    explicit BattleCapture(BattleCaptureConfig cfg);
+    BattleCapture(const BattleStartInfo& start, BattleCaptureResources resources, const objects::GameObjectTypes& types,
+                  std::span<const ui::HudTypeInfo> hud_types,
+                  uint64_t generation = 1, uint64_t mode_instance = 1);
 
     // Replaces the pinned immutable table for subsequent captures (never mutates any previously published table).
     void set_table(std::shared_ptr<const render::SnapshotTypeTable> table);
@@ -107,15 +107,29 @@ public:
     BattleCaptureOutput capture_detached(const GameSession& session, jobs::JobSystem& sim_js,
                                          const BattleCaptureInput& input);
 
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    // Inline play can refresh immediately and use the same focus on later ticks.
+    std::shared_ptr<const TacticalHudCopy> focus_hud(const GameSession& session, HudFocus focus);
+    // The HUD copy alone, for the tick captured last and a new focus. Null before the first capture.
+    std::shared_ptr<const TacticalHudCopy> refresh_hud(const GameSession& session, const BattleCaptureInput& input);
+#endif
+
 private:
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    // Sets last_hud_; false: it still holds.
+    bool capture_hud(const GameSession& session, const render::SimSnapshot& snap, const BattleCaptureInput& input, BattleCaptureOutput& out);
+#endif
     std::vector<render::SnapshotEffect> lob_chargeup_effects(const sim::BattleReadView& rv,
                                                              const render::SnapshotTypeTable& table);
 
     mutable std::mutex cfg_mutex_;
+#ifdef ALAMO_DEV_TOOLS
+    std::shared_ptr<const BattleDebugRequest> debug_;
+#endif
     std::shared_ptr<const render::SnapshotTypeTable> table_;
     std::shared_ptr<const render::BeamStyleTable> beam_styles_;
     const objects::GameObjectTypes* types_ = nullptr;
-    std::vector<float> pick_radii_;
+    std::vector<MouseSphere> pick_spheres_;
     int32_t local_player_ = 0;
     bool space_ = true;
     bool standalone_ = false;
@@ -127,12 +141,12 @@ private:
     render::TargetPoseConstants target_poses_;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     std::span<const ui::HudTypeInfo> hud_types_;
-    const ui::HudConstants* hud_consts_ = nullptr;
 #endif
 
     // Producer-owned incremental state (never read directly by presentation).
     std::vector<TswCue> lob_chargeups_;
     BattleSceneCapture scene_capture_;
+    std::shared_ptr<const std::map<objects::ObjectId, std::string>> ship_names_;  // #2254: the last copy published
     render::AbilityFxTracker ability_fx_;
     std::shared_ptr<const render::SimSnapshot> prev_snapshot_;
     uint64_t prior_completed_ns_ = 0;
@@ -141,6 +155,7 @@ private:
     bool radar_gravity_synced_ = false;
     std::vector<objects::ObjectId> radar_gravity_held_;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
+    std::optional<HudFocus> inline_focus_;
     TacticalHudCopy hud_scratch_;
     std::shared_ptr<const TacticalHudCopy> last_hud_;
     std::vector<AutofireCandidate> autofire_seen_;  // #2069: by id, each unit's abilities from its first sight
@@ -162,16 +177,23 @@ struct BattleStreamsCaptureResult {
 BattleAudioTickBatch capture_battle_audio_for_session(const GameSession& session, const objects::GameObjectTypes& types,
                                                       int32_t local_player, BattleAudioCapture& audio, bool session_events);
 
+// The same for its notices (`observers`: this battle's). A campaign battle has an intro line.
+BattleNoticeTickBatch capture_battle_notices_for_session(const GameSession& session, int32_t local_player, const BattleAudioCapture& audio,
+                                                         BattleObservers& observers, const std::function<float(objects::TypeIndex)>& shot_z_adjust,
+                                                         std::span<const Vec3> base_attack_pings = {});
+
 BattleStreamsCaptureResult capture_battle_streams_for_session(
     const GameSession& session, const objects::GameObjectTypes& types, int32_t local_player,
     BattleAudioCapture& audio, BattleObservers& observers, const std::function<float(objects::TypeIndex)>& shot_z_adjust);
 
-// Deterministic 64-bit digest of immutable snapshot state (excludes wall-clock timestamps and pointers).
-uint64_t deterministic_snapshot_digest(const render::SimSnapshot& snap);
 // Deterministic count and 64-bit digest of one tick's transient visual effects in `snap`.
 void deterministic_transient_summary(const render::SimSnapshot& snap, uint32_t& count, uint64_t& digest);
 void deterministic_transient_summary_from_events(uint64_t sim_tick, std::span<const render::SnapshotEvent> events,
                                                uint32_t& count, uint64_t& digest);
+
+// NextUnit and PreviousUnit use the battle's icon links intersected with the displayed frame.
+std::vector<uint32_t> unit_cycle_candidates(const TacticalHudCopy& hud, std::span<const render::SnapshotObject> frame,
+                                             int32_t local_player);
 
 // Typed accessor for the copied HUD values published inside PublishedSnapshot::hud_payload.
 inline std::shared_ptr<const TacticalHudCopy> published_hud_copy(const render::PublishedSnapshot& pub) {

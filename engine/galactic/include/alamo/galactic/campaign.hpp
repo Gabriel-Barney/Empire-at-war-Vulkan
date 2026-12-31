@@ -175,7 +175,7 @@ public:
     // #1031 (0x3e8a80 [H]), display only: planet_income_net_preview = planet_income(P, false) read-only, the siphon
     // included (*siphoned = the share it would take; 0 when it has ended or the planet is halted). player_income_preview =
     // Player_Income(player, consume = 0) 0x4b16f0 read-only: what the next fiscal cycle would pay (Text_Day_Credits).
-    float planet_income_net_preview(PlanetIndex planet, float* siphoned = nullptr) const;
+    float planet_income_net_preview(PlanetIndex planet, float* siphoned = nullptr, std::vector<IncomeLine>* lines = nullptr) const;
     float player_income_preview(int32_t player) const;
     // mcx4 t09 (MCX4_T09_RE_ANSWERS Q1, getter 0x3716b0): the Corruption_N_Success_Credit_Bonus of the planet type's first
     // choice slot whose type is `type` (0 when none or `type` is none). first_corruption_player (0x2948d0): the first
@@ -532,8 +532,8 @@ public:
     // Hostility = relation(a, b) == Enemy (every galactic consumer: interception, blockade, conflicts, victory, AI).
     bool is_hostile(int32_t a, int32_t b) const { return hostile(a, b); }
     // ---- diplomacy (Lua Make_Ally / Make_Enemy / Is_Ally / Is_Enemy) ----
-    // relation(): Neutral for an invalid player. set_relation() sets both directions (Make_Ally / Make_Enemy are
-    // symmetric [inferred]); ignored for a == b, r == Self or an invalid player. The table is hashed (diplomacy tail)
+    // relation(): Neutral for an invalid player. set_relation() writes a's own entry for b only, as Make_Ally / Make_Enemy
+    // do (0x288800 [H]); ignored for a == b, r == Self or an invalid player. The table is hashed (diplomacy tail)
     // once anything was set; reset_relations() returns to the defaults (and drops the tail).
     Relation relation(int32_t a, int32_t b) const;
     void set_relation(int32_t a, int32_t b, Relation r);
@@ -645,7 +645,7 @@ private:
     float credit_multiplier(int32_t player) const;
     int32_t planet_base(const PlanetState& p) const;
     // planet_income_preview's sum before the clamp; false for a non-planet, an unknown type or a halt.
-    bool planet_income_preview_sum(PlanetIndex planet, float* sum) const;
+    bool planet_income_preview_sum(PlanetIndex planet, float* sum, std::vector<IncomeLine>* lines = nullptr) const;
     void set_income_entry(PlanetState& p, uint8_t kind, float value);
     void remove_income_entry(PlanetState& p, uint8_t kind);
 
@@ -881,6 +881,7 @@ private:
         InstallmentHook installment;
         ScoringHooks scoring;              // storyb t14
         ContestedCheckHook contested_check;  // #65 t05
+        SpaceConflictHook space_conflict;   // signals 0x11 and 0x12
         RetreatHook retreat;                 // signal 0x1b
     };
     Hooks hooks_;

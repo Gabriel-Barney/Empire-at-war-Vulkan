@@ -15,6 +15,7 @@
 #include "alamo/objects/object_store.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/sim/ship_names.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -75,9 +76,10 @@ struct World {
 std::unique_ptr<sim::ShipNames> make_names(const World& w, std::vector<std::string>* log = nullptr) {
     auto n = std::make_unique<sim::ShipNames>();
     const std::vector<uint8_t> sd = utf16_file(u"Avenger\r\nAllecto\r\n\r\nChimaera\r\n");
-    n->load("star_destroyer, Data\\Star_Destroyer.txt\n Generic_Star_Destroyer DATA\\STAR_DESTROYER.TXT\tNone Data\\Other.txt\n"
-            "Corvette Data\\Missing.txt Unknown_Type Data\\Star_Destroyer.txt Dangling",
-            w.types,
+    // Two elements, as a mod may write them: both count, and the first one's unpaired token does not shift the second.
+    const std::string_view elements[] = {"star_destroyer, Data\\Star_Destroyer.txt\n None Data\\Other.txt\nDangling",
+                                         "Generic_Star_Destroyer DATA\\STAR_DESTROYER.TXT\tCorvette Data\\Missing.txt Unknown_Type Data\\Star_Destroyer.txt"};
+    n->load(elements, w.types,
             [&sd](const std::string& name) -> std::optional<std::vector<uint8_t>> {
                 if (name == "Data\\Star_Destroyer.txt") return sd;
                 if (name == "Data\\Other.txt") return std::vector<uint8_t>{0xFF, 0xFE};  // empty: no list
@@ -167,7 +169,7 @@ void service_and_save(const World& w) {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_sim_ship_names_tests") {
     file_format();
     World w;
     picks(w);

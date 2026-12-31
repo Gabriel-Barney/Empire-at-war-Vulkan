@@ -44,6 +44,22 @@ if("terrain" IN_LIST ALAMO_ENGINE_MODULES AND EXISTS ${PROJECT_SOURCE_DIR}/engin
   target_compile_definitions(alamo_ai_tactical PUBLIC ALAMO_AI_TACTICAL_HAVE_TERRAIN=1)
 endif()
 
+add_executable(alamo_ai_tactical_unit_tests
+  tests/test_ai_tactical_readings.cpp
+  tests/test_ai_tactical.cpp
+  tests/test_ai_tactical_perception.cpp
+)
+target_link_libraries(alamo_ai_tactical_unit_tests PRIVATE alamo_ai_tactical alamo_test_runner)
+# Real data (ALAMO_FOC_DATA): every shipped map's hint zones / space grid through the VFS.
+if("vfs" IN_LIST ALAMO_ENGINE_MODULES AND "terrain" IN_LIST ALAMO_ENGINE_MODULES)
+  target_link_libraries(alamo_ai_tactical_unit_tests PRIVATE alamo_vfs)
+  target_compile_definitions(alamo_ai_tactical_unit_tests PRIVATE ALAMO_AI_TACTICAL_HAVE_DATA=1)
+endif()
+if(TARGET alamo_vfs)
+  target_link_libraries(alamo_ai_tactical_unit_tests PRIVATE alamo_vfs)
+  target_compile_definitions(alamo_ai_tactical_unit_tests PRIVATE ALAMO_AI_TACTICAL_HAVE_VFS=1)
+endif()
+
 # Stage 2: the tactical AI mode on the A2 framework (contexts, goal hooks, free stores, plans / task forces on
 # the Lua bridge): alamo_ai_tactical_world (needs A2's alamo_ai_lua and engine/lua).
 if(TARGET alamo_ai_lua)
@@ -61,48 +77,36 @@ if(TARGET alamo_ai_lua)
   target_link_libraries(alamo_ai_tactical_world PUBLIC alamo_ai_tactical alamo_ai_lua alamo_ai alamo_lua alamo_objects
                                                        alamo_commands alamo_data alamo_engine_flags PRIVATE alamo_lua_vm
                                                        alamo_ai_save_io)
-  add_executable(alamo_ai_tactical_world_tests tests/test_ai_tactical_world.cpp)
-  target_link_libraries(alamo_ai_tactical_world_tests PRIVATE alamo_ai_tactical_world Threads::Threads alamo_test_support)
-  target_compile_definitions(alamo_ai_tactical_world_tests PRIVATE
+  target_sources(alamo_ai_tactical_unit_tests PRIVATE
+    tests/test_ai_tactical_world.cpp
+    tests/test_ai_tactical_records.cpp
+  )
+  target_include_directories(alamo_ai_tactical_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(alamo_ai_tactical_unit_tests PRIVATE alamo_ai_tactical_world alamo_lua_vm alamo_ai_save_io
+                                                             Threads::Threads)
+  target_compile_definitions(alamo_ai_tactical_unit_tests PRIVATE
                              "ALAMO_AI_TACTICAL_GOLDEN_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/tests/golden\"")
-  add_test(NAME alamo_ai_tactical_world_tests COMMAND alamo_ai_tactical_world_tests)
-  set_tests_properties(alamo_ai_tactical_world_tests PROPERTIES TIMEOUT 600 COST 34)
+  foreach(_shard RANGE 0 2)
+    alamo_add_test_case(alamo_ai_tactical_unit_tests alamo_ai_tactical_world_tests_${_shard}
+                        CASE alamo_ai_tactical_world_tests ARGS --shard ${_shard}/3)
+    set_tests_properties(alamo_ai_tactical_world_tests_${_shard} PROPERTIES TIMEOUT 600 COST 12)
+  endforeach()
 
   # the world's state records and their one field list each (src/tactical_ai_records.hpp, not installed):
   # round trip, CRC byte order pin, per-field coverage of the save and the CRC.
-  add_executable(alamo_ai_tactical_records_tests tests/test_ai_tactical_records.cpp)
-  target_include_directories(alamo_ai_tactical_records_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-  target_link_libraries(alamo_ai_tactical_records_tests PRIVATE alamo_ai_tactical_world alamo_lua_vm alamo_ai_save_io
-                                                                alamo_test_support)
-  add_test(NAME alamo_ai_tactical_records_tests COMMAND alamo_ai_tactical_records_tests)
+  alamo_add_test_case(alamo_ai_tactical_unit_tests alamo_ai_tactical_records_tests)
 endif()
 
 # A1 t01 settled readings (legacy docs/re/A1_READINGS.md 6, 9, 13-15): nFow rounding, UnitAI data-pack stamps and the first
 # re-projection check, destroyed objects' memory entries, free-store land / space admission and service timing.
-add_executable(alamo_ai_tactical_readings_tests tests/test_ai_tactical_readings.cpp)
-target_link_libraries(alamo_ai_tactical_readings_tests PRIVATE alamo_ai_tactical alamo_test_support)
-add_test(NAME alamo_ai_tactical_readings_tests COMMAND alamo_ai_tactical_readings_tests)
+alamo_add_test_case(alamo_ai_tactical_unit_tests alamo_ai_tactical_readings_tests)
 
-add_executable(alamo_ai_tactical_tests tests/test_ai_tactical.cpp)
-target_link_libraries(alamo_ai_tactical_tests PRIVATE alamo_ai_tactical alamo_test_support)
-# Real data (ALAMO_FOC_DATA): every shipped map's hint zones / space grid through the VFS.
-if("vfs" IN_LIST ALAMO_ENGINE_MODULES AND "terrain" IN_LIST ALAMO_ENGINE_MODULES)
-  target_link_libraries(alamo_ai_tactical_tests PRIVATE alamo_vfs)
-  target_compile_definitions(alamo_ai_tactical_tests PRIVATE ALAMO_AI_TACTICAL_HAVE_DATA=1)
-endif()
 # Not compared across commits: no stored reference (docs/SIMULATION.md "Behaviour check" lists the scenarios that are).
-add_test(NAME alamo_ai_tactical_tests COMMAND alamo_ai_tactical_tests)
-set_tests_properties(alamo_ai_tactical_tests PROPERTIES TIMEOUT 600)
+alamo_add_test_case(alamo_ai_tactical_unit_tests alamo_ai_tactical_tests)
+set_tests_properties(alamo_ai_tactical_tests PROPERTIES TIMEOUT 600 COST 12)
 
 # Stage 1b perception tests: leaf cache rules, every token, threat-grid projection / re-projection /
 # fog memory, Lua-facing functions, scenario CRC golden (1 / 4 / N threads) and, with ALAMO_FOC_DATA, the shipped
 # tactical perceptual equations.
-add_executable(alamo_ai_tactical_perception_tests tests/test_ai_tactical_perception.cpp)
-target_link_libraries(alamo_ai_tactical_perception_tests PRIVATE alamo_ai_tactical alamo_test_support)
-if(TARGET alamo_vfs)
-  target_link_libraries(alamo_ai_tactical_perception_tests PRIVATE alamo_vfs)
-  target_compile_definitions(alamo_ai_tactical_perception_tests PRIVATE ALAMO_AI_TACTICAL_HAVE_VFS=1)
-endif()
-add_test(NAME alamo_ai_tactical_perception_tests
-         COMMAND alamo_ai_tactical_perception_tests)  # no stored reference across commits
-set_tests_properties(alamo_ai_tactical_perception_tests PROPERTIES TIMEOUT 600)
+alamo_add_test_case(alamo_ai_tactical_unit_tests alamo_ai_tactical_perception_tests)  # no stored reference across commits
+set_tests_properties(alamo_ai_tactical_perception_tests PROPERTIES TIMEOUT 600 COST 10)

@@ -1,5 +1,7 @@
 // CMB3 tests (combat rule leftovers): ability 47 through Set_Unit_Ability_Active, the gravity field and carried units,
 // Redirect_Blaster's Move-clip hand-on to the next Take_Damage listener.
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
 #include "test_abilities_common.hpp"
 
 namespace bo3split {
@@ -83,15 +85,15 @@ void test_cmb3_redirect_moving_next_listener() {
         r.applicable_categories = ~uint64_t{0};
         r.name = "Deflect";
         r.cls = SpecialClass::RedirectBlaster;
-        r.redirect_chance = 1.0f;
-        r.reaction_arc_deg = 180.0f;
+        edit_fields<RedirectBlasterFields>(r).redirect_chance = 1.0f;
+        edit_fields<RedirectBlasterFields>(r).reaction_arc_deg = 180.0f;
         const uint32_t rd = add_special(w.ad, r);
         SpecialAbilityDesc ab;
         ab.style = ActivationStyle::TakeDamage;
         ab.applicable_categories = ~uint64_t{0};
         ab.name = "Absorb";
         ab.cls = SpecialClass::AbsorbBlaster;
-        ab.absorb_chance = 1.0f;
+        edit_fields<AbsorbBlasterFields>(ab).chance = 1.0f;
         const uint32_t sd = add_special(w.ad, ab);
         UnitDesc jedi;
         jedi.name = "Jedi";

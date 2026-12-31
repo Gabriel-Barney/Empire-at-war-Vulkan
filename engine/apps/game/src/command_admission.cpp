@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/conflicts.hpp"
 #include "alamo/game/game_session.hpp"
 
 namespace alamo::game {
@@ -279,7 +281,6 @@ AdmissionAck CommandAdmissionQueue::enqueue(AdmissionRequest req) {
     ack.mode_instance = req.mode_instance;
     ack.is_control = req.is_control;
     ack.control_kind = req.control.kind;
-    ack.is_select = !req.is_control && req.event.type() == commands::EventType::Select;
     ack.rename_object = req.rename_object;
     ack.rename_name = req.rename_name;
     ack.is_gameplay_feedback = req.is_gameplay_feedback;
@@ -449,7 +450,6 @@ AdmissionDrainSummary CommandAdmissionQueue::drain_on_owner(GameSession& session
         a.mode_instance = req.mode_instance;
         a.is_control = req.is_control;
         a.control_kind = req.control.kind;
-        a.is_select = !req.is_control && req.event.type() == commands::EventType::Select;
         a.rename_object = req.rename_object;
         a.rename_name = req.rename_name;
         a.is_gameplay_feedback = req.is_gameplay_feedback;
@@ -828,6 +828,18 @@ void SelectionReconciler::reset() {
     effect_tick_ = 0;
     awaiting_ack_ = false;
     awaiting_effect_tick_ = false;
+    groups_ = {};
+}
+
+void SelectionReconciler::on_local_group(RequestId req_id, uint8_t group, std::vector<uint32_t> ids) {
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    groups_[group % groups_.size()] = {req_id, UINT64_MAX, std::move(ids)};
+}
+
+const std::vector<uint32_t>* SelectionReconciler::local_group(uint8_t group) const noexcept {
+    const LocalGroup& g = groups_[group % groups_.size()];
+    return g.request != kNoRequestId ? &g.ids : nullptr;
 }
 
 void SelectionReconciler::on_local_select(RequestId req_id, std::vector<uint32_t> predicted) {
@@ -842,9 +854,16 @@ void SelectionReconciler::on_local_select(RequestId req_id, std::vector<uint32_t
 }
 
 bool SelectionReconciler::on_ack(const AdmissionAck& ack, std::span<const uint32_t> authoritative_selection) {
-    if (!ack.is_select || ack.id == kNoRequestId) return false;
+    if (ack.id == kNoRequestId) return false;
+    for (LocalGroup& g : groups_) {
+        if (g.request != ack.id) continue;
+        if (ack.stage == AckStage::Refused) g = {};
+        else if (ack.stage == AckStage::Scheduled) g.effect_tick = ack.effect_tick;
+    }
     // Ignore stale acknowledgements / refusals for superseded local selections.
-    if (ack.id != latest_req_) return false;
+    // Only the first terminal reply can settle a prediction. A repeated scheduling
+    // notice after publication must not reopen the wait for its effect tick.
+    if (ack.id != latest_req_ || !awaiting_ack_) return false;
     if (ack.stage == AckStage::Scheduled) {
         awaiting_ack_ = false;
         awaiting_effect_tick_ = true;
@@ -866,6 +885,8 @@ bool SelectionReconciler::on_ack(const AdmissionAck& ack, std::span<const uint32
 }
 
 bool SelectionReconciler::on_published_tick(uint64_t published_tick, std::span<const uint32_t> authoritative_selection) {
+    for (LocalGroup& g : groups_)
+        if (g.request != kNoRequestId && published_tick >= g.effect_tick) g = {};
     if (awaiting_ack_) return false;
     if (awaiting_effect_tick_ && published_tick < effect_tick_) return false;
     awaiting_effect_tick_ = false;

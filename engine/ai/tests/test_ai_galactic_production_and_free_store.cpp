@@ -66,6 +66,7 @@ void test_produce_force_stage_launch() {
                 refused = true;
         CHECK(refused && !departed);
     }
+    lua::ObjectBridge bridge;
     ParityWorld pw(false, {"A2mStage"}, own_p2);  // P2 held: Conquer_Planet @P3 stages at P2, where an infantry waits
     lua::GlobalValueStore gv;
     pw.world->set_global_values(&gv);
@@ -118,6 +119,11 @@ void test_produce_force_stage_launch() {
     lua::AiGlobalValue go;
     go.kind = lua::AiGlobalValue::Number;
     go.number = 1.0;
+    // A hero in a task force is already off the free store. Prevent_AI_Usage cannot block
+    // the new admission when the plan releases its units (0x6c27d0).
+    pw.world->attach_story(nullptr, nullptr, &bridge);
+    CHECK(!pw.world->free_store_supply(0, pw.hero));
+    bridge.state(pw.store->id(hero)).prevent_ai_usage = true;
     gv.set("a2m_s_go", go);
     while (frame <= 30 * 800 && num("a2m_s_done") < 0.0) step();
     const uint32_t hf2 = pw.sim->fleet_containing(hero), if2 = pw.sim->fleet_containing(inf);
@@ -125,6 +131,7 @@ void test_produce_force_stage_launch() {
     std::printf("produce_force stage launch: Move_To done %.0f, hero at P%lld, infantry in its fleet %s\n", num("a2m_s_done"),
                 static_cast<long long>(hero_at), hf2 == if2 ? "yes" : "no");
     CHECK(num("a2m_s_done") == 1.0);
+    CHECK(pw.world->free_store_supply(0, pw.hero) == hero);
     CHECK(hf2 != gal::kNoFleet && hf2 == if2 && hero_at != stage);  // the Move_To took the launched infantry along
     pw.world->set_global_values(nullptr);
 }
@@ -544,6 +551,142 @@ void test_fleet_distance_tokens() {
     std::printf("fleet distance tokens: P1 moved away: R 119 %.3f, R 150 %.3f\n", v119, v150);
     CHECK(v119 == 0.0 && v150 == 1.0);  // P2 at 120: inside a mod's 150, outside 119
     std::printf("fleet distance tokens: IsConnectedTo follows MaximumFleetMovementDistance (P1 72.1, P2 120)\n");
+}
+
+void test_has_tech_to_produce() {
+    EquationSet eqs;
+    eqs.add("CanBuild", "Variable_Self.HasTechToProduce {Parameter_Type = \"Frigate\"}");
+    eqs.link();
+    const auto check = [&](int32_t need, bool locked, bool affiliated) {
+        ParityWorld pw(false, {}, [](gal::GalacticSetup& setup) { setup.players[0].tech_level = 1; },
+                       [&](gal::GalacticRules& rules) {
+                           auto& type = rules.types[tFrigate];
+                           type.tech_level = need;
+                           type.build_initially_locked = locked;
+                           type.affiliation = {affiliated ? 0u : 1u};
+                       });
+        GalacticSimTokenResolver resolver(*pw.sim, pw.tinfo, {});
+        const auto query = [&](int32_t frame) {
+            resolver.refresh(frame);
+            EvalContext ctx;
+            ctx.self = 0;
+            const auto r = evaluate(eqs, eqs.find("CanBuild"), ctx, resolver);
+            CHECK(r.ok);
+            return r.value;
+        };
+        const double before = !locked && need <= 1 && affiliated ? 1.0 : 0.0;
+        CHECK(query(1) == before);
+        pw.sim->unlock_type(0, tFrigate);
+        CHECK(query(1 + 8 * kAiFps) == before);
+        const double after = (locked || need <= 1) && affiliated ? 1.0 : 0.0;
+        CHECK(query(2 + 8 * kAiFps) == after);
+    };
+    for (const auto need : {1, 2}) {
+        check(need, true, true);
+        check(need, false, true);
+        check(need, true, false);
+    }
+}
+
+void test_distance_to_nearest_friendly() {
+    EquationSet eqs;
+    eqs.add("Distance", "Variable_Target.DistanceToNearestFriendly");
+    eqs.link();
+    const auto check = [&](float radius, bool no_friendly) {
+        ParityWorld pw(false, {}, [&](gal::GalacticSetup& setup) {
+            setup.map.max_fleet_move_distance = radius;
+            auto& pos = setup.map.planets.position;
+            pos[7] = {0.0f, 0.0f, 0.0f};
+            pos[6] = {0.1f, 0.0f, 0.0f};  // closer, but hostile
+            pos[0] = {0.0f, 0.0f, 0.5f};
+            if (no_friendly) setup.forces = {{1, 7, tSB1}, {1, 7, tBarracks}};
+        });
+        GalacticSimTokenResolver resolver(*pw.sim, pw.tinfo, {});
+        resolver.refresh(1);
+        const auto query = [&](int32_t self, int32_t target) {
+            EvalContext c;
+            c.self = self;
+            c.target = target;
+            return evaluate(eqs, eqs.find("Distance"), c, resolver);
+        };
+        if (no_friendly) {
+            pw.sim->set_relation(2, 0, gal::Relation::Enemy);
+            for (const auto& planet : pw.sim->planets())
+                CHECK(planet.owner != 0);
+        }
+        const EvalResult first = query(0, 7);
+        if (radius == 0.0f) {
+            CHECK(!first.ok);
+            return;
+        }
+        CHECK(first.ok);
+        CHECK(first.value == (no_friendly ? 0.0 : std::min(1.0, 0.5 / radius)));
+        if (no_friendly) return;
+        const EvalResult own = query(0, 0);
+        CHECK(own.ok && own.value == 0.0);
+        CHECK(!query(-1, 7).ok);
+        CHECK(!query(0, -1).ok);
+        // The candidate owner's relation to us is directional. Cached values survive through 15 seconds.
+        pw.sim->set_relation(1, 0, gal::Relation::Neutral);
+        resolver.refresh(1 + 15 * kAiFps);
+        CHECK(query(0, 7).value == first.value);
+        resolver.refresh(2 + 15 * kAiFps);
+        const EvalResult changed = query(0, 7);
+        CHECK(changed.ok && changed.value == 0.0);
+    };
+    check(10.0f, false);
+    check(1.0f, false);
+    check(0.25f, false);
+    check(0.0f, false);
+    check(10.0f, true);
+}
+
+void test_explicit_base_teams() {
+    ParityWorld pw(false, {}, {}, [](gal::GalacticRules& rules) {
+        rules.types[tSB1].next_level_base = tSB2;
+        rules.constants.max_starbase_level = 2;
+        rules.constants.max_groundbase_level = 1;
+        const auto base = [&](const char* name, uint8_t behavior, int32_t level, uint32_t faction) {
+            gal::TypeInfo type;
+            type.name = name;
+            type.kind = gal::unit_kind_from_dummy(behavior);
+            type.dummy = behavior;
+            type.base_level = level;
+            type.affiliation = {faction};
+            rules.types.push_back(type);
+        };
+        base("StationB", gal::kDummyStarBase, 1, 1);
+        base("StationA2", gal::kDummyStarBase, 2, 0);
+        base("StationA0", gal::kDummyStarBase, 0, 0);
+        base("DuplicateA2", gal::kDummyStarBase, 2, 0);
+        base("StationA3", gal::kDummyStarBase, 3, 0);
+        base("StationNegative", gal::kDummyStarBase, -1, 0);
+        base("NoFaction", gal::kDummyStarBase, 1, 0);
+        rules.types.back().affiliation.clear();
+        base("GroundA", gal::kDummyGroundBase, 1, 0);
+        base("GroundB", gal::kDummyGroundBase, 1, 1);
+        base("GroundB2", gal::kDummyGroundBase, 2, 1);
+    });
+    pw.world.reset();
+    for (size_t i = 0; i < pw.tinfo.size(); ++i) {
+        const uint8_t dummy = pw.rules.types[i].dummy;
+        if (dummy == gal::kDummyGroundBase || dummy == gal::kDummyStarBase) pw.tinfo[i].dummy_base = dummy;
+    }
+    pw.tinfo[pw.rules.find_type("GroundB")].categories = {"CORVETTE"};
+    GalacticAiWorld::Impl ai(*pw.sim, *pw.store, &pw.types, &pw.files, *pw.rng, pw.defs, pw.eqs, pw.tinfo, {}, pw.cfg);
+    TaskForceDef& force = ai.library.plans.emplace_back().task_forces.emplace_back();
+    force.teams.emplace_back().names = {"StationB", "StationA0", "StationB"};
+    force.teams.emplace_back().names = {"GroundA"};
+    force.teams.emplace_back().names = {"StationB"};
+    force.teams.emplace_back().names = {"CORVETTE"};
+    force.excluded_types = {"GroundA"};
+    const std::vector<uint32_t> space = {pw.rules.find_type("StationA0"), pw.rules.find_type("StationA2"),
+                                         pw.rules.find_type("StationB")};
+    CHECK(ai.team_type_list(0, 0, 0) == space);
+    CHECK(ai.team_type_list(0, 0, 1) == std::vector<uint32_t>{pw.rules.find_type("GroundB")});
+    CHECK(ai.team_type_list(0, 0, 2) == space);
+    CHECK(ai.team_type_list(0, 0, 3) == std::vector<uint32_t>{tCorvette});
+    CHECK(ai.next_starbase_type(0) == tSB2);  // planet-specific substitution is independent of the team list
 }
 
 // #692 (Global.c [H]): AverageStarbase / AverageGroundbase, 0x666df0 through the thunks 0x667110 / 0x667100, are the mean
@@ -2553,6 +2696,7 @@ end
         const auto [with_all, with_space, with_ground] = sample(true);
         CHECK(with_all == all + 1 && with_space == space + 1 && with_ground == ground);
     }
+    lua::ObjectBridge bridge;
     ParityWorld pw(false, {"MagicSpace"}, [](gal::GalacticSetup& s) { s.forces.push_back({2, 3, tFrigate}); });
     pw.run(2);  // first service: the AI path finder exists
     gal::GalacticSim& sim = *pw.sim;
@@ -2590,6 +2734,19 @@ end
         const gal::FleetState* f = fleet_of(frigate);
         CHECK(f && f->planet == 0);
     }
+    // Remake spawns orbital helpers with Prevent_AI_Usage(true) before their object scripts start.
+    // An AI free-store move in that interval would leave the script without a planet.
+    world.attach_story(nullptr, nullptr, &bridge);
+    lua::LuaVm story({pw.store.get(), &pw.types, pw.rng.get()});
+    lua::attach_object_bridge(story, &bridge);
+    story.set_object_global("unit", frigate);
+    CHECK(story.run("unit.Prevent_AI_Usage(true)", "protect"));
+    CHECK(!world.free_store_supply(0, tFrigate));
+    CHECK(!world.free_store_move(0, frigate, 1));
+    CHECK(world.free_store_supply(0, pw.hero) == hero);
+    CHECK(story.run("unit.Prevent_AI_Usage(false)", "release"));
+    CHECK(world.free_store_supply(0, tFrigate) == frigate);
+    world.attach_story(nullptr, nullptr);
     // Refusals and "already there".
     CHECK(!world.free_store_move(0, frigate, 99));
     CHECK(world.free_store_move(0, frigate, 0) && world.pending_free_store_moves() == 0);

@@ -8,15 +8,16 @@
 #include "tactical_battle_test_access.hpp"  // ref3 t06
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/sim_crc.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 #include <array>
 #include <iterator>
 
 namespace bo3split {
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 void test_battle_ai_orders(const Data& d);
 void test_space_defender_attack_follow(const Data& d);
+void test_space_guard_follow();
 void test_campaign_defender_ai();
 void test_space_obstacle_orders();
 void test_neutral_attack_move();
@@ -29,6 +30,9 @@ void test_battle_map_hints();
 void test_ai_pose_writes();
 void test_ai_garrison_hooks();  // #816
 void test_ai_station_hooks();   // #816
+void test_ai_hardpoint_range();
+void test_ai_ability_recovery();
+void test_ai_weapon_online();
 void test_battle_attack_team();
 void test_land_team_targeting();
 void test_team_speed_and_owner();
@@ -224,7 +228,6 @@ void test_reserve_drop_facing(bool attacker_marker);
 void test_battle_ai_land_drop(const Data& d);
 void test_tactical_ai_constants_load();
 void test_battle_ai_credit_notify(const Data& d, bool skirmish);  // #222
-#endif
 // t03 (test_battles_ai_land_auto_engage.cpp): land Auto_Engage, the land scan range while moving, land Order_Attack issue
 void test_land_auto_engage();
 
@@ -438,9 +441,10 @@ inline void test_landing_drop(bool timed, uint32_t destroy_at = 0) {
             // version 29 (campaign-battle production: the _Campaign build lists in the type tables); #758: version 30 (the
             // contained units); #335: version 31 (map placement tilts and 0x2B ALTs); #1174: version 32 (the participants' Reinforce_Unit block);
             // #1171: version 33 (the hyperspace arrival's target, direction and start); #1205: version 34 (the structure
-            // turrets), #733: version 35 (turned / attached hit particles), #1778: version 36 (cinematic arrivals).
+            // turrets), #733: version 35 (turned / attached hit particles), #1778: version 36 (cinematic arrivals), #2240:
+            // version 37 (the facings of map placements), #2147: version 38 (the released contents' mark).
             std::vector<uint8_t> stale(w.bytes().begin(), w.bytes().end());
-            for (const uint32_t v : {33u, 34u, 35u, 37u}) {
+            for (const uint32_t v : {35u, 36u, 37u, 39u}) {
                 for (size_t k = 0; k < 4; ++k) stale[k] = static_cast<uint8_t>(v >> (8 * k));
                 ByteReader rs(stale);
                 CHECK(!b->read_part(TacticalBattle::SavePart::State, rs));

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "alamo/game/tactical_targeting.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using ::alamo::test::g_fail;
@@ -203,7 +204,7 @@ void escape_pause_orders() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_pick_mode_tests") {
     exclusion();
     clicks();
     ability();

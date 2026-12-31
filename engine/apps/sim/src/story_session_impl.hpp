@@ -7,11 +7,10 @@
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/lua/object_bridge.hpp"
 #include "alamo/lua/presentation.hpp"
+#include "alamo/lua/story_events.hpp"
 #include "alamo/lua/story_model.hpp"
 #include "alamo/objects/game_object_types.hpp"
-#if defined(ALAMO_LUA_PLAYERS)
 #include "alamo/lua/players.hpp"
-#endif
 
 namespace alamo::sim {
 
@@ -45,9 +44,7 @@ struct StorySession::Script {
 };
 
 struct StorySession::Families {
-#if defined(ALAMO_LUA_PLAYERS)
     lua::LuaPlayerWorld players;
-#endif
     lua::ObjectBridge bridge;
     lua::PresentationLog presentation;
     // the galactic mode's plot table over the galactic sets' models in load order (legacy docs/re/STORY.md §2.4: Get_Story_Plot,
@@ -60,8 +57,9 @@ struct StorySession::Families {
 struct StorySession::Set {
     int32_t player = -1;
     uint32_t number = 0;  // plot set number in the log (galactic: index; tactical: after the galactic ones)
-    std::string file;
-    std::string sandbox_plot;  // #1214: the sandbox plot this tactical set holds after `file`'s plots ("" = none)
+    std::string file;                  // galactic: the plots file
+    std::vector<TacticalPlots> files;  // tactical: the plots files, load order
+    std::string sandbox_plot;  // #1214: the sandbox plot this tactical set holds after `files`' plots ("" = none)
     lua::StoryModel model;
     std::vector<Script> scripts;
     size_t fired_seen = 0;
@@ -90,11 +88,13 @@ struct StorySession::Tactical {
         bool has_position = false;        // wave 2b: UnitCommanded destination
         double x = 0.0, y = 0.0, z = 0.0;
     };
+    std::vector<lua::StoryEvent> events(const Pending& p, const StorySession& session) const;  // what `p` raises, in order
     std::unique_ptr<Set> set;  // nullptr: no tactical plots for this battle
     objects::ObjectStore* store = nullptr;
     lua::ObjectBridge* bridge = nullptr;
     std::unique_ptr<lua::ObjectBridge> own_bridge;
     uint64_t start_frame = 0;
+    uint32_t start_particle_seq = 0;  // #2401: PresentationLog::next_seq() when the battle attached
     double spf = 1.0 / 30.0;
     std::function<bool(int32_t, bool)> side_destroyed;
     std::function<bool(int32_t, double, double, double)> fog_point_visible;  // wave 2b hooks (fog agent)

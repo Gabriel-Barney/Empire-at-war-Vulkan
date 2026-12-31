@@ -5,16 +5,14 @@
 #include <cstdlib>
 
 #include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/conflicts.hpp"
+#include "alamo/sim/campaign_missions.hpp"
 #include "alamo/sim/save_session.hpp"
 #include "alamo/sim/session_assembly.hpp"
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/galactic/economy.hpp"
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
 #include "alamo/ai/galactic_ai.hpp"
-#endif
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include "alamo/sim/battle_ai.hpp"
-#endif
 
 namespace alamo::game {
 
@@ -28,6 +26,8 @@ namespace {
 // presentation state follows as a section (game_session.hpp, set_presentation_writer); 1 = none. Only the current version
 // is read (docs/DECISIONS.md "Save versions: only the current one until 1.0").
 constexpr uint32_t kGameChunkVersion = 6;
+// Optional trailing "CHT1". Unmarked v6 saves keep their original bytes.
+constexpr uint32_t kCheated = 0x31544843;
 
 struct GameChunk {
     bool paused = false;
@@ -35,23 +35,23 @@ struct GameChunk {
     bool invaded = false;
     bool choice_sent = false;
     uint64_t events_seen = 0;
-    std::vector<uint8_t> presentation;
+    std::vector<uint8_t> presentation{};
     bool banner_sent = false;
     bool build_tab_space = false;
-    std::vector<uint8_t> overlay;
+    std::vector<uint8_t> overlay{};
+    bool cheated = false;
 };
 
 template <class PresFn, class OverlayFn>
-void write_game_chunk(ByteWriter& w, bool paused, bool pause_pending, bool invaded, bool choice_sent,
-                         uint64_t events_seen, PresFn&& write_presentation, bool banner_sent, bool build_tab_space,
-                         OverlayFn&& write_overlay) {
+void write_game_chunk(ByteWriter& w, const GameChunk& chunk, PresFn&& write_presentation, OverlayFn&& write_overlay) {
     w.u32(kGameChunkVersion);
-    w.boolean(paused).boolean(pause_pending).boolean(invaded).boolean(choice_sent);
-    w.u64(events_seen);
+    w.boolean(chunk.paused).boolean(chunk.pause_pending).boolean(chunk.invaded).boolean(chunk.choice_sent);
+    w.u64(chunk.events_seen);
     put_section(w, std::forward<PresFn>(write_presentation));
-    w.boolean(banner_sent);
-    w.boolean(build_tab_space);  // v4 (#1003)
+    w.boolean(chunk.banner_sent);
+    w.boolean(chunk.build_tab_space);  // v4 (#1003)
     put_section(w, std::forward<OverlayFn>(write_overlay));  // v5 (#1014)
+    if (chunk.cheated) w.u32(kCheated);
 }
 
 bool read_game_chunk(ByteReader& r, GameChunk& out, std::string* err = nullptr) {
@@ -82,6 +82,10 @@ bool read_game_chunk(ByteReader& r, GameChunk& out, std::string* err = nullptr) 
         }))
         return fail("invalid game chunk overlay section");
     if (!r.ok()) return fail("truncated game chunk");
+    if (!r.done()) {
+        if (r.u32() != kCheated || !r.done()) return fail("invalid game chunk trailer");
+        out.cheated = true;
+    }
     return true;
 }
 
@@ -236,24 +240,18 @@ void GameSession::describe_session() {
                                                                   (o.prebuilt_base ? 8 : 0)));
         }
     }
-    // What this build attached (a save from a build without the AI / story / animation is not this session).
+    // What this session attached (a save of a session without the AI / story / animation is not this session).
     d.set_option("run.galactic_ai", flag(galactic_ai_running()));
     d.set_option("run.story", flag(story_running()));
-#ifdef ALAMO_SIM_HAVE_ANIM
     d.set_option("run.animation", flag(anim_ != nullptr));
-#else
-    d.set_option("run.animation", "0");
-#endif
     // Data fingerprint: object types, galactic rules + this galaxy, and the AI inputs (alamo_headless save_run).
     StateHasher h;
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     if (galactic_ai_ && dd.ai) {
         h.u32(static_cast<uint32_t>(dd.ai->plan_files.size()));
         for (const std::string& f : dd.ai->plan_files) h.str(f);
         h.u32(static_cast<uint32_t>(dd.ai->defs.goals.size()));
         h.u32(static_cast<uint32_t>(dd.ai->equations.size()));
     }
-#endif
     h.u32(static_cast<uint32_t>(ai_types_.size()));
     for (const std::string& t : ai_types_) h.str(t);
     d.data_fingerprint = sim::combine_fingerprints({dd.types_fingerprint(), sim::fingerprint_galactic(dd.rules, setup_), h.digest()});
@@ -266,12 +264,18 @@ void GameSession::describe_session() {
 
 void GameSession::write_game_state(ByteWriter& w) const {
     write_game_chunk(
-        w, pause_.stopped, pause_.pending || pause_.galaxy_wanted != pause_.galaxy, invaded_, choice_sent_, static_cast<uint64_t>(events_seen_),
+        w, {.paused = pause_.stopped,
+            .pause_pending = pause_.pending || pause_.galaxy_wanted != pause_.galaxy,
+            .invaded = invaded_,
+            .choice_sent = choice_sent_,
+            .events_seen = static_cast<uint64_t>(events_seen_),
+            .banner_sent = banner_sent_,
+            .build_tab_space = build_tab_source_ ? build_tab_source_() : loaded_build_tab_space_,
+            .cheated = port_stats_.cheated},
         [this](ByteWriter& s) {
             if (presentation_writer_) presentation_writer_(s);
             else s.raw(loaded_presentation_);
         },
-        banner_sent_, build_tab_source_ ? build_tab_source_() : loaded_build_tab_space_,
         [this](ByteWriter& s) {
             if (overlay_writer_) overlay_writer_(s);
             else s.raw(loaded_overlay_);
@@ -281,6 +285,7 @@ void GameSession::write_game_state(ByteWriter& w) const {
 bool GameSession::read_game_state(ByteReader& r) {
     GameChunk chunk;
     if (!read_game_chunk(r, chunk)) return false;
+    port_stats_.cheated = chunk.cheated;
     banner_sent_ = chunk.banner_sent;
     loaded_build_tab_space_ = chunk.build_tab_space;
     loaded_overlay_ = std::move(chunk.overlay);
@@ -307,15 +312,12 @@ bool patch_game_chunk_presentation(SaveFile& sf, const std::vector<uint8_t>* pre
     ByteReader r(g->data);
     GameChunk chunk;
     if (!read_game_chunk(r, chunk, err)) return false;
-    if (!r.done()) return fail("trailing bytes in game chunk");
     const std::vector<uint8_t>& out_pres = presentation ? *presentation : chunk.presentation;
-    const bool out_space_tab = build_tab_space.value_or(chunk.build_tab_space);
+    if (build_tab_space) chunk.build_tab_space = *build_tab_space;
     const std::vector<uint8_t>& out_overlay = overlay ? *overlay : chunk.overlay;
     ByteWriter w;
-    write_game_chunk(
-        w, chunk.paused, chunk.pause_pending, chunk.invaded, chunk.choice_sent, chunk.events_seen,
-        [&out_pres](ByteWriter& s) { s.raw(out_pres); }, chunk.banner_sent, out_space_tab,
-        [&out_overlay](ByteWriter& s) { s.raw(out_overlay); });
+    write_game_chunk(w, chunk, [&out_pres](ByteWriter& s) { s.raw(out_pres); },
+                     [&out_overlay](ByteWriter& s) { s.raw(out_overlay); });
     if (!sf.replace("game", g->version, w)) return fail("failed to replace game chunk");
     return true;
 }
@@ -402,9 +404,7 @@ void GameSession::save_written() {
 }
 
 void GameSession::sync_ai_lane() {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (battles_ && battles_->tactical_ai()) battles_->tactical_ai()->lane_sync();
-#endif
 }
 
 CrcRecord GameSession::snapshot_crc_record() const {
@@ -561,7 +561,7 @@ bool GameSession::start_from_save(const SaveFile& save, std::string* err, const 
         return fail(e);
     }
     // The player holds the level of the pause counter that is neither the battle prompt's nor the linked banner's.
-    const int others = battles_ ? int{battles_->conflicts().holds_pause()} + int{battles_->linked_banner_up()} : 0;
+    const int others = battles_ ? int{battles_->conflicts().holds_pause()} + int{battles_->missions().linked_banner_up()} : 0;
     pause_.galaxy = pause_.galaxy_wanted = galaxy() && galaxy()->pause_count() > others;
     if (pauses_galaxy()) {
         pause_.galaxy_wanted = pause_.galaxy != pause_.pending;
@@ -581,6 +581,7 @@ bool GameSession::start_from_save(const SaveFile& save, std::string* err, const 
         host_->record_after_load(record, load_point_);
     }
     loaded_ = true;
+    publish_diagnostics();
     return true;
 }
 

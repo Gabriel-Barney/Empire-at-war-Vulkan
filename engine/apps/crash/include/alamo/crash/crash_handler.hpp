@@ -7,6 +7,7 @@
 // advice for MiniDumpWriteDump when no separate process is available) and waits; the dump thread writes
 //   <dir>\<app>_<YYYYMMDD-HHMMSS>_<pid>.dmp   (MiniDumpWithThreadInfo | IndirectlyReferencedMemory | UnloadedModules)
 //   <dir>\<app>_<YYYYMMDD-HHMMSS>_<pid>.txt   (reason, exception code, faulting module + offset, thread id)
+// The .txt is also a CommentStreamA in the dump. It includes the build, published session context and log tail.
 // An uncaught C++ exception is passed on to the CRT's filter (std::terminate, so a terminate handler set after install() still
 // runs) and dumped from the terminate / abort handler.
 // The dump thread prints one "crash: ..." line to stderr; the process then exits with the exception code (3 for abort / terminate).
@@ -38,8 +39,11 @@ std::string write_report(std::string_view suffix, std::string_view bytes);
 // lost its device and replace the code). Flushes the C streams first.
 [[noreturn]] void end_process(uint32_t code);
 
+// The screen name must have static lifetime. Read without locks by the hang reporter.
+void set_screen(const char* name) noexcept;
+
 // Test hook: crash now in the named way. Kinds: access (null write), thread (null write on another thread), abort, terminate,
-// throw (an uncaught exception), stack (stack overflow), purecall. Unknown kinds return false.
+// throw (an uncaught exception), stack (stack overflow), purecall, hang (wait forever). Unknown kinds return false.
 bool crash_now(std::string_view kind);
 
 // Calls crash_now(ALAMO_CRASH_TEST) when that variable is set (for checking a build's dumps by hand).

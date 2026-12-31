@@ -1,3 +1,4 @@
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "tactical_battle_host_internal.hpp"
 
 namespace alamo::sim {
@@ -137,8 +138,7 @@ void TacticalBattle::bt_ttm_stamp(const objects::ObjectStore& st, objects::Objec
     }
     // #1344 the start: Obstacle_X_Offset / _Y_Offset - 40 (0x372e20 / 0x372ec0 [H]); a zero one is -|box half y| x
     // Scale_Factor (X) / -|box half x| x Scale_Factor (Y), the same box halves as the zero width / height (0 without a
-    // model). The angle: the object's yaw (+0x8c x 0.017453292 [H]); the port keeps it as the facing (sin yaw, -cos yaw)
-    // of the placement's yaw (yaw_facing), so cos = -facing.y and sin = facing.x.
+    // model). The angle: the object's yaw (+0x8c x 0.017453292 [H]), the port's facing (cos yaw, sin yaw).
     float xo = types.get(t, objects::tags::Obstacle_X_Offset), yo = types.get(t, objects::tags::Obstacle_Y_Offset);
     if (xo == 0.0f || yo == 0.0f) {
         const mv::AvoidModel* model = catalog_->avoid_model(static_cast<uint32_t>(t), false);
@@ -150,8 +150,8 @@ void TacticalBattle::bt_ttm_stamp(const objects::ObjectStore& st, objects::Objec
     TtmRect own;
     own.cx = p.x;
     own.cy = p.y;
-    own.cos_a = -face.y;
-    own.sin_a = face.x;
+    own.cos_a = face.x;
+    own.sin_a = face.y;
     own.x0 = xo - 40.0f;
     own.y0 = yo - 40.0f;
     own.x_extent = w + 80.0f;

@@ -29,6 +29,7 @@
 #include "alamo/commands/recording.hpp"
 #include "alamo/core/hash.hpp"
 #include "alamo/core/host_fs.hpp"
+#include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/victory.hpp"
 #include "alamo/game/campaign_poll.hpp"
 #include "alamo/game/command_admission.hpp"
@@ -39,11 +40,11 @@
 #include "alamo/game/sim_owner.hpp"
 #include "alamo/game/story_feedback.hpp"
 #include "alamo/jobs/job_system.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/lua/story_model.hpp"
-#endif
 #include "alamo/sim/campaign_battles.hpp"
+#include "alamo/sim/campaign_missions.hpp"
+#include "alamo/sim/story_session.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/test/galactic_dummies.hpp"
 #include "alamo/test/support.hpp"
@@ -59,7 +60,6 @@ inline void stop_and_join(game::SimOwner& owner) {
     owner.join();
 }
 
-#ifdef ALAMO_SIM_HAVE_STORY
 struct ScopedVmLeakCheck {
     static inline std::mutex mu;
     static inline std::unordered_map<uint64_t, bool> live;
@@ -98,7 +98,6 @@ struct ScopedVmLeakCheck {
         out_leaked = live.size();
     }
 };
-#endif
 
 inline terrain::MapData make_synthetic_map(bool land) {
     terrain::MapData m;
@@ -346,7 +345,6 @@ inline bool pump_campaign_poll_frame(game::SimOwner& owner, game::CampaignPollCh
 }
 
 inline void run_campaign_special_cases_1938() {
-#ifdef ALAMO_SIM_HAVE_STORY
     alamo::test::section("#1938 (19b): campaign special cases on SimOwner + CampaignPollChannel + MediaGateFence + StoryFeedbackRouter");
     CampaignDataFixture fx;
     CHECK(build_campaign_fixture(fx, "lifecycle"));
@@ -402,7 +400,7 @@ inline void run_campaign_special_cases_1938() {
             if (s.linked_banner_pending()) saw_banner.store(true, std::memory_order_release);
             if (s.in_battle()) saw_battle.store(true, std::memory_order_release);
             if (!s.in_battle() && s.battles() && s.battles()->battles_fought() >= 1 &&
-                s.battles()->linked_presentation().last_battle_skipped_dialog) {
+                s.battles()->missions().linked_presentation().last_battle_skipped_dialog) {
                 saw_skipped_dialog.store(true, std::memory_order_release);
             }
             return true;
@@ -530,7 +528,7 @@ inline void run_campaign_special_cases_1938() {
 
         std::atomic<bool> drained2{false};
         CHECK(owner2.enqueue_session_op([&](game::GameSession& s) {
-            CHECK(s.battles() && s.battles()->linked_presentation().last_battle_skipped_dialog);
+            CHECK(s.battles() && s.battles()->missions().linked_presentation().last_battle_skipped_dialog);
             const auto d = admit2.drain_on_owner(s, 2, 4);
             CHECK(d.commands_scheduled == 1 && d.refused == 0);
             drained2.store(true, std::memory_order_release);
@@ -957,7 +955,6 @@ inline void run_campaign_special_cases_1938() {
 
     std::printf("  [19b transition & teardown trace]\n");
     for (const std::string& line : trace) std::printf("    %s\n", line.c_str());
-#endif
 }
 
 }  // namespace campaign_special_1938

@@ -9,6 +9,7 @@
 // Checks (rule 3): the debug write check (--svc-check, BattleSettings::check) digests every checkable component
 // after each service and reports one changed outside the service's write set; RunMode::Reverse runs each phase in
 // reverse order, so an undeclared read shows as a CRC difference against the Serial run (tests: test_battles_services).
+#include "alamo/core/log.hpp"
 #include <atomic>
 #include <cassert>
 #include <cinttypes>
@@ -16,6 +17,9 @@
 
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/sim_crc.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
+#include "battle_hooks.hpp"
 #include "tactical_battle_internal.hpp"
 
 namespace alamo::sim {
@@ -69,7 +73,7 @@ void TacticalBattle::set_service_check(uint32_t every) {
     services_.checker->digest = [this](uint32_t c) { return service_digest(c); };
     services_.checker->on_violation = [this](const std::string& s, uint32_t c) {
         g_violations_total.fetch_add(1);
-        std::fprintf(stderr, "svc-check: frame %u service %s changed '%s' outside its declared writes\n", frame_, s.c_str(),
+        log::errorf("svc-check", "frame %u service %s changed '%s' outside its declared writes", frame_, s.c_str(),
                      comp_names()[c].c_str());
         assert(false && "services graph: a service changed a component outside its declared writes");
     };
@@ -133,7 +137,7 @@ void TacticalBattle::build_service_graph() {
     // the last tick's records go (BattleRecords::begin_tick: a list the commands add to between ticks keeps those)
     g.add("clear", 0, bit(cSignals), [this] { records_.begin_tick(); });
     // S8 t17 (FIGHTER_FLYING §4.10 B): squadron of the shared team target, before this tick's orders
-    g.add("share_groups", kAll, kAll, [this] { share_groups_sync(); });
+    g.add("share_groups", kAll, kAll, [this] { refresh_unit_facts(FactMoment::TickStart); });
     g.add("weather", kAll, kAll, [this] { l1_weather_tick(*services_.tick.rng); });  // L1 systems: land weather service
     // land tick step 4, after the weather (HERO_CLASH §2.1)
     g.add("hero_clash", kAll, kAll, [this] { hero_clash_tick(*services_.tick.mode, *services_.tick.rng, services_.tick.global_frame); });
@@ -162,14 +166,14 @@ void TacticalBattle::build_service_graph() {
     });
     g.add("attack_block", kAll, kAll, [this] { attack_block_service(*services_.tick.mode, *services_.tick.rng); });
     // CombatSystem::modifier refreshes the serialized per-unit cache after invalidation.
-    g.add("speed_factors", kFeedReads, bit(cMovement) | bit(cCombat), [this] { apply_speed_factors(); });
+    g.add("speed_factors", kFeedReads, bit(cMovement) | bit(cCombat), [this] { refresh_unit_facts(FactMoment::MovementSpeeds); });
     // [port] fleet groups: slowest-member cap and straggler wait (no-op while no group exists)
     g.add("fleet", kAll, kAll, [this] { fleet_tick(*services_.tick.mode); });
     // targets / ranges / hero clashes for the land collision decisions
-    g.add("collision_feed", kFeedReads, bit(cMovement), [this] { feed_collision_info(services_.tick.mode->primary()); });
+    g.add("collision_feed", kFeedReads, bit(cMovement), [this] { refresh_unit_facts(FactMoment::MovementContacts); });
     // S7 fighters: new squadrons (map start, reinforcements, hangar launches, wingmen) and params
     g.add("fighter_sync", kAll, kAll, [this] { fighter_sync(); });
-    g.add("attack_targets", kFeedReads, bit(cMovement), [this] { feed_attack_targets(services_.tick.mode->primary()); });
+    g.add("attack_targets", kFeedReads, bit(cMovement), [this] { refresh_unit_facts(FactMoment::MovementTargets); });
     // SPACE_AVOIDANCE: committed member transforms for the fighter avoidance hook
     g.add("avoid_snapshot", bit(cStore), bit(cMovement), [this] {
         if (space_) avoid_snapshot(services_.tick.mode->primary());
@@ -248,7 +252,7 @@ void TacticalBattle::build_service_graph() {
     lap("tac.anim");
 
     // ---- 5. combat (abilities run inside its serial phases), events -------------------------------------------------
-    g.add("combat_flags", kAll, kAll, [this] { combat_sync(services_.tick.mode->primary()); });
+    g.add("combat_flags", kAll, kAll, [this] { refresh_unit_facts(FactMoment::CombatTick); });
     g.add("s4_positions", kAll, kAll, [this] { s4_positions(*services_.tick.mode); });  // S4: garrisoned units sit on their holders
     // the land teams' TeamTargeting P_U (cleared after the combat tick)
     g.add("combat_team_pos", bit(cStore) | bit(cState), bit(cCombat), [this] { combat_team_positions(services_.tick.mode->primary()); });
@@ -306,7 +310,7 @@ void TacticalBattle::build_service_graph() {
     g.add("team_attack", kAll, kAll, [this] { team_attack_service(*services_.tick.mode, *services_.tick.rng); });
     // [port: Gabriel] 5b. queueable unit actions: completed orders start the next entry
     g.add("queues", kAll, kAll, [this] { advance_queues(*services_.tick.mode, *services_.tick.rng); });
-    g.add("swap_back", kAll, kAll, [this] { late_swap_back_signals(); });  // jetpack swap back, signal 0x29
+    g.add("swap_back", kAll, kAll, [this] { refresh_unit_facts(FactMoment::TickEndSwaps); });  // jetpack swap back, signal 0x29
     g.add("stats", bit(cCombat), bit(cState), [this] {
         stats_.shots = combat_->stats().shots;
         stats_.hits = combat_->stats().hits;
@@ -325,7 +329,7 @@ void TacticalBattle::build_service_graph() {
     g.add("land_obstacles", kAll, kAll, [this] { land_obstacles_sync(*services_.tick.mode, *services_.tick.pf); });  // S8 t02
     g.add("engine_requests", kAll, kAll, [this] { hg_publish_engine_requests(); });  // engine loops: requests for audio
     // s78n t18 review: the gates the command phase reads follow this tick's deaths / retreats
-    g.add("pair_gates", kFeedReads, bit(cMovement), [this] { feed_pair_gates(); });
+    g.add("pair_gates", kFeedReads, bit(cMovement), [this] { refresh_unit_facts(FactMoment::TickEnd); });
     lap("tac.victory");
     g.build();
 }

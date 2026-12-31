@@ -73,7 +73,8 @@
 #include "alamo/commands/events.hpp"
 #include "alamo/core/sim_crc_fwd.hpp"
 #include "alamo/core/sim_rng.hpp"
-#include "alamo/galactic/conflicts.hpp"
+#include "alamo/galactic/conflict_rules.hpp"
+#include "alamo/galactic/conflict_types.hpp"
 #include "alamo/objects/type_tags.hpp"  // buildable_list_tag
 #include "alamo/sim/reinforcement.hpp"
 #include "alamo/sim/retreat.hpp"
@@ -97,8 +98,8 @@
 #include "alamo/sim/battle_host.hpp"
 #include "alamo/sim/game_modes.hpp"
 #include "alamo/sim/presentation_events.hpp"  // ref2 t02
-#include "alamo/tactical/abilities/ability_system.hpp"
-#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/abilities/ability_host.hpp"
+#include "alamo/tactical/combat/combat_events.hpp"
 #include "alamo/tactical/combat/rocket.hpp"  // #357: the spin-away wreck's path (SplineClass)
 #include "alamo/tactical/movement/fleet_placement.hpp"  // cu8l t03
 #include "alamo/tactical/movement/formation_stack.hpp"  // #488: LandFormationRecord blocks
@@ -111,7 +112,6 @@
 #include "alamo/tactical/abilities/special_weapons.hpp"  // L1 systems
 #include "alamo/tactical/movement/hyperspace.hpp"        // L1 systems
 #include "alamo/tactical/hangar/engine_loops.hpp"         // hangars / engine loops (legacy docs/re/STATION_HANGARS_SOUND.md)
-#include "alamo/tactical/hangar/hangar_system.hpp"
 #include "alamo/tactical/hangar/contents.hpp"            // station contents / tactical production
 #include "alamo/tactical/services/service_graph.hpp"  // the tick as a services phase graph
 #include "alamo/sim/battle_spawners.hpp"
@@ -123,6 +123,7 @@
 #include "alamo/sim/battle_config.hpp"
 #include "alamo/sim/battle_fog.hpp"
 #include "alamo/sim/battle_victory.hpp"
+#include "alamo/sim/tactical_conclusion.hpp"
 #include "alamo/sim/battle_fighters.hpp"
 #include "alamo/sim/battle_land_formations.hpp"
 #include "alamo/sim/battle_income.hpp"
@@ -133,14 +134,16 @@
 #include "alamo/sim/battle_stats.hpp"
 #include "alamo/tactical/spatial_tree.hpp"  // #365: the presence query context
 #include "alamo/terrain/ted.hpp"
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
 #include "alamo/ai/tactical/damage_tracking.hpp"
-#endif
 #include "alamo/sim/ai_order_issuer.hpp"  // #147 (no AI dependency)
 #include "alamo/tactical/fog/fog_of_war.hpp"  // fog of war hookup (owner: fog agent)
 #include "alamo/tactical/garrison/capture.hpp"   // S4 garrisons + structure capture (owner: S4 agent)
 #include "alamo/tactical/garrison/cash_point.hpp"  // CASH_POINT markers
 #include "alamo/tactical/garrison/garrison.hpp"
+
+namespace alamo::galactic {
+class GalacticSim;
+}  // namespace alamo::galactic
 
 namespace alamo::anim {
 struct IdleRecord;  // s78l t03 (alamo/anim/anim_behaviors.hpp)
@@ -152,10 +155,15 @@ class ObjectBridge;     // bind_script_abilities (alamo/lua/object_bridge.hpp)
 struct FogScriptHooks;  // bind_script_fog (alamo/lua/fog_bridge.hpp)
 }  // namespace alamo::lua
 
+namespace alamo::tactical::abilities { struct AbilityData; class AbilitySystem; }
+namespace alamo::tactical::combat { class CombatSystem; }
+namespace alamo::tactical::hangar { struct HangarDesc; class HangarSystem; }
+
 namespace alamo::sim {
 
 class SimAnimation;
-class BattleHooks;  // tactical_battle_internal.hpp: CombatHooks forwarder (abilities + animation)
+struct UnitVisuals;  // battle_tables.hpp
+class BattleHooks;  // battle_hooks.hpp: CombatHooks forwarder (abilities + animation)
 class BattleAi;     // A1: battle_ai.hpp
 
 // #357: what a death clone takes from the dying object (0x29f270): V and its roll / pitch (degrees).
@@ -282,12 +290,10 @@ public:
     bool station_special_weapon_fire(objects::ObjectId station, objects::ObjectId target);
     const BattleTables& tables() const { return *tables_state_.data; }
     std::span<const AttachedEffect> attached_effects() const { return visuals_.effects; }
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     // A1 DAMAGE_TRACKING (behaviour 0x3E) per battle: objects with the behaviour are enabled at spawn and
     // serviced on their behaviour cadence (interval 30, first service at once) with AI_SpaceThreatDecayStep.
     // Fed every tick from CombatSystem::damage_events, recorded inline in TacticalBattle (S10-int).
     const ai::tactical::DamageTrackingStore& damage_tracking() const { return damage_tracking_; }
-#endif
 #include "alamo/sim/battle/fog_and_map.inl"
     void hash(StateHasher& h) const;  // battle-host state (participants, units, retreat, result)
     // S10-int: abilities.objects + combat.ext (S9 state) and the integration state (speed factors, particles,
@@ -310,7 +316,7 @@ public:
     //   Garrison   GarrisonSystem, CapturePointSystem (nothing without the garrison lib)
     //   Hangar     HangarSystem, ContentsSystem, TacticalProduction, EngineLoops (absent ones: a flag)
     //   Fog        FogOfWar (nothing without engine/tactical/fog)
-    //   Damage     DamageTrackingStore (nothing without engine/ai)
+    //   Damage     DamageTrackingStore
     // Every module system is written through write_system / read_system (save_session.hpp; a system without write /
     // read is a build error). read_part() returns false (State: unchanged) on bad data.
     enum class SavePart : uint8_t { State, Movement, Combat, Abilities, Garrison, Hangar, Fog, Damage, Count };
@@ -382,15 +388,14 @@ private:
     static void state_io(Ar& a, Self& b);  // tactical_battle_save.cpp
     void resume_tick_context();            // tactical_battle.cpp (BattleHooks in tactical_battle_internal.hpp)
     void attach_rocket_terrain();          // land heightmap for spline rockets (setup and after a load)
-    void share_groups_sync();              // squadron share groups (tick start and the load finalize step)
     friend class BattleHooks;
     friend struct TacticalBattleTestAccess;  // tests only (engine/apps/sim/tests/tactical_battle_test_access.hpp)
 public:  // #817 BattleAi host interface
     tactical::fog::FogOfWar* fog_rw() { return fog_state_.enabled ? &fog_state_.system : nullptr; }  // mutable fog (the AI's lane writes; null: no fog)
 private:
-    // s78k t05 test seams (ALAMO_SIM_HAVE_ANIM; without it both return false): the combat hook of slot 47 (the attack-idle
-    // pose, CombatHooks::attack_idle) on `id` with the caller's generator, and a clip play on the battle's animation world
-    // (index 0, looping, hard cut). False when the battle has no animation world or `id` has no row in it.
+    // s78k t05 test seams: the combat hook of slot 47 (the attack-idle pose, CombatHooks::attack_idle) on `id` with the
+    // caller's generator, and a clip play on the battle's animation world (index 0, looping, hard cut).
+    // False when the battle has no animation world or `id` has no row in it.
     bool test_attack_idle(objects::ObjectId id, bool arg, SimRng& rng);
     bool test_play_clip(objects::ObjectId id, int32_t clip_type);
     // r3g t05 test seam (MOVEMENT §5.5): `crusher` (a battle unit) crushes `victim` now, as a movement crush event does.
@@ -552,10 +557,12 @@ private:
     // SPACE_AVOIDANCE: the avoidance tree members (space battles), rebuilt from the committed store before the movement
     // tick, ascending object id; FighterAvoidFn = tactical::movement::space_avoid over them.
     void avoid_snapshot(const objects::ObjectStore& store);
+#include "alamo/sim/battle/arrival.inl"
+#include "alamo/sim/battle/order_ends.inl"
 #include "alamo/sim/battle/removal.inl"
+#include "alamo/sim/battle/unit_facts.inl"
     BattleStoryState story_state_;
     void refresh_script_control();
-    void feed_attack_targets(const objects::ObjectStore& store);
 #include "alamo/sim/battle/fighters.inl"
     BattleFighters fighters_;
 #include "alamo/sim/battle/land_formations.inl"
@@ -603,8 +610,6 @@ private:
     bool order_busy(objects::ObjectId id, const OrderQueue* q) const;
     std::vector<objects::ObjectId> enqueue(std::span<const objects::ObjectId> ids, const QueuedOrder& o);  // -> run now
     void advance_queues(TacticalMode& mode, SimRng& rng);
-    void late_swap_back_signals();  // signal 0x29 for a jetpack swap back after the combat_pre loop
-    void combat_sync(const objects::ObjectStore& store);  // SP5 / S10: positions, facings, movement flags into combat
     bool queue_object_live(const TacticalMode& mode, objects::ObjectId id) const;
     void exec_move(TacticalMode& mode, std::span<const objects::ObjectId> ids, float x, float y, SimRng& rng, float facing_deg,
                    bool attack_move, uint8_t flags = 0, bool switch_locomotor = false,
@@ -622,7 +627,7 @@ private:
     using TeamAttack = BattleTeams::TeamAttack;
     BattleTeams teams_;
 #include "alamo/sim/battle/attack_orders.inl"
-    const BattleTables::UnitVisuals* visuals_of_type(uint32_t type) const;
+    const UnitVisuals* visuals_of_type(uint32_t type) const;
 
     const BattleCatalog* catalog_;
     const galactic::GalacticSim* galaxy_;
@@ -633,27 +638,41 @@ private:
     BattleMapState map_state_;
     uint32_t desc_of(uint32_t type) const;
 public:  // #817 BattleAi host interface
-    std::vector<uint32_t> spawn_types(const Participant& p) const;
+    std::vector<uint32_t> spawn_types(const Participant& p) const;  // a company in space: its ships (#2147)
 private:
+    bool flies_as_transport(const Participant& p) const {
+        return space_ && !p.released && rules_->type(p.type).space_transport != galactic::kNoIndex;
+    }
+    std::vector<uint32_t> participant_members(const Participant& p) const;
+    // The type a unit's removal is recorded under: a squadron, the company of a transport (0x57d0c0 [H]), or its own.
+    uint32_t recorded_type(const Unit& u) const;
 
     BattleTypeTables tables_state_;
     void tables_extend();  // tables_state_.data / tables_state_.descs := the build of tables_state_.types_used (only the appended types are built)
     void collect_preload_types(size_t first_used, size_t first_proj, std::vector<uint32_t>& out,
                                std::vector<uint32_t>* survivor_members = nullptr) const;
-    // the battle's one EngagementQueries (tactical_battle_engagement.cpp): hostility, attack ranges, the movement's
-    // fire test, the turret aim point, the movement lock, combat's scan-range query and the land shield-sides test, handed
-    // to movement (MovementSystem::set_engagement) and combat (CombatSystem::set_engagement) at setup. `mode` = the battle's
-    // mode (the scan-range query reads its store). Declared before movement_ / combat_, so it outlives both.
+    // the battle's one answer to every WorldQueries / EngagementQueries question (tactical_battle_engagement.cpp), handed at
+    // setup to movement and combat (set_engagement), the abilities, garrisons and capture points (set_world). `mode` = the
+    // battle's mode (the scan-range query reads its store). Declared before movement_ / combat_, so it outlives both.
     struct Engagement final : tactical::EngagementQueries {
         explicit Engagement(TacticalBattle& b) : b_(b) {}
         Engagement(const Engagement&) = delete;
         Engagement& operator=(const Engagement&) = delete;
         bool hostile(int32_t a, int32_t b) const override;
+        bool allied(int32_t a, int32_t b) const override;
+        bool neutral_player(int32_t player) const override;
+        bool pad_occupied(int32_t id) const override;
+        int32_t garrison_holder(int32_t unit) const override;
+        float ground_height(float x, float y) const override;
+        bool has_clips() const override { return true; }
+        bool clip(int32_t id, int32_t type, std::string_view name, uint32_t variant, uint32_t& frames, float& fps) const override;
+        uint32_t clip_variants(int32_t id, int32_t type) const override;
         float attack_range(int32_t id) const override;
         float min_attack_distance(int32_t id) const override;
         bool has_fire_test() const override;
         bool can_fire_from(int32_t mover, float px, float py, int32_t target, bool los_only, float gx, float gy, float gz) const override;
         bool turret_aim(int32_t id, tactical::Vec3& at) const override;
+        bool takes_asteroid_damage(int32_t id) const override;
         bool movement_locked(int32_t key) const override;
         bool has_scan_range() const override { return true; }
         uint8_t scan_range(int32_t unit, int32_t candidate, float range, float& rr) const override;
@@ -674,6 +693,13 @@ private:
     std::vector<Participant> parts_;
     std::vector<ContainedUnit> contained_;  // #754: from the request; saved and hashed (#758)
     std::vector<Unit> units_;  // ascending object id
+    // #2307: registration order and owners (TacticalBattleTestAccess::set_arrival_trace).
+    enum class ArrivalStep : uint8_t { Movement, Abilities, Range, Hangar, Garrison, SpecialWeapons, DamageTracking };
+    struct ArrivalNote {
+        objects::ObjectId id;
+        ArrivalStep step;
+        int32_t owner;
+    };
     // #819: the unit-removal trace, for tests only (TacticalBattleTestAccess::set_removal_trace). Each of the seven sites a
     // unit leaves the battle through (death, retreat, silent kill, pad sale, garrison kill, hyperspace out, pad replace)
     // notes the systems it tells, in call order. Null in every engine run: nothing reads it, so it changes nothing hashed,
@@ -683,9 +709,16 @@ private:
         objects::ObjectId id;
         RemovalStep step;
     };
-    std::vector<RemovalNote>* removal_trace_ = nullptr;
+    struct UnitTrace {
+        std::vector<ArrivalNote>* arrivals = nullptr;
+        std::vector<RemovalNote>* removals = nullptr;
+    };
+    UnitTrace unit_trace_;
+    void arrival_note(objects::ObjectId id, ArrivalStep step, int32_t owner = -1) {
+        if (unit_trace_.arrivals) unit_trace_.arrivals->push_back({id, step, owner});
+    }
     void rm_note(objects::ObjectId id, RemovalStep s) {
-        if (removal_trace_) removal_trace_->push_back({id, s});
+        if (unit_trace_.removals) unit_trace_.removals->push_back({id, s});
     }
     // bt_team_positions' scratch (derived, never saved or hashed)
     using TeamBox = BattleTeams::TeamBox;
@@ -695,9 +728,7 @@ private:
     // normal: the world normal it is turned to, zero when not turned. A record goes with its particle.
     using HitParticle = BattleVisuals::HitParticle;
     static constexpr uint32_t kForeverFrame = 0xFFFFFFFFu;
-#ifdef ALAMO_SIM_HAVE_ANIM
     mutable std::unique_ptr<SimAnimation> own_clone_models_;  // made on first use when neither anim_ nor visuals_.clone_models is set
-#endif
     // #359: `dying` - the object the clone replaces (the animation service copies its row's slot to the clone).
     void schedule_death_clone(TacticalMode& mode, objects::ObjectHandle clone, objects::ObjectId dying, int32_t clone_type, uint8_t kind,
                               SimRng& rng, const float* persistence_override = nullptr, const DeathMotion& motion = {});
@@ -734,14 +765,13 @@ private:
     BattleCapture capture_;
     // --- end S4 ---
     uint32_t frame_ = 0;
+    std::string faction_name(int32_t p) const;
     // victory monitor state (saved; hashed once declared, held or queued)
     BattleVictoryState victory_;
     bool finished_ = false;
     galactic::BattleResult result_;
     BattleStats stats_;
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     ai::tactical::DamageTrackingStore damage_tracking_;
-#endif
 #include "alamo/sim/battle/fog_service.inl"
     BattleFogState fog_state_;
     // --- end fog ---
@@ -770,7 +800,6 @@ private:
     // the hero-clash manager step (land tick step 4, after the weather; tactical_battle_clash.cpp).
     friend class BattleClashHost;
     void hero_clash_tick(TacticalMode& mode, SimRng& rng, uint64_t global_frame);
-    void hero_clash_sync();  // the running pairs -> CombatSystem::set_hero_clashes (after a change and after a load)
     void hero_clash_apply_hits(uint32_t frame);  // BattleHooks::before_units: this tick's exchange damage (transient)
     BattleHeroClash clash_;
     void l1_weather_tick(SimRng& rng);            // tick start (land weather service)
@@ -818,11 +847,6 @@ private:
     // --- battle host (BT pass) ---
     void bt_add_pad_types(const terrain::MapData& map);       // setup(): UC / constructed types of the map's pads -> tables
     void bt_force_split();                                     // constructor: land split, space super-weapon rule
-    // `map`: a map-placed object (§3.1): movable when it has a locomotor; `third` when owned by neither side.
-    // OI host: `container` (index into teams_.containers) = a REPLENISH_WINGMEN member joining that team (movable, member of
-    // the container in the ability system, the container's live count raised).
-    uint32_t bt_adopt_built(TacticalMode& mode, objects::ObjectHandle h, int32_t owner, float health_fraction, SimRng* rng, bool map = false,
-                            uint32_t container = 0xFFFFFFFFu);
     void bt_pad_health();                                      // UC health ramp (pads_tick)
     void bt_retreat_attrition(uint8_t side, SimRng& rng);      // countdown end, before remove_retreating
     void bt_apply_attrition(uint32_t frame);                   // BattleHooks::before_units (deaths reported this tick)

@@ -12,6 +12,7 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
 
@@ -745,7 +746,7 @@ void test_terrain_goal_relation() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_tactical_movement_b4_tests") {
     test_terrain_detour();
     test_terrain_stop_last_leg();
     test_terrain_pushed_orderless();

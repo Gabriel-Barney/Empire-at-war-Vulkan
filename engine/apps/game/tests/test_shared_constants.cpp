@@ -12,12 +12,12 @@
 
 #include "alamo/core/host_fs.hpp"
 #include "alamo/game/game_data.hpp"
+#include "alamo/sim/battle_catalog.hpp"
 #include "alamo/sim/l1_loaders.hpp"  // skirmish_option_defaults
 #include "alamo/tactical/movement/constants.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
-#ifdef ALAMO_TEST_HAVE_AI_TACTICAL
 #include "alamo/ai/tactical/constants.hpp"
-#endif
 
 namespace fs = std::filesystem;
 
@@ -44,7 +44,7 @@ constexpr const char* kModConstants = R"(<GameConstants>
 
 }  // namespace
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_game_shared_constants_tests") {
     if (argc < 2) {
         std::fprintf(stderr, "usage: alamo_game_shared_constants_tests <testdata/mod_fixture>\n");
         return 2;
@@ -100,12 +100,10 @@ int main(int argc, char** argv) {
             CHECK(c.fog_constants().desired_land_cell_size == 20.0f && c.fog_constants().desired_space_cell_size == 125.0f);
             CHECK(c.fog_constants().ai_uses_fog_land && c.fog_constants().ai_uses_fog_space);
         }
-#ifdef ALAMO_TEST_HAVE_AI_TACTICAL
         alamo::ai::tactical::TacticalAiConstants t;
         t.load(gc);
         CHECK(t.health_low_percent_threshold == 0.45f && t.desired_land_fow_cell_size == 20.0f && t.desired_space_fow_cell_size == 125.0f);
         CHECK(t.ai_uses_fow_space && t.ai_uses_fow_land);
-#endif
         // the sim's skirmish options (alamo_game's option dialogs take theirs from it)
         CHECK(alamo::sim::skirmish_option_defaults(gc).credits == 7250);
     }

@@ -5,9 +5,11 @@
 #include <cstdio>
 #include <vector>
 
+#include "../app/battle_capture.hpp"
 #include "../app/battle_overlays.hpp"
 #include "alamo/game/battle_notice_batch.hpp"
 #include "alamo/game/battle_observers.hpp"
+#include "alamo/game/hud_feeds.hpp"
 #include "alamo/game/radar_feed.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
@@ -15,10 +17,13 @@
 #include "alamo/render/reinforce_mask.hpp"
 #include "alamo/render/sim_snapshot.hpp"
 #include "alamo/render/snapshot_exchange.hpp"
+#include "alamo/tactical/abilities/special_ability.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/fog/fog_of_war.hpp"
 #include "alamo/tactical/tree_set.hpp"
 #include "alamo/test/memory_files.hpp"
 #include "alamo/test/stub_battle_view.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/ui/hud_font.hpp"
 #include "alamo/ui/hud_sim_bridge.hpp"
@@ -27,6 +32,45 @@
 using ::alamo::test::g_fail;
 using namespace alamo;
 
+
+// #2262: the space weapon button finds the local player's planetary gun in the store (it has no space model, so no
+// snapshot object): the first ready one, else the first; the hotkey skips a station.
+static void test_pick_space_weapon() {
+    test::MemoryFiles files;
+    files.add_object_types(
+              "<Objects><SpecialStructure Name=\"Gun\"><Land_Model_Name>gun.alo</Land_Model_Name>"
+              "<Special_Weapon_Index>1</Special_Weapon_Index><Special_Weapon_Target_Action_Index>1</Special_Weapon_Target_Action_Index>"
+              "</SpecialStructure><SpaceUnit Name=\"Station\"/></Objects>");
+    objects::ObjectTypeDatabase raw;
+    objects::GameObjectTypes types;
+    CHECK(raw.load(files) && types.build(raw, &files));
+    objects::ObjectStore store(objects::ModeKind::Space, objects::StoreKind::Primary, types);
+    const auto make = [&](const char* type, int32_t owner) {
+        objects::SpawnParams sp;
+        sp.type = types.resolve_name(type);
+        sp.owner = owner;
+        return store.id(store.create(sp));
+    };
+    const objects::ObjectId enemy = make("Gun", 1), station = make("Station", 0), first = make("Gun", 0), second = make("Gun", 0);
+    test::StubBattleView view;
+    for (const objects::ObjectId id : {enemy, first, second}) {
+        view.units[id].sw_kinds = tactical::abilities::kSwSpecialWeapon;
+        view.units[id].sw_readiness = id == first ? 0.5f : 1.0f;
+    }
+    game::SpaceWeaponPick p = game::pick_space_weapon(view, store, 0, false);
+    CHECK(p.id == static_cast<uint32_t>(second) && p.icon == 1 && p.ready == 1.0f && !p.station);
+    CHECK(p.pointer == game::special_weapon_pointer_index(1));
+    view.units[second].sw_readiness = 0.25f;
+    CHECK(game::pick_space_weapon(view, store, 0, false).id == static_cast<uint32_t>(first));
+    view.units[station].combat = true;
+    view.units[station].station_weapon = 1.0f;
+    p = game::pick_space_weapon(view, store, 0, false);
+    CHECK(p.id == static_cast<uint32_t>(station) && p.station && p.icon == 2);
+    CHECK(game::pick_space_weapon(view, store, 0, true).id == static_cast<uint32_t>(first));
+    store.destroy(store.find(first));
+    CHECK(game::pick_space_weapon(view, store, 0, true).id == static_cast<uint32_t>(second));
+    CHECK(game::pick_space_weapon(view, store, 2, false).id == 0 && game::pick_space_weapon(view, store, -1, false).id == 0);
+}
 
 // #1913 (05b): Ordered battle notices (bombardment, reserve, radar, superweapon camera) across skipped frames,
 // repeated frames, queue saturation bursts, and minimized pumping.
@@ -129,7 +173,7 @@ static void test_ordered_battle_notices_05b() {
         CHECK(s.saturation_count() == 1 && s.pending_count() == 2);
     }
 
-    // 3. Minimized pumping: pump_while_minimized delivers & acknowledges, resume draw does not replay!
+    // 3. A minimized window takes what is committed; the draw after it does not replay.
     {
         game::OrderedBattleNoticeStream s(8);
         game::BattleNoticeCursor cur;
@@ -137,7 +181,7 @@ static void test_ordered_battle_notices_05b() {
         CHECK(s.publish(make_tick(1)) == game::NoticePublishStatus::Ok);
         CHECK(s.publish(make_tick(2), &c2) == game::NoticePublishStatus::Ok);
         std::vector<game::BattleNotice> pumped;
-        CHECK(cur.pump_while_minimized(s, [&](const game::BattleNotice& n) { pumped.push_back(n); }) == 3);
+        CHECK(cur.consume(s, s.committed_cursor(), [&](const game::BattleNotice& n) { pumped.push_back(n); }) == 3);
         CHECK(s.pending_count() == 0);
         // Resume draw at c2: zero replay!
         CHECK(cur.consume(s, c2, [&](const game::BattleNotice& n) { pumped.push_back(n); }) == 0);
@@ -372,11 +416,11 @@ static void health_bar_follows_hardpoints() {
         }
         render::apply_battle_state(view, current, nullptr, nullptr);
         render::InterpolatedFrame frame;
-        render::interpolate(previous.objects.empty() ? nullptr : &previous, current, alpha, render::InterpMode::Smooth, frame);
+        render::interpolate(previous.objects.empty() ? nullptr : &previous, std::make_shared<const render::SimSnapshot>(current), alpha, render::InterpMode::Smooth, frame);
         if (alpha == 1.0f) previous = current;
         const std::vector<uint32_t> selection{1, 2, 3};
         std::vector<ui::HudUnit> units;
-        ui::hud_units_from_frame(frame, selection, {}, 0, {}, units);
+        ui::hud_units_from_frame(frame, [](const auto&) { return materials::float4{1.0f, 1.0f, 1.0f, 1.0f}; }, selection, {}, 0, {}, units);
         std::array<float, 3> bars{};
         for (size_t i = 0; i < units.size() && i < bars.size(); ++i) {
             ui::HudDrawList dl;
@@ -409,8 +453,98 @@ static void health_bar_follows_hardpoints() {
     CHECK(shows(drawn(1.0f), hull, 1.0f, 1.0f));
 }
 
-int main() {
+// #1841: an own cloaked ship is drawn, clicked, boxed and shown in the command bar like any other; an enemy's is not there.
+static void test_cloaked_ship_is_no_wreck() {
+    constexpr uint32_t kOwn = 7, kEnemy = 8;
+    test::StubBattleView battle;
+    battle.fog_on = true;
+    battle.enemies.push_back({0, 1});
+    render::SimSnapshot snap;
+    game::PublishedPickView picks;
+    picks.space = true;
+    picks.local_player = 0;
+    picks.hostile_players = {1};
+    for (const uint32_t id : {kOwn, kEnemy}) {
+        const auto oid = static_cast<objects::ObjectId>(id);
+        battle.unit(oid).stealthed = true;
+        battle.looks[oid].stealth_applied = true;
+        render::SnapshotObject& o = snap.objects.emplace_back();
+        o.id = oid;
+        o.owner = id == kOwn ? 0 : 1;
+        o.position = {id == kOwn ? 0.0f : 300.0f, 0.0f, 0.0f};
+        o.fade = 1.0f;
+        o.flags = render::kSnapDrawable;
+        game::PublishedPickObject& p = picks.objects.emplace_back();
+        p.id = id;
+        p.owner = o.owner;
+        p.alive = p.active = p.selectable = true;
+        p.enemy_to_local = id == kEnemy;
+        p.stealthed = true;
+        p.sphere.radius = 40.0f;
+    }
+    render::apply_battle_state(battle, snap);
+    render::apply_battle_fog(battle, 0, snap);
+    const auto poses = game::displayed_poses_from_objects(snap.objects);
+    CHECK(poses.size() == 2 && poses[0].visible && !poses[1].visible);
+
+    ui::CameraParams cp;
+    cp.eye = {0.0f, -2000.0f, 0.0f};
+    cp.zfar = 10000.0f;
+    const ui::View view = ui::make_view(cp, 800, 600);
+    const auto click = [&](float x) {
+        return game::pick_displayed_world(picks, poses, view, {{x, -2000.0f, 0.0f}, {0.0f, 4000.0f, 0.0f}, 1.0f});
+    };
+    CHECK(click(0.0f) && click(0.0f)->id == kOwn && !click(300.0f));
+    CHECK(game::box_select_displayed(picks, poses, view, {0, 0, 800, 600}) == std::vector<uint32_t>{kOwn});
+
+    render::InterpolatedFrame frame;
+    frame.objects = snap.objects;
+    std::vector<ui::HudUnit> units;
+    const std::vector<uint32_t> selection = {kOwn};
+    ui::hud_units_from_frame(frame, [](const auto&) { return materials::float4{1.0f, 1.0f, 1.0f, 1.0f}; }, selection, {}, 0, {}, units);
+    const auto portraits = ui::group_selection(units);
+    CHECK(portraits.size() == 1 && portraits[0].ids == selection);
+}
+
+// #2284: what a recall and Select All will select, before the simulation runs: the living members the player still owns; a squad's
+// container decides for its members.
+void test_predicted_selection() {
+    game::PublishedPickView view;
+    view.local_player = 0;
+    const auto add = [&](uint32_t id, bool select_all, uint32_t squad = 0) -> game::PublishedPickObject& {
+        game::PublishedPickObject o;
+        o.id = id;
+        o.owner = 0;
+        o.alive = o.active = true;
+        o.select_all = select_all;
+        if (squad) o.squad_container = static_cast<objects::ObjectId>(squad);
+        return view.objects.emplace_back(o);
+    };
+    add(1, true);
+    add(2, false);  // a station
+    add(3, true).owner = 1;
+    add(4, true).alive = false;
+    add(5, true);  // a squadron's container and its fighters
+    add(6, false, 5);
+    add(7, false, 5);
+    add(8, true).contained = true;
+    view.control_groups[1] = {1, 3, 4, 6};
+    using Ids = std::vector<uint32_t>;
+    game::SelectionReconciler local;
+    const auto after = [&](const commands::EventData& ev) { return game::predicted_selection(ev, &view, local); };
+    CHECK(after(commands::ev::select({9})) == Ids{9});
+    CHECK(after(commands::ev::select_all()) == (Ids{1, 5, 6, 7}));
+    CHECK(after(commands::ev::control_group(1, false)) == (Ids{1, 6}));
+    CHECK(after(commands::ev::control_group(2, false)) == Ids{});
+    CHECK(!after(commands::ev::control_group(1, true)) && !after(commands::ev::stop()));
+    local.on_local_group(1, 1, {2, 7});  // assigned in this pause
+    CHECK(after(commands::ev::control_group(1, false)) == (Ids{2, 7}));
+}
+
+ALAMO_TEST_MAIN("alamo_game_battle_overlay_tests") {
+    test_predicted_selection();
     health_bar_follows_hardpoints();
+    test_cloaked_ship_is_no_wreck();
     game::BattleOverlays state;
     game::TacticalTargeting picks;
     test::StubBattleView battle;
@@ -470,7 +604,8 @@ int main() {
     CHECK(state.frame(picks, hud, {.battle = true, .space = true}, 5).drop_models.empty());
     const auto& clear = state.frame(picks, hud, {.battle = true, .space = true}, 5);
     CHECK(!clear.space_reinforcement && clear.heal_selection.empty());
-        test_ordered_battle_notices_05b();
+    test_pick_space_weapon();
+    test_ordered_battle_notices_05b();
 
     test_space_reinforce_pause_toggle();
 

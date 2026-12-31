@@ -417,10 +417,8 @@ public:
             poses_.update(sim_world_, jobs::make_parallel_for(js_));
         }
 #endif
-#ifdef ALAMO_SIM_HAVE_ANIM
         if (const sim::SimAnimation* a = session.animation()) sim_anim_stats_ = a->stats();
         sim_anim_attached_ = session.has_animation();
-#endif
         buffer.publish(std::move(snap));
     }
 
@@ -432,7 +430,7 @@ public:
         main_.clear();
         sky_.clear();
         if (p.curr) {
-            render::interpolate(p.prev.get(), *p.curr, alpha, mode, frame_);
+            render::interpolate(p.prev.get(), p.curr, alpha, mode, frame_);
 #ifdef ALAMO_PARTICLES_HAVE_SIM
             // #733 WIND_DISTURBANCE records of the latest tick (particle emitters with 0x31 + 0x44).
             if (prender_.initialized()) prender_.set_wind_disturbances(render::wind_disturbances(p.prev.get(), *p.curr, table));
@@ -548,10 +546,12 @@ public:
     }
 
     // Settled offscreen capture of the current state into `path`.
-    bool capture_png(const std::string& path, VkFormat fmt, uint32_t w, uint32_t h, render::InterpMode mode) {
+    // Draws into an RGBA8 image, whatever a window's swapchain presents in; the renderer stays set for it.
+    bool capture_png(const std::string& path, uint32_t w, uint32_t h, render::InterpMode mode) {
+        ring.wait_idle();
         Offscreen o;
-        if (!o.create(alloc, w, h, fmt, "sim.offscreen")) {
-            std::fprintf(stderr, "--png: offscreen target for format %d failed\n", static_cast<int>(fmt));
+        if (!renderer.set_color_format(VK_FORMAT_R8G8B8A8_UNORM) || !o.create(alloc, w, h, {.name = "sim.offscreen"})) {
+            std::fprintf(stderr, "--png: the offscreen target failed\n");
             return false;
         }
         bool ok = false;
@@ -584,10 +584,8 @@ public:
         } else if (opt_.sim_anim) {
             std::printf("%s: sim-owned anim (SimAnimation%s): %u rows, %u posed", what, opt_.anim_crc ? ", \"anim\" CRC on" : "",
                         poses_.stats().rows, poses_.stats().posed);
-#ifdef ALAMO_SIM_HAVE_ANIM
             std::printf("; %u models (%u with clips), %u created, %u removed%s", sim_anim_stats_.models, sim_anim_stats_.models_with_clips,
                         sim_anim_stats_.created, sim_anim_stats_.removed, sim_anim_attached_ ? "" : " (session has NO SimAnimation)");
-#endif
             std::printf("\n");
         }
 #endif
@@ -632,10 +630,8 @@ private:
     render::AnimPoseCache poses_;                 // R3: poses of the sim-owned world (default)
     const anim::AnimWorld* sim_world_ = nullptr;  // the session's world at the last capture (read between ticks only)
 #endif
-#ifdef ALAMO_SIM_HAVE_ANIM
     sim::SimAnimStats sim_anim_stats_;
     bool sim_anim_attached_ = false;
-#endif
     render::SimInstanceBuilder::PoseSource pose_fn_;  // R3 pose (empty = bind pose), shared with the particle proxies
     uint64_t last_tick_ = 0;
     uint32_t pending_ticks_ = 0;  // sim ticks captured since the last particle update
@@ -697,7 +693,7 @@ int run_check(const SimOptions& opt, World& world) {
         SimRender r(ctx, world, js, opt);
         Offscreen o;
         bool ok = r.init(VK_FORMAT_R8G8B8A8_UNORM, opt.width, opt.height, false) &&
-                  o.create(r.alloc, opt.width, opt.height, VK_FORMAT_R8G8B8A8_UNORM, "sim.offscreen");
+                  o.create(r.alloc, opt.width, opt.height, {.name = "sim.offscreen"});
         if (ok) {
             render::SimSession s(world.types(), js, world.map(), world.index(), spec);
             r.capture(s);
@@ -723,7 +719,7 @@ int run_check(const SimOptions& opt, World& world) {
 #ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
             r.focus_animated(opt.anim_focus);  // R3
 #endif
-            if (ok && !opt.png.empty()) ok = r.capture_png(opt.png, VK_FORMAT_R8G8B8A8_UNORM, opt.width, opt.height, opt.interp);
+            if (ok && !opt.png.empty()) ok = r.capture_png(opt.png, opt.width, opt.height, opt.interp);
         }
         if (!ok) rc = 1;
         r.ring.wait_idle();
@@ -736,10 +732,7 @@ int run_check(const SimOptions& opt, World& world) {
     if (d.diverged || off.records.size() != on.records.size() || off.records.empty()) rc = 1;
     // R3: the "anim" CRC system is in the log exactly when the sim owns the animation and it was opted in.
     const bool has_anim_crc = std::find(on.systems.begin(), on.systems.end(), "anim") != on.systems.end();
-    bool want_anim_crc = false;
-#ifdef ALAMO_SIM_HAVE_ANIM
-    want_anim_crc = opt.sim_anim && opt.anim_crc;
-#endif
+    const bool want_anim_crc = opt.sim_anim && opt.anim_crc;
     std::printf("CRC systems: %zu (\"anim\" %s, expected %s)\n", on.systems.size(), has_anim_crc ? "registered" : "not registered",
                 want_anim_crc ? "registered" : "not registered");
     if (has_anim_crc != want_anim_crc || on.systems != off.systems) rc = 1;
@@ -883,7 +876,7 @@ int run_windowed(const SimOptions& opt, World& world) {
             if (ticks_done) {
                 ++frames_after_ticks;
                 if (r.settled() || frames_after_ticks > 1800) {
-                    if (!opt.png.empty() && !r.capture_png(opt.png, sc.format(), opt.width, opt.height, opt.interp)) rc = 1;
+                    if (!opt.png.empty() && !r.capture_png(opt.png, opt.width, opt.height, opt.interp)) rc = 1;
                     break;
                 }
             }

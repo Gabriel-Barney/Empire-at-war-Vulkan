@@ -4,7 +4,7 @@
 #include <cmath>
 
 #include "alamo/core/dmath.hpp"
-#include "alamo/core/sim_crc.hpp"
+#include "alamo/core/crc_dump.hpp"
 
 #include "alamo/tactical/movement/movement_system.hpp"
 #include "alamo/tactical/movement/turret.hpp"
@@ -195,10 +195,11 @@ MovementSystem::DeployResult MovementSystem::deploy(ObjectId id, bool on, uint32
         return DeployResult::Deploying;
     }
     // Deploy(false): 0x18 / 0x19 / the walking-deployed flag -> 0x1A; first the pad blocker 0x42e3b0 / 0x42e3d0 (an
-    // occupied build pad, e.g. a Mobile Defense Unit with a turret, does not undeploy). The Undeploy clip starts in the per-frame pass (turret wait). s78n t26.1 (MOVEMENT §3.2.1 item 3): only
-    // the state is written - no stop, no speed or path change; a unit walking deployed freezes where it is (the walk does
-    // not run in 0x1A) with its speed kept.
-    if (undeploy_block_ && undeploy_block_(id)) return DeployResult::Ignored;
+    // occupied build pad, e.g. a Mobile Defense Unit with a turret, does not undeploy, by every route: DEPLOY off, the cap
+    // test 0x3ac100, a new path; B0173_DEPLOYED_BEHAVIOR_RE Q3a, Walk Deploy(false) 0x61d300). The Undeploy clip starts in
+    // the per-frame pass (turret wait). s78n t26.1 (MOVEMENT §3.2.1 item 3): only the state is written - no stop, no speed
+    // or path change; a unit walking deployed freezes where it is (the walk does not run in 0x1A) with its speed kept.
+    if (eng_->pad_occupied(id)) return DeployResult::Ignored;
     if (u.deploy != LocoState::WalkDeploying && u.deploy != LocoState::WalkDeployed && !u.walk_deployed) return DeployResult::Ignored;
     deploy_set(u, LocoState::WalkUndeploying, false);
     return DeployResult::Undeploying;
@@ -408,40 +409,48 @@ void MovementSystem::tick_deploy(uint32_t frame) {
 }
 
 void MovementSystem::hash_deploy(StateHasher& h) const {
-    uint32_t n = 0;
-    for (const Unit& u : units_)
-        if (u.deploy != LocoState::None || u.dclip >= 0) ++n;
-    if (n == 0) return;  // unchanged format without deploying units
-    h.u32(0xDE910Bu);
-    h.u32(n);
-    for (const Unit& u : units_) {
-        if (u.deploy == LocoState::None && u.dclip < 0) continue;
-        h.i32(u.d.id);
-        h.u8(static_cast<uint8_t>(u.deploy));
-        h.i32(u.dclip);
-        h.u32(u.dclip_start);
-        h.f32(u.dclip_pos0);
-        if (u.walk_deployed) h.u8(0xB3);  // the walking-deployed flag (only when set)
-    }
+    crc_fields(h, [&](auto fields) {
+        uint32_t n = 0;
+        for (const Unit& u : units_)
+            if (u.deploy != LocoState::None || u.dclip >= 0) ++n;
+        if (n == 0) return;  // unchanged format without deploying units
+        fields.item("movement", 0);
+        fields.u32("deploy_tag", 0xDE910Bu);
+        fields.u32("deploy_count", n);
+        for (const Unit& u : units_) {
+            if (u.deploy == LocoState::None && u.dclip < 0) continue;
+            fields.item("deploy", u.d.id);
+            fields.i32("id", u.d.id);
+            fields.u8("deploy", static_cast<uint8_t>(u.deploy));
+            fields.i32("dclip", u.dclip);
+            fields.u32("dclip_start", u.dclip_start);
+            fields.f32("dclip_pos0", u.dclip_pos0);
+            if (u.walk_deployed) fields.u8("walk_deployed", 0xB3);  // the walking-deployed flag (only when set)
+        }
+    });
 }
 
 void MovementSystem::hash_turrets(StateHasher& h) const {
-    // the TURRET state of the Deploys units (appended only when there are any).
-    uint32_t nt = 0;
-    for (const Unit& u : units_) nt += u.d.turret ? 1u : 0u;
-    if (nt == 0) return;
-    h.u32(0x7E44E7u);
-    h.u32(nt);
-    for (const Unit& u : units_) {
-        if (!u.d.turret) continue;
-        h.i32(u.d.id);
-        for (size_t k = 0; k < 3; ++k) {
-            h.f32(u.tcur[k]);
-            h.f32(u.ttgt[k]);
+    crc_fields(h, [&](auto fields) {
+        // the TURRET state of the Deploys units (appended only when there are any).
+        uint32_t nt = 0;
+        for (const Unit& u : units_) nt += u.d.turret ? 1u : 0u;
+        if (nt == 0) return;
+        fields.item("movement", 0);
+        fields.u32("turret_tag", 0x7E44E7u);
+        fields.u32("turret_count", nt);
+        for (const Unit& u : units_) {
+            if (!u.d.turret) continue;
+            fields.item("turret", u.d.id);
+            fields.i32("id", u.d.id);
+            for (size_t k = 0; k < 3; ++k) {
+                fields.f32("tcur", u.tcur[k]);
+                fields.f32("ttgt", u.ttgt[k]);
+            }
+            fields.f32("tidle", u.tidle);
+            fields.u8("hold_aim", static_cast<uint8_t>((u.thold ? 1 : 0) | (u.taim ? 2 : 0)));
         }
-        h.f32(u.tidle);
-        h.u8(static_cast<uint8_t>((u.thold ? 1 : 0) | (u.taim ? 2 : 0)));
-    }
+    });
 }
 
 }  // namespace alamo::tactical::movement

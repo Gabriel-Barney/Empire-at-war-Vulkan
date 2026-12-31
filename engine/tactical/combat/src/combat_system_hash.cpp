@@ -1,4 +1,5 @@
 #include "combat_system_internal.hpp"
+#include "alamo/core/crc_dump.hpp"
 
 namespace alamo::tactical::combat {
 
@@ -7,99 +8,121 @@ namespace alamo::tactical::combat {
 // ================================================================================================
 
 void CombatSystem::hash_units(StateHasher& h) const {
-    // SIMP sp6: tree hash, blocks of kCrcBlockItems hashed in parallel (same digest for any worker count)
-    hash_blocks(h, static_cast<uint32_t>(units_.size()), [&](StateHasher& bh, uint32_t blk_first, uint32_t blk_last) {
-        for (uint32_t blk_i = blk_first; blk_i < blk_last; ++blk_i) {
-            const Unit& u = units_[blk_i];
-            bh.i32(u.id);
-            bh.u32(u.desc);
-            bh.i32(u.owner);
-            bh.u32(u.flags & ~kUnitHostMirrorFlags);  // the host mirrors are derived state
-            bh.f32(u.health);
-            bh.f32(u.shield);
-            bh.u8(u.shield_depleted);
-            bh.u32(u.shield_depleted_frame);
-            bh.i32(u.shield_regen_countdown);
-            bh.u32(u.next_scan);
-            bh.i32(u.auto_target);
-            bh.i32(u.ordered_target);
-            bh.f32(u.target_score);
-            bh.i32(u.weapon_cooldown);
-            bh.i32(u.weapon_pulses);
-            bh.u8(u.ability_active[0]);
-            bh.u8(u.ability_active[1]);
-            bh.u8(u.ever_hit);
-            bh.u32(u.last_hit_frame);
-            for (uint32_t b = 0; b < 5; ++b) {
-                bh.f32(u.dmg_bucket[b]);
-                bh.u32(u.dmg_second[b]);
+    crc_fields(h, [&](auto fields) {
+        fields.item("combat", 0);
+        fields.blocks("units", static_cast<uint32_t>(units_.size()), [&](auto block, uint32_t blk_first, uint32_t blk_last) {
+            for (uint32_t blk_i = blk_first; blk_i < blk_last; ++blk_i) {
+                const Unit& u = units_[blk_i];
+                block.item("object", u.id);
+                block.i32("id", u.id);
+                block.u32("desc", u.desc);
+                block.i32("owner", u.owner);
+                block.u32("flags", u.flags & ~kUnitHostMirrorFlags);  // the host mirrors are derived state
+                block.f32("health", u.health);
+                block.f32("shield", u.shield);
+                block.u8("shield_depleted", u.shield_depleted);
+                block.u32("shield_depleted_frame", u.shield_depleted_frame);
+                block.i32("shield_regen_countdown", u.shield_regen_countdown);
+                block.u32("next_scan", u.next_scan);
+                block.i32("auto_target", u.auto_target);
+                block.i32("ordered_target", u.ordered_target);
+                block.f32("target_score", u.target_score);
+                block.i32("weapon_cooldown", u.weapon_cooldown);
+                block.i32("weapon_pulses", u.weapon_pulses);
+                block.u8("ability_active[0]", u.ability_active[0]);
+                block.u8("ability_active[1]", u.ability_active[1]);
+                block.u8("ever_hit", u.ever_hit);
+                block.u32("last_hit_frame", u.last_hit_frame);
+                for (uint32_t b = 0; b < 5; ++b) {
+                    block.f32("dmg_bucket", u.dmg_bucket[b]);
+                    block.u32("dmg_second", u.dmg_second[b]);
+                }
+                block.u32("hp_count", u.hp_count);
+                for (uint32_t i = 0; i < u.hp_count; ++i) {
+                    const Hardpoint& hp = hps_[u.hp_begin + i];
+                    block.indexed_item("hardpoint", u.id, i);
+                    block.u32("desc", hp.desc);
+                    block.f32("health", hp.health);
+                    block.i32("cooldown", hp.cooldown);
+                    block.i32("pulses", hp.pulses);
+                    block.u8("destroyed", hp.destroyed);
+                    block.u8("disabled", hp.disabled);
+                    block.i32("target", hp.target);
+                    block.i32("target_hp", hp.target_hp);
+                }
             }
-            bh.u32(u.hp_count);
-            for (uint32_t i = 0; i < u.hp_count; ++i) {
-                const Hardpoint& hp = hps_[u.hp_begin + i];
-                bh.u32(hp.desc);
-                bh.f32(hp.health);
-                bh.i32(hp.cooldown);
-                bh.i32(hp.pulses);
-                bh.u8(hp.destroyed);
-                bh.u8(hp.disabled);
-                bh.i32(hp.target);
-                bh.i32(hp.target_hp);
-            }
-        }
+        });
     });
 }
 
 void CombatSystem::hash_projectiles(StateHasher& h) const {
-    h.u32(next_serial_);
-    h.u32(static_cast<uint32_t>(projectiles_.size()));
-    for (const Projectile& p : projectiles_) {
-        h.u32(p.serial);
-        h.u32(p.desc);
-        h.i32(p.shooter);
-        h.i32(p.owner);
-        h.i32(p.target);
-        h.i32(p.target_hp);
-        h.f32(p.pos.x);
-        h.f32(p.pos.y);
-        h.f32(p.pos.z);
-        h.f32(p.dir.x);
-        h.f32(p.dir.y);
-        h.f32(p.dir.z);
-        h.f32(p.speed);
-        h.f32(p.travelled);
-        h.f32(p.max_travel);
-        h.u32(p.spawn_frame);
-        h.f32(p.damage);
-        h.u16(p.damage_type);
-        h.u8(p.kind);
-    }
+    crc_fields(h, [&](auto fields) {
+        fields.item("combat", 0);
+        fields.u32("next_serial", next_serial_);
+        fields.u32("projectiles_count", static_cast<uint32_t>(projectiles_.size()));
+        for (const Projectile& p : projectiles_) {
+            fields.item("projectile", p.serial);
+            fields.u32("serial", p.serial);
+            fields.u32("desc", p.desc);
+            fields.i32("shooter", p.shooter);
+            fields.i32("owner", p.owner);
+            fields.i32("target", p.target);
+            fields.i32("target_hp", p.target_hp);
+            fields.f32("pos.x", p.pos.x);
+            fields.f32("pos.y", p.pos.y);
+            fields.f32("pos.z", p.pos.z);
+            fields.f32("dir.x", p.dir.x);
+            fields.f32("dir.y", p.dir.y);
+            fields.f32("dir.z", p.dir.z);
+            fields.f32("speed", p.speed);
+            fields.f32("travelled", p.travelled);
+            fields.f32("max_travel", p.max_travel);
+            fields.u32("spawn_frame", p.spawn_frame);
+            fields.f32("damage", p.damage);
+            fields.u16("damage_type", p.damage_type);
+            fields.u8("kind", p.kind);
+        }
+    });
 }
 
 void CombatSystem::hash_modifiers(StateHasher& h) const {
-    h.u32(static_cast<uint32_t>(player_mods_.size()));
-    for (const ModifierSet& s : player_mods_) s.hash(h);
-    h.u32(static_cast<uint32_t>(units_.size()));
-    for (const Unit& u : units_) {
-        h.i32(u.id);
-        u.mods.hash(h);
-    }
+    crc_fields(h, [&](auto fields) {
+        fields.item("combat", 0);
+        fields.u32("player_mods_count", static_cast<uint32_t>(player_mods_.size()));
+        int32_t player = 0;
+        for (const ModifierSet& s : player_mods_) {
+            fields.item("player", player++);
+            s.hash(h);
+        }
+        fields.item("combat", 0);
+        fields.u32("unit_mods_count", static_cast<uint32_t>(units_.size()));
+        for (const Unit& u : units_) {
+            fields.item("modifier_set", u.id);
+            fields.i32("id", u.id);
+            u.mods.hash(h);
+        }
+    });
 }
 
 void CombatSystem::hash_delayed(StateHasher& h) const {
-    h.u32(static_cast<uint32_t>(delayed_.size()));
-    for (const Delayed& d : delayed_) {
-        h.i32(d.victim);
-        h.i32(d.frames);
-        h.f32(d.amount);
-        h.u16(d.damage_type);
-        h.u8(d.kind);
-        h.u8(d.source_is_projectile);
-        h.i32(d.source);
-        h.i32(d.projectile_desc);
-        h.i32(d.hardpoint);
-        h.i32(d.projectile_target);  // s78n t12
-    }
+    crc_fields(h, [&](auto fields) {
+        fields.item("combat", 0);
+        fields.u32("delayed_count", static_cast<uint32_t>(delayed_.size()));
+        uint32_t index = 0;
+        for (const Delayed& d : delayed_) {
+            fields.item("delayed_damage", index++);
+            fields.i32("victim", d.victim);
+            fields.i32("frames", d.frames);
+            fields.f32("amount", d.amount);
+            fields.u16("damage_type", d.damage_type);
+            fields.u8("kind", d.kind);
+            fields.u8("source_is_projectile", d.source_is_projectile);
+            fields.i32("source", d.source);
+            fields.i32("projectile_desc", d.projectile_desc);
+            fields.i32("hardpoint", d.hardpoint);
+            fields.i32("projectile_target", d.projectile_target);  // s78n t12
+        }
+    });
 }
 
 void CombatSystem::hash_extended(StateHasher& h) const {
@@ -203,6 +226,7 @@ void CombatSystem::hash_extended(StateHasher& h) const {
             h.i32(hp.opp_target);
             h.i32(hp.opp_hp);
             h.u32(hp.opp_next_scan);
+            if (hp.primary_in_range) h.u8(0x5C);
             if (data_->hardpoints[hp.desc].turret && data_->hardpoints[hp.desc].turret_model) {  // r1b t10
                 h.f32(hp.turret_pitch);
                 h.f32(hp.turret_yaw);

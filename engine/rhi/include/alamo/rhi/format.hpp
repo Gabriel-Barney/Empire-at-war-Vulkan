@@ -24,6 +24,7 @@ enum class Format : uint8_t {
     BGRA8,
     RGBA8_SRGB,
     BGRA8_SRGB,
+    RGB10A2,   // VK A2B10G10R10_UNORM_PACK32 (red in the low bits)
     R5G6B5,
     A1R5G5B5,
     A4R4G4B4,
@@ -33,6 +34,7 @@ enum class Format : uint8_t {
     R16F,
     RG16F,
     RGBA16F,
+    RGBA16,
     R32F,
     RG32F,
     RGBA32F,

@@ -13,6 +13,7 @@
 #include "alamo/core/hash.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/materials/effect_loader.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/vfs/vfs.hpp"
 
@@ -176,7 +177,7 @@ struct Setup {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_audio_layer_equivalence_tests") {
     const std::string foc = alamo::test::foc_data_root();
     if (foc.empty()) {
         alamo::test::print_skip("layer equivalence on the reference mods");
@@ -190,7 +191,7 @@ int main() {
         {"base FoC", {}},
         {"Thrawn's Revenge (1125571106)", {"1125571106"}},
         {"Fall of the Republic (1976399102)", {"1976399102"}},
-        {"EAW-Remake (1770851727)", {"1770851727"}},
+        {"EAW-Remake 5.0 (3689306867)", {"3689306867"}},
         {"Age of Legends (1463042552)", {"1463042552"}},
         {"AotR (1397421866)", {"1397421866"}},
         {"AotCW > AotR (3387971722 > 1397421866)", {"3387971722", "1397421866"}},

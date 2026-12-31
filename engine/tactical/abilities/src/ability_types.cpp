@@ -1,8 +1,10 @@
 #include "alamo/tactical/abilities/ability_types.hpp"
+#include "alamo/tactical/abilities/special_class.hpp"
 
 #include <array>
 
 #include "alamo/core/hash.hpp"
+#include "class_rules.hpp"
 
 namespace alamo::tactical::abilities {
 
@@ -99,83 +101,14 @@ constexpr std::array<AbilityTypeInfo, kAbilitySlots> kTable = {{
     AbilityTypeInfo{"", 1, kBehaviorNone, 1, 0, 0, 1},  // 76: unused (command 40 accepts 1..76)
 }};
 
-struct StyleName {
-    const char* name;
-    ActivationStyle style;
-};
-constexpr StyleName kStyles[] = {
-    {"Global_Automatic", ActivationStyle::GlobalAutomatic}, {"Combat_Automatic", ActivationStyle::CombatAutomatic},
-    {"Galactic_Automatic", ActivationStyle::GalacticAutomatic}, {"Space_Automatic", ActivationStyle::SpaceAutomatic},
-    {"Ground_Automatic", ActivationStyle::GroundAutomatic}, {"Ground_Activated", ActivationStyle::GroundActivated},
-    {"Hero_Detected", ActivationStyle::HeroDetected}, {"Combat_Imminent", ActivationStyle::CombatImminent},
-    {"Special_Attack", ActivationStyle::SpecialAttack}, {"Take_Damage", ActivationStyle::TakeDamage},
-    {"User_Input", ActivationStyle::UserInput}, {"Skirmish_Automatic", ActivationStyle::SkirmishAutomatic},
-};
-
 struct ClassName {
     const char* tag;
     SpecialClass cls;
 };
 constexpr ClassName kClasses[] = {
-    {"Tractor_Beam_Attack_Ability", SpecialClass::TractorBeam},
-    {"Ion_Cannon_Shot_Attack_Ability", SpecialClass::IonCannonShot},
-    {"Lucky_Shot_Attack_Ability", SpecialClass::LuckyShot},
-    {"Concentrate_Fire_Attack_Ability", SpecialClass::ConcentrateFire},
-    {"Energy_Weapon_Attack_Ability", SpecialClass::EnergyWeapon},
-    {"Stealth_Ability", SpecialClass::Stealth},
-    {"Sensor_Jamming_Ability", SpecialClass::SensorJamming},
-    {"Laser_Defense_Ability", SpecialClass::LaserDefense},
-    {"Redirect_Blaster_Ability", SpecialClass::RedirectBlaster},
-    {"Absorb_Blaster_Ability", SpecialClass::AbsorbBlaster},
-    {"Force_Sight_Ability", SpecialClass::ForceSight},  // fog follow-up (legacy docs/re/FOG_OF_WAR.md §3.3)
-    // OI abilities
-    {"Combat_Bonus_Ability", SpecialClass::CombatBonus},
-    {"Enhance_Defense_Ability", SpecialClass::EnhanceDefense},
-    {"Battlefield_Modifier_Ability", SpecialClass::BattlefieldModifier},
-    {"Force_Healing_Ability", SpecialClass::ForceHealing},
-    {"Berserker_Ability", SpecialClass::Berserker},
-    {"Proximity_Mines_Ability", SpecialClass::ProximityMines},
-    {"Earthquake_Attack_Ability", SpecialClass::Earthquake},
-    {"Force_Telekinesis_Ability", SpecialClass::Telekinesis},
-    {"Grenade_Attack_Ability", SpecialClass::GrenadeAttack},
-    {"Force_Lightning_Ability", SpecialClass::ForceLightning},
-    {"Force_Whirlwind_Ability", SpecialClass::ForceWhirlwind},
-    {"Stun_Ability", SpecialClass::StunWave},
-    {"Force_Confuse_Ability", SpecialClass::ForceConfuse},
-    {"Arc_Sweep_Attack_Ability", SpecialClass::ArcSweep},
-    {"Generic_Attack_Ability", SpecialClass::GenericAttack},
-    {"Eat_Attack_Ability", SpecialClass::EatAttack},
-    {"Super_Laser_Ability", SpecialClass::SuperLaser},
-    {"Drain_Life_Ability", SpecialClass::DrainLife},
-    {"Leech_Shields_Ability", SpecialClass::LeechShields},
-    {"Blast_Ability", SpecialClass::Blast},
-    {"Force_Cloak_Ability", SpecialClass::ForceCloak},
-    {"Hack_Ability", SpecialClass::Hack},
-    {"Repair_Ability", SpecialClass::Repair},
-    {"Vehicle_Thief_Ability", SpecialClass::VehicleThief},
-    {"Maximum_Firepower_Attack_Ability", SpecialClass::MaximumFirepower},
-    {"Enable_Ability", SpecialClass::EnableAbility},
-    {"Base_Power_Ability", SpecialClass::BasePower},
-    {"Retreat_Prevention_Ability", SpecialClass::RetreatPrevention},
-    {"Tactical_Bribe_Ability", SpecialClass::TacticalBribe},
-    {"Corrupt_Systems_Ability", SpecialClass::CorruptSystems},
-    {"Buzz_Droids_Ability", SpecialClass::BuzzDroids},
-    {"Summon_Ability", SpecialClass::Summon},
-    {"Spawn_Ability", SpecialClass::Spawn},
-    {"Cluster_Bomb_Ability", SpecialClass::ClusterBomb},
-    {"Remote_Bomb_Ability", SpecialClass::RemoteBomb},
-    {"Personal_Flame_Thrower_Ability", SpecialClass::FlameThrower},
-    {"Shield_Flare_Ability", SpecialClass::ShieldFlare},
-    {"Infection_Ability", SpecialClass::Infection},
-    {"Radioactive_Contaminate_Ability", SpecialClass::Radioactive},
-    {"Saber_Throw_Ability", SpecialClass::SaberThrow},
-    {"Permanent_Weapon_Swap_Ability", SpecialClass::WeaponSwap},
-    {"Weatherproof_Ability", SpecialClass::Weatherproof},
-    {"Cancel_Special_Ability", SpecialClass::CancelSpecial},
-    {"Cable_Ability", SpecialClass::Cable},
-    {"Starbase_Upgrade_Ability", SpecialClass::StarbaseUpgrade},
-    {"Garrison_Upgrade_Ability", SpecialClass::GarrisonUpgrade},  // tru3 t05
-    {"Find_Weakness_Ability", SpecialClass::FindWeakness},        // #1343
+#define ALAMO_SPECIAL_CLASS(name, tag) {tag, SpecialClass::name},
+#include "alamo/tactical/abilities/special_classes.inc"
+#undef ALAMO_SPECIAL_CLASS
 };
 
 }  // namespace
@@ -186,12 +119,6 @@ uint8_t ability_type_from_name(std::string_view name) {
     for (uint32_t i = 1; i <= kMaxAbilityType; ++i)
         if (iequals(kTable[i].name, name)) return static_cast<uint8_t>(i);
     return 0;
-}
-
-ActivationStyle activation_style_from_name(std::string_view name) {
-    for (const StyleName& s : kStyles)
-        if (iequals(s.name, name)) return s.style;
-    return ActivationStyle::None;
 }
 
 bool style_allowed(ActivationStyle style, GameMode mode, bool skirmish) {
@@ -234,30 +161,9 @@ const char* special_class_name(SpecialClass c) {
 
 int32_t special_service_interval(SpecialClass c, uint32_t fps) {
     // OI abilities: vfunc +0x18 per class (TACTICAL_GAPS §1.4) [H].
-    using S = SpecialClass;
-    switch (c) {
-        case S::Unsupported:  // galactic economy / corruption / political classes and unknown tags
-        case S::CombatBonus:
-        case S::EnhanceDefense:
-        case S::BattlefieldModifier:
-        case S::RedirectBlaster:
-        case S::AbsorbBlaster:
-        case S::EnableAbility:
-        case S::ClusterBomb:
-        case S::VehicleThief:
-        case S::WeaponSwap:
-        case S::BasePower:
-        case S::CancelSpecial:
-        case S::Weatherproof:        // [M: an aura class like Base_Power; not in the §1.4 list]
-        case S::RetreatPrevention:   // [M: same]
-        case S::GarrisonUpgrade:     // apply / remove only
-            return 0;
-        case S::StarbaseUpgrade:     // legacy docs/re/STATION_HANGARS_SOUND.md §1.1: interval 2, Skirmish_Automatic, one-shot service
-            return 2;
-        case S::Earthquake:
-        case S::Telekinesis: return static_cast<int32_t>(fps / 10u);
-        default: return 1;
-    }
+    const ClassRules* rules = class_rules(c);
+    if (!rules) return 0;  // Unsupported: galactic economy / corruption / political classes and unknown tags
+    return rules->services_per_second > 0 ? static_cast<int32_t>(fps) / rules->services_per_second : rules->service_frames;
 }
 
 }  // namespace alamo::tactical::abilities

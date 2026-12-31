@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "alamo/core/heartbeat.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/core/profile.hpp"
 #include "alamo/jobs/scratch.hpp"
@@ -438,6 +439,7 @@ bool JobSystem::claim_shared(SharedQueue& q, const JobCounter& counter, Job& out
 }
 
 void JobSystem::execute(const Job& job, uint32_t self) {
+    diagnostics::Work busy;
     const JobSystem* const prev_of = t_ctx_of;
     const Priority prev_prio = t_ctx_prio;
     if (job.priority != Priority::Critical) {
@@ -563,6 +565,7 @@ void JobSystem::wait(JobCounter& counter) {
 }
 
 void JobSystem::worker_main(uint32_t slot) {
+    diagnostics::WatchThread watch(diagnostics::ThreadRole::Worker);
     t_state = ThreadState{this, slot};
     const profile::WorkloadScope pool_workload(workload_);
     if (pinned_) (void)pin_current_thread(machine_pool().thread_cpu_set_ids);  // sp1: the pool cores' logical processors
@@ -606,6 +609,7 @@ void JobSystem::worker_main(uint32_t slot) {
 }
 
 void JobSystem::background_worker_main(uint32_t slot) {
+    diagnostics::WatchThread watch(diagnostics::ThreadRole::Background);
     // #127: background jobs only, outside the cap; no spin (background work is not latency-bound); sleeps on bg_epoch_.
     t_state = ThreadState{this, slot, true};
     const profile::WorkloadScope pool_workload(workload_);

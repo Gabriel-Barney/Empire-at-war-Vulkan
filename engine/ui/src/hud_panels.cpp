@@ -50,7 +50,8 @@ HudTextStyle style_of(const CommandBarComponent* c, FontCache& fonts, const HudC
                       Rgba8 default_color, TextAlign default_align) {
     HudTextStyle st;
     const std::string face = c && !c->font_name.empty() ? c->font_name : std::string("Arial");
-    st.font = fonts.font(face, c && c->font_point_size > 0 ? c->font_point_size : default_pt, cv.font_height());
+    // Retail asks for bold on every command bar component font (0x349a20, 0x34a4b0, 0x351d50 [H], #1468).
+    st.font = fonts.font(face, c && c->font_point_size > 0 ? c->font_point_size : default_pt, cv.font_height(), 1.0f, true);
     st.color = c && c->has_text_color ? c->text_color : (c && c->has_color ? c->color : default_color);
     st.outline = c && c->text_outline;
     st.emboss = c && c->text_emboss;
@@ -227,14 +228,20 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
     HudDrawList scratch;
     HudDrawList& dl = scratch;
     const float wrap = width - 2.0f * pad.x;
-    const TextBlock db = longform ? measure_text_block(fonts, cv, e.description, wrap, ts) : TextBlock{};
+    // 0x2df0c0 [H]: the text component's Size.x is the description's width in characters.
+    const std::u32string description = wrap_columns(e.description, txt && txt->has_size && txt->size.x > 0 ? static_cast<size_t>(txt->size.x) : 41);
+    const TextBlock db = longform ? measure_text_block(fonts, cv, description, 0.0f, ts) : TextBlock{};
     // HUD_GAPS §2.1 / QA U4: every text stays inside the box. The name wraps left of the cost; a row keeps its label on the
     // left and wraps its value in what is left of the width, right-aligned [port: the row grows by whole lines]. A lone
     // word wider than its column splits (wrap_text).
     constexpr float kColumnGap = 6.0f;  // [port] canvas units between the columns
     const float cost_w = e.cost.empty() ? 0.0f : measure_text_block(fonts, cv, e.cost, 0.0f, ks).width;
-    const float cost_right = std::min(cfg_.enc_cost_x, width - pad.x);
-    const float name_wrap = std::max((cost_w > 0.0f ? cost_right - cost_w - kColumnGap : width - pad.x) - cfg_.enc_name_x, 1.0f);
+    const float cost_right = std::min(cfg_.enc_cost_x + (cst ? cst->text_offset.x : 0.0f), width - pad.x);
+    // 0x2eb890 [H]: without a population number the icon and the name take its place at the left.
+    const bool shift = ie && e.population <= 0 && e.representative_icon.empty();
+    const float no_population = shift ? cfg_.enc_population_x : 0.0f;
+    const float name_x = e.header_left(cfg_, shift);
+    const float name_wrap = std::max((cost_w > 0.0f ? cost_right - cost_w - kColumnGap : width - pad.x) - name_x, 1.0f);
     const TextBlock nb = measure_text_block(fonts, cv, e.header, name_wrap, hs);
     const float band_h = std::max(kEncBandH, nb.height + 2.0f);  // [port] a long name wraps and the band grows (QA U4)
     // Class + ability icons under the band, right of the unit icon.
@@ -242,7 +249,7 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
     const float ability_size = kEncAbilityBase * (ico && ico->has_size && ico->size.y > 0 ? ico->size.y : 0.66f);
     const float ability_right = std::max(kEncAbilityRight, width - 2.0f);  // #1486: track wider mod encyclopedia_back
     const float ability_left = ability_right - static_cast<float>(ability_n) * kEncAbilityStep + (kEncAbilityStep - ability_size);
-    const float class_wrap = std::max((ability_n > 0 ? ability_left - kColumnGap : width - pad.x) - cfg_.enc_name_x, 1.0f);
+    const float class_wrap = std::max((ability_n > 0 ? ability_left - kColumnGap : width - pad.x) - name_x, 1.0f);
     const TextBlock cb = measure_text_block(fonts, cv, e.unit_class, class_wrap, ts);
     const bool unit_head = ie || !e.unit_class.empty() || ability_n > 0;
     const float head_h = unit_head ? std::max({band_h + kEncHeadH - kEncBandH, band_h + cfg_.enc_class_y + cb.height + 3.0f,
@@ -299,6 +306,10 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
         Vec2f sz{};
         if (const AtlasEntry* pe = pr.total > 0 ? atlas_->find(pr.icon) : nullptr)
             sz = {static_cast<float>(pe->width) * kEncPipScale, static_cast<float>(pe->height) * kEncPipScale};
+        if (pr.fit_width && sz.x > 0.0f) {
+            const float scale = std::min(1.0f, wrap / (sz.x * static_cast<float>(pr.total)));
+            sz = {sz.x * scale, sz.y * scale};
+        }
         pips_h += sz.y;
         pip_size.push_back(sz);
     }
@@ -348,7 +359,7 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
         add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, "e_line.tga",
                        {tl.x + kEncLineX + 0.5f * kEncLineW, tl.y - head_h + 0.5f * kEncLineH}, {kEncLineW, kEncLineH}, 1.0f, Rgba8{});
     if (ie) {
-        const Vec2f at{tl.x + cfg_.enc_icon_x, y + cfg_.enc_icon_y};
+        const Vec2f at{tl.x + cfg_.enc_icon_x - no_population, y + cfg_.enc_icon_y};
         const Vec2f stack = fleet ? Vec2f{36.0f, 45.0f} : icon_size;
         add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, e.icon, at, stack, 1.0f, e.icon_tint);
         if (fleet)
@@ -361,10 +372,10 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
         ps.align = TextAlign::Center;
         add_text(dl, layer, HudList::Text, fonts, cv, utf8_to_utf32(std::to_string(e.population)), {tl.x + cfg_.enc_population_x, y}, ps);
     }
-    add_text_block(dl, layer, HudList::Text, fonts, cv, e.header, {tl.x + cfg_.enc_name_x, y + 0.5f * nb.height}, name_wrap, hs);
+    add_text_block(dl, layer, HudList::Text, fonts, cv, e.header, {tl.x + name_x, y + 0.5f * nb.height}, name_wrap, hs);
     if (!e.cost.empty()) add_text(dl, layer, HudList::Text, fonts, cv, e.cost, {tl.x + cost_right, y}, ks);
     if (!e.unit_class.empty())
-        add_text_block(dl, layer, HudList::Text, fonts, cv, e.unit_class, {tl.x + cfg_.enc_name_x, tl.y - band_h - cfg_.enc_class_y}, class_wrap, ts);
+        add_text_block(dl, layer, HudList::Text, fonts, cv, e.unit_class, {tl.x + name_x, tl.y - band_h - cfg_.enc_class_y}, class_wrap, ts);
     for (size_t i = 0; i < ability_n; ++i)
         add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, e.abilities[i],
                        {tl.x + ability_left + static_cast<float>(i) * kEncAbilityStep + 0.5f * ability_size,
@@ -454,15 +465,13 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
     y -= cells_h;
     if (longform) {
         y -= kEncDescGap;
-        add_text_block(dl, layer, HudList::Text, fonts, cv, e.description, {tl.x + pad.x, y}, wrap, ts);
+        add_text_block(dl, layer, HudList::Text, fonts, cv, description, {tl.x + pad.x, y}, 0.0f, ts);
         y -= db.height;
     }
     if (pips) {
         add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, "e_line2.tga",
                        {tl.x + kEncLineX + 0.5f * kEncLineW, y + kEncLine2Up - 0.5f * kEncLine2H}, {kEncLineW, kEncLine2H}, 1.0f, Rgba8{});
         y -= kEncLine2H;
-        const Rgba8 dim{static_cast<uint8_t>(e.pip_color.r >> 1), static_cast<uint8_t>(e.pip_color.g >> 1),
-                        static_cast<uint8_t>(e.pip_color.b >> 1), 255};
         for (size_t ri = 0; ri < e.pip_rows.size(); ++ri) {
             const EncyclopediaEntry::PipRow& pr = e.pip_rows[ri];
             const Vec2f sz = pip_size[ri];
@@ -470,7 +479,7 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
             for (int32_t k = 0; k < pr.total; ++k)
                 add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, pr.icon,
                                {tl.x + pad.x + (static_cast<float>(k) + 0.5f) * sz.x, y - 0.5f * sz.y}, sz, 1.0f,
-                               k < pr.filled ? e.pip_color : dim);
+                               pr.tint(e.pip_color, k));
             y -= sz.y;
         }
     }
@@ -753,6 +762,16 @@ void HeroPanel::build(const HeroPanelFrame& f) {
             slot.id = h.object;
             slot.value = k;
             slots_.push_back(slot);
+            if (h.glow && slot.component >= 0) {
+                const auto u = static_cast<uint32_t>(slot.component);
+                const ComponentPlacement& p = layout_.placement(u);
+                const uint32_t layer = std::max(layer_of((*table_)[u], p), 1u) - 1;
+                for (HudQuad q : f.glow) {
+                    q.min = {q.min.x + p.center.x, q.min.y + p.center.y};
+                    q.max = {q.max.x + p.center.x, q.max.y + p.center.y};
+                    if (p.placed) dl_.add(layer, HudList::Additive, q);
+                }
+            }
             PanelSlot bar;
             bar.component = find(fmts("hero_hb_%s%02d", s, k));
             bar.bar = h.respawn >= 0.0f ? -1.0f : h.health;

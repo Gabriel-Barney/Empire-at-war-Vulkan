@@ -123,6 +123,9 @@ bool decode_bmp(std::vector<std::uint8_t> file, TextureAsset& out, std::string* 
 // PNG (mcx2): retail loads textures through D3DX, which picks the decoder by content, so a PNG named .tga or .dds draws
 // (Thrawn's Revenge icons). Decoded to BGRA8 with a generated mip chain, like BMP.
 bool decode_png(std::vector<std::uint8_t> file, TextureAsset& out, std::string* error = nullptr);
+// Same as decode_png() but leaves out mip generation (mip_levels == 1) for offline tools such as ab_tool.
+// Runtime textures use decode_png() / decode_texture() (docs/decisions/graphics.md "Every texture gets a full mip chain").
+bool decode_png_no_mips(std::vector<std::uint8_t> file, TextureAsset& out, std::string* error = nullptr);
 enum class TextureFileKind : std::uint8_t { Dds, Bmp, Tga, Png };
 TextureFileKind sniff_texture_file(std::span<const std::uint8_t> bytes);
 bool decode_texture(std::vector<std::uint8_t> file, TextureAsset& out, std::string* error = nullptr);

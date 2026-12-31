@@ -15,6 +15,7 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/log.hpp"
+#include "alamo/core/run_coverage.hpp"
 #include "alamo/lua/ai_bridge.hpp"
 #include "alamo/lua/bindings.hpp"
 #include "alamo/lua/lua_vm.hpp"
@@ -23,6 +24,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "vm_internal.hpp"
 
@@ -33,6 +35,8 @@ using namespace alamo::lua;
 namespace fs = std::filesystem;
 
 using ::alamo::test::g_fail;
+
+namespace {
 
 static std::string run(LuaVm& vm, const std::string& code) {
     std::string err;
@@ -370,6 +374,31 @@ static void test_landing_machine() {
     CHECK(t.entries().size() == 1);
 }
 
+static void test_argument_warnings(const Db& db) {
+    coverage::Recording rec(false);
+    Env e(db, objects::ModeKind::Land);
+    LuaVm& vm = *e.vm;
+    CHECK(run(vm, "Set_Cinematic_Camera_Key(5, 300, 5, 100, 1, 0, 0, 0) Point_Camera_At(nil) "
+                  "t = Create_Cinematic_Transport('Shuttle', 1, 'bad', 0, 1, 0, 2, 0)") == "");
+    CHECK(gnil(vm, "t") && last_message_has(vm, "SCRIPT WARNING: Create_Cinematic_Transport"));
+    const auto prop = make(e.store, db.t("Prop"), 1, {0, 0, 0});
+    CHECK(run(vm, "prop = Find_First_Object('Prop')") == "" && !gnil(vm, "prop"));
+    e.store.destroy(prop);
+    CHECK(run(vm, "Create_Cinematic_Transport('Shuttle', 1, prop, 0, 1, 0, 2, 0)") == "");
+    CHECK(last_message_has(vm, "unable to get a position from parameter 3"));
+    CHECK(run(vm, "Find_Best_Local_Threat_Center({false}, 20)") == "");
+    CHECK(last_message_has(vm, "no objects supplied") && !vm.exit_requested());
+    const auto snapshot = rec.snapshot();
+    const auto& rejected = snapshot.counts[static_cast<size_t>(coverage::Table::BindingRejections)];
+    CHECK(rejected.size() == 4);  // the invalid table entry counts, the subsequent empty list warning does not
+    CHECK(rejected.contains({"Set_Cinematic_Camera_Key", "LuaSetCinematicCameraKey -- Invalid parameter 1, expected a position.", ""}));
+    CHECK(rejected.contains({"Point_Camera_At", "LuaPointCamera -- Expected position parameter 1", ""}));
+    const auto transport = rejected.find({"Create_Cinematic_Transport", "Create_Cinematic_Transport -- unable to get a position from parameter 3", ""});
+    CHECK(transport != rejected.end() && transport->second == 1);  // only the string argument, not the dead object
+    CHECK(rejected.contains({"Find_Best_Local_Threat_Center",
+                             "Find_Best_Local_Threat_Center -- invalid type for entry at index 1 in object table.", ""}));
+}
+
 static void test_cinematic_transport(const Db& db) {
     Env e(db, objects::ModeKind::Land);
     LuaVm& vm = *e.vm;
@@ -459,6 +488,50 @@ static void test_markup(const Db& db) {
     CHECK(markup_host(vm) == nullptr && run(vm, "h4 = Apply_Markup(p1, s, 9)") == "" && !gnil(vm, "h4"));
 }
 
+// #2269: Apply_Markup stores handle records in weak-key registry table alamo.markup so dropped handles collect on GC.
+static void test_markup_weak_registry(const Db& db) {
+    Env e(db, objects::ModeKind::Space);
+    LuaVm& vm = *e.vm;
+    const objects::ObjectHandle ship = make(e.store, db.t("Ship"), 2, {0, 0, 0});
+    make(e.store, db.t("Prop"), 1, {0, 0, 0});
+    FakeMarkup m;
+    m.store = &e.store;
+    attach_markup_host(vm, &m);
+    const int32_t sid = 1000 + e.store.id(ship);
+
+    auto markup_table_entries = [&vm]() -> size_t {
+        lua_State* L = vm.state();
+        lua_pushstring(L, "alamo.markup");
+        lua_rawget(L, LUA_REGISTRYINDEX);
+        if (lua_type(L, -1) != LUA_TTABLE) {
+            lua_pop(L, 1);
+            return 0;
+        }
+        size_t n = 0;
+        lua_pushnil(L);
+        while (lua_next(L, -2) != 0) {
+            ++n;
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+        return n;
+    };
+
+    CHECK(run(vm, "p1 = Find_First_Object('Prop').Get_Owner() s = Find_First_Object('Ship')\n"
+                  "kept_h = Apply_Markup(p1, s, 5)\n"
+                  "for i = 1, 200 do local h = Apply_Markup(p1, s, 0) end") == "");
+    vm.collect_garbage();
+    // Only the monotonic counter key "next" plus kept_h remain.
+    CHECK(markup_table_entries() == 2u);
+    CHECK(m.value[sid] == 5.0);
+    // Reusing kept_h still clears its previous markup cleanly.
+    CHECK(run(vm, "Apply_Markup(p1, s, 0, kept_h) kept_h = nil") == "");
+    CHECK(m.value[sid] == 0.0);
+    vm.collect_garbage();
+    CHECK(markup_table_entries() == 1u);
+    attach_markup_host(vm, nullptr);
+}
+
 static void test_parent_mode_object(const Db& db) {
     objects::IdCounter gids;
     objects::ObjectStore galaxy(objects::ModeKind::Galactic, objects::StoreKind::Primary, db.types, &gids);
@@ -483,7 +556,9 @@ static void test_parent_mode_object(const Db& db) {
     CHECK(run(vm, "p3 = t.Get_Parent_Mode_Object()") == "" && gnil(vm, "p3"));
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_lua_script_gaps_tests") {
     log::set_min_level(log::Level::Error);
     const Db db;
     CHECK(db.ok);
@@ -495,9 +570,11 @@ int main() {
     test_land_task_force(db);
     test_tsw_and_spawn(db);
     test_landing_machine();
+    test_argument_warnings(db);
     test_cinematic_transport(db);
     test_space_retreat(db);
     test_markup(db);
+    test_markup_weak_registry(db);  // #2269
     test_parent_mode_object(db);
     if (g_fail) {
         std::printf("alamo_lua_script_gaps_tests: %d FAILED\n", g_fail);

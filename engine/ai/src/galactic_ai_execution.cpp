@@ -226,7 +226,7 @@ uint32_t GalacticAiWorld::Impl::movable_tf_fleet_at(const TaskForceRec& tf, Plan
 // every later admission, including a unit a task force gives back (0x6c27d0: Release_Unit, Release_Forces, plan end).
 void GalacticAiWorld::Impl::free_store_admitted(int32_t player, ObjectHandle u) {
     PlayerAi* pa = player_ai(player);
-    if (!pa || !pa->fs_vm || now <= 0 || !store.alive(u) || store.owner(u) != player || tf_owns(u)) return;
+    if (!pa || !pa->fs_vm || now <= 0 || !is_free_unit(u, player)) return;
     const gal::TypeInfo* ti = type_info(store.type(u));
     if (!ti || structure_kind(ti->kind)) return;
     lua::AiEventArg a;
@@ -348,6 +348,30 @@ bool GalacticAiWorld::Impl::builds_pending(const TaskForceRec& tf) const {
             return true;
     }
     return false;
+}
+
+// MovementBlockStatus (FoC 0x6af791, 0x6af810) listens on its elected fleet for the start, then on
+// that orbit's planet for the end. A task force can also have members in unrelated fleets.
+void GalacticAiWorld::Impl::on_space_conflict(PlanetIndex planet, int32_t attacker, int32_t defender, bool begin) {
+    const auto from = begin ? StatusKind::MoveTo : StatusKind::MoveInConflict;
+    std::vector<int32_t> listeners;
+    for (const auto& [id, s] : statuses) {
+        if (s.finished || s.kind != from || s.fleet >= sim.fleets().size()) continue;
+        const auto& fleet = sim.fleets()[s.fleet];
+        if (!fleet.alive || fleet.moving || fleet.planet != planet || fleet.contents.empty()) continue;
+        if (fleet.owner == attacker || fleet.owner == defender) listeners.push_back(id);
+    }
+    // Handlers can release forces or issue another order. Only signal the blocks present at entry.
+    for (const int32_t id : listeners) {
+        const auto it = statuses.find(id);
+        if (it == statuses.end() || it->second.finished || it->second.kind != from) continue;
+        StatusRec& s = it->second;
+        const auto tit = tfs.find(s.tf);
+        if (tit == tfs.end() || !tit->second.alive || tit->second.units.empty()) continue;
+        s.kind = begin ? StatusKind::MoveInConflict : StatusKind::MoveTo;
+        const TaskForceRec copy = tit->second;
+        tf_event(copy, begin ? PlanEvent::SpaceConflictBegin : PlanEvent::SpaceConflictEnd, {});
+    }
 }
 
 // One FSM step; returns true when it changed state and may step again this service.
@@ -556,12 +580,12 @@ bool GalacticAiWorld::Impl::step_status(StatusRec& s) {
             }
             return finish(true);
         }
+        case StatusKind::MoveInConflict:
         case StatusKind::MoveTo: {
             // MovementBlockStatus of Move_To (0x6af230 / 0x6aedc0, A2L_T01_RE_ANSWERS Q8.1, A2K_T08_RE_ANSWERS Q2.1) [H]:
             // it holds the single fleet chosen at the order (block +0x48) and moves only that fleet, hop by hop; it
             // neither launches nor walks the members, so members in other fleets are left behind. Done when the fleet
-            // is at the destination. [port] the fleet gone (signal 0x10) fails the move; no battle there is still waited
-            // for (as before).
+            // reaches the destination after combat. Losing the fleet (signal 0x10) fails the move.
             if (tit == tfs.end()) return finish(false);
             if (sim.paused()) return false;
             TaskForceRec& tf = tit->second;
@@ -572,7 +596,10 @@ bool GalacticAiWorld::Impl::step_status(StatusRec& s) {
             if (f >= sim.fleets().size() || !sim.fleets()[f].alive || sim.fleets()[f].contents.empty()) return finish(false);
             const gal::FleetState& fs = sim.fleets()[f];
             if (fs.moving) return false;
-            if (fs.planet == s.dest) return sim.planets()[s.dest].in_battle ? false : finish(true);
+            if (!valid_planet(fs.planet)) return finish(false);
+            if (sim.planets()[fs.planet].in_battle) return false;
+            if (s.kind == StatusKind::MoveInConflict) return finish(false);
+            if (fs.planet == s.dest) return finish(true);
             if (!movable_fleet(f)) return finish(false);
             gal::PathScratch scratch;
             std::vector<PlanetIndex> path;

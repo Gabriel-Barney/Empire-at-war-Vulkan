@@ -1,5 +1,7 @@
 #include "tactical_battle_internal.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 
@@ -140,11 +142,7 @@ void TacticalBattle::hash(StateHasher& h) const {
     h.i32(result_.retreated);
     h.boolean(result_.starbase_destroyed);
     h.u32(static_cast<uint32_t>(result_.destroyed.size()));
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     damage_tracking_.hash(h);
-#else
-    h.u32(0);  // empty DAMAGE_TRACKING store (same layout without engine/ai)
-#endif
     if (fleet_state_.queue_used) hash_queues(h);  // [port: Gabriel] order queues (absent until an order was queued)
     if (fleet_state_.groups.used()) fleet_state_.groups.hash(h);  // [port] fleet groups (absent until a group was made; never with the switch off)
     s4_hash(h);                       // S4: garrisons / capture points (absent while none exist)

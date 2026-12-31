@@ -14,12 +14,11 @@
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/game/story_script.hpp"
+#include "alamo/objects/ability_element.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/ui/hud_abilities.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/story_model.hpp"
 #include "alamo/sim/story_session.hpp"
-#endif
 
 namespace alamo::game {
 
@@ -62,21 +61,16 @@ std::string icon_of(std::span<const ui::HudTypeInfo> hud_types, objects::TypeInd
 // t40: the button art of a type's Unit_Abilities_Data, list order; a later entry of a type replaces the earlier one, as on
 // the object (AbilitySystem). Alternate_Icon_Name wins over the type's art, as on the command bar (t42).
 std::vector<std::string> ability_icons(const GameData& d, objects::TypeIndex t) {
-    const objects::ObjectTypeDatabase& raw = d.types.raw();
-    const objects::FieldColumns& fc = raw.fields();
     std::vector<uint8_t> slots;
     std::vector<std::string> out;
     for (const objects::FieldIndex sub : d.types.get_sub_objects(t, "Unit_Abilities_Data")) {
-        uint8_t type = 0;
+        const objects::AbilityElement e(d.types.raw(), sub, objects::AbilityValues::Every);
+        uint8_t type = 0;  // the last word of either field counts, an empty element adds none
         std::string alternate;
-        for (objects::FieldIndex f = sub + 1; f < fc.size() && fc.depth[f] > fc.depth[sub]; ++f) {
-            if (fc.parent[f] != sub) continue;
-            if (ascii_iequals(raw.tag_name(f), "Type")) {
-                for (const std::string& w : words(fc.text[f])) type = tactical::abilities::ability_type_from_name(w);
-            } else if (ascii_iequals(raw.tag_name(f), "Alternate_Icon_Name")) {
-                for (const std::string& w : words(fc.text[f])) alternate = w;
-            }
-        }
+        for (std::string_view text : e.texts("Type"))
+            for (const std::string& w : words(text)) type = tactical::abilities::ability_type_from_name(w);
+        for (std::string_view text : e.texts("Alternate_Icon_Name"))
+            for (const std::string& w : words(text)) alternate = w;
         if (type == 0) continue;
         std::string icon = alternate.empty() ? ui::ability_icon(type) : std::move(alternate);
         const auto it = std::find(slots.begin(), slots.end(), type);
@@ -223,7 +217,6 @@ void Holocron::sample(const render::GalacticPanelSnapshot& snap) {
 ui::DroidLogInfo Holocron::droid_log(const GameSession& s, const GameData& d, const ui::TextDatabase& text,
                                      std::span<const std::u32string> advisor_rows, std::span<const ui::Rgba8> advisor_colors) const {
     ui::DroidLogInfo out;
-    (void)d;
     const galactic::GalacticSim* g = s.galaxy();
     if (!g) return out;
     std::vector<std::u32string> lines;
@@ -321,48 +314,40 @@ ui::DataChartInfo Holocron::chart(const render::GalacticPanelSnapshot& snap, con
     return c;
 }
 
-ui::TechTreeInfo Holocron::tech_tree(const galactic::GalacticSim& g, const GameData& d, std::span<const ui::HudTypeInfo> hud_types,
-                                     int32_t player, bool space) const {
+static ui::TechTreeInfo tech_tree_for(const GameData& data, std::span<const ui::HudTypeInfo> hud_types, bool space,
+                                      uint32_t faction, int32_t level, std::span<const uint32_t> unlocked) {
     ui::TechTreeInfo t;
-    const uint32_t f = g.players()[static_cast<size_t>(player)].faction;
-    // the faction's own Tech_Tree_Dialog_Name (FoC IDD_TECH_TREE_REBEL / _EMPIRE / _BLACKMARKET), not its name.
-    t.dialog = f < d.rules.factions.size() ? d.rules.factions[f].tech_tree_dialog : std::string();
+    if (faction < data.rules.factions.size()) t.dialog = data.rules.factions[faction].tech_tree_dialog;
     t.space = space;
-    const int32_t level = g.players()[static_cast<size_t>(player)].tech_level;
-    const GameData* dp = &d;
-    std::vector<std::string> icons(hud_types.size());
-    for (size_t i = 0; i < hud_types.size(); ++i) icons[i] = hud_types[i].icon_name;
-    t.item = [dp, level, icons](std::string_view type, ui::TechTreeItem& out) {
-        const uint32_t ti = dp->rules.find_type(type);
+    // Keep each deferred lookup independent of the sim and of the panel snapshot's lifetime.
+    std::vector<std::string> icons;
+    icons.reserve(hud_types.size());
+    for (const auto& hud : hud_types) icons.push_back(hud.icon_name);
+    t.item = [rules = &data.rules, icons = std::move(icons), level,
+              unlocks = std::vector<uint32_t>(unlocked.begin(), unlocked.end())](std::string_view name, ui::TechTreeItem& out) {
+        const auto ti = rules->find_type(name);
         if (ti == galactic::kNoIndex) return false;
         out.icon = ti < icons.size() ? icons[ti] : std::string();
-        const int32_t need = dp->rules.types[ti].tech_level;
-        out.state = need <= level ? ui::TechState::Researched : need == level + 1 ? ui::TechState::Available : ui::TechState::Locked;
+        const auto& type = rules->types[ti];
+        // FoC 0x11f256: an unlocked item still needs its tech level in the tree.
+        const bool accessible = !type.build_initially_locked || std::find(unlocks.begin(), unlocks.end(), ti) != unlocks.end();
+        out.state = type.tech_level <= level && accessible ? ui::TechState::Researched : ui::TechState::Locked;
         return true;
     };
     return t;
 }
 
+ui::TechTreeInfo Holocron::tech_tree(const galactic::GalacticSim& g, const GameData& d, std::span<const ui::HudTypeInfo> hud_types,
+                                     int32_t player, bool space) const {
+    const auto& p = g.players()[static_cast<size_t>(player)];
+    return tech_tree_for(d, hud_types, space, p.faction, p.tech_level, p.unlocked_types);
+}
+
 ui::TechTreeInfo Holocron::tech_tree(const render::GalacticPanelSnapshot& snap, const GameData& d,
                                      std::span<const ui::HudTypeInfo> hud_types, int32_t player, bool space) const {
-    ui::TechTreeInfo t;
-    const auto* pe = snap.diplomacy.find_player(player);
-    const uint32_t f = pe ? pe->faction : galactic::kNoIndex;
-    t.dialog = f < d.rules.factions.size() ? d.rules.factions[f].tech_tree_dialog : std::string();
-    t.space = space;
-    const int32_t level = pe ? pe->tech_level : 0;
-    const GameData* dp = &d;
-    std::vector<std::string> icons(hud_types.size());
-    for (size_t i = 0; i < hud_types.size(); ++i) icons[i] = hud_types[i].icon_name;
-    t.item = [dp, level, icons](std::string_view type, ui::TechTreeItem& out) {
-        const uint32_t ti = dp->rules.find_type(type);
-        if (ti == galactic::kNoIndex) return false;
-        out.icon = ti < icons.size() ? icons[ti] : std::string();
-        const int32_t need = dp->rules.types[ti].tech_level;
-        out.state = need <= level ? ui::TechState::Researched : need == level + 1 ? ui::TechState::Available : ui::TechState::Locked;
-        return true;
-    };
-    return t;
+    const auto* p = snap.diplomacy.find_player(player);
+    if (!p) return tech_tree_for(d, hud_types, space, galactic::kNoIndex, 0, {});
+    return tech_tree_for(d, hud_types, space, p->faction, p->tech_level, p->unlocked_types);
 }
 
 ui::SummaryInfo Holocron::summary(const galactic::GalacticSim& g, const GameData& d, const ui::TextDatabase& text,
@@ -589,33 +574,6 @@ void sync_story_script_names(std::span<const std::string> names, const GameData&
     for (const std::string& name : names) cache.load(*d.files, name);
 }
 
-void sync_story_scripts(const GameSession& s, const GameData& d, StoryDialogCache& cache, StoryScriptLoads& loads) {
-#ifdef ALAMO_SIM_HAVE_STORY
-    const sim::StorySession* story = s.host().story();
-    if (!story || !d.files) return;
-    auto drain = [&](const lua::StoryModel& m, size_t& cursor) {
-        const std::vector<std::string>& names = m.dialog_loads();
-        if (cursor < names.size()) {
-            sync_story_script_names(std::span<const std::string>(names).subspan(cursor), d, cache);
-            cursor = names.size();
-        }
-    };
-    loads.cursor.resize(story->plot_set_count(), 0);
-    for (size_t set = 0; set < story->plot_set_count(); ++set) drain(story->model(set), loads.cursor[set]);
-    const lua::StoryModel* tac = story->tactical_model();
-    if (tac != loads.tactical) {
-        loads.tactical = tac;
-        loads.tactical_cursor = 0;
-    }
-    if (tac) drain(*tac, loads.tactical_cursor);
-#else
-    (void)s;
-    (void)d;
-    (void)cache;
-    (void)loads;
-#endif
-}
-
 std::vector<ui::StoryDialogInfo> build_story_dialogs(std::span<const CopiedStoryDialogEntry> entries, const StoryDialogCache& cache,
                                                      const ui::TextDatabase& text, std::vector<StoryMovie>* movies,
                                                      std::vector<StoryDialogMeta>* meta) {
@@ -650,7 +608,6 @@ std::vector<ui::StoryDialogInfo> build_story_dialogs(std::span<const CopiedStory
     return out;
 }
 
-#ifdef ALAMO_SIM_HAVE_STORY
 CopiedStoryDialogEntry copy_story_dialog_entry(const lua::StoryHolocron& holo, const lua::StoryDialogEntry& e) {
     const size_t at = holo.index_of(e.holocron_id);
     const lua::StoryHolocronEntry* rec = at < holo.size() ? &holo.entries()[at] : nullptr;
@@ -684,30 +641,6 @@ std::vector<HolocronRecord> copy_holocron_records(const lua::StoryHolocron& holo
     }
     return records;
 }
-#endif
-
-std::vector<ui::StoryDialogInfo> new_story_dialogs(const GameSession& s, const StoryDialogCache& cache, const ui::TextDatabase& text, size_t& cursor,
-                                                   std::vector<StoryMovie>* movies, std::vector<StoryDialogMeta>* meta) {
-#ifdef ALAMO_SIM_HAVE_STORY
-    const sim::StorySession* story = s.host().story();
-    const lua::StoryHolocron* holo = story ? story->holocron() : nullptr;
-    if (!holo) return {};
-    // Fire step 6 records of EVERY plot set in firing order (the holocron list is global, GALACTIC_DIALOGS §2.8).
-    const std::vector<lua::StoryDialogEntry>& log = holo->log();
-    std::vector<CopiedStoryDialogEntry> entries;
-    if (cursor < log.size()) entries.reserve(log.size() - cursor);
-    for (; cursor < log.size(); ++cursor) entries.push_back(copy_story_dialog_entry(*holo, log[cursor]));
-    return build_story_dialogs(entries, cache, text, movies, meta);
-#else
-    (void)s;
-    (void)cache;
-    (void)text;
-    (void)cursor;
-    (void)movies;
-    (void)meta;
-    return {};
-#endif
-}
 
 HolocronSummaryView holocron_summary_from_records(const std::vector<HolocronRecord>& records, const StoryDialogCache& cache,
                                                   const ui::TextDatabase& text, bool completed, uint64_t selected_id) {
@@ -740,7 +673,6 @@ HolocronSummaryView holocron_summary_from_records(const std::vector<HolocronReco
 
 HolocronSummaryView holocron_summary(const GameSession& s, const StoryDialogCache& cache, const ui::TextDatabase& text, bool completed,
                                      uint64_t selected_id) {
-#ifdef ALAMO_SIM_HAVE_STORY
     const sim::StorySession* story = s.host().story();
     const lua::StoryHolocron* holo = story ? story->holocron() : nullptr;
     if (!holo) {
@@ -750,16 +682,6 @@ HolocronSummaryView holocron_summary(const GameSession& s, const StoryDialogCach
         return v;
     }
     return holocron_summary_from_records(copy_holocron_records(*holo), cache, text, completed, selected_id);
-#else
-    (void)s;
-    (void)cache;
-    (void)text;
-    (void)selected_id;
-    HolocronSummaryView v;
-    v.info.completed = completed;
-    v.info.has_completed = false;
-    return v;
-#endif
 }
 
 // ---- campaign end -----------------------------------------------------------------------------------------------

@@ -4,8 +4,8 @@
 #include <vector>
 
 #include "alamo/core/galaxy.hpp"
-#include "alamo/tactical/abilities/ability_system.hpp"
-#include "alamo/tactical/movement/movement_system.hpp"
+#include "alamo/tactical/abilities/ability_events.hpp"
+#include "alamo/tactical/movement/movement_types.hpp"
 
 namespace alamo::sim {
 

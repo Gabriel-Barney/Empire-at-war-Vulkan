@@ -18,6 +18,10 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
+#include <vector>
+
+#include "alamo/core/compat_issue.hpp"
 
 namespace alamo::coverage {
 
@@ -30,6 +34,11 @@ enum class Table : uint8_t {
     Projectiles,  // (projectile type)
     StoryEvents,  // (plot, event, event type)
     Rewards,      // (reward type)
+    BindingGaps,  // (qualified binding, binding effect)
+    BindingRejections,  // (qualified binding, error text)
+    PerceptionFailures,  // (equation, nil or error)
+    CommandRejections,   // (command, RejectReason, ability if any)
+    InvariantSkips,      // (type, skipped invariant)
     Count
 };
 inline constexpr std::string_view kUnitWeapon = "<unit weapon>";  // Weapons: a WeaponBehavior shot (no hardpoint)
@@ -37,12 +46,16 @@ inline constexpr std::string_view kUnitWeapon = "<unit weapon>";  // Weapons: a 
 using Key = std::tuple<std::string, std::string, std::string>;
 
 struct Tables {
+    IssueSink issues;
     std::map<std::string, std::set<uint32_t>> lines;  // chunk path -> executed line numbers
     std::array<std::map<Key, uint64_t>, static_cast<size_t>(Table::Count)> counts;
 };
 
 class Recorder {
 public:
+    explicit Recorder(bool lines = true) : lines_(lines) {}
+    bool lines_enabled() const { return lines_; }
+    void issue(CompatIssue issue);
     void count(Table t, std::string_view a, std::string_view b = {}, std::string_view c = {});
     // A source that keeps its own tables while it lives (a Lua VM). `fill` adds them to the argument; detach() adds
     // them for the last time and forgets the source.
@@ -53,6 +66,7 @@ public:
 
 private:
     mutable std::mutex m_;
+    bool lines_;
     Tables tables_;
     std::map<const void*, std::function<void(Tables&)>> sources_;
 };
@@ -69,7 +83,7 @@ std::shared_ptr<Recorder> shared_recorder();
 // Counts while in scope (one at a time per process).
 class Recording {
 public:
-    Recording();
+    explicit Recording(bool lines = true);
     ~Recording();
     Recording(const Recording&) = delete;
     Recording& operator=(const Recording&) = delete;
@@ -79,7 +93,16 @@ private:
     std::shared_ptr<Recorder> recorder_;
 };
 
+struct Provenance {
+    std::string build_id;
+    std::vector<std::pair<std::string, uint64_t>> mods;  // mounted key and content hash, in search order
+    std::string json_fields() const;
+};
+
+// The telemetry fields alone, for a --sweep-out invocation without a separate coverage document.
+std::string telemetry_fields(const Tables& t);
+
 // The alamo.run_coverage document (version 1) for `t`; `run` names the run ("skirmish-ai synthetic", ...).
-std::string to_json(const Tables& t, std::string_view run);
+std::string to_json(const Tables& t, std::string_view run, const Provenance& provenance = {});
 
 }  // namespace alamo::coverage

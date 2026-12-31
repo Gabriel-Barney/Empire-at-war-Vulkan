@@ -89,6 +89,6 @@ private:
 };
 
 // Replaces one-tick transient fields on `frame` with cursor-consumed batches while keeping continuous beams intact.
-void apply_transient_effects_to_frame(InterpolatedFrame& frame, const ConsumedTransientEffects& consumed);
+void apply_transient_effects_to_frame(InterpolatedFrame& frame, ConsumedTransientEffects consumed);
 
 }  // namespace alamo::render

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "alamo/core/profile.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 namespace {
@@ -503,7 +504,7 @@ void test_delayed_tick_snapshots_remain_stable() {
 }
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_core_profile_tests") {
     test_registry();
     test_disabled_is_inert();
     test_scope_and_lap();

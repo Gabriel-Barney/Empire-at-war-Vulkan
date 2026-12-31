@@ -2,9 +2,18 @@
 
 Build the C++20 engine for Windows x64 with the pinned clang-cl through `dev.cmd`, the one development command (`dev.cmd help`). Use `dev.cmd build [target]`, `dev.cmd check --target <target>` and `dev.cmd test -R <pattern>` from the root. Before finishing a change, run `dev.cmd check`: it builds with warnings as errors and runs the synthetic suite, which hosted CI requires. When a check fails, start from the first diagnostic and the log it names. A check that prints "waiting for a test slot" is queued behind another test run on this machine, which it names; it is not hung (docs/DEVELOPMENT.md "Test slots"). When a test gains a game-data or GPU part, list it in `tests/test_suites.txt` (docs/DEVELOPMENT.md "Test suites") and record the local `dev.cmd suite retail` or `vulkan` run on the pull request. For launcher changes, run `dev.cmd launcher` and `dev.cmd launcher-test`. Setup and game-data paths are in `docs/DEVELOPMENT.md`.
 
+When a task needs its own worktree, run `dev.cmd worktree take <branch>` and work in the path it prints, which is already built. Run `dev.cmd worktree release` there after the merge (docs/DEVELOPMENT.md "Worktree pool").
+
 Keep generated files in `build/` or `launcher/target/`. The one exception is the checked-in skill folders below.
 
-By default, take implementation tasks and review fixes through commit, push, pull request, passing `landing` and squash merge into `main` automatically (docs/DEVELOPMENT.md "Automatic landing"). Respect any earlier stopping point the user requests. With several PRs open for one piece of work, merge them one at a time so the others never need a rebase ("Several pull requests at once" there). After a pull request merges into `main`, always bring the local `main` checkout inline with `origin/main` using `dev.cmd sync` (fast-forwards local `main` and rebuilds `build\bin\` with the game and Command Center; use `dev.cmd sync --no-build` if no rebuild is needed). Standing decisions are in `docs/DECISIONS.md`.
+## Automatic landing
+
+By default, take implementation tasks and review fixes through commit, push, pull request, passing `landing` and squash merge into `main`. Respect any earlier stopping point the user requests. Follow [Automatic landing](docs/DEVELOPMENT.md#automatic-landing) and the standing decisions in `docs/DECISIONS.md`.
+
+1. **Push when the work is verified.** Do not bring in `origin/main` first; `dev.cmd land` says when a branch needs it. For more than one PR, follow [Several pull requests at once](docs/DEVELOPMENT.md#several-pull-requests-at-once): one owner per module, no stacked PRs.
+2. **Merge with `dev.cmd land [PR]`.** It waits for `landing`, squash-merges only the head that passed and syncs local `main`, rebuilding the game and Command Center in `build\bin\` (`--no-build` when no local rebuild is needed). Run it in the background. When it refuses, do what its message says instead of merging another way. Never use `gh pr merge` or auto-merge.
+3. **Do not wait for `main`'s run before the next merge.** If `land` says `main` checks the tree in full, confirm that run before the task ends.
+4. **One session per ticket or batch.** Start the next ticket in a new session. A session that runs several tickets gives each one its own agent.
 
 ## Agent skills
 
@@ -22,4 +31,4 @@ The five default roles: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-
 
 ### Domain docs
 
-Single-context: `GLOSSARY.md` at the root (created when the first term is settled), decisions in `docs/DECISIONS.md` instead of `docs/adr/`. See `docs/agents/domain.md`.
+Single-context: `GLOSSARY.md` at the root (created when the first term is settled), decisions in `docs/decisions/<topic>.md`, indexed by `docs/DECISIONS.md`, instead of `docs/adr/`. Read only the topics your task touches. See `docs/agents/domain.md`.

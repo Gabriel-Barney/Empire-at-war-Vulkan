@@ -25,14 +25,17 @@ public:
     };
     ModeChange mode(Screen screen, uint64_t battle, const void* session);
 
-    enum class Start { Fresh, LegacySave, Restored };
-    static Start start(bool loading, bool restored) {
+    // RestoredBattleStart (#2286): the presentation of a save with a battle at its start, whose own rewards it never showed.
+    enum class Start { Fresh, LegacySave, Restored, RestoredBattleStart };
+    static Start start(bool loading, bool restored, bool battle_at_start) {
         if (!loading) return Start::Fresh;
-        return restored ? Start::Restored : Start::LegacySave;
+        if (!restored) return Start::LegacySave;
+        return battle_at_start ? Start::RestoredBattleStart : Start::Restored;
     }
     struct Plot {
         std::span<const lua::StoryFired> fired;
         bool presented = true;
+        size_t dropped = 0;
     };
     struct Rewards {
         std::vector<const lua::StoryFired*> lasting;
@@ -47,11 +50,7 @@ public:
     // Sequence numbers can have gaps when Lua drops old events. Count-based logs can instead shrink on reset.
     bool next_event(uint32_t sequence);
     bool next_effect(uint32_t sequence);
-    bool gui_changed(size_t events);
-    size_t first_gui_call(size_t count);
-    size_t first_message(size_t count);
     uint32_t& audio_cursor() { return audio_; }
-    size_t& dialog_cursor() { return dialogs_; }
 
 private:
     Screen screen_ = Screen::Menu;
@@ -62,7 +61,6 @@ private:
     const lua::StoryModel* tactical_ = nullptr;
     uint64_t tactical_battle_ = 0;
     size_t tactical_cursor_ = 0;
-    size_t dialogs_ = 0, messages_ = 0, gui_events_ = 0, gui_calls_ = 0;
     uint32_t events_ = 0, audio_ = 0, effects_ = 0;
 };
 

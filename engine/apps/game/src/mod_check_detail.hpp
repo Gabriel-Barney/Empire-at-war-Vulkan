@@ -46,6 +46,9 @@ namespace alamo::game::mod_check_detail {
 // True when `path` resolves to a file of a mod folder (the VFS mod layer). mod_check_files.cpp.
 bool in_mod_layer(const vfs::Vfs& v, std::string_view path);
 
+// Include MEGs mounted by a mod as well as loose files.
+bool from_mod(const vfs::Vfs& v, std::string_view path);
+
 // The game the report checks without its mods (its arguments minus MODPATH= / STEAMMOD=), or null: a mod's MEGs mount in
 // the MEG layer like the base ones, so base files are only told apart by a tree without the mods. mod_check_values.cpp.
 std::unique_ptr<vfs::Vfs> base_game_vfs(const ModCheckReport& r);
@@ -56,11 +59,12 @@ bool default_value(std::string_view text, uint8_t code, std::string_view def);
 // True for the descriptor segment owners whose fields objects::type_field_defaults() covers. mod_check_honour_gaps.cpp.
 bool object_type_owner(std::string_view owner);
 
-#ifdef ALAMO_GAME_HAVE_LUA_VM
 // True for a script the game can load: under one of the script roots (lua::script_roots()). The EmmyLua stubs some mods
 // ship in Data\Scripts itself, which declare every binding as a function, are not. mod_check_call_shapes.cpp.
 bool under_script_root(std::string_view path);
-#endif
+bool definition_stub(std::string_view text);
+struct ScriptGraph;
+std::set<std::string> xml_script_roots(const GameData& d);
 
 // "MeshGloss.fx" / "Data\Art\Shaders\MESHGLOSS.FXO" -> "MESHGLOSS" (the form ShaderIssue::effect has; also a script's
 // upper-case base name). mod_check_shaders.cpp.
@@ -102,7 +106,7 @@ TagUses tag_uses(const GameData& d, LedgerFilter keep);
 std::span<const XmlDatabase> xml_databases();
 
 // The Data\XML files of a database in load order, each once.
-std::vector<std::string> database_files(const GameData& d, const XmlDatabase& db);
+std::vector<std::string> database_files(const FileProvider& files, const XmlDatabase& db);
 
 // The (entry, child) element pairs of `doc` the database's checks look at: for a walk database every element with text
 // at any depth with its parent, else every direct child of each entry element.
@@ -123,11 +127,11 @@ void check_base_eaw_suspect(const GameData& d, ModCheckReport& r);             /
 void check_honour_gaps(const GameData& d, ModCheckReport& r);                  // honour gaps
 void check_story(const GameData& d, ModCheckReport& r);                        // story
 void check_token_coverage(const GameData& d, ModCheckReport& r);               // token coverage
-void check_quirk_comments(const GameData& d, ModCheckReport& r);               // audit: quirk comments
-void check_value_census(const GameData& d, ModCheckReport& r);                 // audit: value census
+void check_quirk_comments(const GameData& d, ModCheckReport& r, const ScriptGraph& graph);
+void check_value_census(const GameData& d, ModCheckReport& r, const std::string& cache_dir);
 void list_tags_set(const GameData& d, ModCheckReport& r);                      // audit: tags set
-void check_call_shapes(const GameData& d, ModCheckReport& r);                  // audit: call shapes
-void list_run_inventory(const GameData& d, ModCheckReport& r);                 // audit: run inventory
+void check_call_shapes(const ScriptGraph& graph, ModCheckReport& r);
+void list_run_inventory(const GameData& d, ModCheckReport& r, const ScriptGraph& graph);
 void retail_equivalent_from_checks(ModCheckReport& r);                         // grade
 void compat_issues_and_grade(ModCheckReport& r, const vfs::Vfs* v, const alamo::IssueSink& vfs_issues);  // grade
 void loader_issues(const GameData& d, ModCheckReport& r);                      // grade

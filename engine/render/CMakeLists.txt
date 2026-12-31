@@ -93,6 +93,7 @@ add_library(alamo_render STATIC
   src/renderer_xlat.cpp
   src/renderer_draw.cpp
   src/renderer_graph.cpp
+  src/frame_graph.cpp
   src/model_streamer.cpp
   src/lasers.cpp
   src/lens_flares.cpp
@@ -212,9 +213,9 @@ function(alamo_render_copy_xess target)
   endif()
 endfunction()
 
-# ---------------------------------------------------------------- [port] output gamma (shaders/gamma.hlsl, src/gamma.cpp)
-set(_render_gamma_headers)
-foreach(spec "gamma_vs:VSMain:vs_6_0" "gamma_ps:PSMain:ps_6_0")
+# ---------------------------------------------------------------- [port] the frame's last pass (shaders/output.hlsl, src/output_pass.cpp)
+set(_render_output_headers)
+foreach(spec "output_vs:VSMain:vs_6_0" "output_ps:PSMain:ps_6_0")
   string(REPLACE ":" ";" parts "${spec}")
   list(GET parts 0 _name)
   list(GET parts 1 _entry)
@@ -224,15 +225,15 @@ foreach(spec "gamma_vs:VSMain:vs_6_0" "gamma_ps:PSMain:ps_6_0")
     OUTPUT ${_hdr}
     COMMAND "${_render_dxc}" -nologo -spirv -fvk-use-dx-layout -fspv-target-env=vulkan1.3 -WX -O3
             -T ${_profile} -E ${_entry} -I "${_render_common_dir}" -Fh ${_hdr} -Vn g_${_name}
-            "${_render_shader_dir}/gamma.hlsl"
-    DEPENDS ${_render_shader_dir}/gamma.hlsl ${_render_common_dir}/dither.hlsli
-    COMMENT "DXC ${_name} (gamma.hlsl ${_entry} ${_profile})"
+            "${_render_shader_dir}/output.hlsl"
+    DEPENDS ${_render_shader_dir}/output.hlsl ${_render_common_dir}/dither.hlsli
+    COMMENT "DXC ${_name} (output.hlsl ${_entry} ${_profile})"
     VERBATIM)
-  list(APPEND _render_gamma_headers ${_hdr})
+  list(APPEND _render_output_headers ${_hdr})
 endforeach()
-add_custom_target(alamo_render_gamma_shaders DEPENDS ${_render_gamma_headers})
-target_sources(alamo_render PRIVATE src/gamma.cpp ${_render_gamma_headers})
-add_dependencies(alamo_render alamo_render_gamma_shaders)
+add_custom_target(alamo_render_output_shaders DEPENDS ${_render_output_headers})
+target_sources(alamo_render PRIVATE src/output_pass.cpp ${_render_output_headers})
+add_dependencies(alamo_render alamo_render_output_shaders)
 
 # ---------------------------------------------------------------- #66 FrameEffectAlpha (shaders/frame_fade.hlsl, src/frame_fade_pass.cpp)
 set(_render_fade_headers)
@@ -279,44 +280,6 @@ add_custom_target(alamo_render_smaa_shaders DEPENDS ${_render_smaa_headers})
 target_sources(alamo_render PRIVATE src/smaa.cpp ${_render_smaa_headers})
 target_include_directories(alamo_render PRIVATE ${_render_smaa_dir})
 add_dependencies(alamo_render alamo_render_smaa_shaders)
-# Halton / jitter / history rules (CPU) + the resolve on the GPU (empty scene, validation required when available) and,
-# with ALAMO_FOC_DATA, a land map under a slowly moving camera, TAA off vs on -> logs\render_taa_*.png.
-add_executable(alamo_render_taa_tests tests/test_render_taa.cpp)
-target_link_libraries(alamo_render_taa_tests PRIVATE alamo_core alamo_render alamo_render_test_support)
-target_compile_definitions(alamo_render_taa_tests PRIVATE "ALAMO_RENDER_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\"")
-alamo_shaderxlat_copy_dxc(alamo_render_taa_tests)
-add_test(NAME alamo_render_taa_tests COMMAND alamo_render_taa_tests)
-set_tests_properties(alamo_render_taa_tests PROPERTIES TIMEOUT 900 ENVIRONMENT "VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true")
-
-# [port] FSR upscaling: quality modes / jitter / camera rules (CPU), the upscale of an empty scene and its history rules
-# (GPU, through the real AMD runtime; skipped with the reason when it cannot run here), with ALAMO_FOC_DATA a land map
-# drawn with TAA vs FSR Quality / Performance -> logs\render_fsr_*.png.
-add_executable(alamo_render_fsr_tests tests/test_render_fsr.cpp)
-target_link_libraries(alamo_render_fsr_tests PRIVATE alamo_core alamo_render alamo_render_test_support)
-target_compile_definitions(alamo_render_fsr_tests PRIVATE "ALAMO_RENDER_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\"")
-alamo_shaderxlat_copy_dxc(alamo_render_fsr_tests)
-alamo_render_copy_ffx(alamo_render_fsr_tests)
-add_test(NAME alamo_render_fsr_tests COMMAND alamo_render_fsr_tests)
-set_tests_properties(alamo_render_fsr_tests PROPERTIES TIMEOUT 900 LABELS slow ENVIRONMENT "VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true")
-
-# [port] XeSS upscaling: preset ratios (CPU), the upscale of an empty scene and its history rules (GPU, through Intel's
-# runtime; skipped with the reason when it cannot run here), with ALAMO_FOC_DATA a land map drawn with TAA vs XeSS
-# Quality / Performance -> logsender_xess_*.png.
-add_executable(alamo_render_xess_tests tests/test_render_xess.cpp)
-target_link_libraries(alamo_render_xess_tests PRIVATE alamo_core alamo_render alamo_render_test_support)
-target_compile_definitions(alamo_render_xess_tests PRIVATE "ALAMO_RENDER_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\"")
-alamo_shaderxlat_copy_dxc(alamo_render_xess_tests)
-alamo_render_copy_xess(alamo_render_xess_tests)
-add_test(NAME alamo_render_xess_tests COMMAND alamo_render_xess_tests)
-set_tests_properties(alamo_render_xess_tests PROPERTIES TIMEOUT 900 LABELS slow ENVIRONMENT "VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true")
-
-# Soft shadows must not darken the unshadowed frame (playtest 3); real data: _MP_LAND_ENDOR shadows off / hard / soft.
-add_executable(alamo_render_shadow_tests tests/test_render_shadow.cpp)
-target_link_libraries(alamo_render_shadow_tests PRIVATE alamo_core alamo_render alamo_render_test_support)
-target_compile_definitions(alamo_render_shadow_tests PRIVATE "ALAMO_RENDER_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\"")
-alamo_shaderxlat_copy_dxc(alamo_render_shadow_tests)
-add_test(NAME alamo_render_shadow_tests COMMAND alamo_render_shadow_tests)
-set_tests_properties(alamo_render_shadow_tests PROPERTIES TIMEOUT 900 ENVIRONMENT "VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true")
 
 # ---------------------------------------------------------------- test app
 # Target alamo_render_app, file alamo_render.exe (the library owns the target name alamo_render).
@@ -354,12 +317,48 @@ alamo_shaderxlat_copy_dxc(alamo_render_tests)
 add_test(NAME alamo_render_tests COMMAND alamo_render_tests)
 set_tests_properties(alamo_render_tests PROPERTIES TIMEOUT 600)
 
+# Consolidated core render unit-test runner (6 cases -> 1 executable; alamo_render_tests stays standalone for its
+# custom global operator new/delete).
+add_executable(alamo_render_core_unit_tests
+  tests/test_render_taa.cpp
+  tests/test_render_fsr.cpp
+  tests/test_render_xess.cpp
+  tests/test_render_shadow.cpp
+  tests/test_frame_graph.cpp
+  tests/test_render_space.cpp
+)
+target_link_libraries(alamo_render_core_unit_tests PRIVATE alamo_core alamo_render alamo_render_internal alamo_render_test_support alamo_test_runner)
+target_compile_definitions(alamo_render_core_unit_tests PRIVATE "ALAMO_RENDER_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\"")
+alamo_shaderxlat_copy_dxc(alamo_render_core_unit_tests)
+alamo_render_copy_ffx(alamo_render_core_unit_tests)
+alamo_render_copy_xess(alamo_render_core_unit_tests)
+
+# Halton / jitter / history rules (CPU) + the resolve on the GPU (empty scene, validation required when available) and,
+# with ALAMO_FOC_DATA, a land map under a slowly moving camera, TAA off vs on -> logs\render_taa_*.png.
+alamo_add_test_case(alamo_render_core_unit_tests alamo_render_taa_tests)
+set_tests_properties(alamo_render_taa_tests PROPERTIES TIMEOUT 900 ENVIRONMENT "VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true")
+
+# [port] FSR upscaling: quality modes / jitter / camera rules (CPU), the upscale of an empty scene and its history rules
+# (GPU, through the real AMD runtime; skipped with the reason when it cannot run here), with ALAMO_FOC_DATA a land map
+# drawn with TAA vs FSR Quality / Performance -> logs\render_fsr_*.png.
+alamo_add_test_case(alamo_render_core_unit_tests alamo_render_fsr_tests)
+set_tests_properties(alamo_render_fsr_tests PROPERTIES TIMEOUT 900 LABELS slow ENVIRONMENT "VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true")
+
+# [port] XeSS upscaling: preset ratios (CPU), the upscale of an empty scene and its history rules (GPU, through Intel's
+# runtime; skipped with the reason when it cannot run here), with ALAMO_FOC_DATA a land map drawn with TAA vs XeSS
+# Quality / Performance -> logsender_xess_*.png.
+alamo_add_test_case(alamo_render_core_unit_tests alamo_render_xess_tests)
+set_tests_properties(alamo_render_xess_tests PROPERTIES TIMEOUT 900 LABELS slow ENVIRONMENT "VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true")
+
+# Soft shadows must not darken the unshadowed frame (playtest 3); real data: _MP_LAND_ENDOR shadows off / hard / soft.
+alamo_add_test_case(alamo_render_core_unit_tests alamo_render_shadow_tests)
+set_tests_properties(alamo_render_shadow_tests PROPERTIES TIMEOUT 900 ENVIRONMENT "VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true")
+
+# The planned frame of every option combination, as a value: no GPU.
+alamo_add_test_case(alamo_render_core_unit_tests alamo_render_frame_graph_tests)
+
 # Space background scene order on real data (planets vs nebula domes, legacy docs/re/SPACE_AND_OPEN.md D.7 3); PNGs to logs\.
-add_executable(alamo_render_space_tests tests/test_render_space.cpp)
-target_link_libraries(alamo_render_space_tests PRIVATE alamo_render alamo_render_internal alamo_render_test_support)
-target_compile_definitions(alamo_render_space_tests PRIVATE "ALAMO_RENDER_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\"")
-alamo_shaderxlat_copy_dxc(alamo_render_space_tests)
-add_test(NAME alamo_render_space_tests COMMAND alamo_render_space_tests)
+alamo_add_test_case(alamo_render_core_unit_tests alamo_render_space_tests)
 set_tests_properties(alamo_render_space_tests PROPERTIES TIMEOUT 600)
 
 # ---------------------------------------------------------------- R1 sim -> render (Phase 4)
@@ -373,7 +372,8 @@ function(alamo_render_add_sim_targets)
   endif()
   set(_dir ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
   add_library(alamo_render_sim STATIC ${_dir}/src/sim_snapshot.cpp ${_dir}/src/sim_view.cpp
-              ${_dir}/src/sim_decorations.cpp)
+              ${_dir}/src/sim_decorations.cpp ${_dir}/src/object_springs.cpp ${_dir}/src/object_color.cpp
+              ${_dir}/src/object_pose.cpp ${_dir}/src/object_mask.cpp)
   target_include_directories(alamo_render_sim PUBLIC ${_dir}/include)
   target_link_libraries(alamo_render_sim PUBLIC alamo_render alamo_sim alamo_objects PRIVATE alamo_engine_flags)
   target_sources(alamo_render_sim PRIVATE ${_dir}/src/battle_frame.cpp)
@@ -390,10 +390,35 @@ function(alamo_render_add_sim_targets)
   target_link_libraries(alamo_render_app PRIVATE alamo_render_sim)
   target_compile_definitions(alamo_render_app PRIVATE ALAMO_RENDER_HAVE_SIM=1)
 
-  add_executable(alamo_render_sim_tests ${_dir}/tests/test_render_sim.cpp)
-  target_link_libraries(alamo_render_sim_tests PRIVATE alamo_core alamo_render_sim alamo_vfs alamo_engine_flags alamo_render_test_support)  # core first: see alamo_render_app
-  target_compile_definitions(alamo_render_sim_tests PRIVATE "ALAMO_RENDER_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\"")
-  add_test(NAME alamo_render_sim_tests COMMAND alamo_render_sim_tests)
+  # Consolidated sim-render unit-test runner (6 cases -> 1 executable).
+  add_executable(alamo_render_sim_unit_tests
+    ${_dir}/tests/test_object_appearance.cpp
+    ${_dir}/tests/test_render_sim.cpp
+    ${_dir}/tests/test_render_r5.cpp
+    ${_dir}/tests/test_render_beams.cpp
+    ${_dir}/tests/test_render_jam.cpp
+    ${_dir}/tests/test_streamed_assets.cpp
+  )
+  target_link_libraries(alamo_render_sim_unit_tests PRIVATE alamo_core alamo_render_sim alamo_vfs alamo_engine_flags alamo_render_internal alamo_render_test_support alamo_test_runner)  # core first: see alamo_render_app
+  target_compile_definitions(alamo_render_sim_unit_tests PRIVATE "ALAMO_RENDER_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\""
+                             "ALAMO_R5_OUT_DIR=\"${CMAKE_BINARY_DIR}\"")
+  if(TARGET alamo_tactical_fog)
+    target_link_libraries(alamo_render_sim_unit_tests PRIVATE alamo_tactical_fog)
+    target_compile_definitions(alamo_render_sim_unit_tests PRIVATE ALAMO_R5_HAVE_FOG=1)
+  endif()
+  if(TARGET alamo_render_anim)
+    target_link_libraries(alamo_render_sim_unit_tests PRIVATE alamo_render_anim)
+    target_compile_definitions(alamo_render_sim_unit_tests PRIVATE ALAMO_RENDER_HAVE_ANIM_DRIVER=1 ALAMO_R5_HAVE_ANIM=1)
+  endif()
+  if(TARGET alamo_render_particles)
+    target_link_libraries(alamo_render_sim_unit_tests PRIVATE alamo_render_particles)
+    target_compile_definitions(alamo_render_sim_unit_tests PRIVATE ALAMO_STREAM_TEST_HAVE_PARTICLES=1)
+  endif()
+  alamo_shaderxlat_copy_dxc(alamo_render_sim_unit_tests)
+
+  alamo_add_test_case(alamo_render_sim_unit_tests alamo_render_appearance_tests)
+
+  alamo_add_test_case(alamo_render_sim_unit_tests alamo_render_sim_tests)
   set_tests_properties(alamo_render_sim_tests PROPERTIES TIMEOUT 900)
   # Rendering on vs off: the synthetic map (no game data), per-tick CRC logs must be identical, 0 validation messages.
   add_test(NAME alamo_render_sim_headless_check COMMAND alamo_render_app --sim-headless-check --ticks 300)
@@ -405,55 +430,25 @@ function(alamo_render_add_sim_targets)
 
   # Phase 4 R3 / R4 / R5 render-side additions: fog of war from the sim's grids, runtime decals / unit tracks, _ALT swap,
   # per-bone clip visibility, HideWhenFogged fade. PNGs (real data) go to the build directory.
-  add_executable(alamo_render_r5_tests ${_dir}/tests/test_render_r5.cpp)
-  target_link_libraries(alamo_render_r5_tests PRIVATE alamo_core alamo_render_sim alamo_vfs alamo_engine_flags alamo_render_test_support)
-  target_compile_definitions(alamo_render_r5_tests PRIVATE "ALAMO_RENDER_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\""
-                             "ALAMO_R5_OUT_DIR=\"${CMAKE_BINARY_DIR}\"")
-  if(TARGET alamo_tactical_fog)
-    target_link_libraries(alamo_render_r5_tests PRIVATE alamo_tactical_fog)
-    target_compile_definitions(alamo_render_r5_tests PRIVATE ALAMO_R5_HAVE_FOG=1)
-  endif()
-  if(TARGET alamo_render_anim)
-    target_link_libraries(alamo_render_sim_tests PRIVATE alamo_render_anim)
-    target_compile_definitions(alamo_render_sim_tests PRIVATE ALAMO_RENDER_HAVE_ANIM_DRIVER=1)
-    target_link_libraries(alamo_render_r5_tests PRIVATE alamo_render_anim)
-    target_compile_definitions(alamo_render_r5_tests PRIVATE ALAMO_R5_HAVE_ANIM=1)
-  endif()
-  alamo_shaderxlat_copy_dxc(alamo_render_r5_tests)
-  add_test(NAME alamo_render_r5_tests COMMAND alamo_render_r5_tests)
+  alamo_add_test_case(alamo_render_sim_unit_tests alamo_render_r5_tests)
   set_tests_properties(alamo_render_r5_tests PROPERTIES TIMEOUT 900)
 
   # Phase 4 R5 t04 ability beams (beams.hpp / sim_beams.hpp): ribbon / dot / lightning geometry, animation, snapshot records
   # from a real battle's abilities; GPU draw with Engine\PrimAdditive when ALAMO_FOC_DATA is set (validation required).
-  add_executable(alamo_render_beams_tests ${_dir}/tests/test_render_beams.cpp)
-  target_link_libraries(alamo_render_beams_tests PRIVATE alamo_core alamo_render_sim alamo_vfs alamo_engine_flags alamo_render_internal alamo_render_test_support)
-  target_compile_definitions(alamo_render_beams_tests PRIVATE "ALAMO_RENDER_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\"")
-  alamo_shaderxlat_copy_dxc(alamo_render_beams_tests)
-  add_test(NAME alamo_render_beams_tests COMMAND alamo_render_beams_tests)
+  alamo_add_test_case(alamo_render_sim_unit_tests alamo_render_beams_tests)
   set_tests_properties(alamo_render_beams_tests PROPERTIES TIMEOUT 600)
 
   # Phase 4 R5 t05 sensor jamming visual (jam_fx.hpp): blob visibility rule / model / instance, snapshot jamming digest, interpolation.
-  add_executable(alamo_render_jam_tests ${_dir}/tests/test_render_jam.cpp)
-  target_link_libraries(alamo_render_jam_tests PRIVATE alamo_core alamo_render_sim alamo_vfs alamo_engine_flags alamo_test_support)
-  add_test(NAME alamo_render_jam_tests COMMAND alamo_render_jam_tests)
+  alamo_add_test_case(alamo_render_sim_unit_tests alamo_render_jam_tests)
   set_tests_properties(alamo_render_jam_tests PROPERTIES TIMEOUT 300)
 
   # #1919 (09d): concurrent cold asset reads, ModelStreamer generation rejection, main-thread teardown, pinned snapshots.
-  add_executable(alamo_render_streamed_assets_tests ${_dir}/tests/test_streamed_assets.cpp)
-  target_link_libraries(alamo_render_streamed_assets_tests PRIVATE alamo_core alamo_render_sim alamo_vfs alamo_engine_flags alamo_render_internal alamo_test_support)
-  if(TARGET alamo_render_particles)
-    target_link_libraries(alamo_render_streamed_assets_tests PRIVATE alamo_render_particles)
-    target_compile_definitions(alamo_render_streamed_assets_tests PRIVATE ALAMO_STREAM_TEST_HAVE_PARTICLES=1)
-  endif()
-  add_test(NAME alamo_render_streamed_assets_tests COMMAND alamo_render_streamed_assets_tests)
+  alamo_add_test_case(alamo_render_sim_unit_tests alamo_render_streamed_assets_tests)
   set_tests_properties(alamo_render_streamed_assets_tests PROPERTIES TIMEOUT 300)
+
   alamo_register_deferred_pch_targets(
     alamo_render_sim
-    alamo_render_sim_tests
-    alamo_render_r5_tests
-    alamo_render_beams_tests
-    alamo_render_jam_tests
-    alamo_render_streamed_assets_tests)
+    alamo_render_sim_unit_tests)
 endfunction()
 cmake_language(DEFER DIRECTORY ${PROJECT_SOURCE_DIR} CALL alamo_render_add_sim_targets)
 

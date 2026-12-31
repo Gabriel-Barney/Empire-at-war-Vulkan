@@ -36,7 +36,15 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(VkDebugUtilsMessageSeverityFlagBit
                                               VkDebugUtilsMessageTypeFlagsEXT types,
                                               const VkDebugUtilsMessengerCallbackDataEXT* data,
                                               void* user) {
-    if (user && data && data->pMessage) static_cast<Context*>(user)->on_debug_message(severity, types, data->pMessage);
+    if (!user || !data || !data->pMessage) return VK_FALSE;
+    std::string message = data->pMessage;
+    // The passes it was raised in, outermost first; the layer lists them the other way round, and not in its text.
+    for (uint32_t i = data->cmdBufLabelCount; i-- > 0;) {
+        message += i + 1 == data->cmdBufLabelCount ? " (pass: " : " > ";
+        message += data->pCmdBufLabels[i].pLabelName;
+        if (i == 0) message += ")";
+    }
+    static_cast<Context*>(user)->on_debug_message(severity, types, message.c_str());
     return VK_FALSE;
 }
 
@@ -49,6 +57,19 @@ VkDebugUtilsMessengerCreateInfoEXT messenger_info(Context* ctx) {
     ci.pfnUserCallback = debug_callback;
     ci.pUserData = ctx;
     return ci;
+}
+
+// Whether the environment asks the layer for GPU-assisted validation (its own setting; dev.cmd suite validation).
+bool gpu_assisted_requested() {
+    const char* v = std::getenv("VK_KHRONOS_VALIDATION_VALIDATE_GPU_BASED");
+    return v && std::strcmp(v, "GPU_BASED_GPU_ASSISTED") == 0;
+}
+
+// The pinned layer lowers this device limit for its own use and says so on every start. The id is shared with its other
+// setup warnings ("[Disabling ...]": a check that will not run), so the property's name must match too.
+bool is_gpu_assisted_limit_notice(const char* message) {
+    return std::strstr(message, "MessageID = 0x24b5c69f") &&
+           std::strstr(message, "Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to ");
 }
 
 thread_local int t_third_party_depth = 0;  // open Context::ThirdPartyValidation scopes on this thread
@@ -170,15 +191,22 @@ struct Context::Support {
 
 // ---------------------------------------------------------------------------------------------
 
+namespace {
+VkResult wait_idle_locked(const Queue& q) {
+    return q.loss->guard_wait("vkQueueWaitIdle", UINT64_MAX, [&](uint64_t) { return q.fn->vkQueueWaitIdle(q.handle); });
+}
+}  // namespace
+
 VkResult Queue::submit(std::span<const VkSubmitInfo2> submits, VkFence fence) const {
     std::lock_guard<std::mutex> lock(*mutex);
     if (loss->fails(DeviceOp::Submit, "vkQueueSubmit2")) return VK_ERROR_DEVICE_LOST;
-    return loss->note(fn->vkQueueSubmit2(handle, static_cast<uint32_t>(submits.size()), submits.data(), fence), "vkQueueSubmit2");
+    const VkResult r = loss->note(fn->vkQueueSubmit2(handle, static_cast<uint32_t>(submits.size()), submits.data(), fence), "vkQueueSubmit2");
+    return r == VK_SUCCESS && idle_after_submit ? wait_idle_locked(*this) : r;
 }
 
 VkResult Queue::wait_idle() const {
     std::lock_guard<std::mutex> lock(*mutex);
-    return loss->guard_wait("vkQueueWaitIdle", UINT64_MAX, [&](uint64_t) { return fn->vkQueueWaitIdle(handle); });
+    return wait_idle_locked(*this);
 }
 
 QueueFamilies select_queue_families(std::span<const VkQueueFamilyProperties> families,
@@ -230,6 +258,10 @@ void Context::on_debug_message(VkDebugUtilsMessageSeverityFlagBitsEXT severity, 
         if (++third_party_ <= 3) log::infof("vk", "third-party runtime: %s", message);
         return;
     }
+    if (gpu_assisted_ && is_gpu_assisted_limit_notice(message)) {  // logged, not counted
+        log::infof("vk", "%s", message);
+        return;
+    }
     if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
         ++errors_;
         log::errorf("vk", "%s", message);
@@ -277,6 +309,7 @@ bool Context::create_instance(const ContextDesc& desc) {
     for (const auto& l : layers)
         if (std::strcmp(l.layerName, kValidationLayer) == 0) have_validation = true;
     validation_ = desc.validation != Validation::Off && have_validation;
+    gpu_assisted_ = validation_ && gpu_assisted_requested();
     if (desc.validation == Validation::Required && !have_validation) {
         log::errorf("rhi", "%s required but not available (VK_LAYER_PATH=%s)", kValidationLayer,
                     std::getenv("VK_LAYER_PATH") ? std::getenv("VK_LAYER_PATH") : "");
@@ -649,6 +682,7 @@ bool Context::create_device(const ContextDesc& desc) {
         q.mutex = queue_mutex_[slot].get();
         q.fn = &vkd_;
         q.loss = &device_loss_;
+        q.idle_after_submit = gpu_assisted_;
         vkd_.vkGetDeviceQueue(device_, family, 0, &q.handle);
     };
     make_queue(0, families_.graphics);
@@ -694,7 +728,7 @@ void Context::shutdown() {
     support_.reset();
     vki_ = InstanceFns{};
     vkd_ = DeviceFns{};
-    presentation_ = validation_ = debug_utils_ = false;
+    presentation_ = validation_ = gpu_assisted_ = debug_utils_ = false;
     instance_extensions_.clear();
     device_extensions_.clear();
     loader_.close();
@@ -761,6 +795,7 @@ bool Context::immediate_submit(const std::function<void(VkCommandBuffer)>& recor
     ai.commandBufferCount = 1;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     if (!vk_check(vkd_.vkAllocateCommandBuffers(device_, &ai, &cmd), "vkAllocateCommandBuffers")) return false;
+    set_name(VK_OBJECT_TYPE_COMMAND_BUFFER, reinterpret_cast<uint64_t>(cmd), "immediate submit");
     auto bi = vk_struct<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkd_.vkBeginCommandBuffer(cmd, &bi);
@@ -789,6 +824,17 @@ void Context::set_name(VkObjectType type, uint64_t handle, const char* name) con
     ni.objectHandle = handle;
     ni.pObjectName = name;
     vki_.vkSetDebugUtilsObjectNameEXT(device_, &ni);
+}
+
+void Context::begin_label(VkCommandBuffer cmd, const char* name) const {
+    if (!debug_utils_ || !vki_.vkCmdBeginDebugUtilsLabelEXT) return;
+    auto li = vk_struct<VkDebugUtilsLabelEXT>(VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT);
+    li.pLabelName = name;
+    vki_.vkCmdBeginDebugUtilsLabelEXT(cmd, &li);
+}
+
+void Context::end_label(VkCommandBuffer cmd) const {
+    if (debug_utils_ && vki_.vkCmdEndDebugUtilsLabelEXT) vki_.vkCmdEndDebugUtilsLabelEXT(cmd);
 }
 
 DeviceFault Context::read_device_fault() const {

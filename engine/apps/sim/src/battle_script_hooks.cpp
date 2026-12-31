@@ -36,7 +36,7 @@ constexpr BattleScriptHookRow kTable[] = {
     {"ObjectBridge.raise_order_replaced",               B, N, B},
     {"ObjectBridge.container_of",                       B, N, B},  // #816 (lane: the captured garrisons)
     {"ObjectBridge.contents_of",                        B, N, B},  // #816 (lane: the captured garrisons)
-    {"ObjectBridge.order_finished",                     N, N, B},
+    {"ObjectBridge.order_finished",                     N, B, B},
     {"ObjectBridge.invulnerable_changed",               N, B, N, kR},
     {"ObjectBridge.opportunity_fire_changed",           N, B, B},
     {"ObjectBridge.prevent_ai_usage",                   N, H, N, kR},
@@ -581,7 +581,6 @@ void wire_battle_script_hooks(BattleVm vm, BattleScriptHookSource source, const 
         };
 
     // ---- FogScriptHooks: FogOfWar.* / Undo_Reveal / Find_Nearest's fog test on the battle's fog ----
-#ifdef ALAMO_LUA_HAVE_FOG
     if (lua::FogScriptHooks* f = out.fog) {
         if (wired("FogScriptHooks.object"))
             f->object = [src](objects::ObjectHandle h, tactical::fog::FogObject& res) {
@@ -597,7 +596,6 @@ void wire_battle_script_hooks(BattleVm vm, BattleScriptHookSource source, const 
             };
         if (wired("FogScriptHooks.set_globals")) f->set_globals = src->fog_set_globals;
     }
-#endif
 }
 
 }  // namespace alamo::sim

@@ -476,6 +476,7 @@ uint32_t SimAnimation::service_locomotor(const GameMode& mode, ObjectId id, anim
     const anim::TypeAnimParams& tp = params_for(t, mode.kind());
     anim::LocomotorParams lp;
     lp.movement_anim_speed = tp.movement_anim_speed;
+    lp.scaled_walk_speed = tp.scaled_walk_speed;
     lp.deployed_walk_anim_speed = tp.deployed_walk_anim_speed;
     lp.walk_speed_ratio = walk_ratio;
     lp.min_move_ratio = min_ratio;

@@ -1,6 +1,7 @@
 #include "tactical_battle_internal.hpp"
 #include "alamo/sim/reinforcement.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 
@@ -230,6 +231,7 @@ void TacticalBattle::fighter_order(std::span<const objects::ObjectId> ids, uint8
 // whose only block is the object's own position and which has already arrived there. `r` = the FormationClass ctor's draw.
 void TacticalBattle::fighter_hold(const objects::ObjectStore& store, objects::ObjectHandle h, int32_t r) {
     fighter_sync();  // the adopt follows the squadron's creation, before its first movement tick registers it
+    refresh_unit_facts(FactMoment::SquadronAdopted);
     const objects::ObjectId key = store.id(h);
     const Vec3 at = store.position(h);
     if (movement_->fighter_hold(key, {at.x, at.y}, frame_ + mv::kFighterGuardInterval + static_cast<uint32_t>(r)))

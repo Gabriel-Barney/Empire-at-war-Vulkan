@@ -210,8 +210,9 @@ namespace {
 
 class Parser {
 public:
-    Parser(std::string_view text, TokenTable& tokens, Expression& out, const EnumLiteralTable& literals)
-        : s_(text), tokens_(tokens), literals_(literals), out_(out) {}
+    Parser(std::string_view text, TokenTable& tokens, Expression& out, const EnumLiteralTable& literals,
+           uint32_t* next_param_uid = nullptr)
+        : s_(text), tokens_(tokens), literals_(literals), out_(out), next_param_uid_(next_param_uid) {}
 
     bool run(ParseError* err) {
         out_ = Expression{};
@@ -482,10 +483,9 @@ private:
                 }
             }
             n.param_count = static_cast<uint32_t>(out_.params.size()) - n.param_begin;
-            if (n.param_count > 0) {
-                static std::atomic<uint32_t> s_next_param_uid{1};
-                uint32_t uid = s_next_param_uid.fetch_add(1, std::memory_order_relaxed);
-                if (uid == 0) uid = s_next_param_uid.fetch_add(1, std::memory_order_relaxed);
+            if (n.param_count > 0 && next_param_uid_ != nullptr) {
+                uint32_t uid = (*next_param_uid_)++;
+                if (uid == 0) uid = (*next_param_uid_)++;
                 n.param_uid = uid;
             }
         }
@@ -549,6 +549,7 @@ private:
     TokenTable& tokens_;
     const EnumLiteralTable& literals_;
     Expression& out_;
+    uint32_t* next_param_uid_ = nullptr;
     std::vector<uint8_t> paren_;
     ParseError error_;
     bool sensitive_ = false;
@@ -608,6 +609,7 @@ struct Evaluator {
                 t.key = n.path_key;
                 t.key_hash = n.path_key_hash;
                 t.param_uid = n.param_uid;
+                t.param_set_id = x.param_set_id;
                 if (!resolver.resolve(ctx, t, out)) return fail(EvalError::Token, x, i);
                 return true;
             }
@@ -779,6 +781,7 @@ TokenRef TokenResolver::TokenRun::term(size_t i) const {
     r.key = t.path_key;
     r.key_hash = t.path_key_hash;
     r.param_uid = t.param_uid;
+    r.param_set_id = x->param_set_id;
     return r;
 }
 
@@ -844,9 +847,12 @@ uint32_t EquationSet::add(std::string_view name, std::string_view text, LoadRepo
         }
         return kUnresolved;
     }
-    Parser p(e.text, tokens_, e.expr, enum_literals());
+    Parser p(e.text, tokens_, e.expr, enum_literals(), &next_param_uid_);
     e.parsed = p.run(&e.error);
-    if (e.parsed) fold_token_sums(e.expr);
+    if (e.parsed) {
+        e.expr.param_set_id = id_.value();
+        fold_token_sums(e.expr);
+    }
     if (report) {
         ++report->equations;
         if (!e.parsed) {

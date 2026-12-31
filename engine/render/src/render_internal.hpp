@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "frame_graph.hpp"
 #include "renderer_core.hpp"
 
 namespace alamo::render {
@@ -251,6 +252,27 @@ struct PtrIndex {
         for (const Slot& s : old)
             if (s.key) find_or_insert(s.key, s.value, ins);
     }
+    bool erase(const void* key, uint32_t& out_value) {
+        if (!key || slots.empty()) return false;
+        const size_t mask = slots.size() - 1;
+        size_t i = hash(key) & mask;
+        while (slots[i].key && slots[i].key != key) i = (i + 1) & mask;
+        if (!slots[i].key) return false;
+        out_value = slots[i].value;
+        // Backward-shift deletion keeps probe chains valid with no tombstones.
+        size_t hole = i;
+        for (size_t j = (hole + 1) & mask; slots[j].key != nullptr; j = (j + 1) & mask) {
+            const size_t home = hash(slots[j].key) & mask;
+            const bool wraps = (j >= hole) ? (home <= hole || home > j) : (home <= hole && home > j);
+            if (wraps) {
+                slots[hole] = slots[j];
+                hole = j;
+            }
+        }
+        slots[hole] = Slot{};
+        --count;
+        return true;
+    }
     void clear() {
         slots.clear();
         count = 0;
@@ -289,14 +311,44 @@ struct RendererCore::BuildCache {
         uint8_t render_pass = 0;
         PtrIndex index;                  // GpuModel* -> memos
         std::vector<ModelMemo> memos;
+        std::vector<uint32_t> free_slots;
         std::vector<uint32_t> models, last_models;  // memo slots of this / the previous build, first-appearance order
         uint32_t effect_count = 0, mat_count = 0, sub_count = 0, max_passes = 0;
         bool ranks_valid = false;
+        void clear() {
+            index.clear();
+            memos.clear();
+            free_slots.clear();
+            models.clear();
+            last_models.clear();
+            ranks_valid = false;
+        }
     };
     static constexpr int kSets = 64;  // Lit/Unlit x scene/external render pass x mirrored x background (build_sky) x coverage alpha
                                       // x [port] multisampled main scene (MSAA)
     MemoSet sets[kSets];
     uint32_t stamp = 0;
+    void forget_model(const GpuModel* m) {
+        if (!m) return;
+        for (MemoSet& s : sets) {
+            uint32_t slot = 0;
+            if (!s.index.erase(m, slot)) continue;
+            if (slot < s.memos.size()) {
+                s.memos[slot] = ModelMemo{};
+                s.free_slots.push_back(slot);
+            }
+            s.last_models.clear();
+            s.ranks_valid = false;
+        }
+    }
+    void clear_memos() {
+        for (MemoSet& s : sets) s.clear();
+    }
+    size_t memo_count() const {
+        size_t n = 0;
+        for (const MemoSet& s : sets) n += s.index.count;
+        return n;
+    }
     // ---- Scratch (sizes only grow).
     std::vector<const GpuSubmesh*> effect_names;
     std::vector<uint32_t> inst_model;  // instance -> memo slot (UINT32_MAX: not drawn)
@@ -335,6 +387,10 @@ void begin_target(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarg
 // The same for a pass that stores everything; a null clear_color loads the colour.
 void begin_target(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarget& t, bool depth, const float* clear_color,
                   bool clear_depth, bool secondaries);
+rhi::RenderingOps rendering_ops(const graph::Pass& pass);  // without its clear values and resolves
+VkExtent2D size_of(const rhi::RenderTarget& t);  // {0, 0}: not created
+// Whether to create the images of `resize`; waits for the GPU first when it asks for that.
+bool must_create(const rhi::Context& ctx, const graph::Resize& resize);
 rhi::CopyImage copy_of(const rhi::RenderTarget& t, rhi::ImageState after);
 // First item index whose bucket is >= b (items are sorted by bucket).
 size_t bucket_begin(const std::vector<RendererCore::Built::Item>& items, PhaseBucket b);

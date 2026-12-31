@@ -167,7 +167,7 @@ bool TacticalBattle::clearance_info(objects::ObjectId id, mv::ClearanceInfo& out
         ci.stationary_space_layer = static_cast<uint32_t>(types.get(t, objects::tags::Stationary_Space_Layer));
         ci.scale_factor = types.columns().scale_factor[t];
         const mv::AvoidModel* am = catalog_->avoid_model(t, false);
-        const bool named = !ascii_trim(types.get(t, objects::tags::Land_Model_Name)).empty();
+        const bool named = types.has_model(t, objects::ModeKind::Land);
         ci.has_box = am != nullptr;
         if (am) {
             ci.box_lo_z = am->bound_c.z;
@@ -274,8 +274,8 @@ bool TacticalBattle::space_obstacle_attach(const TacticalMode& mode, objects::Ob
 // object id, and every stamped object that left the store (died, sold, removed) is unstamped. [port] attach / detach = this
 // sync: end of setup (also after the structures deploy, before the start forces: their spawn ring search sees the
 // structures), end of each tick (the next tick's pathing and targeting see the change). Gone first (ascending id), then new
-// (the store's LAND_OBSTACLE attach order); footprint as stamp_map_obstacles at the object's position, yaw (facing = Rz(yaw)
-// (0, -1), as map placements) and height, with the same hooks (land_stamp_hooks: Obstacle_Proxy_Type and the
+// (the store's LAND_OBSTACLE attach order); footprint as stamp_map_obstacles at the object's position, yaw
+// and height, with the same hooks (land_stamp_hooks: Obstacle_Proxy_Type and the
 // Fine_Tune_Occupied_Passability ray apply to every stamp). A death clone is in the LAND_OBSTACLE table iff it kept
 // the behaviour through TacticalMode::spawn_death_clone's strip (Death_Clone_Is_Obstacle, MOVEMENT §1.3 [H]). Placement
 // stamps never stay under a placement id here: bt_map_load hands each to its object or unstamps it (skipped company,
@@ -286,8 +286,7 @@ bool land_obstacle_footprint_for(const objects::ObjectStore& st, objects::Object
     const auto t = static_cast<uint32_t>(st.type(h));
     if (t >= types.size() || none_cache[t]) return false;
     const Vec3 p = st.position(h), f = st.facing(h);
-    // yaw of the facing Rz(yaw) (0, -1) = (sin yaw, -cos yaw): the map placements' convention (bt_map_load yaw_facing)
-    const float yaw = (f.x == 0.0f && f.y == 0.0f) ? 0.0f : dmath::atan2(f.x, -f.y) * (180.0f / dmath::kPiF);
+    const float yaw = (f.x == 0.0f && f.y == 0.0f) ? 0.0f : yaw_of(f);
     if (!mv::land_obstacle_footprint(types, t, {p.x, p.y}, yaw, p.z, &hooks, out)) {
         none_cache[t] = 1;  // const type data (sizes, proxy, ray model): never retried
         return false;

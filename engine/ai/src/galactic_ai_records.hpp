@@ -122,10 +122,11 @@ template <class Ar, Of<StatusRec> R>
 void visit(Ar& ar, R& s) {
     ar.field(s.plan, In::Save);
     ar.field(s.tf, In::Save);
-    ar.enumeration(s.kind, StatusKind::DesireBonus, In::Save);
+    // The active move's pending end notification must survive a tactical save and affect its CRC.
+    ar.enumeration(s.kind, StatusKind::MoveInConflict, s.kind == StatusKind::MoveInConflict ? In::Both : In::Save);
     ar.field(s.finished);
     ar.enumeration(s.result, lua::AiStatusResult::False);
-    const In move = s.kind == StatusKind::MoveTo ? In::Both : In::Save;  // `kind` gates the destination's CRC
+    const In move = s.kind == StatusKind::MoveTo || s.kind == StatusKind::MoveInConflict ? In::Both : In::Save;
     ar.field(s.dest, move);
     ar.field(s.mode, move);
     ar.field(s.fleet, move);  // checked against the fleets where it is read (the MoveTo step)

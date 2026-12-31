@@ -27,6 +27,7 @@ enum class BattleNoticeKind : uint8_t {
     RadarPing = 3,
     SuperweaponCamera = 4,
     IntroCue = 5,
+    Bounty = 6,
 };
 
 struct BattleNotice {
@@ -40,6 +41,7 @@ struct BattleNotice {
     float intensity = 0.0f;
     float seconds = 0.0f;
     int32_t player = -1;
+    int32_t amount = 0;  // Bounty
     bool won = false;
     bool corruption_mission = false;
     TswCue tsw_cue{};
@@ -54,7 +56,7 @@ struct BattleNotice {
         return tick == o.tick && kind == o.kind &&
                position.x == o.position.x && position.y == o.position.y && position.z == o.position.z &&
                color.x == o.color.x && color.y == o.color.y && color.z == o.color.z &&
-               intensity == o.intensity && seconds == o.seconds && player == o.player &&
+               intensity == o.intensity && seconds == o.seconds && player == o.player && amount == o.amount &&
                won == o.won && corruption_mission == o.corruption_mission &&
                tsw_cue.object == o.tsw_cue.object && tsw_cue.kind == o.tsw_cue.kind && tsw_cue.frame == o.tsw_cue.frame &&
                speech_event == o.speech_event && advisor_movie == o.advisor_movie;
@@ -79,8 +81,8 @@ struct BattleNoticeCaptureInput {
     bool corruption_mission = false;
     std::function<float(objects::TypeIndex)> shot_z_adjust;
     std::span<const Vec3> base_attack_pings;
-    std::string intro_speech;
-    std::string intro_advisor_movie;
+    const galactic::GalacticSim* galaxy = nullptr;  // a campaign's, for the battle's intro line; null: no intro
+    const audio::FactionAudio* faction = nullptr;   // the local player's
 };
 
 // Captures one tick's battle notices (bombardment, reserve, victory, radar, superweapon camera, intro) on the owner.
@@ -129,10 +131,6 @@ public:
     // Repeated frames with the same acquired_cursor deliver zero notices.
     uint32_t consume(OrderedBattleNoticeStream& stream, uint64_t acquired_cursor, const Sink& sink,
                      bool acknowledge = true);
-
-    // Pumps and acknowledges pending notices while minimized so the bounded queue never stalls and resuming draws
-    // cannot replay already-pumped notices.
-    uint32_t pump_while_minimized(OrderedBattleNoticeStream& stream, const Sink& sink, bool acknowledge = true);
 
     uint64_t consumed_cursor() const { return consumed_cursor_; }
 

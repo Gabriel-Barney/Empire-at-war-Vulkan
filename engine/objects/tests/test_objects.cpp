@@ -18,6 +18,7 @@
 #include <algorithm>
 
 #include "alamo/core/file_provider.hpp"
+#include "alamo/core/crc_dump.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/hash.hpp"
@@ -32,6 +33,7 @@
 #include "alamo/objects/type_fields.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/objects/type_remap.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #ifdef ALAMO_OBJECTS_HAVE_VFS
 #include "alamo/vfs/vfs.hpp"
@@ -231,9 +233,11 @@ static void test_loader_synthetic() {
     CHECK(saw_nested && saw_attr);
     CHECK(ty.attr_count[0] == 2);
 
-    // Determinism: a second load gives identical columns.
+    // Determinism: a second load gives identical columns and ordered diagnostics.
     ObjectTypeDatabase db2;
-    CHECK(db2.load(dp));
+    std::vector<std::string> diag2;
+    CHECK(db2.load(dp, &diag2));
+    CHECK(!diag.empty() && diag == diag2);
     CHECK(same_columns(db, db2));
     ObjectTypeDatabase moved = std::move(db2);
     CHECK(same_columns(db, moved));
@@ -641,7 +645,7 @@ static void test_s1_rules() {
                "  <Space_Layer>Capital | Frigate</Space_Layer><UnitCollisionClass> large vehicle </UnitCollisionClass>\n"
                "  <Ship_Class>Tank</Ship_Class><Projectile_Category>laser</Projectile_Category>\n"
                "  <Property_Flags>HealsInfantry</Property_Flags><Affiliation>rebel, Unknown</Affiliation>\n"
-               "  <Faction_Anim_Subindex>Rebel, 1</Faction_Anim_Subindex><HardPoints>HP_A</HardPoints></SpaceUnit>\n"
+               "  <Faction_Anim_Subindex>Rebel, 1</Faction_Anim_Subindex><HardPoints>HP_B, Unknown, hp\\A, HP_B</HardPoints></SpaceUnit>\n"
                " <SpaceUnit Name=\"M2\"><CategoryMask>Fighter</CategoryMask><CategoryMask>Fighter, Nope</CategoryMask>\n"
                "  <MovementClass>Bogus</MovementClass><Ship_Class>boat</Ship_Class><Projectile_Category>foo</Projectile_Category></SpaceUnit>\n"
                " <SpaceUnit Name=\"M3\"><CategoryMask> | , </CategoryMask></SpaceUnit>\n"
@@ -667,9 +671,10 @@ static void test_s1_rules() {
                "</R>\n");
     write_file(root / "Data/XML/HardPointDataFiles.xml", "<L><File>HP1.xml</File><File>HP2.xml</File></L>");
     write_file(root / "Data/XML/HP1.xml",
-               "<H><HardPoint Name=\"HP_A\"><Fire_Min_Range_Distance>10</Fire_Min_Range_Distance></HardPoint></H>");
+               "<H><HardPoint Name=\"HP/A\"><Fire_Min_Range_Distance>10</Fire_Min_Range_Distance></HardPoint>"
+               "<HardPoint Name=\"HP_B\"/></H>");
     write_file(root / "Data/XML/HP2.xml",
-               "<H><HardPoint Name=\"hp_a\"><Fire_Min_Range_Distance>30</Fire_Min_Range_Distance></HardPoint></H>");
+               "<H><HardPoint Name=\"hp\\a\"><Fire_Min_Range_Distance>30</Fire_Min_Range_Distance></HardPoint></H>");
     write_file(root / "Data/XML/FactionFiles.xml", "<L><File>F.xml</File></L>");
     write_file(root / "Data/XML/F.xml",
                "<R><Faction Name=\"Rebel\"><Is_Neutral>No</Is_Neutral></Faction>\n"
@@ -711,9 +716,14 @@ static void test_s1_rules() {
     CHECK(std::vector<std::string_view>(ty.get_list(mv, "Faction_Anim_Subindex").begin(),
                                         ty.get_list(mv, "Faction_Anim_Subindex").end()) ==
           (std::vector<std::string_view>{"Rebel", "1", "Empire", "2", "Pirates", "3"}));
-    // Hardpoints: last definition wins.
-    CHECK(ty.hardpoint_names().size() == 1 && ty.hardpoint_min_range()[0] == 30.0f &&
-          ty.stats().hardpoints_redefined == 1 && ty.get_float(m1, "Targeting_Min_Attack_Distance") == 30.0f);
+    // Hardpoints keep their first spelling and index, but the last definition sets the range.
+    CHECK(ty.hardpoint_names() == (std::vector<std::string_view>{"HP/A", "HP_B"}));
+    CHECK(ty.hardpoint_min_range() == (std::vector<float>{30.0f, 0.0f}));
+    CHECK(ty.stats().hardpoints_redefined == 1 && ty.get_float(m1, "Targeting_Min_Attack_Distance") == 30.0f);
+    for (TypeIndex t : {m1, mv}) {
+        const auto ids = ty.hardpoints(t);
+        CHECK(ids.size() == 3 && ids[0] == 1 && ids[1] == 0 && ids[2] == 1);
+    }
     // Factions: all definitions kept, first match wins; default = first Is_Neutral.
     CHECK(ty.faction_names().size() == 4 && ty.default_faction() == 1 && ty.default_faction_name() == "WILD");
     CHECK(ty.factions(m1).size() == 1 && ty.factions(m1)[0] == 0);  // "rebel" -> first definition, Unknown dropped
@@ -1233,8 +1243,12 @@ static void test_store() {
     CrcRegistry reg;
     x.register_crc(reg, "objects.space");
     const CrcRecord rec1 = reg.capture(0);
+    const auto before = reg.dump_system("objects.space");
     x.set_health(x.all_objects()[0], 1.0f);
     const CrcRecord rec2 = reg.capture(1);
+    const auto after = reg.dump_system("objects.space");
+    CHECK(before.digest == rec1.systems[0] && after.digest == rec2.systems[0]);
+    CHECK(compare_dumps(before, after) == "object 1 health: 40 -> 1\n");
     CHECK(rec1.systems.size() == 1 && rec1.systems[0] != rec2.systems[0] && rec1.parity != rec2.parity);
 
     // Per-behaviour tables: slot order, and per-member outputs independent of the thread count.
@@ -1304,6 +1318,8 @@ static std::vector<uint8_t> store_bytes(const ObjectStore& s) {
     return w.bytes();
 }
 
+namespace {
+
 struct SaveRng {  // splitmix64: the test's own decisions (not the sim RNG)
     uint64_t s;
     explicit SaveRng(uint64_t seed) : s(seed) {}
@@ -1316,6 +1332,8 @@ struct SaveRng {  // splitmix64: the test's own decisions (not the sim RNG)
     uint32_t below(size_t n) { return n ? static_cast<uint32_t>(next() % n) : 0u; }
     float coord() { return static_cast<float>(below(20000)) * 0.125f - 1000.0f; }
 };
+
+}  // namespace
 
 // One frame of a deterministic mutation script. Decisions come only from `r` and the store's own state,
 // so two stores in equal states stay equal: creates (containers, attached hardpoints, parent-mode ids,
@@ -2018,26 +2036,30 @@ static void test_type_tags() {
     std::printf("  type tags: %d handles, defaults checked\n", n);
 }
 
-int main() {
+ALAMO_TEST_MAIN("alamo_objects_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);  // the loaders warn by design; tests read diagnostics
-    test_schema();
-    test_classify();
-    test_loader_synthetic();
-    test_deep_nesting();  // #99
-    test_converters();
-    test_types_synthetic();
-    test_retail_squadrons();
-    test_enum_converters();
-    test_s1_rules();
-    test_s1_registries();
-    test_store();
-    test_behavior_scheduling();
-    test_store_save();
-    test_carried_type();
-    test_type_tags();  // ref6 t01
-    integration(env_or("ALAMO_FOC_DATA", "/home/claude/data/foc"), "FoC", true);
-    integration(env_or("ALAMO_EAW_DATA", "/home/claude/data/eaw"), "EaW", false);
+    if (::alamo::test::run_synthetic_part()) {
+        test_schema();
+        test_classify();
+        test_loader_synthetic();
+        test_deep_nesting();  // #99
+        test_converters();
+        test_types_synthetic();
+        test_retail_squadrons();
+        test_enum_converters();
+        test_s1_rules();
+        test_s1_registries();
+        test_store();
+        test_behavior_scheduling();
+        test_store_save();
+        test_carried_type();
+        test_type_tags();  // ref6 t01
+    }
+    if (::alamo::test::run_retail_part()) {
+        integration(env_or("ALAMO_FOC_DATA", "/home/claude/data/foc"), "FoC", true);
+        integration(env_or("ALAMO_EAW_DATA", "/home/claude/data/eaw"), "EaW", false);
+    }
     std::printf(g_fail ? "alamo_objects_tests: %d failure(s)\n" : "alamo_objects_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;
 }

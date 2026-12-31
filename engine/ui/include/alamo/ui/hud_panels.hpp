@@ -105,8 +105,20 @@ struct EncyclopediaEntry {
     struct PipRow {
         std::string icon;
         int32_t filled = 0, total = 0;
+        bool fit_width = false;
+        Rgba8 tint(Rgba8 color, int32_t index) const {
+            if (index < filled) return color;
+            return {static_cast<uint8_t>(color.r >> 1), static_cast<uint8_t>(color.g >> 1),
+                    static_cast<uint8_t>(color.b >> 1), 255};
+        }
     };
     std::vector<PipRow> pip_rows;
+    bool credit_breakdown = false;
+    float header_left(const TooltipConfig& config, bool shift_for_icon) const {
+        // 0x2f2ca8 / 0x2f2e91: a credit heading starts at the population column.
+        if (credit_breakdown) return config.enc_population_x;
+        return config.enc_name_x - (shift_for_icon ? config.enc_population_x : 0.0f);
+    }
     Rgba8 pip_color{};
     // #724 (0x2ed780 [H content, M layout]): the corruption requirements list of an uncorrupted planet's g_corruption_icon
     // pop-up, drawn under the head: the `req_header` texture, `req_title` in `req_title_color`, then one row per choice on
@@ -294,6 +306,7 @@ struct HeroEntry {
     float health = 1.0f;       // 0..1
     float respawn = -1.0f;     // 0..1 while dead and returning (dial), < 0 alive
     bool selected = false;
+    bool glow = false;         // #2282: HeroPanelFrame::glow around the portrait
     // GALAXY_MAP_PRESENTATION §4 sort keys (host: the hero type's Ranking_In_Category and its type name as written in the
     // XML, e.g. "Boba_Fett_Team"; hero_tie_key applies the case rule).
     int32_t ranking = 0;
@@ -326,6 +339,7 @@ struct HeroPanelFrame : PanelFrame {
     bool good = true;
     bool tactical = false;     // false: galactic map clicks (§2.2), true: tactical clicks (§2.3)
     std::span<const HeroEntry> heroes;  // up to 11
+    std::span<const HudQuad> glow;      // #2282: additive quads around (0, 0), drawn behind the portraits of the heroes with a glow
 };
 // Input (FIXPASS_GALACTIC §2), good slots only, left button only (right click: nothing). A double click = a second
 // left click on the same slot within InputConfig::double_click_time (0.5 s) / 4 px; the second click repeats the
@@ -350,6 +364,8 @@ public:
                       float wheel = 0.0f) override;
     uint32_t hover_hero() const;        // hovered good slot's hero object (0 = none)
     int32_t hover_component() const;    // its slot component (-1 = none)
+    // The frame's _ALT<n> meshes, one width per hero count (0x31af30 [H]): the count - 1, at most 5.
+    int32_t frame_alt() const { return std::clamp(static_cast<int32_t>(shown_.size()), 1, 6) - 1; }
 
 private:
     void fallback_layout() override;

@@ -1528,7 +1528,7 @@ void GuiManager::draw_fit_text(HudDrawList& dl, uint32_t layer, const GuiDialog&
     if (s.font < 0) return;
     s.align = c.def->align;
     std::u32string block;
-    for (const std::u32string& line : fit_text_lines(*fonts_, s.font, c.text, wrap_width_px(canvas_, r.width(), 1.0f), c.fit_lines)) {
+    for (const std::u32string& line : fit_text_lines(*fonts_, s.font, without_empty_lines(c.text), wrap_width_px(canvas_, r.width(), 1.0f), c.fit_lines)) {
         if (!block.empty()) block.push_back(U'\n');
         block += line;
     }
@@ -1668,7 +1668,7 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
             GuiRect tr = r;
             if (const GuiRect dr = d.rect(); !wrap && c.def->align == TextAlign::Left && tr.min.x < dr.max.x && tr.max.x > dr.max.x)
                 tr.max.x = dr.max.x;
-            draw_text(dl, layer, d, i, c.text, tr, c.def->align, wrap, false, !c.enabled);
+            draw_text(dl, layer, d, i, without_empty_lines(c.text), tr, c.def->align, wrap, false, !c.enabled);
             break;
         }
         case GuiGadgetType::Frame:

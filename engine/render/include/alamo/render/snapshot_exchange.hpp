@@ -28,6 +28,12 @@ struct PublishedReinforceOverlay;
 // Estimated owned heap bytes of a SimSnapshot (excluding shared static/game data).
 size_t snapshot_bytes(const SimSnapshot& s);
 
+// The benchmark and retained-view stamp sample only the tick, collection sizes, object identity,
+// owner, flags, visibility, position and health fraction. Reading every payload (including strings
+// and fog texels) on every publication would slow the exchange. Use SimSnapshot::digest()
+// for full comparisons. Benchmark CSV snapshot_digest values are comparable within one build.
+uint64_t snapshot_sample(const SimSnapshot& s);
+
 struct SnapshotTiming {
     uint64_t generation = 0;          // session generation
     uint64_t mode_instance = 0;       // tactical mode instance
@@ -96,6 +102,9 @@ struct PublishedSnapshot {
     std::shared_ptr<const void> overlay_radar_payload;
     // #2069: host-owned immutable facts for the battle cam and the smoke probes (game::BattleSceneFacts).
     std::shared_ptr<const void> scene_facts_payload;
+#ifdef ALAMO_DEV_TOOLS
+    std::shared_ptr<const void> debug_payload;
+#endif
     // #1906: immutable battle appearance inputs (poses, sub-mesh visibility, flame proxies, emitters, weather, fog flags).
     std::shared_ptr<const PublishedAppearance> appearance;
     // #1917 (07a): immutable space reinforcement overlay inputs (grid geometry + non-allied prevention circles).

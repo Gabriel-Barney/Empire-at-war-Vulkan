@@ -76,7 +76,7 @@ struct ModCheckOptions {
     bool assets = true;     // with compat: decode every asset the mod layers serve (asset_audit.hpp)
     bool audit = true;      // with compat: the audit families (docs/MODS.md "Audit"; the report's `audit`)
     bool strict = false;    // --strict: an asset that loads only under a salvage rule counts as rejected (mod authors)
-    std::string asset_cache_dir;  // --corpus-cache: the asset audit's content-hash cache folder; "" = none
+    std::string asset_cache_dir;  // --corpus-cache: content-hash cache for assets and the base census; "" = none
     bool shader_compile = true;  // with shaders: also compile each translated pass with the runtime DXC when it loads
     bool fx_prebuild = true;     // with shaders and a mod mounted: prebuild_mod_effects first
     std::string fx_cache_dir;    // the FxCache the prebuild and the audit use; empty = the default (tests set their own)
@@ -250,7 +250,7 @@ struct TokenGap {
     bool in_mod = false;
 };
 struct TokenCoverage {
-    bool checked = false;       // AI data loaded and the build has the galactic AI
+    bool checked = false;       // AI data loaded
     uint32_t equations = 0, leaves = 0;  // parsed equations; distinct token paths
     std::vector<TokenGap> missing;       // paths neither the galactic registry nor the tactical leaf tables evaluate
 };
@@ -272,15 +272,16 @@ struct QuirkComment {
     std::string kind;    // "workaround", "engine", "hardcoded", "failure" or "constraint"
     std::string phrase;  // the phrase that matched, lower case
     std::string text;    // the comment on one line, cut after 240 characters
+    std::string context; // containing XML element, nearby engine binding or enclosing Lua function
+    bool reachable = true;
 };
-// A (class, tag) of retail's descriptor tables whose values in the mod's object types leave what the base game sets
-// (docs/MODS.md "Audit", value census). One per (class, tag), under the heaviest kind its values have.
+// One finding per (class, tag, kind) outside base usage (docs/MODS.md "Audit", value census).
 struct ValueCensusFinding {
     std::string cls;              // the descriptor segment owner: "GameObjectType", "Unit_Ability", ...
     std::string tag;              // as the descriptor table writes it
-    std::string kind;             // "base_unused", "overflow", "shape", "sign", "zero", "list_length" or "range"
+    std::string kind;             // "base_unused", "base_unused_token", "overflow", "shape", "sign", "zero", "list_length" or "range"
     std::string state;            // the tag ledger's state ("" without a row)
-    uint32_t values = 0;          // the mod's values that leave the base game's (any kind)
+    uint32_t values = 0;          // mod values with this kind
     uint32_t base_values = 0;     // values the base game sets
     uint32_t base_numbers = 0;    // of them numbers of a numeric field: base_min / base_max are theirs
     double base_min = 0, base_max = 0;
@@ -291,6 +292,7 @@ struct ValueCensusFinding {
     double factor = 0;            // range: how far outside the base range; list_length: mod_items / base_max_items; else 0
     std::string type, file;       // the type that sets mod_value, and its file (game-relative)
     uint32_t line = 0;
+    bool operator==(const ValueCensusFinding&) const = default;
 };
 // A ledger row the mod's own files set to a non-default value (docs/MODS.md "Audit", reader sites).
 struct TagSet {
@@ -307,13 +309,14 @@ struct CallShapeFinding {
     std::string file;     // game-relative, upper case
     uint32_t line = 0;
     // "rejected": the port rejects the argument count; "retail_rejects": the port runs a count retail's test rejects;
+    // "literal_type": a literal contradicts a retail argument type message;
     // "ignored": the port reads fewer arguments than the call passes and retail's count admits; "no_result": the call's
     // value is used, the port binding returns nothing and retail's returns a value or is not recovered; "extra_result":
     // the value is used, the port binding returns one and retail's returns nothing; "range_differs": the
     // first call of a binding whose port range differs from retail's (the line of that call)
     std::string kind;
     std::string binding;  // "Name", "Class.Name", or "Name" alone for a method several classes have
-    uint32_t args = 0;    // the arguments passed (a ':' call's receiver included); 0 for range_differs
+    uint32_t args = 0;    // minimum arguments passed (a ':' call's receiver included); 0 for range_differs
     // on that count: "accepts", "rejects" or "unknown" (no count message); "differs" for range_differs; for no_result and
     // extra_result retail's result (lua_api.json `returns`): "returns", "none" or "unknown"
     std::string retail;
@@ -321,7 +324,7 @@ struct CallShapeFinding {
     std::string text;     // one line for a reader
 };
 struct CallShapes {
-    bool ran = false;           // the Lua static scan ran (a build with the Lua VM)
+    bool ran = false;           // the Lua static scan ran
     size_t scripts = 0;         // the mod's own .lua files under Data\Scripts
     size_t engine_calls = 0;    // their calls of implemented engine bindings
     std::vector<CallShapeFinding> findings;  // by file, then line
@@ -337,13 +340,14 @@ struct InventoryFunction {
 struct InventoryScript {
     std::string file;                          // game-relative, as the VFS lists it
     std::vector<InventoryFunction> functions;  // the main chunk first, then by line
+    bool reachable = false;                   // a script root or in its transitive require closure
 };
 struct InventoryCall {        // an engine binding the mod's scripts call
-    std::string name;         // the Lua name
-    bool method = false;      // called as obj:Name
+    std::string name;         // the Lua name, class-qualified when resolved
+    bool method = false;      // called as obj.Name or obj:Name
     uint32_t sites = 0;       // call sites in the mod's scripts
     std::string file;         // the first script calling it
-    uint32_t line = 0;        // its first call line there (0: not found as text)
+    uint32_t line = 0;        // its first call line there
 };
 struct InventoryType {
     std::string name, element;            // the type, its XML element
@@ -351,7 +355,7 @@ struct InventoryType {
     std::string file;                     // the defining file
     uint32_t line = 0;
     uint32_t refs = 0;                    // values of the mod's types naming it
-    std::vector<std::string> abilities;   // unit: its Unit_Abilities_Data types, upper case
+    std::vector<std::string> abilities;   // unit: Unit_Abilities_Data types and Abilities child tags, upper case
     std::vector<std::string> hardpoints;  // unit: its HardPoints
 };
 struct InventoryStoryEvent {

@@ -43,6 +43,7 @@
 #include "alamo/render/particles/particle_gpu.hpp"
 #include "alamo/render/particles/particle_kite.hpp"
 #include "alamo/render/particles/particle_sim.hpp"
+#include "alamo/render/particles/particle_still.hpp"
 #include "alamo/render/particles/particle_synthetic.hpp"
 #include "alamo/render/particles/particle_weather.hpp"
 #include "alamo/render/png.hpp"
@@ -1853,7 +1854,7 @@ static void test_sim() {
             render::capture_snapshot(s.host(), table, *snap, jobs::make_parallel_for(js));
             buf.publish(std::move(snap));
             const render::SnapshotBuffer::Pair p = buf.latest();
-            render::interpolate(p.prev.get(), *p.curr, 1.0f, render::InterpMode::Smooth, frame);
+            render::interpolate(p.prev.get(), p.curr, 1.0f, render::InterpMode::Smooth, frame);
             builder.build(frame, models, fg, bg);
             sync_sim_frame(at, frame, table, models, builder);
             pw.update(ParticleWorld::tick_delta(1));
@@ -1924,7 +1925,7 @@ static void test_sim_engine_glow() {
     CHECK(targets.size() == 2 && targets[0] == 1.0f && targets[1] == 1.0f);
 }
 
-// Int-B: sim-attached effects (InterpolatedFrame::effects, damaged smoke) become systems per (object, percent) and are
+// Int-B: sim-attached effects (SimSnapshot::effects, damaged smoke) become systems per (object, percent) and are
 // released with their object.
 static void test_sim_effects() {
     std::string err;
@@ -1958,7 +1959,9 @@ static void test_sim_effects() {
         o.position = {static_cast<float>(id) * 100.0f, 0, 0};
         f.objects.push_back(o);
     }
-    f.effects = {{10, "SYN_SMOKE", 75, 1}, {10, "SYN_SMOKE", 50, 2}, {11, "P_NOT_A_SYSTEM", 75, 3}, {12, "SYN_FIRE", 75, 4}};
+    auto captured = std::make_shared<render::SimSnapshot>();
+    f.held = captured;
+    captured->effects = {{10, "SYN_SMOKE", 75, 1}, {10, "SYN_SMOKE", 50, 2}, {11, "P_NOT_A_SYSTEM", 75, 3}, {12, "SYN_FIRE", 75, 4}};
     std::vector<render::Instance> fg, bg;
     builder.build(f, models, fg, bg);
     SimAttachStats st = sync_sim_frame(at, f, table, models, builder);
@@ -2069,7 +2072,7 @@ static void test_sim_lua_effects() {
         }
         render::append_snapshot_effects(s, render::snapshot_lua_effects(reqs, table, 2));  // since 2: frame 1 belongs to another mode
         render::InterpolatedFrame f;
-        render::interpolate(nullptr, s, 1.0f, render::InterpMode::Smooth, f);
+        render::interpolate(nullptr, std::make_shared<const render::SimSnapshot>(s), 1.0f, render::InterpMode::Smooth, f);
         return f;
     };
     auto live_systems = [&]() {
@@ -2088,7 +2091,7 @@ static void test_sim_lua_effects() {
                                         {8, 4, 12, -1, "SYN_SMOKE", ""},      // object 12 is not in the snapshot
                                         {9, 5, 10, -1, "P_MISSING", ""}};     // not a particle file
     render::InterpolatedFrame f = make_snapshot({10, 11}, reqs);
-    CHECK(f.effects.size() == 4 && f.effects[0].lua_seq == 2 && f.effects[0].bone.empty());  // seq + 1; object 12 and frame 1 dropped
+    CHECK(f.current().effects.size() == 4 && f.current().effects[0].lua_seq == 2 && f.current().effects[0].bone.empty());  // seq + 1; object 12 and frame 1 dropped
     SimAttachStats st = sync(f);
     pw.update(ParticleWorld::tick_delta(1));
     std::printf("sim lua effects: %u lua, %u at a bone, %u missing, %u systems\n", st.lua, st.lua_bones, st.attached_missing,
@@ -2252,32 +2255,167 @@ static void test_weather_fade() {
     for (uint32_t m = 0; m < 12; ++m) CHECK(weather_fade_channel(m) == want[m]);
 }
 
+// #2282: a glow the HUD draws itself. One additive particle every 0.75 s that lives 2 s, as p_hero_empire_fx.alo.
+void test_still_particles() {
+    SystemDef s;
+    EmitterDef e = basic_emitter(1, 2.0f, 45.0f);
+    e.blend_mode = 1;
+    e.use_bursts = true;
+    e.burst_delay = 0.75f;
+    e.particles_per_burst = 1;
+    e.texture_cells = 4;
+    e.tracks[kScale] = resample_track(45.0f, 75.0f, 0, {}, false);
+    e.tracks[kTexture] = resample_track(3.0f, 3.0f, 0, {}, false);
+    s.emitters = {e, basic_emitter(10, 1.0f)};  // the second one is not additive
+    s.emitters[1].blend_mode = 2;
+    finalize_system(s);
+    CHECK(still_particles(s, 0.0).size() == 1);
+    const auto live = still_particles(s, 1.6);  // born at 0, 0.75 and 1.5
+    CHECK(live.size() == 3 && live[0].emitter == &s.emitters[0]);
+    CHECK(live.size() == 3 && live[0].size > live[1].size && live[1].size > live[2].size && live[0].size < 75.0f && live[2].size >= 45.0f);
+    CHECK(!live.empty() && live[0].u0 == 0.5f && live[0].v0 == 0.5f && live[0].u1 == 1.0f && live[0].v1 == 1.0f);
+    const auto late = still_particles(s, 3600.1);
+    CHECK(late.size() == 2 || late.size() == 3);
+    s.emitters[0].burst_count = 2;
+    CHECK(still_particles(s, 1.6).size() == 2 && still_particles(s, 60.0).empty());
+}
+
+// #2269: discard_packets() drops queued updates while preserving pending GPU range clears, and stationary /
+// object-space emitters keep accurate bounds() across many updates without growing EmitterState::Trail::ring.
+static void test_discard_packets_and_trails() {
+    const float d = ParticleWorld::tick_delta(1);
+    {   // discard_packets(): preserves clears from discarded packets for the next take_packets().
+        ParticleWorld w(1u << 16);
+        w.set_throttle(false);
+        w.set_record_packets(true);
+        const auto h1 = w.create(one(basic_emitter(20, 1.0f)), {});
+        const uint32_t b1 = w.system(h1)->emitters[0].base;
+        const uint32_t p1 = w.system(h1)->emitters[0].pool;
+        for (int i = 0; i < 3; ++i) w.update(d);
+        const auto h2 = w.create(one(basic_emitter(10, 1.0f)), {});
+        const uint32_t b2 = w.system(h2)->emitters[0].base;
+        const uint32_t p2 = w.system(h2)->emitters[0].pool;
+        w.update(d);
+        w.discard_packets();
+        // Immediate take_packets() after discard_packets(): no queued update packets remain, only the preserved clears.
+        const std::vector<UpdatePacket> pk0 = w.take_packets();
+        CHECK(pk0.size() == 1 && pk0[0].d == 0.0f && pk0[0].emitters.empty() && pk0[0].spawns.empty());
+        CHECK(pk0[0].clears.size() == 2 &&
+              pk0[0].clears[0].base == b1 && pk0[0].clears[0].count == p1 &&
+              pk0[0].clears[1].base == b2 && pk0[0].clears[1].count == p2);
+        // Without new clears, discard_packets() drops all queued packets cleanly.
+        for (int i = 0; i < 5; ++i) w.update(d);
+        w.discard_packets();
+        CHECK(w.take_packets().empty());
+        // With a subsequent update(), preserved clears attach to that next packet (and discarded updates stay gone).
+        const auto h3 = w.create(one(basic_emitter(15, 1.0f)), {});
+        const uint32_t b3 = w.system(h3)->emitters[0].base;
+        const uint32_t p3 = w.system(h3)->emitters[0].pool;
+        for (int i = 0; i < 3; ++i) w.update(d);
+        w.discard_packets();
+        w.update(d);
+        const std::vector<UpdatePacket> pk2 = w.take_packets();
+        CHECK(pk2.size() == 1 && std::fabs(pk2[0].d - d) < 1e-6f &&
+              pk2[0].clears.size() == 1 && pk2[0].clears[0].base == b3 && pk2[0].clears[0].count == p3);
+    }
+    {   // Stationary world-space and moving object-space emitters keep accurate bounds() with 0 Trail::ring growth.
+        auto near1 = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
+        ParticleWorld w(1u << 16);
+        w.set_throttle(false);
+
+        EmitterDef e_stat = basic_emitter(10, 1.5f, 4.0f);
+        e_stat.object_space = false;
+        assets::Mat3x4 t_stat;
+        t_stat.m[0][3] = 10.0f;
+        t_stat.m[1][3] = 20.0f;
+        t_stat.m[2][3] = 30.0f;
+        const auto h_stat = w.create(one(e_stat, "SYN_STAT"), t_stat);
+
+        EmitterDef e_obj = basic_emitter(10, 1.5f, 4.0f);
+        e_obj.object_space = true;
+        assets::Mat3x4 t_obj;
+        const auto h_obj = w.create(one(e_obj, "SYN_OBJ"), t_obj);
+
+        EmitterDef e_mov = basic_emitter(10, 1.0f, 4.0f);
+        e_mov.object_space = false;
+        assets::Mat3x4 t_mov;
+        const auto h_mov = w.create(one(e_mov, "SYN_MOV"), t_mov);
+
+        for (int step = 1; step <= 150; ++step) {
+            t_obj.m[0][3] = static_cast<float>(step) * 5.0f;
+            w.set_transform(h_obj, t_obj);
+            t_mov.m[0][3] = static_cast<float>(step) * 2.0f;
+            w.set_transform(h_mov, t_mov);
+            w.update(d);
+        }
+
+        const SystemState* s_stat = w.system(h_stat);
+        CHECK(s_stat && s_stat->emitters[0].live > 0);
+        if (s_stat) {
+            const EmitterState& es = s_stat->emitters[0];
+            CHECK(es.trail.has_inline && es.trail.size() == 1 && es.trail.ring.empty() && es.trail.ring.capacity() == 0);
+            const Aabb box = w.bounds(*s_stat);
+            const float r = es.def->reach;
+            CHECK(near1(box.min.x, 10.0f - r) && near1(box.max.x, 10.0f + r) &&
+                  near1(box.min.y, 20.0f - r) && near1(box.max.y, 20.0f + r) &&
+                  near1(box.min.z, 30.0f - r) && near1(box.max.z, 30.0f + r));
+        }
+
+        const SystemState* s_obj = w.system(h_obj);
+        CHECK(s_obj && s_obj->emitters[0].live > 0);
+        if (s_obj) {
+            const EmitterState& eo = s_obj->emitters[0];
+            CHECK(eo.trail.empty() && eo.trail.ring.empty() && eo.trail.ring.capacity() == 0);
+            const Aabb box = w.bounds(*s_obj);
+            const float r = eo.def->reach;
+            const float cur_x = 150.0f * 5.0f;
+            CHECK(near1(box.min.x, cur_x - r) && near1(box.max.x, cur_x + r) &&
+                  near1(box.min.y, -r) && near1(box.max.y, r));
+        }
+
+        const SystemState* s_mov = w.system(h_mov);
+        CHECK(s_mov && s_mov->emitters[0].live > 0);
+        if (s_mov) {
+            const EmitterState& em = s_mov->emitters[0];
+            CHECK(em.trail.size() > 1 && em.trail.size() <= 16);  // bounded to lifetime window
+            const Aabb box = w.bounds(*s_mov);
+            const float r = em.def->reach;
+            const float cur_x = 150.0f * 2.0f;
+            CHECK(box.min.x < cur_x - r - 10.0f && near1(box.max.x, cur_x + r));
+        }
+    }
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
     const std::string src_dir = ALAMO_RENDER_SOURCE_DIR;
-    test_names_pools();
-    test_timing();
-    test_throttle();
-    test_parallel_update();
-    test_weather_emitter();  // #1061
-    test_weather_fade();     // #1098
-    test_tail_kite();        // #1375
-    test_attach();
-    test_shape_kind5();  // #1215
-    test_spawn_sources();
-    test_track_resample();  // #1328
-    test_real_data();
-    test_bump();
-    test_gpu(src_dir);
+    if (alamo::test::run_synthetic_part()) {
+        test_names_pools();
+        test_timing();
+        test_throttle();
+        test_parallel_update();
+        test_weather_emitter();  // #1061
+        test_weather_fade();     // #1098
+        test_tail_kite();        // #1375
+        test_attach();
+        test_shape_kind5();  // #1215
+        test_spawn_sources();
+        test_track_resample();  // #1328
+        test_still_particles();
+        test_discard_packets_and_trails();  // #2269
+        test_bump();
 #if defined(ALAMO_PARTICLES_HAVE_SIM)
-    test_sim();
-    test_sim_effects();
-    test_sim_engine_glow();  // #76 t01
-    test_sim_lua_effects();
+        test_sim();
+        test_sim_effects();
+        test_sim_engine_glow();  // #76 t01
+        test_sim_lua_effects();
 #else
-    std::printf("sim: alamo_render_sim not configured, skipped\n");
+        std::printf("sim: alamo_render_sim not configured, skipped\n");
 #endif
+    }
+    if (alamo::test::run_retail_part()) test_real_data();
+    if (alamo::test::run_vulkan_part()) test_gpu(src_dir);
     if (g_fail) std::printf("%d FAILED\n", g_fail);
     else std::printf("all particle tests passed\n");
     return g_fail ? 1 : 0;

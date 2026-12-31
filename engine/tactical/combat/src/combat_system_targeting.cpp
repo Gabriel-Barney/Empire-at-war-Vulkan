@@ -1,5 +1,9 @@
 #include "combat_system_internal.hpp"
 
+#include <format>
+
+#include "alamo/core/visual_log.hpp"
+
 namespace alamo::tactical::combat {
 
 // ================================================================================================
@@ -375,6 +379,8 @@ bool CombatSystem::promote_goal(Unit& u) {
     if (u.goal_hp >= 0 && static_cast<uint32_t>(u.goal_hp) < t->hp_count && !hp_dead(hps_[t->hp_begin + static_cast<uint32_t>(u.goal_hp)]))
         hp = u.goal_hp;  // no goal hardpoint: none pushed (§2.9 Q3; the space formation step fills it in)
     u.ordered_target = t->id;
+    ALAMO_VISUAL_LOG(visual_log::line(u.id, "target", {up.x, up.y, up.z}, {t->pos.x, t->pos.y, t->pos.z},
+                                     std::format("Locked formation target #{} in range at distance {}", t->id, d)));
     u.ordered_hp = hp;
     u.locked = 1;
     u.auto_target = kNoObject;  // replaces any auto target
@@ -475,6 +481,16 @@ done:
         // §2.9 Q3: Set_Target fixes the target hardpoint (Choose_Target_Hardpoint); the same target is not re-set.
         if (best->id != u.auto_target) {
             const Unit* bt = unit(best->id);
+            ALAMO_VISUAL_LOG(
+                if (bt) {
+                    const auto count = std::count_if(cands.begin(), cands.end(), [&](const Candidate& c) {
+                        return c.player == best->player;
+                    });
+                    visual_log::line(u.id, "target", {u.pos.x, u.pos.y, u.pos.z}, {bt->pos.x, bt->pos.y, bt->pos.z},
+                                     std::format("Auto #{} {} for player {}, score {}, low health {}, dist^2 {}, scan start {}",
+                                                 best->id, count == 1 ? "only candidate" : "winner of " + std::to_string(count),
+                                                 best->player, best->score, best->fraction <= thr, best->dist2, start));
+                });
             u.auto_hp = bt ? choose_target_hardpoint(u, *bt) : -1;
         }
         u.auto_target = best->id;
@@ -484,6 +500,9 @@ done:
         u.acquired = 1;  // OI abilities: Issue_Auto_Target for the acquired target (the autofire driver, abilities)
         if (team_pick) share_target(u, best->id, best->score);
     } else {
+        ALAMO_VISUAL_LOG(
+            if (u.auto_target != kNoObject)
+                visual_log::note(u.id, "target", std::format("Dropped #{}: no valid target in scan", u.auto_target)));
         u.auto_target = kNoObject;
         u.auto_hp = -1;
         u.target_score = 0.0f;
@@ -656,14 +675,15 @@ void CombatSystem::face_toward(Unit& u, Vec3 p, float max_step) {
     // max_step < 0: the facing snap 0x394440 (yaw to the target; [port] no pitch: port units stay level, so
     // Targeting_Land_Model_Stay_Horiz_Flat changes nothing). Else the turn request, locomotor vf +0x2e8 (s78f t08 [H]:
     // Walk / LandTeamInfantry 0x42d7b0 -> vf +0x2f0 0x620710 / 0x62d400): the yaw moves by clamp(wrapped error, +-R) at
-    // once, R = `max_step` (the rate slot 48 measures against) [port: the Fleeing_Infantry_Speed_Bonus factor of 0x62d400
-    // is not modelled]. An object without a locomotor gets the snap (0x394440 writes the object) but no turn request
+    // once. LandTeamInfantry scales this request by its crush-flee bonus (0x62d440). Slot 48 uses the base rate.
+    // An object without a locomotor gets the snap (0x394440 writes the object) but no turn request
     // (there is no locomotor to call).
     if (max_step >= 0.0f && !desc_of(u).has_locomotor) return;
     const float dx = p.x - u.pos.x, dy = p.y - u.pos.y;
     const float to = (dx == 0.0f && dy == 0.0f) ? 0.0f : dmath::atan2(dy, dx) * kRadToDeg;
     float yaw = to;
     if (max_step >= 0.0f) {
+        if (hooks_ && cfg_.mode == GameMode::Land) max_step *= hooks_->infantry_turn_multiplier(u.id);
         const float cur = dmath::atan2(u.facing.y, u.facing.x) * kRadToDeg;
         const float d = wrap_deg(to - cur);
         yaw = abs_f(d) <= max_step ? to : cur + (d > 0.0f ? max_step : -max_step);
@@ -737,7 +757,10 @@ void CombatSystem::set_tstate(Unit& u, uint8_t s, ObjectId target) {
     const bool enter = s == 4 && !(u.tstate == 4 && u.ttarget == target);
     u.tstate = s;
     u.ttarget = target;
-    if (!enter) return;
+    if (enter) emit_attack_event(u, target, false);
+}
+
+void CombatSystem::emit_attack_event(const Unit& u, ObjectId target, bool hardpoint) {
     ObjectId on = u.id;
     if (u.team != 0) {
         for (const Unit& m : units_)  // ascending id
@@ -745,7 +768,8 @@ void CombatSystem::set_tstate(Unit& u, uint8_t s, ObjectId target) {
         if (u.team <= static_cast<uint32_t>(kNoObject)) on = static_cast<ObjectId>(u.team);
     }
     const Unit* g = unit(u.goal_target);
-    attack_events_.push_back({on, live(g) ? u.goal_target : target});
+    if (live(g)) target = u.goal_target;
+    if (target != kNoObject) attack_events_.push_back({on, target, hardpoint});
 }
 
 void CombatSystem::drop_clash_targets() {

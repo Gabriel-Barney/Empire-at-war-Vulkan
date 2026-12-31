@@ -2,10 +2,17 @@
 
 #include <optional>
 
+#include "alamo/core/parallel.hpp"
+#include "alamo/galactic/conflict_types.hpp"
 #include "alamo/sim/battle_visuals_state.hpp"
 #include "alamo/sim/campaign_battles.hpp"
 
+namespace alamo::galactic {
+struct ConflictRules;
+}  // namespace alamo::galactic
+
 namespace alamo::sim {
+class GalacticMode;
 
 struct BattleFog {
     bool active = true, render = true;
@@ -40,13 +47,13 @@ struct BattleOutcome {
     galactic::BattleResult result;
     std::vector<BattleHostState::RemovalRecord> losses;
     const galactic::ConflictInfo& conflict;
-    uint32_t frames;
+    TacticalConclusion tactical;
     std::vector<int64_t> bounty;
     bool automatic;
 };
 
 struct BattleEndActions {
-    std::function<int32_t(const galactic::BattleResult&, const galactic::ConflictManager::ReportLoss&)> resolve;
+    std::function<int32_t(const galactic::BattleResult&, const galactic::ReportLoss&)> resolve;
     std::function<void(int32_t)> notify;
     std::function<std::optional<BattleFog>()> fog;
     std::function<void()> pop;

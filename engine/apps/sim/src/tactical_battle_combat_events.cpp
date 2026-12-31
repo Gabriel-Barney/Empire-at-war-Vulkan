@@ -1,5 +1,10 @@
+#include "battle_hooks.hpp"
 #include "tactical_battle_internal.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/sim/battle_tables.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 
@@ -7,7 +12,6 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
     objects::ObjectStore& store = mode.primary();
     // #360 / #382 / #402: events_.consumed is kUnread from the combat tick (abilities_combat); each step below marks its list read
     // a. damage events -> DAMAGE_TRACKING (call order, before the deaths disable the victims).
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     // A1_READINGS §7 [H; M flag names]: amount = the actual hull + shield loss (shield absorbed + hull damage; a hit
     // routed to a hard point changes neither), recorded only when > 0 and only for DAMAGE_TRACKING victims. A per-attacker
     // entry needs the source type's Is_Valid_Target (+0x6b) and Collidable_By_Projectile_Living (+0x41); its key is the
@@ -32,11 +36,10 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
             damage_tracking_.record(static_cast<int32_t>(e.victim), key, amount);
         }
     }
-#endif
     // b. projectile detonations -> PARTICLE objects: detonation particle, then the synced hit pick.
     for (const tc::HitEvent& e : combat_->hit_events()) {
         if (e.projectile_desc >= tables_state_.data->projectiles.size()) continue;
-        const BattleTables::ProjectileVisuals& pv = tables_state_.data->projectiles[e.projectile_desc];
+        const ProjectileVisuals& pv = tables_state_.data->projectiles[e.projectile_desc];
         const Vec3 at = sv(e.position);
         if (e.victim == tc::kNoObject) {  // tru1 t08 (TRU1_A_RE_ANSWERS B1 / B2): ground hit or expiry, no fallback
             spawn_particle(mode, e.ground ? pv.ground : pv.lifetime, at, e.owner);
@@ -49,11 +52,9 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
         const Vec3 normal{-e.travel.x, -e.travel.y, -e.travel.z};
         const Vec3* turn = e.absorbed ? &normal : nullptr;
         place_hit_particle(store, spawn_particle(mode, det, at, e.owner), vh, at, turn);
-#ifdef ALAMO_SIM_HAVE_ANIM
         hooks_->anim_hit(e, pv.flinch_intensity);  // R3 anim: flinch
-#endif
         if (e.pick < 0 || !store.exists(vh)) continue;
-        if (const BattleTables::UnitVisuals* vis = visuals_of_type(static_cast<uint32_t>(store.type(vh)))) {
+        if (const UnitVisuals* vis = visuals_of_type(static_cast<uint32_t>(store.type(vh)))) {
             const std::vector<int32_t>& list = e.absorbed ? vis->shield_hit : vis->hit;
             if (static_cast<size_t>(e.pick) < list.size())
                 place_hit_particle(store, spawn_particle(mode, list[static_cast<size_t>(e.pick)], at, store.owner(vh)), vh, at, turn);
@@ -70,7 +71,7 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
     for (const tc::SmokeEvent& e : combat_->smoke_events()) {
         const objects::ObjectHandle h = store.find(e.id);
         if (!store.exists(h)) continue;
-        const BattleTables::UnitVisuals* vis = visuals_of_type(static_cast<uint32_t>(store.type(h)));
+        const UnitVisuals* vis = visuals_of_type(static_cast<uint32_t>(store.type(h)));
         visuals_.effects.push_back({e.id, vis ? vis->smoke : std::string(), e.percent, frame_});
         ++stats_.smoke;
     }
@@ -123,6 +124,8 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
         // S7 t15 A1 (ABILITIES_HARDPOINTS §2.6): every ability end raises signal 0x29, including the Remote_Bomb toss, which
         // ends at its Toss_Anim end (LOB_SOLVER §3.5 step 4).
         if (e.kind == ta::AbilityEventKind::Ended) records_.ability_finished_.push_back(e.id);
+        if (e.kind == ta::AbilityEventKind::Cancelled || e.kind == ta::AbilityEventKind::Ready)
+            records_.ability_availability_.push_back({e.id, e.type, e.kind == ta::AbilityEventKind::Cancelled});
         if (e.kind == ta::AbilityEventKind::GravityFieldPower) records_.gravity_power_.push_back({e.id, e.value != 0});  // mcx4 t13
         // S7 t26 (AI_TACTICAL §7.3.3 item 3): DEPLOY raises 0x29 when the deploy (anim 25 -> state 0x19) or undeploy (anim
         // 26 -> state 0) clip ends, at once on a blocked reverse: oi_deploy_sync raises it from the movement deploy
@@ -216,6 +219,7 @@ void TacticalBattle::release_contents(TacticalMode& mode, SimRng& rng) {
         add_participant(g, c.owner, owner_side(c.owner), false, false, false);
         if (parts_.size() == before) continue;  // the galactic unit is gone
         const auto pi = static_cast<uint32_t>(before);
+        parts_[pi].released = true;
         contained_[i].participant = pi;
         const size_t n = spawn_types(parts_[pi]).size();
         deployment_.drop_pos.assign(n, c.at);
@@ -238,7 +242,7 @@ void TacticalBattle::process_death(TacticalMode& mode, const tc::DeathEvent& d, 
         // movement, damage tracking, [the death effects], the container.
         remove_unit(mode, *u, RemovalCause::Death, [&] {
             // battle host: object removal record (death)
-            bt_.record_removal({store.owner(u->h), u->type, u->container != kNoContainer ? teams_.containers[u->container].type : u->type, false});
+            bt_.record_removal({store.owner(u->h), u->type, recorded_type(*u), false});
             at = store.position(u->h);
             face = store.facing(u->h);
             owner = store.owner(u->h);
@@ -292,7 +296,6 @@ void TacticalBattle::death_effects(TacticalMode& mode, Unit& unit, const tc::Dea
         // clones off, a failed spawn) spawns the dying type's here, as before #358.
         if (!silent && !ch && !corpse_path) spawn_death_explosion_start(mode, u->type, at, owner, rng, false);
         if (ch) schedule_death_clone(mode, ch, u->id, d.death_clone, d.kind, rng, persist, motion);
-#ifdef ALAMO_SIM_HAVE_ANIM
         {  // R3 anim: death clip / corpse of the unit (unless a clone carries it), or the infantry corpse path
             bool carried = carried_by_clone || silent;  // s78n t12 review: a silent removal plays no death clip
             // #359 (gap 20, [port] as "with a Death_Clone the original plays no death clip"): the corpse path carries the death
@@ -303,9 +306,6 @@ void TacticalBattle::death_effects(TacticalMode& mode, Unit& unit, const tc::Dea
             }
             hooks_->anim_death(u->id, carried, d.kind, d.death_clone < 0 ? std::optional<bool>(d.spin_away) : std::nullopt);
         }
-#else
-        (void)carried_by_clone;
-#endif
         if (!silent && corpse_path) spawn_death_explosion_start(mode, static_cast<uint32_t>(d.death_clone), at, owner, rng, false);  // #358
         // #327 t06: the death for the presentation (Unit_Lost, the clone's Start_Die), late and between-tick deaths too.
         if (!silent) {

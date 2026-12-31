@@ -1,12 +1,12 @@
 #include "battle_ai_impl.hpp"
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include <algorithm>
 
 #include "alamo/commands/port_subtypes.hpp"
 #include "alamo/lua/object_bridge.hpp"
 #include "alamo/sim/game_modes.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 
@@ -17,7 +17,6 @@ using battle_ai_detail::le32;
 // ---- object-goal follow (A1_READINGS §33.4, rule §33.5.2) ----------------------------------------------------
 
 void BattleAi::follow_drop(const std::vector<objects::ObjectId>& units) {
-    b_->team_attack_drop(units);  // q6: a newer order ends an attack on a TEAM container (signal 0xb)
     for (ObjectFollow& f : follows_)
         f.units.erase(std::remove_if(f.units.begin(), f.units.end(),
                                      [&units](objects::ObjectId id) { return std::find(units.begin(), units.end(), id) != units.end(); }),
@@ -34,10 +33,13 @@ void BattleAi::follow_add(const std::vector<objects::ObjectId>& units, objects::
     f.target = target;
     f.gx = x;
     f.gy = y;
-    // R = half the lead member's max attack range (0x3749d0 / 2); cmb1 t04 (FIGHTER_FLYING §4.11 G 1 [H]): a land guard top
-    // caps it at Land_Guard_Range (GC +0x11ec4, 150)
+    // 0x4192b0: the displacement threshold is half the lead's base range, capped for a guard in either mode.
     f.r = lead ? 0.5f * lead->range : 0.0f;
-    if (kind == FollowKind::Guard && !b_->is_space()) f.r = std::min(f.r, b_->movement_system()->constants().land_guard_range);
+    if (kind == FollowKind::Guard) {
+        const auto& c = b_->movement().constants();
+        if (b_->is_space() && lead) f.r = 0.5f * b_->combat().base_attack_range_of(lead->id);
+        f.r = std::min(f.r, b_->is_space() ? c.space_guard_range : c.land_guard_range);
+    }
     f.threat = threat;
     f.kind = kind;
     f.next = b_->frame() + 30;  // the formation update runs at most once per FPS frames
@@ -71,7 +73,8 @@ void BattleAi::follow_service() {
             continue;
         }
         if (b_->frame() < f.next) continue;
-        f.next = b_->frame() + 30;
+        const bool ships = f.kind == FollowKind::SpaceAttack && b_->is_space();
+        f.next = b_->frame() + (ships ? std::max(1u, b_->movement().constants().movement_reevaluation_frame_count) : 30u);
         // cmb1 t01 (FIGHTER_FLYING §4.11 B 3 [H]): while an auto attack block is on top of the object block, the follow
         // (0x4192b0 step 3) is skipped; the block's own checks run (TacticalBattle::land_engage_service)
         if (!b_->is_space() && b_->land_auto_pushed(f.units.front())) continue;
@@ -79,10 +82,21 @@ void BattleAi::follow_service() {
         // is the same re-path.
         const Vec3 tp = st.position(th);
         const float dx = tp.x - f.gx, dy = tp.y - f.gy;
-        if (f.kind == FollowKind::SpaceAttack && b_->is_space()) {
+        if (ships) {
             b_->plan_space_attack(*mode_, f.units, f.target, host_->random().synced(), TacticalBattle::SpaceAttackPlan::Follow);
             continue;
-        } else if (dx * dx + dy * dy <= f.r * f.r) {
+        }
+        if (f.kind == FollowKind::Guard) {
+            using Plan = TacticalBattle::SpaceGuardPlan;
+            const bool moving = b_->movement().view(f.units.front()).has_goal;
+            const Plan plan = moving && dx * dx + dy * dy > f.r * f.r ? Plan::Follow : Plan::Recheck;
+            if (b_->plan_space_guard(*mode_, f.units, f.target, tp, host_->random().synced(), plan)) {
+                f.gx = tp.x;
+                f.gy = tp.y;
+            }
+            continue;
+        }
+        if (dx * dx + dy * dy <= f.r * f.r) {
             continue;
         }
         // mcx6 t06 (legacy docs/re/LUA_API.md "Readers of UnitAI +0x38" 2, FIGHTER_FLYING §4.11 E): members[0]'s UNIT_AI vetoes the
@@ -257,24 +271,28 @@ cmd::RejectReason BattleAi::execute(uint8_t player, const cmd::EventData& ev) {
     facts_.wrote();  // ref5 t07
     if (world_ && world_->ai_lane()) {  // queued for the batch due N + k_ai
         // sp3 slice 4c: an event execute_order does not act on is not run from the AI side either
-        if (!lane_batched(ev)) return cmd::RejectReason::Unhandled;
+        if (!lane_batched(ev)) {
+            cmd::record_rejection(ev, cmd::RejectReason::Unhandled);
+            return cmd::RejectReason::Unhandled;
+        }
         const cmd::RejectReason p = predict_order(player, ev);
         if (p == cmd::RejectReason::None) {
             cmd::Command c = lane_command(player);
             c.payload = ev;
             lane_job_.batch.push_back(std::move(c));  // visible when the job is collected
-        }
+        } else cmd::record_rejection(ev, p);
         return p;
     }
-    return execute_live(player, ev);
+    const cmd::RejectReason result = execute_live(player, ev);
+    if (result != cmd::RejectReason::None) cmd::record_rejection(ev, result);
+    return result;
 }
 
-cmd::RejectReason BattleAi::script_attack_move(uint8_t player, const cmd::EventData& ev) {
-    if (ev.type() != cmd::EventType::PortExtension ||
-        ev.u("subtype") != lua::kLuaOrderSubtype + static_cast<uint16_t>(lua::LuaOrder::AttackMove))
-        return cmd::RejectReason::Unhandled;
+cmd::RejectReason BattleAi::script_order(uint8_t player, const cmd::EventData& ev) {
     lane_sync();
-    return execute_live(player, ev);
+    const auto result = b_->script_order(*mode_, player, ev, host_->random().synced(), this);
+    if (result != cmd::RejectReason::Unhandled) count_executed(ev, result);
+    return result;
 }
 
 cmd::RejectReason BattleAi::execute_live(uint8_t player, const cmd::EventData& ev) {
@@ -297,4 +315,3 @@ cmd::RejectReason BattleAi::execute_order(uint8_t player, const cmd::EventData& 
 }
 
 }  // namespace alamo::sim
-#endif

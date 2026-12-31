@@ -14,8 +14,6 @@
 #define ALAMO_STORY_MODEL_LEDGER(SAVED, REBUILT, DERIVED, CHECKED) \
     REBUILT(on_reward, "host callback") \
     REBUILT(faction_of, "host callback") \
-    REBUILT(objects_within, "host callback") \
-    REBUILT(load_map_hero, "host callback") \
     REBUILT(text_lookup, "host callback") \
     SAVED(plots_, hashed) \
     REBUILT(plot_walk_, "the plot table order, built when the plot files load") \
@@ -29,6 +27,7 @@
     SAVED(highlights_, hashed) \
     SAVED(ai_flags_, hashed) \
     SAVED(fired_, hashed) \
+    SAVED(fired_dropped_, hashed) \
     DERIVED(dialog_log_, "dialog records for the presentation") \
     REBUILT(holocron_, "shared by the session's models (share_holocron); StorySession::write saves its list") \
     DERIVED(dialog_loads_, "dialog files asked for, for the presentation") \
@@ -38,5 +37,5 @@
     SAVED(time_, hashed) \
     SAVED(paused_, hashed) \
     DERIVED(fire_depth_, "recursion guard inside one fire") \
-    DERIVED(firing_, "mcx6: the notification being fired, inside one fire") \
+    DERIVED(firing_planet_, "mcx6: the planet of the event being fired, inside one fire") \
     DERIVED(reset_depth_, "RESET_BRANCH depth inside one reset")

@@ -60,6 +60,11 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
+_LINT_DIR = os.path.join(ROOT, "tools", "lint")
+if _LINT_DIR not in sys.path:
+    sys.path.insert(0, _LINT_DIR)
+import repo_cache  # noqa: E402
+
 ENGINE = os.path.join(ROOT, "engine")
 SCHEMA = os.path.join(ENGINE, "objects", "src", "field_schema_table.inc")
 OUT_INC = os.path.join(ENGINE, "objects", "generated", "tag_ledger.inc")
@@ -239,7 +244,6 @@ RETAIL_UNUSED = {
     ("GameObjectType", "Turret_Targets_Anything_Else"): "docs/re/xml_reference_index.md GameObjectType.Turret_Targets_Anything_Else",
     ("GameObjectType", "Turret_Targets_Ground_Infantry"): "docs/re/xml_reference_index.md GameObjectType.Turret_Targets_Ground_Infantry",
     ("GameObjectType", "Turret_Targets_Ground_Vehicles"): "docs/re/xml_reference_index.md GameObjectType.Turret_Targets_Ground_Vehicles",
-    ("HardPoint", "Tooltip_Text"): "docs/re/xml_reference_index.md HardPoint.Tooltip_Text",
     ("Infection_Ability", "Shoot_Anim"): "docs/re/xml_reference_index.md Infection_Ability.Shoot_Anim",
     ("Laser_Defense_Ability", "Lightning_Effect_Name"): "docs/re/xml_reference_index.md Laser_Defense_Ability.Lightning_Effect_Name",
     ("LightSource", "Blob_Color"): "docs/re/xml_reference_index.md LightSource.Blob_Color",
@@ -349,76 +353,121 @@ def rel(path):
 def schema_rows():
     """[(class, tag, code)] in document order, first row of each (class, tag lower)."""
     out, seen = [], set()
-    with open(SCHEMA, encoding="utf-8") as f:
-        for line in f:
-            m = ROW.match(line)
-            if not m:
-                continue
-            tag, code, owner = m.group(1), int(m.group(2), 16), m.group(4)
-            key = (owner, tag.lower())
-            if key in seen:
-                continue
-            seen.add(key)
-            out.append((owner, tag, code))
+    for line in repo_cache.read_text(SCHEMA, encoding="utf-8", errors="strict").splitlines():
+        m = ROW.match(line)
+        if not m:
+            continue
+        tag, code, owner = m.group(1), int(m.group(2), 16), m.group(4)
+        key = (owner, tag.lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append((owner, tag, code))
     return out
 
 
-def scan_source(text, concat=None):
+_SCAN_TOKEN_RE = re.compile(
+    r'//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|"(?:\\[\s\S]|[^"\\\n])*(?:"|(?=\n|\Z))|\'(?:\\[\s\S]|[^\'\\\n])*(?:\'|(?=\n|\Z))'
+)
+_CLASS_WORD_RE = {}
+
+
+def _record_gap_lines(gap, line, code_lines):
+    if not gap:
+        return line
+    if "\n" not in gap:
+        if not gap.isspace():
+            code_lines.add(line)
+        return line
+    parts = gap.split("\n")
+    for idx, part in enumerate(parts):
+        if part and not part.isspace():
+            code_lines.add(line + idx)
+    return line + len(parts) - 1
+
+
+def _is_raw_string_quote(text, ms):
+    if ms <= 0 or text[ms - 1] != "R":
+        return False
+    r_idx = ms - 1
+    if r_idx == 0:
+        return True
+    prev = text[r_idx - 1]
+    return not (prev.isalnum() or prev == "_") or text[max(0, r_idx - 2):r_idx] in ("u8", "8") or prev in "uUL"
+
+
+def scan_source(text, concat=None, need_meta=True):
     """(literals, comments, code_lines): string literals (not raw strings), comment texts with their line, and the
     set of line numbers that hold code outside comments. `concat` (optional list) gets (literal, after '+', before '+')
     for every literal, for tag names the code builds by concatenation (built_tag_reads)."""
-    if concat is None:
-        concat = []
     lits, comments, code_lines = [], [], set()
-    i, n, line = 0, len(text), 1
-    while i < n:
-        c = text[i]
-        if c == "\n":
-            line += 1
-            i += 1
-        elif text.startswith("//", i):
-            j = text.find("\n", i)
-            j = n if j < 0 else j
-            comments.append((line, text[i:j]))
-            i = j
-        elif text.startswith("/*", i):
-            j = text.find("*/", i + 2)
-            j = n if j < 0 else j + 2
-            comments.append((line, text[i:j]))
-            line += text.count("\n", i, j)
-            i = j
-        elif c == "R" and text.startswith('R"', i) and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")
-                                                        or text[max(0, i - 2):i] in ("u8", "8") or text[i - 1] in "uUL"):
-            k = text.find("(", i + 2)
-            delim = text[i + 2:k] if k >= 0 else ""
-            end = text.find(")" + delim + '"', k + 1) if k >= 0 else -1
-            j = n if end < 0 else end + len(delim) + 2
-            code_lines.add(line)
-            line += text.count("\n", i, j)
-            i = j
-        elif c == '"' or c == "'":
-            j = i + 1
-            while j < n and text[j] != c and text[j] != "\n":
-                j += 2 if text[j] == "\\" else 1
-            if c == '"':
-                lits.append((line, text[i + 1:j]))
-                k = i - 1
+    n = len(text)
+    pos, line = 0, 1
+    while True:
+        m = _SCAN_TOKEN_RE.search(text, pos)
+        if m is None:
+            if need_meta and pos < n:
+                _record_gap_lines(text[pos:], line, code_lines)
+            return lits, comments, code_lines
+        ms = m.start()
+        if need_meta and ms > pos:
+            line = _record_gap_lines(text[pos:ms], line, code_lines)
+        c = text[ms]
+        if c == "/":
+            s = m.group(0)
+            if need_meta:
+                comments.append((line, s))
+                if len(s) >= 2 and s[1] == "*":
+                    line += s.count("\n")
+            pos = m.end()
+        elif c == '"':
+            if _is_raw_string_quote(text, ms):
+                k = text.find("(", ms + 1)
+                delim = text[ms + 1:k] if k >= 0 else ""
+                end = text.find(")" + delim + '"', k + 1) if k >= 0 else -1
+                j = n if end < 0 else end + len(delim) + 2
+                if need_meta:
+                    code_lines.add(line)
+                    line += text.count("\n", ms, j)
+                pos = j
+                continue
+            s = m.group(0)
+            lit = s[1:-1] if len(s) >= 2 and s.endswith('"') else s[1:]
+            lits.append((line, lit))
+            if concat is not None:
+                k = ms - 1
                 while k >= 0 and text[k] in " \t\r\n":
                     k -= 1
-                m = j + 1
-                while m < n and text[m] in " \t\r\n":
-                    m += 1
-                concat.append((text[i + 1:j], k >= 0 and text[k] == "+", m < n and text[m] == "+"))
-            code_lines.add(line)
-            i = j + 1
-        else:
-            if not c.isspace():
+                r_idx = m.end()
+                while r_idx < n and text[r_idx] in " \t\r\n":
+                    r_idx += 1
+                concat.append((lit, k >= 0 and text[k] == "+", r_idx < n and text[r_idx] == "+"))
+            if need_meta:
                 code_lines.add(line)
-            i += 1
-    return lits, comments, code_lines
+                line += s.count("\n")
+            pos = m.end()
+        else:  # "'"
+            if ms > 0 and text[ms - 1].isdigit():
+                if need_meta:
+                    code_lines.add(line)
+                pos = ms + 1
+                continue
+            if need_meta:
+                code_lines.add(line)
+                line += m.group(0).count("\n")
+            pos = m.end()
 
 
-def built_tag_reads(concat, by_tag):
+def _build_tag_index(by_tag):
+    by_prefix4, by_suffix4 = {}, {}
+    for tag in by_tag:
+        if len(tag) >= 4:
+            by_prefix4.setdefault(tag[:4], []).append(tag)
+            by_suffix4.setdefault(tag[-4:], []).append(tag)
+    return by_prefix4, by_suffix4
+
+
+def built_tag_reads(concat, by_tag, tag_index=None):
     """Tags (lower case) a file reads under a name it builds: "Corruption_" + n + "_Type", "Starting_Spawned_Units_Tech_"
     + n, faction + "_Victory_Conditions". A tag counts when it starts with a literal followed by '+' (4+ characters) and
     the rest is digits or ends with a literal of the file preceded by '+'; or ends with a literal preceded by '+' that
@@ -435,25 +484,25 @@ def built_tag_reads(concat, by_tag):
         for x in suffixes:
             if x.startswith("_") and w + x in by_tag:
                 out.add(w + x)
-    for tag in by_tag:
+    if prefixes or long_suffixes:
+        by_prefix4, by_suffix4 = _build_tag_index(by_tag) if tag_index is None else tag_index
         for p in prefixes:
-            if tag.startswith(p) and len(tag) > len(p):
-                rest = tag[len(p):]
-                if rest.isdigit() or any(tag.endswith(x) and len(tag) >= len(p) + len(x) for x in suffixes):
+            plen = len(p)
+            for tag in by_prefix4.get(p[:4], ()):
+                if tag.startswith(p) and len(tag) > plen:
+                    if tag[plen:].isdigit() or any(tag.endswith(x) and len(tag) >= plen + len(x) for x in suffixes):
+                        out.add(tag)
+        for x in long_suffixes:
+            xlen = len(x)
+            for tag in by_suffix4.get(x[-4:], ()):
+                if tag.endswith(x) and len(tag) > xlen:
                     out.add(tag)
-                    break
-        else:
-            if any(tag.endswith(x) and len(tag) > len(x) for x in long_suffixes):
-                out.add(tag)
     return out
 
 
 def engine_sources():
-    for dirpath, dirnames, filenames in os.walk(ENGINE):
-        dirnames.sort()
-        for name in sorted(filenames):
-            if name.endswith(SOURCE_EXT):
-                yield os.path.join(dirpath, name)
+    for path in repo_cache.walk_files(ROOT, "engine", (), SOURCE_EXT):
+        yield os.fspath(path)
 
 
 def shared_reader_class(cls):
@@ -461,58 +510,93 @@ def shared_reader_class(cls):
     return cls in GENERIC_STORE or bool(SUB_OBJECT_OWNER.search(cls))
 
 
-def literal_classes(classes, text):
+def _class_word_re(cls):
+    rx = _CLASS_WORD_RE.get(cls)
+    if rx is None:
+        rx = re.compile(r"(?<![A-Za-z0-9])" + re.escape(cls) + r"s?(?![A-Za-z0-9])", re.IGNORECASE)
+        _CLASS_WORD_RE[cls] = rx
+    return rx
+
+
+def literal_classes(classes, text, file_cache=None):
     """The classes a literal naming a tag counts for. One class lists the tag: that class. Several do (Type, Radius,
     Damage_Amount, ...): the shared-reader classes, plus the others the file names, so a "Type" in a perception file
     does not make CommandBarComponent.Type consumed. A standalone class read under a shared name without its class name
     in the file needs a "// ledger: consumes" note."""
     if len(classes) <= 1:
         return classes
-    # The class name as a word in any case ("Faction", "factions", "faction_"), not inside a longer name.
-    named = [c for c in classes
-             if re.search(r"(?<![A-Za-z0-9])" + re.escape(c) + r"s?(?![A-Za-z0-9])", text, re.IGNORECASE)]
-    return [c for c in classes if c in named or shared_reader_class(c)]
+    out = []
+    for c in classes:
+        if shared_reader_class(c):
+            out.append(c)
+            continue
+        if file_cache is not None and c in file_cache:
+            matched = file_cache[c]
+        else:
+            matched = _class_word_re(c).search(text) is not None
+            if file_cache is not None:
+                file_cache[c] = matched
+        if matched:
+            out.append(c)
+    return out
 
 
 def engine_texts():
     """(path relative to the root, text) of every engine source file, in sorted order."""
     for path in engine_sources():
-        with open(path, encoding="utf-8", errors="replace") as f:
-            yield rel(path), f.read()
+        yield rel(path), repo_cache.read_text(path, encoding="utf-8", errors="replace")
 
 
-def find_consumers(rows, exact_only=frozenset(), sources=None):
+def find_consumers(rows, exact_only=frozenset(), sources=None, *, by_site=False):
     """Returns (consumers, verifiers, problems): consumers[(class, tag lower)] = set of files; verifiers likewise from
-    test annotations; problems = annotation errors (unknown row, no code next to it). Rows in `exact_only` (the
+    test annotations. With by_site, consumers are (file, line) pairs, line zero for inferred concatenations.
+    problems = annotation errors (unknown row, no code next to it). Rows in `exact_only` (the
     RETAIL_UNUSED keys) count only literals and annotations, not names guessed from concatenation (built_tag_reads):
     an RE answer outweighs that heuristic ("Music_Event_" + ... + "_Super_Weapon" is no read of
     Can_Win_By_Destroying_Super_Weapon). `sources` [(path, text)] replaces the engine tree (the lint selftest)."""
     by_tag = {}
     for cls, tag, _ in rows:
         by_tag.setdefault(tag.lower(), []).append(cls)
+    tag_index = _build_tag_index(by_tag)
     known = {(cls, tag.lower()) for cls, tag, _ in rows}
     consumers, verifiers, problems = {}, {}, []
     for r, text in (engine_texts() if sources is None else sources):
         is_test = "/tests/" in r
         excluded = r in EXCLUDED_FILES or any(p in r for p in EXCLUDED_PARTS)
-        if "ledger:" not in text and excluded:
+        has_ledger = "ledger:" in text
+        if not has_ledger and excluded:
             continue
+        has_tags_handle = "tags::" in text
         concat = []
-        lits, comments, code_lines = scan_source(text, concat)
+        lits, comments, code_lines = scan_source(text, concat, need_meta=by_site or has_ledger or has_tags_handle)
+        file_class_cache = {}
         if not excluded:
-            for _, s in lits:
-                for cls in literal_classes(by_tag.get(s.lower(), ()), text):
-                    consumers.setdefault((cls, s.lower()), set()).add(r)
+            for ln, s in lits:
+                low = s.lower()
+                cls_list = by_tag.get(low)
+                if cls_list:
+                    for cls in literal_classes(cls_list, text, file_class_cache):
+                        consumers.setdefault((cls, low), set()).add((r, ln) if by_site else r)
             # a typed handle read (objects::tags::Name, alamo/objects/type_tags.hpp) in code names the tag too
-            code = "\n".join(line for i, line in enumerate(text.split("\n"), 1) if i in code_lines)
-            for m in TAG_HANDLE.finditer(re.sub(r"//[^\n]*", "", code)):
-                for cls in literal_classes(by_tag.get(m.group(1).lower(), ()), text):
-                    consumers.setdefault((cls, m.group(1).lower()), set()).add(r)
-            for tag in built_tag_reads(concat, by_tag):
-                for cls in literal_classes(by_tag[tag], text):
+            if has_tags_handle:
+                for ln, line in enumerate(text.splitlines(), 1):
+                    if ln not in code_lines or "tags::" not in line:
+                        continue
+                    for m in TAG_HANDLE.finditer(line.partition("//")[0]):
+                        low = m.group(1).lower()
+                        if low in by_tag:
+                            for cls in literal_classes(by_tag[low], text, file_class_cache):
+                                consumers.setdefault((cls, low), set()).add((r, ln) if by_site else r)
+            for tag in built_tag_reads(concat, by_tag, tag_index):
+                for cls in literal_classes(by_tag[tag], text, file_class_cache):
                     if (cls, tag) not in exact_only:
-                        consumers.setdefault((cls, tag), set()).add(r)
+                        consumers.setdefault((cls, tag), set()).add((r, 0) if by_site else r)
+        if not has_ledger:
+            continue
+        text_low = None
         for ln, body in comments:
+            if "ledger:" not in body:
+                continue
             for m in ANNOTATION.finditer(body):
                 kind, cls, tag = m.group(1), m.group(2), m.group(3)
                 key = (cls, tag.lower())
@@ -524,15 +608,18 @@ def find_consumers(rows, exact_only=frozenset(), sources=None):
                     if excluded:
                         problems.append(f"{where}: a consumes annotation in a file the scan skips (tests, tools, tables)")
                         continue
-                    if not any(l in code_lines for l in (ln, ln + 1, ln + 2)):
+                    site = next((i for i in range(ln, ln + 3) if i in code_lines), None)
+                    if site is None:
                         problems.append(f"{where}: no code on the annotation's line or the two after it")
                         continue
-                    consumers.setdefault(key, set()).add(r)
+                    consumers.setdefault(key, set()).add((r, site) if by_site else r)
                 else:
                     if not is_test:
                         problems.append(f"{where}: a verifies annotation outside a tests/ folder")
                         continue
-                    if tag.lower() not in text.lower().replace(m.group(0).lower(), ""):
+                    if text_low is None:
+                        text_low = text.lower()
+                    if tag.lower() not in text_low.replace(m.group(0).lower(), ""):
                         problems.append(f"{where}: the test names {tag} only in the annotation")
                         continue
                     verifiers.setdefault(key, set()).add(r)
@@ -544,11 +631,11 @@ def find_consumers(rows, exact_only=frozenset(), sources=None):
 SEGMENTS_PAGE = "docs/re/XML_FIELD_TABLE_SEGMENTS.md"
 MISFILED = {
     ("HardwareConfiguration", "Apply_To_All_Allies"): ("Garrison_Upgrade_Ability and other abilities",
-                                                       "engine/tactical/abilities/src/ability_data.cpp"),
+                                                       "engine/tactical/abilities/src/class_parse.cpp"),
     ("HardwareConfiguration", "Type"): ("the ability Type", "engine/tactical/abilities/src/ability_data.cpp"),
-    ("MousePointer", "Ability_Name"): ("Enable_Ability / Special_Ability_Action", "engine/tactical/abilities/src/ability_data.cpp"),
-    ("MousePointer", "Affects_All_Allies"): ("Enable_Radar_Ability / Enable_Ability", "engine/tactical/abilities/src/ability_data.cpp"),
-    ("MousePointer", "Apply_To_All_Allies"): ("ability fields", "engine/galactic/src/special_rules.cpp"),
+    ("MousePointer", "Ability_Name"): ("Enable_Ability / Special_Ability_Action", "engine/tactical/abilities/src/classes/enable_ability.cpp"),
+    ("MousePointer", "Affects_All_Allies"): ("Enable_Radar_Ability / Enable_Ability", "engine/tactical/abilities/src/class_parse.cpp"),
+    ("MousePointer", "Apply_To_All_Allies"): ("ability fields", "engine/tactical/abilities/src/class_parse.cpp"),
     ("MousePointer", "Icon_Name"): ("GameObjectType / Faction / special-ability Icon_Name", "engine/galactic/src/galactic_rules.cpp"),
     ("TacticalCamera", "Diffuse"): ("LightSource Diffuse", "engine/render/src/light_sources.cpp"),
     ("TacticalCamera", "Intensity"): ("LightSource Intensity", "engine/render/src/light_sources.cpp"),
@@ -570,17 +657,13 @@ def misfiled_problems(rows, consumers, misfiled=None, settled=frozenset(), page_
     known = {(cls, tag.lower()) for cls, tag, _ in rows}
     if page_text is None:
         path = os.path.join(ROOT, *SEGMENTS_PAGE.split("/"))
-        page_text = ""
-        if os.path.isfile(path):
-            with open(path, encoding="utf-8", errors="replace") as f:
-                page_text = f.read()
+        page_text = repo_cache.read_text(path, encoding="utf-8", errors="replace") if os.path.isfile(path) else ""
     if read_file is None:
         def read_file(rel_path):
             p = os.path.join(ROOT, *rel_path.split("/"))
             if not os.path.isfile(p):
                 return None
-            with open(p, encoding="utf-8", errors="replace") as f:
-                return f.read()
+            return repo_cache.read_text(p, encoding="utf-8", errors="replace")
     problems = []
     for (cls, tag), (_, reader) in sorted(table.items()):
         key = (cls, tag.lower())
@@ -614,6 +697,7 @@ def retail_unused_problems(rows, consumers, retail_unused=None):
     table = RETAIL_UNUSED if retail_unused is None else retail_unused
     known = {(cls, tag.lower()) for cls, tag, _ in rows}
     problems = []
+    page_lower = {}
     for (cls, tag), cite in sorted(table.items()):
         key = (cls, tag.lower())
         name = f"RETAIL_UNUSED {cls}.{tag}"
@@ -627,9 +711,12 @@ def retail_unused_problems(rows, consumers, retail_unused=None):
         if not page.startswith("docs/re/") or not page.endswith(".md") or not os.path.isfile(path):
             problems.append(f"{name}: citation '{cite}' is not an existing docs/re/*.md page")
             continue
-        with open(path, encoding="utf-8", errors="replace") as f:
-            if tag.lower() not in f.read().lower():
-                problems.append(f"{name}: {page} does not name {tag}")
+        low = page_lower.get(path)
+        if low is None:
+            low = repo_cache.read_text(path, encoding="utf-8", errors="replace").lower()
+            page_lower[path] = low
+        if tag.lower() not in low:
+            problems.append(f"{name}: {page} does not name {tag}")
     return problems
 
 
@@ -652,10 +739,7 @@ def out_of_scope_problems(rows, consumers, out_of_scope=None, retail_unused=None
     known = {(cls, tag.lower()) for cls, tag, _ in rows}
     if record_text is None:
         path = os.path.join(ROOT, *SCOPE_RECORD.split("/"))
-        record_text = ""
-        if os.path.isfile(path):
-            with open(path, encoding="utf-8", errors="replace") as f:
-                record_text = f.read()
+        record_text = repo_cache.read_text(path, encoding="utf-8", errors="replace") if os.path.isfile(path) else ""
     section = ""
     m = re.search(r"^## " + re.escape(SCOPE_SECTION) + r".*?$(.*?)(?=^## |\Z)", record_text, re.MULTILINE | re.DOTALL)
     if m:

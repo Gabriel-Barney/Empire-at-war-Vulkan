@@ -4,9 +4,8 @@
 
 #include "alamo/core/bytes.hpp"
 #include "alamo/game/story_camera.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/game/story_overlay.hpp"
-#endif
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo::game;
@@ -17,7 +16,6 @@ namespace {
 bool near(float a, float b, float eps = 1e-3f) { return std::fabs(a - b) <= eps; }
 bool near(const Vec3& a, const Vec3& b, float eps = 1e-3f) { return near(a.x, b.x, eps) && near(a.y, b.y, eps) && near(a.z, b.z, eps); }
 
-#ifdef ALAMO_SIM_HAVE_STORY
 void overlay_test() {
     using Screen = StoryPlayback::Screen;
     using Op = alamo::lua::PresentationOp;
@@ -105,7 +103,6 @@ void overlay_test() {
     CHECK(near(at, {3, 4, 0}));
     CHECK(!overlay.camera().active() && !overlay.hides_hud() && overlay.alpha(11.0) == 0.0f);
 }
-#endif
 
 void fade_test() {
     alamo::test::section("fade: black only, linear, render clock (legacy docs/re/STORY_PRESENTATION_LUA.md 1.2)");
@@ -378,10 +375,8 @@ void leftovers_test() {
 
 }  // namespace
 
-int main() {
-#ifdef ALAMO_SIM_HAVE_STORY
+ALAMO_TEST_MAIN("alamo_game_story_camera_tests") {
     overlay_test();
-#endif
     fade_test();
     letterbox_test();
     camera_test();

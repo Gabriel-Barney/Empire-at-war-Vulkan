@@ -96,6 +96,7 @@ struct SimOwnerConfig {
     uint32_t crc_cadence = 0;            // 0 = keep session default
     uint64_t max_ticks = 0;              // 0 = run until request_stop()
     bool realtime_pacing = false;        // true = 30 Hz wall-clock pacing; false = immediate ticks
+    bool fast_clock = false;             // true = synthetic clock pacing without wall-clock sleeps (bounded by queue_capacity)
     bool start_paused = false;           // true = pause after initial capture until begin_run()
     bool skip_initial_capture = false;   // true = defer seq 0 capture until trigger_initial_capture()
     size_t queue_capacity = 2;           // bounded publication queue (>= 1)

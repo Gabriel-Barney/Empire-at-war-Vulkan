@@ -1,7 +1,75 @@
-#include "alamo/test/engagement_fns.hpp"
+#include <map>
+#include "alamo/core/run_coverage.hpp"
+#include "alamo/test/fake_world.hpp"
 #include "test_combat_common.hpp"
+#include "alamo/core/crc_dump.hpp"
 
 namespace bo3split {
+
+void test_projectile_coverage() {
+    auto run = [] {
+        World w;
+        w.data.projectiles.resize(4);
+        w.data.projectiles[0].name = "Bolt";
+        w.data.projectiles[0].max_speed = 10.0f;
+        w.data.projectiles[1].name = "Bomb";
+        w.data.projectiles[1].category = ProjectileCategory::StaticBomb;
+        w.data.projectiles[2].name = "Saber";
+        w.data.projectiles[2].category = ProjectileCategory::LightSaber;
+        w.data.projectiles[3].name = "Debris";
+        UnitDesc shooter;
+        shooter.name = "Shooter";
+        shooter.tactical_health = 100.0f;
+        shooter.max_attack_distance = 1000.0f;
+        shooter.weapon_projectile = 0;
+        shooter.weapon_recharge = 1.0f;
+        UnitDesc target;
+        target.tactical_health = 100.0f;
+        target.death_projectiles = {3};
+        w.data.units = {shooter, target};
+        w.make();
+        w.add(1, 0, 0, Vec3{});
+        w.add(2, 1, 1, Vec3{500, 0, 0});
+        w.sys->order_attack(1, 2);
+        for (int i = 0; i < 40 && w.sys->projectile_count() == 0; ++i) w.tick();
+        CHECK(w.sys->projectile_count() == 1 && w.sys->projectile(0).desc == 0);
+
+        ProjectileLaunch bomb;
+        bomb.projectile = 1;
+        CHECK(w.sys->launch_projectile(bomb, w.frame));
+        CHECK(w.sys->projectile_count() == 2 && w.sys->projectile(1).desc == 1);
+        SaberLaunch saber;
+        saber.projectile = 2;
+        saber.thrower = 1;
+        saber.target = 2;
+        saber.fire_at = w.sys->target_point(2);
+        CHECK(w.sys->launch_saber(saber, w.frame) != 0);
+        CHECK(w.sys->projectile_count() == 3 && w.sys->projectile(2).desc == 2);
+        DamageRequest kill;
+        kill.victim = 2;
+        kill.amount = 200.0f;
+        CHECK(w.sys->take_damage(kill, w.frame).killed);
+        CHECK(w.sys->projectile_count() == 4 && w.sys->projectile(3).desc == 3);
+        bomb.target = 2;  // valid projectile, dead target
+        CHECK(!w.sys->launch_projectile(bomb, w.frame));
+        CHECK(w.sys->projectile_count() == 4 && w.sys->stats().shots == 3);
+
+        StateHasher hash;
+        w.sys->hash_units(hash);
+        w.sys->hash_projectiles(hash);
+        w.sys->hash_extended(hash);
+        return hash.digest();
+    };
+    const auto baseline = run();
+    coverage::Recording recording;
+    CHECK(run() == baseline);
+    const auto tables = recording.snapshot();
+    const std::map<coverage::Key, uint64_t> expected = {
+        {{"Bolt", "", ""}, 1}, {{"Bomb", "", ""}, 1}, {{"Saber", "", ""}, 1}, {{"Debris", "", ""}, 1}};
+    CHECK(tables.counts[static_cast<size_t>(coverage::Table::Projectiles)] == expected);
+    const std::map<coverage::Key, uint64_t> weapons = {{{"Shooter", "<unit weapon>", ""}, 1}};
+    CHECK(tables.counts[static_cast<size_t>(coverage::Table::Weapons)] == weapons);
+}
 
 void test_shield_regen_system() {
     World w;
@@ -186,11 +254,41 @@ void test_corvette_fire_ranges() {
     CHECK(fired(2050, 300, 0) == 3);
     CHECK(fired(2050, 10, 0) == 0);
     CHECK(fired(2050, 10, 0.25f) == 3);
-    // With no target hardpoint, the preceding 0x383f70 aim-point search also checks
-    // the 3D centre distance without radius for a shooter with no unit weapon.
-    CHECK(fired(2001, 300, 0, false) == 0);
-    CHECK(fired(2000, 300, 0, false) == 1);
-    CHECK(fired(1750, 300, 0, false) == 3);
+    // #1837: without a target hardpoint the 0x383f70 search ends with the target's position, whose 3D distance has the
+    // radius too, for a shooter with no unit weapon as well.
+    CHECK(fired(2301, 300, 0, false) == 0);
+    CHECK(fired(2300, 300, 0, false) == 1);
+    CHECK(fired(2050, 300, 0, false) == 3);
+}
+
+// #1837, measured in retail TR: a Nebulon B ordered at a target dummy without hard points stops 0.9 x (2450 + 651) = 2791
+// from it and fires on the way, its guns' 2550 widened by the dummy's radius of 814.
+void test_approach_to_target_without_hardpoints() {
+    World w;
+    w.data.projectiles.emplace_back();
+    w.data.projectiles[0].max_speed = 10.0f;
+    HardpointDesc gun;
+    gun.kind = HardpointKind::WeaponLaser;
+    gun.health = 100.0f;
+    gun.projectile = 0;
+    gun.fire_range = 2550.0f;
+    gun.bone_a = {42.0f, 0, 0};
+    w.data.hardpoints = {gun};
+    UnitDesc ship, dummy;
+    ship.tactical_health = dummy.tactical_health = 10000.0f;
+    ship.max_attack_distance = 2450.0f;
+    ship.hardpoints = {0};
+    dummy.radius = 814.0f;
+    dummy.model_x_extent = 814.0f;
+    dummy.model_y_extent = 651.0f;
+    const auto source = push_unit(w.data, ship), dest = push_unit(w.data, dummy);
+    w.make(CombatConfig{});
+    w.add(1, source, 0, Vec3{});
+    w.add(2, dest, 1, Vec3{6070.0f, 0, 280.0f});
+    const float stop = w.sys->space_attack_offset(1, 2, w.sys->attack_range(1));
+    CHECK(std::fabs(stop - 2790.9f) < 0.1f);
+    CHECK(w.sys->space_attack_hit_from(1, {6070.0f - stop, 0, 0}, 2) == CanHit::Yes);
+    CHECK(w.sys->space_attack_hit_from(1, {6070.0f - 3450.0f, 0, 0}, 2) != CanHit::Yes);
 }
 
 // #1658: TR Dreadnaught versus the forward hardpoint on a much larger ship.
@@ -309,7 +407,13 @@ void test_hardpoint_disabled() {
     CHECK(w.sys->projectile_count() == 0);              // disabled: never fires
     CHECK(w.sys->hardpoint_cooldown(1, 0) == cd0);      // and does not count down
     // Repair: below max nothing changes; at max the flag clears and the weapon fires again.
+    CrcRegistry registry;
+    w.sys->register_crc(registry);
+    const auto before = registry.dump_system("combat.units");
     w.sys->set_hardpoint_health(1, 0, 85.0f);
+    const auto after = registry.dump_system("combat.units");
+    CHECK(after.digest == registry.hash_system(0));
+    CHECK(compare_dumps(before, after) == "hardpoint 1 index 0 health: 100 -> 85\n");
     CHECK(w.sys->add_hardpoint_repairer(1, 0, 0) && w.sys->hardpoint_repaired_by(1, 0, 0) &&
           !w.sys->hardpoint_repaired_by(1, 0, 1));
     w.tick();  // 95
@@ -677,7 +781,7 @@ void test_save_rejects() {
     bad = saved;
     put_u32_at(bad, 0, 99);
     CHECK(rejected(bad));
-    for (const uint32_t v : {20u, 22u}) {  // only the current version (21: #367 hit event travel) is read (cu6)
+    for (const uint32_t v : {22u, 24u}) {  // only the current version (23: #2555 primary fire flag) is read
         bad = saved;
         put_u32_at(bad, 0, v);
         CHECK(rejected(bad));
@@ -687,6 +791,9 @@ void test_save_rejects() {
     CHECK(rejected(bad));
     bad = saved;
     put_u32_at(bad, 8, 7);  // unit descriptor count
+    CHECK(rejected(bad));
+    bad = saved;
+    bad[4 + 24 + 8 + 1] = 3;  // the first player's relation to the second: past 2 (neutral)
     CHECK(rejected(bad));
     // the first unit's descriptor index out of range: header (version, 6 counts, frame, serial), relations P x P,
     // special-weapon flags P, the player modifier sets (version, count, 21 bytes per entry), weather row, unit count, id
@@ -893,7 +1000,7 @@ void test_stickiness_override() {
         std::vector<size_t> at;
         for (size_t i = 0; i + 4 <= img.size(); ++i)
             if (std::memcmp(&img[i], pat, 4) == 0) at.push_back(i);
-        CHECK(at.size() == 1u && img[0] == 21u);
+        CHECK(at.size() == 1u && img[0] == 23u);
         if (at.size() == 1u) {
             img.erase(img.begin() + static_cast<std::ptrdiff_t>(at[0]), img.begin() + static_cast<std::ptrdiff_t>(at[0]) + 4);
             img[0] = 13;
@@ -2022,7 +2129,7 @@ void test_garrison_fire_bones() {
             w.add(2, 2, 1, Vec3{0, 100, 0});                // north of the host
             w.add(3, 1, 0, Vec3{0, 0, 0}, Vec3{0, 1, 0});  // host facing +y: local (x, y, z) -> world (-y, x, z)
             if (garrisoned) w.sys->set_flag(1, kUnitGarrisoned, true);
-            w.sys->set_garrison_host_query([](ObjectId id) { return id == 1 ? ObjectId{3} : kNoObject; });
+            ::alamo::test::fake_world(*w.sys).garrison_holder_fn = [](ObjectId id) { return id == 1 ? ObjectId{3} : kNoObject; };
             w.sys->order_attack(1, 2);
             d0 = w.rng.draws();
         }
@@ -2617,7 +2724,7 @@ void test_scan_range_query() {
         t.w.add(2, t.capital, 1, Vec3{1500, 0, 0});  // beyond R, inside R + Rr (1800)
         t.w.add(3, t.capital, 1, Vec3{0, 2500, 0});  // outside the cube
         std::vector<ObjectId> asked;
-        alamo::test::engagement_of(*t.w.sys).scan_range_fn = ([&](ObjectId u, ObjectId c, float range, float& rr) -> uint8_t {
+        alamo::test::fake_world(*t.w.sys).scan_range_fn = ([&](ObjectId u, ObjectId c, float range, float& rr) -> uint8_t {
             CHECK(u == 1 && range == 1000.0f);
             asked.push_back(c);
             rr = 800.0f;
@@ -2635,7 +2742,7 @@ void test_scan_range_query() {
         t.w.add(1, t.attacker, 0, Vec3{0, 0, 0});
         t.w.add(2, t.capital, 1, Vec3{1500, 0, 0});
         std::vector<ObjectId> asked;
-        alamo::test::engagement_of(*t.w.sys).scan_range_fn = ([&](ObjectId, ObjectId c, float, float& rr) -> uint8_t {
+        alamo::test::fake_world(*t.w.sys).scan_range_fn = ([&](ObjectId, ObjectId c, float, float& rr) -> uint8_t {
             asked.push_back(c);
             rr = 800.0f;
             return 0;
@@ -2663,7 +2770,7 @@ void test_current_target_kept() {
         t.w.add(1, t.attacker, 0, Vec3{0, 0, 0});
         t.w.add(2, t.fighter, 1, Vec3{1500, 0, 0});
         bool far_cube = true, accepted = true;
-        alamo::test::engagement_of(*t.w.sys).scan_range_fn = ([&](ObjectId, ObjectId c, float, float& rr) -> uint8_t {
+        alamo::test::fake_world(*t.w.sys).scan_range_fn = ([&](ObjectId, ObjectId c, float, float& rr) -> uint8_t {
             rr = 800.0f;
             return (c == kNoObject ? far_cube : accepted) ? 1 : 0;
         });
@@ -3029,6 +3136,66 @@ void test_targeting_states() {
 namespace bo3split {
 
 void test_targeting_t08() {
+    // #2555: both guns on the first team member report once on the container.
+    for (bool parallel : {false, true}) {
+        World w;
+        w.data.projectiles.emplace_back().max_speed = 10.0f;
+        HardpointDesc gun;
+        gun.kind = HardpointKind::WeaponLaser;
+        gun.health = 100.0f;
+        gun.projectile = 0;
+        gun.fire_range = 500.0f;
+        gun.min_recharge = gun.max_recharge = 0.2f;
+        w.data.hardpoints = {gun};
+        UnitDesc ship, enemy;
+        ship.tactical_health = enemy.tactical_health = 10000.0f;
+        ship.max_attack_distance = 100.0f;  // cannot acquire the nearby ship automatically
+        enemy.radius = 5.0f;
+        enemy.is_valid_target = true;
+        ship.hardpoints = {0, 0};
+        const auto source = push_unit(w.data, ship), dest = push_unit(w.data, enemy);
+        CombatConfig cfg;
+        cfg.parallel_units = parallel;
+        auto make = [&] { w.sys = std::make_unique<CombatSystem>(w.data, cfg, std::vector<PlayerInfo>(2)); };
+        make();
+        add_member(w, 1, source, 0, {}, 10);
+        add_member(w, 2, source, 0, {}, 10);
+        w.add(3, dest, 1, {800, 0, 0});
+        w.add(4, dest, 1, {350, 0, 0});  // opportunity target
+        auto run = [&](int frames) {
+            int events = 0, shots = 0;
+            for (int i = 0; i < frames; ++i) {
+                w.tick();
+                for (const auto& e : w.sys->attack_state_events()) {
+                    if (!e.hardpoint) continue;
+                    CHECK(e.unit == 10 && e.target == 3);
+                    ++events;
+                }
+                shots += static_cast<int>(w.sys->shot_events().size());
+            }
+            return std::pair{events, shots};
+        };
+        auto [idle, opportunistic] = run(30);
+        CHECK(idle == 0 && opportunistic > 0 && w.sys->current_target(1) == kNoObject);
+        w.sys->order_attack(1, 3);
+        w.sys->order_attack(2, 3);
+        CHECK(run(30).first == 0);
+        w.sys->set_position(3, {300, 0, 0});
+        auto [events, shots] = run(30);
+        CHECK(events == 2 && shots > 4);
+        ByteWriter save;
+        w.sys->write(save);
+        make();
+        ByteReader reader(save.bytes());
+        CHECK(w.sys->read(reader));
+        w.restore_ability_states();
+        auto [continued, more] = run(30);
+        CHECK(continued == 0 && more > 4);
+        w.sys->set_position(3, {800, 0, 0});
+        CHECK(run(30).first == 0);
+        w.sys->set_position(3, {300, 0, 0});
+        CHECK(run(30).first == 2);
+    }
     // s78f t08 (TACTICAL_COMBAT §3.1.1 "s78f t08 answers").
     {  // signal 0x1E: one AttackStateEvent on the first entry to 4 (cleared each tick, not raised again while it stays 4)
         OwnWorld o(OwnOpt{}, Vec3{100, 0, 0});

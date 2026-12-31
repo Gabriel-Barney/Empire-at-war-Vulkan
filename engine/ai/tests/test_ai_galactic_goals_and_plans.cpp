@@ -3025,6 +3025,84 @@ static void a2m_split_step(ParityWorld& pw, lua::GlobalValueStore& gv, A2mSplit&
     gv.set("a2m_go", go);
 }
 
+// #2571: Move_To binds one specific fleet. A pending tactical fight can span a save.
+void test_move_to_space_conflict() {
+    enum class Outcome { Auto, Fight, Defeat };
+    for (const Outcome outcome : {Outcome::Auto, Outcome::Fight, Outcome::Defeat}) {
+        const bool tactical = outcome != Outcome::Auto;
+        const bool defeat = outcome == Outcome::Defeat;
+        ParityWorld pw(false, {"A2mMoveTo"});
+        lua::GlobalValueStore gv;
+        pw.world->set_global_values(&gv);
+        const auto num = [&](const char* key) { return gv.get(key).number; };
+        lua::AiGlobalValue go;
+        go.kind = lua::AiGlobalValue::Number;
+        go.number = 1;
+        gv.set("a2m_go", go);
+        gal::ConflictRules rules;
+        rules.types.resize(pw.rules.types.size());
+        rules.types[tPlanet].terrain = 0;
+        rules.types[pw.planet_r].terrain = 0;
+        gal::ConflictManager cm(*pw.sim, rules, pw.rng->synced());
+        cm.attach();
+        cm.config().overrun_check = false;
+        cm.config().fight_ai_battles = tactical;
+        cm.start_battle = [](const gal::BattleRequest&) { return true; };
+        bool defended = false;
+        bool fought = false;
+        for (int frame = 1; frame <= 9000 && num("a2m_done") != 1; ++frame) {
+            pw.sim->update();
+            pw.world->update_player(0, frame, !cm.battle_active(), cm.state() == gal::ConflictState::AutoRunning);
+            if (!defended && num("a2m_block") == 1) {
+                const uint32_t f = pw.world->task_force_fleet_object(0, "MainForce");
+                if (f == gal::kNoFleet || !pw.sim->fleets()[f].moving) continue;
+                // A conflict at the origin after departure must not reach the travelling force.
+                const PlanetIndex origin = pw.sim->fleets()[f].from;
+                pw.sim->notify_space_conflict(origin, 0, 1, true);
+                pw.sim->notify_space_conflict(origin, 0, 1, false);
+                CHECK(num("fleet_events") == 0);
+                CHECK(pw.sim->spawn_unit(1, pw.sim->fleets()[f].to, tCorvette));
+                defended = true;
+            }
+            if (!cm.battle_active()) continue;
+            fought = true;
+            CHECK(tactical && num("fleet_events") == 1 && num("a2m_done") != 1);
+            const auto hash = [&]() {
+                StateHasher h;
+                pw.world->hash(h);
+                return h.digest();
+            };
+            const uint64_t before = hash();
+            ByteWriter w;
+            pw.world->write(w);
+            pw.world.reset();
+            pw.make_world();
+            ByteReader r(w.bytes());
+            CHECK(pw.world->read(r) && r.done());
+            pw.world->set_global_values(&gv);
+            CHECK(before == hash());
+            gal::BattleResult result;
+            result.winner = defeat ? 1 : 0;
+            if (defeat) result.destroyed = {pw.unit_of(0, pw.hero), pw.unit_of(0, tFrigate)};
+            else result.destroyed = {pw.unit_of(1, tCorvette)};
+            cm.finish_battle(result);
+            if (defeat) break;
+        }
+        std::printf("move conflict: tactical %d, defended %d, log %zu, events %.0f, done %.0f\n",
+                    tactical, defended, cm.log().size(), num("fleet_events"), num("a2m_done"));
+        CHECK(defended && fought == tactical && cm.log().size() == 1 && cm.log().front().winner == (defeat ? 1 : 0));
+        CHECK(num("fleet_events") == (defeat ? 1 : 12));
+        if (!defeat) {
+            CHECK(num("a2m_done") == 1);
+            const PlanetIndex at = cm.log().front().planet;
+            pw.sim->notify_space_conflict(at, 0, 1, true);
+            pw.sim->notify_space_conflict(at, 0, 1, false);
+            CHECK(num("fleet_events") == 12);
+        }
+        pw.world->set_global_values(nullptr);
+    }
+}
+
 void test_move_to_fleet_object() {
     ParityWorld pw(false, {"A2mMoveTo"}, frigate_at_p1);
     lua::GlobalValueStore gv;
@@ -3063,6 +3141,7 @@ void test_move_to_fleet_object() {
     CHECK(st.gathered_together && st.detached);
     CHECK(num("a2m_done") == 1.0 && num("a2m_block") == 1.0);
     CHECK(num("a2m_count0") == 2.0 && num("a2m_count1") == 2.0);  // the member left behind is still in the task force
+    CHECK(gv.get("fleet_events").kind != lua::AiGlobalValue::Number);
     CHECK(first_left && !second_left);                            // only the FleetObject moved
     pw.world->set_global_values(nullptr);
 }
@@ -3244,4 +3323,81 @@ void test_fleet_object_reelection() {
         }
         pw.world->set_global_values(nullptr);
     }
+}
+
+// #2269: PlanScriptRuntime::prepare_fresh caps staged VMs per plan (<= 4) and across all plans (<= 32 total),
+// evicting unrequested plans' staged VMs when full; clear_staged() releases all staged VMs.
+void test_plan_runtime_staged_cap() {
+    constexpr uint32_t kNumPlans = 12u;
+    constexpr const char* kMinimalPlan =
+        "function Base_Definitions()\n"
+        "  Category = \"Build_Space_Forces\"\n"
+        "  TaskForce = { { \"MainForce\", \"Frigate = 1\" } }\n"
+        "  ScriptPoolCount = 0\n"
+        "end\n";
+    MemoryFiles files;
+    AiDefinitions defs;
+    defs.add_goals(kSynGoals, "goals.xml");
+    defs.link();
+    std::vector<std::string> plan_files;
+    plan_files.reserve(kNumPlans);
+    for (uint32_t i = 0; i < kNumPlans; ++i) {
+        const std::string path = "Data\\Scripts\\AI\\StagedPlan_" + std::to_string(i) + ".lua";
+        files.add(path, kMinimalPlan);
+        plan_files.push_back(path);
+    }
+
+    objects::GameObjectTypes types;
+    objects::ObjectStore store(objects::ModeKind::Galactic, objects::StoreKind::Primary, types);
+    GameRandom rng(1u, 2u);
+    PlanScriptRuntime::VmSetup setup;
+    setup.host = [&] {
+        lua::LuaHost h;
+        h.store = &store;
+        h.types = &types;
+        h.rng = &rng;
+        h.files = &files;
+        return h;
+    };
+
+    const uint64_t baseline_vms = lua::live_lua_vm_count();
+    PlanScriptRuntime runtime(setup);
+    PlanLibrary library;
+    std::vector<std::string> diag;
+    CHECK(runtime.load(files, plan_files, defs, library, &diag) == kNumPlans);
+    // ScriptPoolCount = 0 -> no pooled VMs, so every live VM owned by runtime is a staged VM.
+    CHECK(lua::live_lua_vm_count() == baseline_vms);
+
+    const ParallelFor pf = serial_for;
+    // Per-plan cap: requesting 8 copies of one plan stages at most 4.
+    const std::vector<uint32_t> eight_of_zero(8u, 0u);
+    runtime.prepare_fresh(eight_of_zero, pf);
+    CHECK(lua::live_lua_vm_count() - baseline_vms == 4u);
+
+    // Fill to the global cap of 32 across plans 0..7 (4 staged each).
+    std::vector<uint32_t> batch1;
+    for (uint32_t p = 1u; p < 8u; ++p)
+        for (uint32_t k = 0u; k < 4u; ++k) batch1.push_back(p);
+    runtime.prepare_fresh(batch1, pf);
+    CHECK(lua::live_lua_vm_count() - baseline_vms == 32u);
+
+    // Staging 4 each for plans 8..11 (16 more) must evict earlier plans' staged VMs so total staged stays <= 32.
+    std::vector<uint32_t> batch2;
+    for (uint32_t p = 8u; p < kNumPlans; ++p)
+        for (uint32_t k = 0u; k < 4u; ++k) batch2.push_back(p);
+    runtime.prepare_fresh(batch2, pf);
+    const uint64_t staged_after_overflow = lua::live_lua_vm_count() - baseline_vms;
+    CHECK(staged_after_overflow == 32u);
+
+    // Acquiring consumes a staged VM cleanly and increments vms_created().
+    const size_t created_before = runtime.vms_created();
+    {
+        std::unique_ptr<lua::LuaVm> vm = runtime.acquire(8u);
+        CHECK(vm != nullptr);
+    }
+    CHECK(runtime.vms_created() == created_before + 1u);
+    CHECK(lua::live_lua_vm_count() - baseline_vms == 31u);
+
+    runtime.clear_staged();
+    CHECK(lua::live_lua_vm_count() == baseline_vms);
 }

@@ -179,6 +179,26 @@ void test_round_trip() {
         MapData sr;
         CHECK(parse_ted(sb, sr) && sr.is_space() && sr.playable.has_outer_box && sr.playable.outer_min[0] == -6000.0f &&
               sr.playable.box_min[0] == -5600.0f);
+        // #2182: the look-at of the saved camera, 0x103's without one; each kind of map reads its own camera chunk.
+        const auto look_x = [](const MapData& d) {
+            MapData back;
+            float at[3] = {-1, -1, -1};
+            CHECK(parse_ted(write_ted(d), back));
+            return back.camera_look_at(at) ? at[0] : -1.0f;
+        };
+        MapData land = make_map(1, 3);
+        for (MapData* d : {&s, &land}) {
+            CHECK(look_x(*d) == -1.0f);
+            d->playable.present = true;
+            d->playable.raw = {mk_f32x3(0x03, {300.0f, 0.0f, 0.0f})};
+            CHECK(look_x(*d) == 300.0f);
+            CameraBlock& own = d == &s ? d->space_camera : d->tactical_camera;
+            CameraBlock& other = d == &s ? d->tactical_camera : d->space_camera;
+            own.present = other.present = true;
+            own.raw = {mk_f32x3(0x02, {200.0f, 0.0f, 0.0f})};
+            other.raw = {mk_f32x3(0x02, {100.0f, 0.0f, 0.0f})};
+            CHECK(look_x(*d) == 200.0f);
+        }
     }
     // Clouds: environment overrides the header.
     const CloudParams cp = effective_clouds(r, &r.environments.environments[0]);
@@ -534,7 +554,7 @@ void test_placements() {
         const ResolvedPlacement& p = r.placements[1];
         CHECK(p.object_index == 2 && p.model_name == "PowerGen.alo" && p.scale == 2.0f);
         CHECK(p.initial_health_fraction == 0.5f && r.placements[0].initial_health_fraction == 1.0f);
-        const auto o = p.transform.transform_point({1, 0, 0});
+        const auto o = p.transform.transform_point({0, -1, 0});  // the nose
         CHECK(approx(o.x, 300.0f + 2.0f * 0.5f, 1e-3f) && approx(o.y, 150.0f + 2.0f * std::sqrt(3.0f) / 2.0f, 1e-3f) &&
               approx(o.z, 12.5f, 1e-4f));
     }
@@ -1530,18 +1550,13 @@ std::string model_of(const alamo::data::GameDatabase& db, const alamo::data::Gam
                      float& scale) {
     for (int depth = 0; rec && depth < 8; ++depth) {
         const auto& el = rec->element;
-        const char* order_land[] = {"Land_Model_Name", "Space_Model_Name", "Galactic_Model_Name"};
-        const char* order_space[] = {"Space_Model_Name", "Land_Model_Name", "Galactic_Model_Name"};
         if (scale == 1.0f) {
             const std::string_view sf = el.child_text("Scale_Factor");
             if (!sf.empty()) scale = std::strtof(std::string(sf).c_str(), nullptr);
             if (!(scale > 0.0f) || !std::isfinite(scale)) scale = 1.0f;
         }
-        const char* const* order = space ? order_space : order_land;
-        for (int i = 0; i < 3; ++i) {
-            const std::string_view v = el.child_text(order[i]);
-            if (!v.empty()) return std::string(v);
-        }
+        const std::string_view v = el.child_text(space ? "Space_Model_Name" : "Land_Model_Name");
+        if (!v.empty()) return std::string(v);
         const std::string_view base = el.child_text("Variant_Of_Existing_Type");
         if (base.empty()) break;
         rec = db.find_game_object(base);
@@ -2065,33 +2080,37 @@ void test_real_data() {
 #endif
 
 int main() {
-    test_chunks();
-    test_bilinear_height();
-    test_round_trip();
-    test_mesh_blend_rules();
-    test_mesh_geometry();
-    test_texcoords();
-    test_water();
-    test_placements();
-    test_hardening();
-    test_fuzz();
-    test_decoration_records();
-    test_decal_geometry();
-    test_decal_atlas_uv();
-    test_blob_geometry();
-    test_track_geometry();
-    test_track_budget();
-    test_decal_budget();
-    test_track_malformed();
-    test_dynamic_track();
-    test_legacy_environments();  // #577
-    test_fow();
+    if (::alamo::test::run_synthetic_part()) {
+        test_chunks();
+        test_bilinear_height();
+        test_round_trip();
+        test_mesh_blend_rules();
+        test_mesh_geometry();
+        test_texcoords();
+        test_water();
+        test_placements();
+        test_hardening();
+        test_fuzz();
+        test_decoration_records();
+        test_decal_geometry();
+        test_decal_atlas_uv();
+        test_blob_geometry();
+        test_track_geometry();
+        test_track_budget();
+        test_decal_budget();
+        test_track_malformed();
+        test_dynamic_track();
+        test_legacy_environments();  // #577
+        test_fow();
+        test_surface_types();  // trn1
+    }
+    if (::alamo::test::run_retail_part()) {
 #if defined(ALAMO_TERRAIN_HAVE_DATA)
-    test_surface_types();  // trn1
-    test_real_data();
+        test_real_data();
 #else
-    std::printf("real data: built without vfs/data/jobs, skipped\n");
+        std::printf("real data: built without vfs/data/jobs, skipped\n");
 #endif
+    }
     if (g_fail) {
         std::printf("%d check(s) FAILED\n", g_fail);
         return 1;

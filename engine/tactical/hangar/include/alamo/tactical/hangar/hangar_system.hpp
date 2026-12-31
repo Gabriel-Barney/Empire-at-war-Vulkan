@@ -52,7 +52,7 @@
 #include <vector>
 
 #include "alamo/core/sim_rng.hpp"
-#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/combat/combat_data.hpp"
 
 namespace alamo {
 class StateHasher;
@@ -63,6 +63,9 @@ class ByteReader;
 
 namespace alamo::tactical::abilities {
 class AbilitySystem;
+}
+namespace alamo::tactical::combat {
+class CombatSystem;
 }
 
 namespace alamo::tactical::hangar {
@@ -99,11 +102,6 @@ struct HangarDesc {
     bool garrison_on_load = false;
 };
 
-// Flattened 0x46 list tokens ("Type", "2", "Type", "1", ...) or "Type, 2" pairs -> entries in list order. `resolve`
-// maps a type name to the host TypeIndex (-1 unknown; the entry is kept).
-SpawnList parse_spawn_list(std::span<const std::string_view> tokens, const std::function<int32_t(std::string_view)>& resolve);
-// "Type, 2" or "Type 2" (one pair) -> true.
-bool parse_type_count(std::string_view text, std::string& type, int32_t& count);
 // Tech slot (§2.1): the highest N <= tech whose list is not empty; -1 when none (tech > 5 gives none).
 int32_t tech_slot(const std::array<SpawnList, kTechSlots>& lists, int32_t tech);
 
@@ -155,7 +153,6 @@ struct HangarHost {
                                                                    // owner's faction lacks Benefits_From_Corruption)
     std::function<bool(ObjectId carrier)> in_hyperspace;           // §2.4 item 3; unset false
     std::function<bool(int32_t type)> planet_restricted;           // §2.4 item 7; unset false
-    std::function<bool(int32_t a, int32_t b)> allied;              // unset: a == b || !combat.is_enemy(a, b)
     // §2.4 item 8 / §2.5: the first type of `player`'s pending space-delivery list (-1 empty); `pop` removes it.
     // Unset: always empty.
     std::function<int32_t(int32_t player, bool pop)> pending_delivery;
@@ -303,7 +300,7 @@ private:
     void land_close(Carrier& c, uint32_t frame);
     void garrison_on_load(Carrier& c, uint32_t frame, SimRng& rng);
     uint32_t delay_frame(const Carrier& c, uint32_t frame) const;  // int(now + FPS x delay), float sum
-    bool allied(int32_t a, int32_t b) const;
+    bool not_enemy(int32_t a, int32_t b) const;
     bool has_deploy_squad(const Carrier& c) const;
     bool defend_on(const Carrier& c) const;
 

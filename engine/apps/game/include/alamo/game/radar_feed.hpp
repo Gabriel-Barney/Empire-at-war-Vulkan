@@ -163,7 +163,8 @@ struct BattleRadar {
     RadarFeed feed;
     std::vector<ui::RadarField> fields;
     std::vector<uint8_t> terrain;  // land passability, RGBA, row 0 = south
-    bool fields_built = false, fields_dirty = false, terrain_built = false;
+    bool fields_built = false, terrain_built = false;
+    uint32_t fields_size = 0;  // the painted field layer's size, 0 = not painted yet
     bool painted = false;
 
     bool take_update(bool have_fog, uint64_t uploads);
@@ -180,10 +181,14 @@ struct RadarDisplay {
 
     void paint(BattleRadar& radar, ui::RadarFieldPaint box, std::span<const uint8_t> visibility,
                uint32_t width, uint32_t height, bool space);
-    const ui::RadarImage* picture(const BattleRadar& radar) const { return radar.painted ? &image_ : nullptr; }
+    // The field layer at the radar's size on screen (#2247); painted again only when that size changes.
+    void paint_fields(BattleRadar& radar, ui::RadarFieldPaint box, uint32_t size);
+    ui::RadarPictures pictures(const BattleRadar& radar) const {
+        return {radar.painted ? &image_ : nullptr, radar.fields_size ? &fields_ : nullptr};
+    }
 
 private:
-    ui::RadarImage image_;
+    ui::RadarImage image_, fields_;
 };
 
 }  // namespace alamo::game

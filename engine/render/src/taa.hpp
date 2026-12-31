@@ -32,6 +32,7 @@
 #include "alamo/render/renderer.hpp"
 #include "alamo/render/taa.hpp"
 #include "alamo/rhi/rhi.hpp"
+#include "frame_graph.hpp"
 
 namespace alamo::render {
 
@@ -87,9 +88,10 @@ public:
     // Velocity pass + resolve + sharpen into `scene` (colour in any tracked state, depth sampled). `hot_set0` is the build's
     // set 0 (the movers' DrawData / bones). False (scene untouched, history invalid) when a target / descriptor / pipeline
     // is missing.
-    // `reactive`: the hook that draws the reactive mask (null: the mask stays cleared); `view` the frame's (jittered) camera.
-    bool resolve(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, float sharpen, float weight,
-                 VkDescriptorSet hot_set0, SceneHook* reactive = nullptr, const ViewMatrices* view = nullptr);
+    // `pass`: its step in the frame plan. `reactive`: the hook that draws the reactive mask (null: the mask stays cleared);
+    // `view` the frame's (jittered) camera.
+    bool resolve(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, const graph::Pass& pass, float sharpen,
+                 float weight, VkDescriptorSet hot_set0, SceneHook* reactive = nullptr, const ViewMatrices* view = nullptr);
     bool history_reset() const { return reset_now_; }  // this frame took the current colour only
     uint32_t last_movers() const { return last_movers_; }  // movers the last resolve drew
     uint32_t last_reactive_draws() const { return last_reactive_; }  // #1374 draws the last reactive mask took

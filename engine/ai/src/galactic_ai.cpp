@@ -38,8 +38,8 @@ GalacticAiWorld::GalacticAiWorld(gal::GalacticSim& sim, objects::ObjectStore& st
         return h;
     };
     setup.prepare = [&w](lua::LuaVm& vm) {
-        if (w.story_table) lua::attach_story_table(vm, w.story_table);  // storyb t10
-        if (w.story_model) lua::attach_story(vm, w.story_model);
+        if (w.story.table) lua::attach_story_table(vm, w.story.table);  // storyb t10
+        if (w.story.model) lua::attach_story(vm, w.story.model);
         lua::attach_player_world(vm, &w.world);
         lua::attach_ai_host(vm, &w, -1);
         lua::attach_markup_host(vm, &w);
@@ -257,6 +257,9 @@ void GalacticAiWorld::Impl::install_sim_hooks() {
     w.sim.set_production_service_hook([token, self](PlanetIndex p) {
         if (!token.expired()) self->market_planet(p);
     });
+    w.sim.set_space_conflict_hook([token, self](PlanetIndex p, int32_t attacker, int32_t defender, bool begin) {
+        if (!token.expired()) self->on_space_conflict(p, attacker, defender, begin);
+    });
     w.sim.set_retreat_hook([token, self](ObjectHandle sender) {
         if (!token.expired()) self->on_retreat(sender);
     });
@@ -464,9 +467,8 @@ double GalacticAiWorld::survival_ratio(int32_t player, uint32_t type) const {
     return p ? p->ctx.learning.survival_ratio(impl_->survival_key(type)) : 1.0;
 }
 
-void GalacticAiWorld::attach_story(lua::StoryTable* table, lua::StoryModel* model) {
-    impl_->story_table = table;
-    impl_->story_model = model;
+void GalacticAiWorld::attach_story(lua::StoryTable* table, lua::StoryModel* model, lua::ObjectBridge* objects) {
+    impl_->story = {table, model, objects};
     if (impl_->runtime) impl_->runtime->clear_staged();
 }
 

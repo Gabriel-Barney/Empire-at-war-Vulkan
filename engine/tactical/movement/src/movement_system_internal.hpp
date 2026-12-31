@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <numeric>
 
 #include "alamo/core/dmath.hpp"
 #include "alamo/tactical/movement/corridor.hpp"  // passability_ray (the conform cut)
@@ -24,11 +25,6 @@ float slowdown_for_layer(const MovementConstants& k, uint32_t layer);
 uint8_t record_weight(CollisionKind k);
 bool record_finished(const std::vector<V2>& pts, uint32_t& next, V2 pos);
 bool infantry_class(int32_t k);
-
-void hash_f3(StateHasher& h, F3 v);
-void hash_att(StateHasher& h, FAttitude o);
-void hash_cell(StateHasher& h, FighterCell c);
-void hash_target(StateHasher& h, const FighterTarget& t);
 
 }  // namespace bo3split
 using namespace bo3split;

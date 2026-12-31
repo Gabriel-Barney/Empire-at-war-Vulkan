@@ -135,7 +135,7 @@ class Counter:
 
 
 def annotate(api: list[dict], counter: Counter) -> dict:
-    """Sets every entry's `returns` (and `returns_note` when unknown); the tally of counts."""
+    """Set each entry's return count and explain unknown counts or results supplied by overrides."""
     tally: dict = {}
     for e in api:
         e.pop("returns_note", None)
@@ -143,6 +143,14 @@ def annotate(api: list[dict], counter: Counter) -> dict:
             n, why = None, "no implementing function recovered" + (f" ({e['impl_note']})" if e.get("impl_note") else "")
         else:
             n, why = counter.count(f"{IMAGE_BASE + int(e['impl_rva'], 16):x}")
+            # Withdraw_Units (#1881): both overrides reuse lVar4 for the player lookup before replacing
+            # it with the result table. The counter follows both assignments and cannot separate them.
+            if e["impl_rva"] == "0x5fdd50" and e.get("overrides") == {
+                "LandTaskForceClass": "0x6ec2b0", "SpaceTaskForceClass": "0x6e77e0"
+            }:
+                n = 1
+                e["returns_note"] = ("Base 0x5fdd50 returns nothing. Land 0x6ec2b0 and space 0x6e77e0 each "
+                                     "push one boolean, true on a retreat request and false on refusal.")
         e["returns"] = n
         if n is None:
             e["returns_note"] = why
@@ -275,6 +283,9 @@ def selftest() -> int:
     assert annotate(api, c) == {3: 1, None: 1}
     assert api[0]["returns"] == 3 and "returns_note" not in api[0]
     assert api[1]["returns"] is None and api[1]["returns_note"] == "no implementing function recovered (no call slot)"
+    # Withdraw_Units: a base method returns nothing, but the tactical overrides return a boolean.
+    virtual = [{"impl_rva": "0x5fdd50", "overrides": {"SpaceTaskForceClass": "0x6e77e0", "LandTaskForceClass": "0x6ec2b0"}}]
+    assert annotate(virtual, c) == {1: 1} and "boolean" in virtual[0]["returns_note"]
     print("gen_retail_returns selftest: OK")
     return 0
 

@@ -6,17 +6,12 @@ public:  // #817 BattleAi host interface
     // #1239: the map's secondary structure, retail DAT_140b30570 (map load 0x2b0a20 [H]): the type of the last
     // Map_Load_Spawn_Table pick (FoC: the Random_Secondary_Structure_* markers, or Bonus_Spawn_Point); kNone = none.
     objects::TypeIndex map_secondary_type() const { return bt_.secondary_type; }
-    // #414: consumes UnitAI data-pack stamps drawn at vf7 Attach during bt_map_load so BattleAi::fill reuses them
-    // without drawing a second time.
-    using MapUnitAiStamps = BattleMapState::MapUnitAiStamps;
-    std::optional<MapUnitAiStamps> take_unit_ai_stamps(objects::ObjectId id);
+    // #414: transfer the stamps drawn during map load to the AI before a battle-entry save.
+    std::vector<BattleMapState::MapUnitAiStamps> take_unit_ai_stamps() {
+        return std::exchange(map_state_.map_unit_ai_stamps, {});
+    }
 private:
     bool campaign_space() const { return space_ && !cfg_.skirmish && !cfg_.map_battle; }
-    // Campaign fleets use the entry marker's +X arrow (0x2a1eb0, 0x42c1c0).
-    // MapMarker::facing follows the placed model's -Y nose.
-    Vec3 entry_facing(Vec3 facing) const {
-        return campaign_space() ? Vec3{-facing.y, facing.x, 0.0f} : facing;
-    }
     void bt_map_prepass();                                  // setup: base-level filter + discard rule, map types -> tables
     void bt_map_load(TacticalMode& mode, SimRng& rng);      // setup: spawn the kept placements (spawn-table draws)
     void bt_spawn_team_swaps(TacticalMode& mode, SimRng& rng);  // #414: skirmish team-marker pads after pick_environment / mv_adopt (vf9, no TTM stamps)
@@ -29,9 +24,14 @@ private:
     bool bt_owner_valid(int32_t owner) const;
     bool bt_owner_neutral(int32_t owner) const;  // owner's faction Is_Neutral
     // S7 t30 (TACTICAL_COMBAT §2.10): the start value of the relation table entry (row p, column q): 0 friendly, 1 enemy,
-    // 2 neutral. Skirmish (cfg_.skirmish) or campaign rules; the combat matrix's enemy flag = (value == 1).
+    // 2 neutral. Skirmish (cfg_.skirmish) or campaign rules.
+    uint8_t bt_start_relation(int32_t p, int32_t q) const;
 public:  // #817 BattleAi host interface
-    int32_t bt_relation(int32_t p, int32_t q) const;
+    int32_t bt_relation(int32_t p, int32_t q) const;  // the table's entry now (CombatSystem::relation holds it)
+    // #1841: Lua Make_Ally / Make_Enemy during the battle (0x288800 [H] writes one entry, player p's own row).
+    // [port] A ship drops a target that is no longer an enemy. Retail's target test 0x567c50 and Fire_At 0x3825b0 do not
+    // read the table: there the ship keeps shooting at the target it has, and the shots only hit enemies.
+    void set_relation(int32_t p, int32_t q, galactic::Relation r);
     bool bt_allied(int32_t p, int32_t q) const { return bt_relation(p, q) == 0; }  // 0x39a230 / 0x39a2c0 (AI_TACTICAL §7.5.1)
 private:
     // q6 t19 rule 0x42e400 per object (alive + Influences_Capture_Point tested by the caller): no BASE_SHIELD, no
@@ -60,7 +60,7 @@ private:
     void bt_skirmish_pad_sell(const objects::ObjectStore& st);  // Pad_Sell at a start without pre-build
     void bt_skirmish_base(TacticalMode& mode);        // t50 / skai t08 setup: the land skirmish's pre-built base (every slot pad
                                                       // whose type respects the pre-build option)
-    // t50 setup: skirmish start positions from the slot's map markers (on land the last matching marker); s78n t20:
+    // t50 setup: skirmish start positions from the slot's map markers (the last match in map order); s78n t20:
     // returns bit `side` set for each side whose spawn-point marker was found (that side's anchor and facing then come from
     // the marker only).
     uint8_t bt_skirmish_anchors();

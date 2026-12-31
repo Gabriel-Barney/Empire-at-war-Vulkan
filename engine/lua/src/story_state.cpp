@@ -127,8 +127,8 @@ void hash_param(StateHasher& h, const StoryParam& p) {
     h.i32(-1);  // constant: the removed id field (hash unchanged)
 }
 
-constexpr uint32_t kSaveVersion = 3;  // 2: + Story_Dialog of a Lua-edited event (Set_Dialog); 3: + blip
-                                       // position; only the current version loads
+constexpr uint32_t kSaveVersion = 4;  // 4 (#2269): + fired_dropped_ for bounded fired_ window; 3: + blip
+                                       // position; 2: + Story_Dialog of a Lua-edited event (Set_Dialog); only the current version loads
 // limit: guard save decode: counts / string lengths, refuses
 constexpr uint32_t kSaveMaxCount = 1u << 24;  // sanity bound for counts / string lengths
 
@@ -306,10 +306,9 @@ void visit_tables(Ar& a, const std::map<std::string, int32_t>& flags, const std:
     }
 }
 
-// The fired log, last in both: its count in the CRC, the records saved only.
+// The fired log entries (saved only; total count is hashed by StoryModel::hash).
 template <class Ar>
-void visit_fired(Ar& a, const std::vector<StoryFired>& fired) {
-    a.count(fired.size());
+void visit_fired_entries(Ar& a, const std::vector<StoryFired>& fired) {
     for (const StoryFired& f : fired) {
         a.u32(f.sequence, In::Save);
         a.u32(f.frame, In::Save);
@@ -351,7 +350,7 @@ void StoryModel::hash(StateHasher& h) const {
         h.u32(static_cast<uint32_t>(plot.pending_script_triggers.size()));
     }
     story_records::visit_tables(a, *flags_, objectives_, blips_, highlights_, ai_flags_);
-    story_records::visit_fired(a, fired_);
+    h.u32(fired_dropped_ + static_cast<uint32_t>(fired_.size()));
 }
 
 void StoryModel::write(ByteWriter& w) const {
@@ -382,7 +381,9 @@ void StoryModel::write(ByteWriter& w) const {
         }
         put_strs(w, plot.pending_script_triggers);
     }
-    story_records::visit_fired(a, fired_);
+    w.u32(fired_dropped_);
+    w.u32(static_cast<uint32_t>(fired_.size()));
+    story_records::visit_fired_entries(a, fired_);
 }
 
 bool StoryModel::read(ByteReader& r) {
@@ -475,6 +476,7 @@ bool StoryModel::read(ByteReader& r) {
         if (!get_strs(r, plot.pending_script_triggers)) return false;
         plot.ai_notif_dirty = true;
     }
+    const uint32_t fired_dropped = r.u32();
     std::vector<StoryFired> fired;
     if (!get_count(r, n)) return false;
     for (uint32_t i = 0; i < n; ++i) {
@@ -500,6 +502,7 @@ bool StoryModel::read(ByteReader& r) {
     ai_flags_ = std::move(ai_flags);
     plots_ = std::move(plots);
     fired_ = std::move(fired);
+    fired_dropped_ = fired_dropped;
     // GALACTIC_DIALOGS §2.8: the holocron's load reader loads the dialog scripts again; the plot load already asked for the
     // XML names, so only the Lua-set ones (Set_Dialog) are asked for here.
     for (const StoryPlot& plot : plots_)
@@ -514,6 +517,7 @@ uint64_t StoryHolocron::add(StoryHolocronEntry e) {
     e.id = next_id_++;
     const uint64_t id = e.id;
     entries_.insert(entries_.begin(), std::move(e));  // newest first, no de-duplication
+    last_add_frame_ = entries_.front().frame;  // 0x47ded0, independent of Story_Dialog_Popup
     return id;
 }
 
@@ -564,17 +568,19 @@ void StoryHolocron::clear() {
     entries_.clear();
     log_.clear();
     next_id_ = 1;
+    last_add_frame_ = 0;
 }
 
 namespace {
-constexpr uint32_t kHolocronVersion = 1;
+constexpr uint32_t kHolocronVersion = 2;  // #2521: last addition frame
 }  // namespace
 
-// Layout: u32 version, u64 next id, u32 count, per record (list order, newest first): id, dialog, var, tag, chapter, frame,
+// Layout: u32 version, u64 next id, u32 last add frame, u32 count, per record (newest first): id, dialog, var, tag, chapter, frame,
 // flags (completed, read, auto-tag), the reference (i32 set number, -1 = none; plot, event) and, without one, the lines.
 void StoryHolocron::write(ByteWriter& w, const std::function<int32_t(const StoryModel*)>& set_of) const {
     w.u32(kHolocronVersion);
     w.u64(next_id_);
+    w.u32(last_add_frame_);
     w.u32(static_cast<uint32_t>(entries_.size()));
     for (const StoryHolocronEntry& e : entries_) {
         w.u64(e.id);
@@ -595,8 +601,10 @@ void StoryHolocron::write(ByteWriter& w, const std::function<int32_t(const Story
 }
 
 bool StoryHolocron::read(ByteReader& r) {
-    if (r.u32() != kHolocronVersion || !r.ok()) return false;
+    const uint32_t version = r.u32();
+    if (!r.ok() || !save_version_current("story (StoryHolocron)", version, {kHolocronVersion})) return false;
     const uint64_t next = r.u64();
+    const uint32_t last_add_frame = r.u32();
     uint32_t n = 0;
     if (!get_count(r, n)) return false;
     std::vector<StoryHolocronEntry> entries(n);
@@ -617,6 +625,7 @@ bool StoryHolocron::read(ByteReader& r) {
     entries_ = std::move(entries);
     log_.clear();
     next_id_ = next;
+    last_add_frame_ = last_add_frame;
     return true;
 }
 

@@ -53,10 +53,12 @@ bool read_plot_set(ByteReader& r, SetIn& s) {
 void StorySession::hash(StateHasher& h) const {
     h.u32(static_cast<uint32_t>(sets_.size()));
     for (const auto& s : sets_) hash_plot_set(h, *s);
-    h.u32(static_cast<uint32_t>(triggers_.size()));
-#if defined(ALAMO_LUA_PLAYERS)
+    h.u32(triggers_.total());
+    if (const auto* goals = holocron(); goals && (goals->size() || goals->last_add_frame())) {
+        h.u32(static_cast<uint32_t>(goals->size()));
+        h.u32(goals->last_add_frame());
+    }
     lua_->players.hash(h);
-#endif
     lua_->bridge.hash(h);
     // Wave 2a: only while a tactical plot set is attached (runs without one hash exactly as before).
     if (tactical_ && tactical_->set) {
@@ -91,7 +93,7 @@ namespace {
 
 // 2 (stage 2): + the attached tactical story; 3: + the holocron list (GALACTIC_DIALOGS §2.8). Only the current version
 // loads (docs/DECISIONS.md "Save versions: only the current one until 1.0").
-constexpr uint32_t kStorySaveVersion = 11;  // 11 (#1214): the tactical set's sandbox plot name after the sandbox spawner
+constexpr uint32_t kStorySaveVersion = 13;  // 13 (#2269): triggers_.dropped and lua_messages_.dropped for bounded log windows; 12 (#2179): the tactical set's list of plots files at the end; 11 (#1214): the tactical set's sandbox plot name after the sandbox spawner
 // objectives; 10 (#330): a trigger with no galactic event writes kNoEventKind, not
 // GalacticEventKind::Count (a version 9 save holds the Count of its day, the value of SpecialPresented now); 9: the tactical story's sandbox spawner objectives after its bridge; 8 (mcx6 review): each definition edit's tactical flag, the RANDOM_STORY stream after the edits; 7: the battle snapshot without its CategoryMask list / base flag, + the orbit record's Ship_Class lists after the STY1 block; 6 (mcx6): + the definition edits after the clock, the mcx6 story gates at the end of the STY1 block; 5: + the DISABLE_RETREAT switches at the end of the STY1 block; 4 (STY1 lane B): + the story rule gates / tutorial state / reinforcement switches
 // "story.lua" (write_scripts): 1 galactic sets, 2 + the tactical set, 3 = 2 (it followed kStorySaveVersion), 4:
@@ -205,7 +207,8 @@ void StorySession::write(ByteWriter& w) const {
     // Plot sets: identity (checked on read), poll state, fired-log cursor, the StoryModel.
     w.u32(static_cast<uint32_t>(sets_.size()));
     for (const auto& sp : sets_) write_plot_set(w, *sp);
-    write_triggers(w, triggers_);
+    w.u32(triggers_.dropped);
+    write_triggers(w, triggers_.entries);
     write_triggers(w, pending_host_);
     write_triggers(w, pending_ui_);
     w.u32(static_cast<uint32_t>(destroyed_seen_.size()));
@@ -239,7 +242,8 @@ void StorySession::write(ByteWriter& w) const {
         w.str(e.plot).str(e.event).str(e.type).str(e.params).str(e.reward).str(e.via);
     }
     write_strings(w, lines_);
-    write_strings(w, lua_messages_);
+    w.u64(lua_messages_.dropped);
+    write_strings(w, lua_messages_.entries);
     // v3: the holocron list; a record names its event's plot set by number (galactic sets, then the tactical one).
     w.boolean(holocron() != nullptr);
     if (const lua::StoryHolocron* h = holocron())
@@ -261,7 +265,7 @@ void StorySession::write(ByteWriter& w) const {
     w.boolean(tactical_ != nullptr);
     if (!tactical_) return;
     const Tactical& t = *tactical_;
-    w.u64(t.start_frame).f64(t.spf);
+    w.u64(t.start_frame).u32(t.start_particle_seq).f64(t.spf);
     w.boolean(t.set != nullptr);
     if (t.set) write_plot_set(w, *t.set);
     w.u32(static_cast<uint32_t>(t.pending.size()));
@@ -278,6 +282,9 @@ void StorySession::write(ByteWriter& w) const {
     for (size_t i = 0; i < t.sandbox_types.size(); ++i)
         w.u32(static_cast<uint32_t>(t.sandbox_types[i])).u8(i < t.sandbox_paid.size() ? t.sandbox_paid[i] : uint8_t{0});
     w.str(t.set ? t.set->sandbox_plot : std::string());  // v11 (#1214): the tactical set's sandbox plot
+    const std::span<const TacticalPlots> files = tactical_plots();  // v12 (#2179)
+    w.u32(static_cast<uint32_t>(files.size()));
+    for (const TacticalPlots& f : files) w.i32(f.player).str(f.file);
 }
 
 bool StorySession::read(ByteReader& r) {
@@ -350,6 +357,7 @@ bool StorySession::read(ByteReader& r) {
             in.script_count != s.scripts.size())
             return false;
     }
+    const uint32_t triggers_dropped = r.u32();
     std::vector<StoryTrigger> triggers, pending_host, pending_ui;
     if (!read_triggers(r, triggers) || !read_triggers(r, pending_host) || !read_triggers(r, pending_ui)) return false;
     std::vector<uint8_t> destroyed_seen(read_count(r));
@@ -396,7 +404,9 @@ bool StorySession::read(ByteReader& r) {
         e.reward = r.str();
         e.via = r.str();
     }
-    if (!read_strings(r, lines) || !read_strings(r, lua_messages) || !r.ok()) return false;
+    if (!read_strings(r, lines)) return false;
+    const uint64_t lua_messages_dropped = r.u64();
+    if (!read_strings(r, lua_messages) || !r.ok()) return false;
     const bool has_holocron = r.boolean();
     std::span<const uint8_t> holocron_bytes;
     if (has_holocron) holocron_bytes = r.raw(r.u32());
@@ -411,6 +421,7 @@ bool StorySession::read(ByteReader& r) {
     // The attached tactical story (stage 2; see the header for the two load passes).
     bool has_set = false, has_own = false;
     uint64_t tac_start = 0;
+    uint32_t tac_start_particle_seq = 0;
     double tac_spf = 0.0;
     TacticalResume tac_id;
     SetIn tac_set;
@@ -419,6 +430,7 @@ bool StorySession::read(ByteReader& r) {
     const bool has_tac = r.boolean();
     if (has_tac) {
         tac_start = r.u64();
+        tac_start_particle_seq = r.u32();
         tac_spf = r.f64();
         has_set = r.boolean();
         if (has_set) {
@@ -426,10 +438,9 @@ bool StorySession::read(ByteReader& r) {
             if (!read_plot_set(r, tac_set)) return false;
             tac_id.player = tac_set.player;
             tac_id.number = tac_set.number;
-            tac_id.file = tac_set.file;
             if (tactical_) {  // pass 2: the rebuilt battle's tactical set must be the saved one
                 const Set* s = tactical_->set.get();
-                if (!s || s->player != tac_id.player || s->number != tac_id.number || s->file != tac_id.file ||
+                if (!s || s->player != tac_id.player || s->number != tac_id.number ||
                     static_cast<int64_t>(tac_set.plot_count) != static_cast<int64_t>(s->model.plot_count()) + tac_delta ||
                     tac_set.script_count != s->scripts.size())
                     return false;
@@ -462,11 +473,17 @@ bool StorySession::read(ByteReader& r) {
             tac_id.sandbox_paid.push_back(r.u8());
         }
         tac_id.sandbox_plot = r.str();  // v11 (#1214)
+        tac_id.files.resize(read_count(r));  // v12 (#2179)
+        for (TacticalPlots& f : tac_id.files) {
+            f.player = r.i32();
+            f.file = r.str();
+        }
     }
     if (!r.ok() || !r.done()) return false;
     if (tactical_ && (!has_tac || has_set != (tactical_->set != nullptr) || has_own != (tactical_->own_bridge != nullptr)))
         return false;  // a battle the save does not have, or another tactical story
-    if (tactical_ && tactical_->set && tactical_->set->sandbox_plot != tac_id.sandbox_plot) return false;  // pass 2 (#1214)
+    if (tactical_ && tactical_->set && (tactical_->set->sandbox_plot != tac_id.sandbox_plot || tactical_->set->files != tac_id.files))
+        return false;  // pass 2 (#1214, #2179)
     // every check passed - the session's definition edits become the save's (the differing ones undone newest first,
     // then the save's applied in order), before the models read their state.
     {
@@ -493,12 +510,12 @@ bool StorySession::read(ByteReader& r) {
         Set& s = *sets_[i];
         ByteReader mr(sets[i].model);
         if (!s.model.read(mr) || !mr.ok() || !mr.done()) return false;
-        if (sets[i].fired_seen > s.model.fired().size()) return false;
+        if (sets[i].fired_seen > s.model.fired_total()) return false;
     }
     if (tactical_ && has_set) {
         Set& s = *tactical_->set;
         ByteReader mr(tac_set.model);
-        if (!s.model.read(mr) || !mr.ok() || !mr.done() || tac_set.fired_seen > s.model.fired().size()) return false;
+        if (!s.model.read(mr) || !mr.ok() || !mr.done() || tac_set.fired_seen > s.model.fired_total()) return false;
     }
     // The holocron after the models, then its references re-linked to the loaded plot sets (the
     // tactical one only in pass 2, when the battle is rebuilt).
@@ -518,6 +535,7 @@ bool StorySession::read(ByteReader& r) {
     }
     if (tactical_) {
         tactical_->start_frame = tac_start;
+        tactical_->start_particle_seq = tac_start_particle_seq;
         tactical_->spf = tac_spf;
         tactical_->pending = std::move(pending);
         tactical_->sandbox = tac_id.sandbox;  // mcx4 t09
@@ -546,7 +564,8 @@ bool StorySession::read(ByteReader& r) {
     }
     frame_ = frame;
     seconds_ = seconds;
-    triggers_ = std::move(triggers);
+    triggers_.dropped = triggers_dropped;
+    triggers_.entries = std::move(triggers);
     pending_host_ = std::move(pending_host);
     pending_ui_ = std::move(pending_ui);
     destroyed_seen_ = std::move(destroyed_seen);
@@ -571,7 +590,8 @@ bool StorySession::read(ByteReader& r) {
     tactical_headers_ = std::move(tactical_headers);
     log_ = std::move(log);
     lines_ = std::move(lines);
-    lua_messages_ = std::move(lua_messages);
+    lua_messages_.dropped = lua_messages_dropped;
+    lua_messages_.entries = std::move(lua_messages);
     return true;
 }
 
@@ -677,19 +697,11 @@ void StorySession::write_bridge(ByteWriter& w) const { write_system(lua_->bridge
 bool StorySession::read_bridge(ByteReader& r) { return read_system(lua_->bridge, r); }
 
 void StorySession::write_players(ByteWriter& w) const {
-#if defined(ALAMO_LUA_PLAYERS)
     write_system(lua_->players, w);
-#else
-    (void)w;  // no players family: nothing to save
-#endif
 }
 
 bool StorySession::read_players(ByteReader& r) {
-#if defined(ALAMO_LUA_PLAYERS)
     return read_system(lua_->players, r);
-#else
-    return r.done();
-#endif
 }
 
 void StorySession::write_presentation(ByteWriter& w) const { write_system(lua_->presentation, w); }  // N1 stage 2

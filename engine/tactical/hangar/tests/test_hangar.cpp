@@ -31,6 +31,8 @@
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/vfs/vfs.hpp"
 #endif
 
@@ -160,19 +162,7 @@ HangarDesc one_entry_desc(int32_t count, int32_t reserve, float delay) {
     return d;
 }
 
-void test_parse() {
-    std::string t;
-    int32_t n = 0;
-    CHECK(parse_type_count(" TIE_Fighter_Squadron, 2 ", t, n) && t == "TIE_Fighter_Squadron" && n == 2);
-    CHECK(parse_type_count("Y-Wing_Squadron,-1", t, n) && t == "Y-Wing_Squadron" && n == -1);
-    CHECK(!parse_type_count("Nothing", t, n) && !parse_type_count("A, x", t, n));
-    const std::vector<std::string_view> st = {"TIE_Interceptor_Squadron, 2", "TIE_Bomber_Squadron", "1", "Unknown_Squadron, 3"};
-    const SpawnList l = parse_spawn_list(st, [](std::string_view s) -> int32_t {
-        if (s == "TIE_Interceptor_Squadron") return 1;
-        if (s == "TIE_Bomber_Squadron") return 2;
-        return -1;
-    });
-    CHECK(l.size() == 3 && l[0].type == 1 && l[0].count == 2 && l[1].type == 2 && l[1].count == 1 && l[2].type == -1);
+void test_tech_slot() {
     // Tech slot: the highest N <= tech with entries; tech > 5 none.
     std::array<SpawnList, kTechSlots> lists;
     lists[0] = {SpawnEntry{1, 1}};
@@ -399,7 +389,8 @@ void test_tech_community_pending() {
         w.make({st, empty}, {PlayerInfo{}, PlayerInfo{}, PlayerInfo{}});
         std::vector<int32_t> pending2 = {kTypeB};
         HangarHost h;
-        h.allied = [](int32_t a, int32_t b) { return a == b || (a == 0 && b == 2) || (a == 2 && b == 0); };
+        w.sys->set_enemy(0, 2, false);
+        w.sys->set_enemy(2, 0, false);
         h.pending_delivery = [&](int32_t p, bool pop) -> int32_t {
             if (p != 2 || pending2.empty()) return -1;
             const int32_t t = pending2.front();
@@ -1208,15 +1199,15 @@ void test_foc_data() {
     };
     auto hangar_of = [&](objects::TypeIndex t) {
         HangarDesc d;
-        const auto resolve = [&](std::string_view n) -> int32_t {
-            const objects::TypeIndex x = types.resolve_name(n);
-            return x == objects::kNone ? -1 : unit_of(x);
+        const auto list = [&](const objects::ListTag& tag) {
+            SpawnList out;
+            for (const objects::TypeCount& e : types.get_type_counts(t, tag, objects::CountRule::Signed))
+                out.push_back({e.type == objects::kNone ? -1 : unit_of(e.type), e.count});
+            return out;
         };
         for (uint32_t n = 0; n < kTechSlots; ++n) {
-            const std::string sn = "Starting_Spawned_Units_Tech_" + std::to_string(n);
-            const std::string rn = "Reserve_Spawned_Units_Tech_" + std::to_string(n);
-            d.starting[n] = parse_spawn_list(types.get_list(t, sn), resolve);
-            d.reserve[n] = parse_spawn_list(types.get_list(t, rn), resolve);
+            d.starting[n] = list(objects::tags::Starting_Spawned_Units[n]);
+            d.reserve[n] = list(objects::tags::Reserve_Spawned_Units[n]);
         }
         d.delay_seconds = types.get_float(t, "Spawned_Squadron_Delay_Seconds");
         d.name = std::string(db.types().name[t]);
@@ -1870,29 +1861,33 @@ void test_land_structures() {
 }
 
 int main() {
-    test_parse();
-    test_land_structures();  // r3g t03
-    test_launch_sequence();
-    test_losses();
-    test_gates_and_bays();
-    test_deploy_squad();
-    test_tech_community_pending();
-    test_carrier_death();
-    test_engine_loops();
-    test_engine_loops_zero_idle_speed();
-    test_holster_weapon();  // cu8g t01
-    test_saber_throw();     // cu8g t01
-    test_determinism();
-    test_station_upgrade_abilities();
-    test_contents_production();
-    test_hangar_save();  // N1 stage 2
-    test_contents_production_loops_save();
-    test_upgrade_real_play();
+    if (::alamo::test::run_synthetic_part()) {
+        test_tech_slot();
+        test_land_structures();  // r3g t03
+        test_launch_sequence();
+        test_losses();
+        test_gates_and_bays();
+        test_deploy_squad();
+        test_tech_community_pending();
+        test_carrier_death();
+        test_engine_loops();
+        test_engine_loops_zero_idle_speed();
+        test_holster_weapon();  // cu8g t01
+        test_saber_throw();     // cu8g t01
+        test_determinism();
+        test_station_upgrade_abilities();
+        test_contents_production();
+        test_hangar_save();  // N1 stage 2
+        test_contents_production_loops_save();
+        test_upgrade_real_play();
+    }
+    if (::alamo::test::run_retail_part()) {
 #ifdef ALAMO_HANGAR_TESTS_HAVE_DATA
-    test_foc_data();
+        test_foc_data();
 #else
-    std::printf("foc data: skipped (no vfs / objects in this build)\n");
+        std::printf("foc data: skipped (no vfs / objects in this build)\n");
 #endif
+    }
     if (g_fail) {
         std::printf("%d check(s) FAILED\n", g_fail);
         return 1;

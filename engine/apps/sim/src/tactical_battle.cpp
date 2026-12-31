@@ -1,5 +1,13 @@
+#include "battle_hooks.hpp"
 #include "tactical_battle_internal.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/conflicts.hpp"
+#include "alamo/galactic/galactic_rules.hpp"
+#include "alamo/sim/battle_tables.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/hangar/hangar_system.hpp"
 
 namespace alamo::sim {
 
@@ -71,6 +79,7 @@ TacticalBattle::TacticalBattle(const BattleCatalog& catalog, const galactic::Gal
         Participant p;
         p.galactic = gs.find(c.galactic);
         p.type = c.type;
+        p.released = true;
         spawn_sources.push_back(p);
     }
     for (const Participant& p : spawn_sources) {
@@ -196,7 +205,7 @@ void TacticalBattle::collect_preload_types(size_t first_used, size_t first_proj,
             }
         }
         if (d < tables_state_.data->units.size()) {
-            const BattleTables::UnitVisuals& uv = tables_state_.data->units[d];
+            const UnitVisuals& uv = tables_state_.data->units[d];
             for (const int32_t x : uv.hit) add_i32(x);
             for (const int32_t x : uv.shield_hit) add_i32(x);
             for (const int32_t x : uv.death_explosions) add_i32(x);
@@ -210,7 +219,7 @@ void TacticalBattle::collect_preload_types(size_t first_used, size_t first_proj,
         }
     }
     for (size_t pi = first_proj; pi < tables_state_.data->projectiles.size(); ++pi) {
-        const BattleTables::ProjectileVisuals& pv = tables_state_.data->projectiles[pi];
+        const ProjectileVisuals& pv = tables_state_.data->projectiles[pi];
         add_i32(pv.detonation);
         add_i32(pv.armor_reduced);
         add_i32(pv.absorbed);
@@ -250,6 +259,20 @@ void TacticalBattle::add_participant(objects::ObjectHandle g, int32_t owner, uin
 }
 
 std::vector<uint32_t> TacticalBattle::spawn_types(const Participant& p) const {
+    std::vector<uint32_t> members = participant_members(p);
+    if (!flies_as_transport(p)) return members;
+    std::vector<uint32_t> out;
+    for (const galactic::CompanyShip& ship : galactic::company_ships(*rules_, p.type, members)) out.push_back(ship.type);
+    return out;
+}
+
+uint32_t TacticalBattle::recorded_type(const Unit& u) const {
+    if (u.container != kNoContainer) return teams_.containers[u.container].type;
+    const Participant& p = parts_[u.participant];
+    return flies_as_transport(p) && u.type == rules_->type(p.type).space_transport ? p.type : u.type;
+}
+
+std::vector<uint32_t> TacticalBattle::participant_members(const Participant& p) const {
     std::vector<uint32_t> out;
     const galactic::ConflictTypeInfo& ti = rules_->type(p.type);
     // a company that lost members in an earlier battle spawns its survivors only.
@@ -270,7 +293,7 @@ uint32_t TacticalBattle::desc_of(uint32_t type) const {
     return 0;
 }
 
-const BattleTables::UnitVisuals* TacticalBattle::visuals_of_type(uint32_t type) const {
+const UnitVisuals* TacticalBattle::visuals_of_type(uint32_t type) const {
     for (size_t i = 0; i < tables_state_.types_used.size(); ++i)
         if (tables_state_.types_used[i] == type) return tables_state_.descs[i] < tables_state_.data->units.size() ? &tables_state_.data->units[tables_state_.descs[i]] : nullptr;
     return nullptr;
@@ -302,7 +325,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         const bool space = map_state_.map.is_space();
         mode.set_model_source([cat, space](objects::TypeIndex t) {
             TacticalMode::ModelRef r;
-            r.model = cat->avoid_model(t, space);
+            r.model = cat->shared_avoid_model(t, space);
             r.known = r.model != nullptr;
             return r;
         });
@@ -329,11 +352,11 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         mv::MovementConfig mc;
         mc.mode = space_ ? mv::MoveMode::Space : mv::MoveMode::Land;
         mc.constants = catalog_->movement_constants();  // the movement GameConstants (mods)
-        mc.space_plan_spread = cfg_.settings.space_plan_spread;
         // [port] #1605 tier 1: simultaneous scripted approaches need live steering. Independent
         // fallback paths can overlap and snap to a new heading on reaching the same target.
         mc.space_demo = space_demo();
         mc.space_steering = cfg_.settings.space_steering || mc.space_demo;
+        mc.space_steering_ships = mc.space_demo ? 0 : cfg_.settings.space_steering_ships;
         return mc;
     };
     struct LandGrid {
@@ -385,7 +408,6 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
             g->regions.build(g->grid, g->masks, pf);
         });
     }
-#ifdef ALAMO_SIM_HAVE_ANIM
     // #109: the animation models of the map load's start-frame draws (SimAnimation::preload_*) load on a job as well;
     // the map load adopts them, so its draws find them cached.
     SimAnimation* const map_models = bt_map_models();
@@ -401,7 +423,6 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
                 map_models->preload_load(*map_models_ahead, pf);
         }
     }
-#endif
     bt_add_pad_types(map_state_.map);    // battle host: the map's pad UC / constructed types join the tables (before combat exists)
     oi_add_ability_types();    // OI abilities: ability-spawned / survivor types join the tables (before combat exists)
     hg_add_types();            // hangars: launched squadrons / ships and the station chain join the tables
@@ -410,10 +431,8 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     // hg_add_types adds the tactical production lists (_Multiplayer in a skirmish, _Campaign otherwise, #660), so the ability / survivor types of those units join now
     // (Pirate_Skiff_U's Destruction_Survivors pilot was created as a prop: no combat, no movement, never used by the AI).
     oi_add_ability_types();
-#if defined(ALAMO_SIM_HAVE_ASSETS) || defined(ALAMO_SIM_HAVE_ANIM)
     std::vector<uint32_t> secondary_types, survivor_members;
     collect_preload_types(0, 0, secondary_types, &survivor_members);
-#endif
 #ifdef ALAMO_SIM_HAVE_ASSETS
     // the model files of the map's placements (after the prepass: a land skirmish's team markers are its pads
     // now), the participants, and all secondary battle types (death clones, breakoffs, debris particles, projectiles,
@@ -495,11 +514,10 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
             if (!u || u->type >= types.size() || !catalog_->files()) return false;
             scale = types.columns().scale_factor[u->type];
             model = nullptr;
-            if (ascii_trim(types.get(u->type, objects::tags::Space_Model_Name)).empty()) return true;
+            if (!types.has_model(u->type, objects::ModeKind::Space)) return true;
             model = catalog_->avoid_model(u->type, true);
             return model != nullptr;
         });
-#ifdef ALAMO_SIM_HAVE_ANIM
     // REMAINING_GAPS §4.3-4.7: special-locomotor anim lengths = the model's clip (variant 0) in sim frames (30 / s).
     movement_->set_anim_length_fn([this](objects::ObjectId id, int32_t type) -> uint32_t {
         const anim::AnimWorld* w = hooks_ ? hooks_->world() : nullptr;
@@ -508,8 +526,6 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         if (!c || !c->clip || c->clip->fps <= 0.0f) return 0u;
         return static_cast<uint32_t>(frames_ceil(static_cast<double>(c->clip->frame_count) * 30.0 / static_cast<double>(c->clip->fps)));
     });
-    // a deployed build pad (Mobile Defense Unit) with something on it does not undeploy.
-    movement_->set_undeploy_block_fn([this](objects::ObjectId id) { return pad_occupied(id); });
     // a unit in a gravity control field does not start a deploy (Walk Deploy(true), every route).
     movement_->set_deploy_block_fn([this](objects::ObjectId id) { return abilities_ && abilities_->in_gravity_field(id); });
     // S8 t11 (MOVEMENT §3.2): the Walk deploy clips (anim 0x19 / 0x1A, variant 0 [port]: retail draws a synced variant).
@@ -524,7 +540,6 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         fps = c->clip->fps;
         return true;
     });
-#endif
     if (space_) {
         // S7 t07 (MOVEMENT §2.2): SPACE_OBSTACLE types without an XML radius are sized by their space model's collision
         // bound (the capture / construction pods), as in space_obstacles_sync.
@@ -600,14 +615,13 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     }
     combat_ = std::make_unique<tc::CombatSystem>(tables_state_.data->combat, cc, std::move(infos));
     // S7 t30 (TACTICAL_COMBAT §2.10) [H]: the relation table (0 friendly, 1 enemy, 2 neutral) from the skirmish / campaign
-    // rules (bt_relation). Every combat path reads "enemy" = 1 (auto-target, formation target, the human attack, projectile
-    // hits, area damage, stun, turret drop), so a relation-2 player (Is_Neutral faction) is attacked by nobody and attacks
-    // nobody.
+    // rules (bt_start_relation); a script's Make_Ally / Make_Enemy writes it later (set_relation). Every combat path reads
+    // "enemy" = 1 (auto-target, formation target, the human attack, projectile hits, area damage, stun, turret drop), so a
+    // relation-2 player (Is_Neutral faction) is attacked by nobody and attacks nobody.
     for (uint32_t p = 0; p < players; ++p)
         for (uint32_t q = 0; q < players; ++q)
-            if (q != p)
-                combat_->set_enemy(static_cast<int32_t>(p), static_cast<int32_t>(q),
-                                   bt_relation(static_cast<int32_t>(p), static_cast<int32_t>(q)) == 1);
+            combat_->set_relation(static_cast<int32_t>(p), static_cast<int32_t>(q),
+                                  bt_start_relation(static_cast<int32_t>(p), static_cast<int32_t>(q)));
     combat_->reserve(256, 2048, 32, 256);
     attach_rocket_terrain();  // refixf t01
     combat_->set_trees(&mode.trees());  // between-tick detonations (also right after a load)
@@ -628,8 +642,6 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
             if (!g.stamped(id)) return tc::ObstacleCell::NoFootprint;
             return g.occupies(id, cx, cy) ? tc::ObstacleCell::Occupied : tc::ObstacleCell::Free;
         });
-        // S8 t10 (LOB_SOLVER §5.1): a garrisoned shooter's host for the garrison gun bones (obj +0x2b0).
-        combat_->set_garrison_host_query([this](tc::ObjectId id) -> tc::ObjectId { return garrison_holder_of(id); });
     }
     abilities_ = std::make_unique<ta::AbilitySystem>(*combat_, tables_state_.data->abilities, catalog_->ability_config(space_, cfg_.skirmish));
     abilities_->reserve(256, 512);
@@ -680,14 +692,12 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
             return tc::PreciseOutcome::Miss;
         });
     }
-    combat_->set_engagement(&engagement_);  // the scan-range query and the land shield-sides test
+    combat_->set_engagement(&engagement_);  // scan range, land shield sides, garrison holders
     combat_->bind_rng(&rng);  // Take_Damage listeners called outside the tick (host damage) draw here
     hg_setup(mode);           // hangars: SPAWN_SQUADRON descriptors and the HangarSystem (before any unit exists)
     oi_install(mode, rng);    // OI abilities: AbilityHost hooks, the abilities' RNG, repair credit hooks
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (anim_) hooks_->set_anim(anim_, &anim_->world(mode), mode.kind());
     if (anim_) hooks_->set_anim_mode(&mode);  // R3 anim: behaviour hand-offs
-#endif
     story_state_.retreat_allowed_frame = static_cast<uint32_t>(frames_trunc((space_ ? rules_->space_retreat_allowed : rules_->land_retreat_allowed) * 30.0f));
     fog_begin(mode, players);  // fog of war: grids (owner: fog agent)
     if (callbacks_.before_map_load) {  // the host binds the object bridge before the map objects attach their scripts
@@ -696,7 +706,6 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         fn();
     }
     l1_create();                // #57 t05: the special-weapon system the map objects register into
-#ifdef ALAMO_SIM_HAVE_ANIM
     if (map_models_ahead) {
         if (map_models_wait) {  // empty: loaded inline (no job, or a serial pool)
             const std::function<void()> wait = std::move(map_models_wait);
@@ -716,7 +725,6 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         for (const uint32_t t : survivor_members) battle_types.push_back(static_cast<objects::TypeIndex>(t));
         if (!battle_types.empty()) map_models->preload(battle_types, mode.kind(), pf);
     }
-#endif
     bt_map_load(mode, rng);     // REMAINING_GAPS §3.1: map objects in map order (Map_Load_Spawn_Table draws)
     // cu8g t02 (CU8G_T02_ENV_PICK_RE §1 / §3 step 7): the environment pick, the map loader's last synced draw - after the
     // chunk-0x102 objects and their spawn-table draws, before every post-load step (skirmish base / start forces, the
@@ -773,18 +781,6 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     // the setup's tables are complete. The build is kept (serial preload from now on) so a type first
     // spawned by a game-object script can join the live tables (script_add_types); nothing else extends them after setup.
     tables_state_.build->pf = serial_for;
-}
-
-// S8 t17 (FIGHTER_FLYING §4.10 B): each combat unit's squadron for the shared team target. Derived state (not saved):
-// refreshed at the tick start and in the load finalize step (finalize_load), so a command applied before the first tick after a load sees the same
-// groups as an uninterrupted run.
-void TacticalBattle::share_groups_sync() {
-    if (!space_ || !movement_ || !combat_) return;
-    for (const Unit& u : units_)
-        if (combat_->has_unit(u.id))
-            combat_->set_share_group(u.id, u.container < teams_.containers.size() && movement_->fighter_squad(teams_.containers[u.container].id)
-                                               ? teams_.containers[u.container].id
-                                               : tc::kNoObject);
 }
 
 void TacticalBattle::attach_rocket_terrain() {

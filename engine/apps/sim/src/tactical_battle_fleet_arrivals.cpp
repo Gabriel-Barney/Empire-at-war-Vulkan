@@ -1,3 +1,4 @@
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "tactical_battle_host_internal.hpp"
 
 namespace alamo::sim {
@@ -11,8 +12,7 @@ mv::fleet::HalfBox TacticalBattle::fleet_box(uint32_t type) const {
     mv::fleet::HalfBox b;
     const objects::GameObjectTypes& types = catalog_->types();
     if (type >= types.size()) return b;
-    float sf = types.columns().scale_factor[type];
-    if (!(sf > 0.0f)) sf = 1.0f;
+    const float sf = types.scale_factor(type);
     if (const BattleCatalog::ModelInfo* mi = catalog_->model_info(type, true, true); mi && mi->has_bounds) {
         b.hx = 0.5f * (mi->max[1] - mi->min[1]) * sf;
         b.hy = 0.5f * (mi->max[0] - mi->min[0]) * sf;
@@ -79,7 +79,7 @@ void TacticalBattle::bt_fleet_placement(TacticalMode& mode, SimRng& rng, const s
             members.push_back(std::move(mem));
         }
         if (objs.empty()) continue;
-        Vec3 face = entry_facing(mk.facing);
+        Vec3 face = mk.facing;
         if (face.x == 0.0f && face.y == 0.0f) face = Vec3{1.0f, 0.0f, 0.0f};
         const float yaw = mv::norm_deg(mv::heading_deg(mv::V2{face.x, face.y}));  // the anchor's yaw (+0x8c) [M: 0..360]
         const std::vector<mv::fleet::Placed> placed = mv::fleet::place_group(objs, mv::V2{mk.pos.x, mk.pos.y}, yaw);

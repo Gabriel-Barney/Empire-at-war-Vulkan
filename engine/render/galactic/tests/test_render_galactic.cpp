@@ -181,6 +181,26 @@ static void test_r2_records() {
         CHECK(near(on.advance(12.0, true), 4.5f));                          // a long frame counts as 0.1 s
         CHECK(near(on.advance(-1.0, true), 4.5f));                          // no wall clock: unchanged
     }
+    {  // #2257 a planet's particle lives on the galactic frame: it outlasts a pause and a battle, however long they are.
+        render::GalacticParticleLifetimes fx;
+        std::vector<uint64_t> ended;
+        const auto end = [&ended](uint64_t system) { ended.push_back(system); };
+        fx.start(7, 100, 30);
+        fx.start(8, 100, 1119);
+        for (int render_frame = 0; render_frame < 10000; ++render_frame) fx.expire(129, end);  // the map stands at 129
+        CHECK(ended.empty());
+        fx.expire(130, end);
+        CHECK(ended == std::vector<uint64_t>{7});
+        fx.expire(1218, end);
+        CHECK(ended.size() == 1);
+        fx.expire(1219, end);
+        fx.expire(1220, end);
+        CHECK(ended == std::vector<uint64_t>({7, 8}));
+        // #2266 a save loaded on frame 4320: of the badges put up on 1216, 2416 and 3616 only the last still lives.
+        using Fx = render::GalacticParticleLifetimes;
+        CHECK(!Fx::alive(1216, 1119, 4320) && !Fx::alive(2416, 1119, 4320) && Fx::alive(3616, 1119, 4320));
+        CHECK(Fx::alive(3616, 1119, 4734) && !Fx::alive(3616, 1119, 4735));
+    }
     const render::GalacticCorruptionSettings cs = render::load_galactic_corruption_settings(gc_doc.root());
     CHECK(cs.planet_particle == "Light_Galactic_Corruption_Particles" && cs.line_particle == "Galactic_Corruption_Line_Particles" &&
           near(cs.brightness[0], 0.25f) && near(cs.brightness[1], 0.75f));
@@ -671,13 +691,19 @@ static void test_simplified_colors(const render::GalacticWorld& w) {
     const auto unset = render::simplified_owner_colors(*s.sim(), 0, fo);
     CHECK(unset.size() == 4 && !unset[0] && !unset[1]);
     // #1537: campaign tactical battles take Factions.xml <Color> when simplified colours are off, and Player/Enemy when on
-    // (neutral stays nullopt so No_Colorization_Color applies).
-    const auto bat_off = render::battle_owner_display_colors(*s.sim(), w.faction_colors, 1, fo);
+    // (the neutral player keeps none: its No_Colorization_Color applies).
+    std::vector<uint32_t> player_factions;
+    for (const auto& p : s.sim()->players()) player_factions.push_back(p.faction);
+    const auto bat_off = render::battle_owner_display_colors(s.sim()->rules(), player_factions, w.faction_colors, 1, fo);
     CHECK(bat_off.size() == 4 && bat_off[0] && same(*bat_off[0], w.faction_colors[0].color) && bat_off[1] &&
           same(*bat_off[1], w.faction_colors[1].color) && bat_off[2] && same(*bat_off[2], w.faction_colors[2].color) && !bat_off[3]);
-    const auto bat_on = render::battle_owner_display_colors(*s.sim(), w.faction_colors, 1, on);
+    const auto bat_on = render::battle_owner_display_colors(s.sim()->rules(), player_factions, w.faction_colors, 1, on);
     CHECK(bat_on.size() == 4 && bat_on[0] && same(*bat_on[0], on.enemy) && bat_on[1] && same(*bat_on[1], on.player) && bat_on[2] &&
           same(*bat_on[2], on.enemy) && !bat_on[3]);
+    // #2189: under SKIRMISH_RULES a campaign's players take retail's fixed colours, by faction (0x293390, 0x294dc0)
+    const auto rules_on = render::skirmish_rules_owner_colors(s.sim()->rules(), player_factions);
+    CHECK(rules_on.size() == 4 && rules_on[0] && same(*rules_on[0], {1, 1, 0, 1}) && rules_on[1] && same(*rules_on[1], {0, 1, 0, 1}) &&
+          rules_on[2] && same(*rules_on[2], {0, 1, 1, 1}) && !rules_on[3]);
     // routes: an allied owner's same-owner route is Ally, an enemy's Enemy
     const auto friendly = render::route_friendly_players(*s.sim(), 0);
     CHECK(friendly.size() == 4 && friendly[0] == 1 && friendly[1] == 0);
@@ -1634,7 +1660,7 @@ static void test_planet_portrait(const std::string& src_dir) {
     CHECK(g.alloc.init(g.ctx) && g.up.init(g.ctx, g.alloc) && g.ring.init(g.ctx, g.alloc, fd));
     auto effects = std::make_unique<render::EffectCache>(w->files.get());
     render::RendererDesc rd;
-    rd.color_format = VK_FORMAT_B8G8R8A8_UNORM;  // a swapchain-like BGRA target: the readback swaps to RGBA
+    rd.color_format = VK_FORMAT_B8G8R8A8_UNORM;  // a BGRA target: portraits still read back as RGBA
     rd.depth_format = VK_FORMAT_D32_SFLOAT;
     rd.effects = effects.get();
     rd.js = &js;
@@ -1854,32 +1880,42 @@ int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
     const std::string src_dir = ALAMO_RENDER_SOURCE_DIR;
-    test_primitives();
-    test_r2_records();
-    test_interp();
-    test_planet_scene();
-    std::string err;
-    const fs::path dir = fs::temp_directory_path() / "alamo_render_galactic_tests";
-    std::error_code ec;
-    remove_all_long(dir, ec);
-    const auto world = render::make_synthetic_galactic_world(path_to_utf8(dir), &err);
-    CHECK(world != nullptr);
-    if (world) {
-        test_scene_rules(*world);
-        test_effect_layers(*world);
-        test_simplified_colors(*world);
-        test_corruption_fraction(*world);
-        test_fleets_and_selection(*world);
-        test_ability_pulse_and_attach(*world);
-        test_synthetic(*world);
-        test_panel_snapshot_determinism(*world);
-        test_thread_determinism(*world);
-        test_gpu(*world, src_dir);
-    } else {
-        std::printf("synthetic galaxy: %s\n", err.c_str());
+    const bool do_syn = alamo::test::run_synthetic_part();
+    const bool do_vk = alamo::test::run_vulkan_part();
+    const bool do_retail = alamo::test::run_retail_part();
+    const bool do_rvk = alamo::test::run_retail_vulkan_part();
+    if (do_syn) {
+        test_primitives();
+        test_r2_records();
+        test_interp();
+        test_planet_scene();
     }
-    test_real_data();
-    test_planet_portrait(src_dir);
+    if (do_syn || do_vk) {
+        std::string err;
+        const fs::path dir = fs::temp_directory_path() / "alamo_render_galactic_tests";
+        std::error_code ec;
+        remove_all_long(dir, ec);
+        const auto world = render::make_synthetic_galactic_world(path_to_utf8(dir), &err);
+        CHECK(world != nullptr);
+        if (world) {
+            if (do_syn) {
+                test_scene_rules(*world);
+                test_effect_layers(*world);
+                test_simplified_colors(*world);
+                test_corruption_fraction(*world);
+                test_fleets_and_selection(*world);
+                test_ability_pulse_and_attach(*world);
+                test_synthetic(*world);
+                test_panel_snapshot_determinism(*world);
+                test_thread_determinism(*world);
+            }
+            if (do_vk) test_gpu(*world, src_dir);
+        } else {
+            std::printf("synthetic galaxy: %s\n", err.c_str());
+        }
+    }
+    if (do_retail) test_real_data();
+    if (do_rvk) test_planet_portrait(src_dir);
     std::printf(g_fail == 0 ? "alamo_render_galactic_tests: all passed\n" : "alamo_render_galactic_tests: %d failure(s)\n", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

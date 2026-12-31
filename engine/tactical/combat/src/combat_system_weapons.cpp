@@ -113,7 +113,7 @@ void CombatSystem::update_weapons(Unit& u, uint32_t frame, SimRng& rng, bool sus
         if (h.cooldown > 0) continue;
         const Unit* ht = unit(h.target);  // the primary target (+0x40)
         if (!hp_state_allows(u, h, live(ht) ? ht : nullptr)) continue;
-        if (fire_hardpoint(u, h, frame, rng)) continue;
+        if (fire_primary_hardpoint(u, h, frame, rng)) continue;
         // Opportunity fire (TACTICAL_COMBAT 2.6, S9): no shot at the owner's target.
         if (cfg_.opportunity_fire && opportunity_allowed(u, hd, idle)) opportunity_fire(u, h, unit_index, i, frame, rng);
     }
@@ -267,6 +267,7 @@ void CombatSystem::update_weapons_hp_parallel(Unit& u, uint32_t unit_index, uint
             pending.push_back(PendingHpFire{i, false});
             continue;
         }
+        h.primary_in_range = false;
         if (cfg_.opportunity_fire && opportunity_allowed(u, hd, idle) && opportunity_scan_parallel(u, h, frame, urng, ctx)) {
             pending.push_back(PendingHpFire{i, true});
         }
@@ -509,8 +510,8 @@ bool CombatSystem::garrison_muzzle(const Unit& u, Vec3 target, SimRng& rng, Vec3
     // host's position to `target` (the target object's raw position, a team container not yet replaced, or the ground
     // point). n >= 2 -> one synced Get_Int(0, n - 1); n = 1 -> no draw; n = 0 or a failed gate -> false (the shooter's
     // own muzzle bone).
-    if (!(u.flags & kUnitGarrisoned) || !garrison_host_) return false;
-    const Unit* h = unit(garrison_host_(u.id));
+    if (!(u.flags & kUnitGarrisoned) || cfg_.mode != GameMode::Land) return false;
+    const Unit* h = unit(eng_->garrison_holder(u.id));
     if (!live(h)) return false;
     std::vector<GarrisonFireBone> bones;
     if (!host_fire_bones(*h, bones)) return false;
@@ -673,6 +674,15 @@ bool CombatSystem::opportunity_fire(Unit& u, Hardpoint& h, uint32_t unit_index, 
     const bool fired = fire_hardpoint(u, h, frame, rng);
     h.target = save_t;
     h.target_hp = save_hp;
+    return fired;
+}
+
+// Update_Weapon (0x387791): cooldown and state gates leave the flag alone. Only a failed
+// primary Fire_At rearms the signal, even when opportunity fire then succeeds.
+bool CombatSystem::fire_primary_hardpoint(Unit& u, Hardpoint& h, uint32_t frame, SimRng& rng) {
+    const bool fired = fire_hardpoint(u, h, frame, rng);
+    if (fired && !h.primary_in_range) emit_attack_event(u, current_target(u.id), true);
+    h.primary_in_range = fired;
     return fired;
 }
 
@@ -1236,8 +1246,7 @@ void CombatSystem::spawn(const Unit& shooter, const ProjectileDesc& pd, uint32_t
         p.rocket = 1;
         add_rocket(p, aim, muzzle);
     }
-    projectiles_.push_back(p);
-    if (coverage::Recorder* rec = coverage::recorder()) rec->count(coverage::Table::Projectiles, pd.name);  // #1666
+    add_projectile(p);
 }
 
 }  // namespace alamo::tactical::combat

@@ -1,5 +1,7 @@
 #include "alamo/sim/sim_host.hpp"
-#include "alamo/core/sim_crc.hpp"
+#include "alamo/sim/story_session.hpp"
+#include "alamo/core/heartbeat.hpp"
+#include "alamo/core/crc_dump.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -8,15 +10,11 @@
 
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/objects/game_object_types.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/ai_bridge.hpp"         // call_global_function / AiEventArg (GameScoring event calls)
 #include "alamo/lua/object_bridge.hpp"     // the story's families for the scoring VM
 #include "alamo/lua/presentation.hpp"
 #include "alamo/lua/script_remaining.hpp"  // L1 bindings: process-wide GlobalValue store
-#if defined(ALAMO_LUA_PLAYERS)
 #include "alamo/lua/players.hpp"
-#endif
-#endif
 
 namespace alamo::sim {
 
@@ -51,15 +49,25 @@ SimHost::SimHost(const objects::GameObjectTypes& types, jobs::JobSystem& js, Sim
     cfg_.scheduler.first_tick = 1;  // the first drain is tick 1 (T2 runs after the frame increment)
     if (cfg_.object_scripts) {  // q6: game-object Lua scripts (object_scripts.hpp)
         object_scripts_ = std::make_unique<ObjectScriptHost>(random_);
-#ifdef ALAMO_SIM_HAVE_STORY
         object_scripts_->set_global_values(&globals_.attached, &globals_.fallback);
-#endif
     }
     make_pipeline(cfg_.scheduler);
     register_crc();
     crc_every_ = std::max<uint32_t>(1u, g_crc_every.load(std::memory_order_relaxed));
     crc_ring_ = g_crc_ring.load(std::memory_order_relaxed);
     make_recorder();
+}
+
+SimHost::~SimHost() = default;
+
+void SimHost::set_switch_control_hook(std::function<void(const StorySwitchControl&)> hook) {
+    switch_control_ = std::move(hook);
+    if (story_) story_->set_switch_control_hook(switch_control_);
+}
+
+void SimHost::set_story_text_lookup(std::function<bool(std::string_view id, std::string& out)> fn) {
+    story_text_lookup_ = std::move(fn);
+    if (story_) story_->set_text_lookup(story_text_lookup_);
 }
 
 void SimHost::set_default_crc_cadence(uint32_t every, size_t ring) {
@@ -144,17 +152,19 @@ void SimHost::register_crc() {
         const auto depth = static_cast<uint32_t>(modes_.depth());
         h.u32(depth);
         for (uint32_t i = depth; i-- > 0;) modes_.at(i).hash(h);  // bottom -> top
-#ifdef ALAMO_SIM_HAVE_STORY
         if (globals_.attached.size() != 0) globals_.attached.hash(h);  // Int-final: the session GlobalValue table, once used
-#endif
     });
     registry_.add("objects", [this](StateHasher& h) {
         const auto depth = static_cast<uint32_t>(modes_.depth());
-        h.u32(depth);
-        for (uint32_t i = depth; i-- > 0;) {
-            h.u8(static_cast<uint8_t>(modes_.at(i).kind()));
-            modes_.at(i).primary().hash_state(h);
-        }
+        crc_fields(h, [&](auto fields) {
+            fields.item("stack", 0);
+            fields.u32("depth", depth);
+            for (uint32_t i = depth; i-- > 0;) {
+                fields.item("mode", i);
+                fields.u8("kind", static_cast<uint8_t>(modes_.at(i).kind()));
+                modes_.at(i).primary().hash_state(h);
+            }
+        });
     });
     registry_.add("galactic.state", [this](StateHasher& h) {
         const GalacticMode* g = modes_.empty() ? nullptr : dynamic_cast<const GalacticMode*>(&modes_.at(modes_.depth() - 1));
@@ -211,10 +221,8 @@ GameMode& SimHost::start_game(ModeKind kind) {
             groups_used_ = false;
         }
         session_used_ = true;
-#ifdef ALAMO_SIM_HAVE_STORY
         globals_.fallback.clear();  // L1 bindings: GlobalValue is cleared for a new game (L1_S4_REMAINING §1.5)
         globals_.attached.clear();                // Int-final: the session-wide table too
-#endif
         pacing_.reset();
         last_present_ms_ = 0;
         random_.seed_session(cfg_.seed);
@@ -266,18 +274,13 @@ void SimHost::set_scoring_script(const FileProvider* files, std::string name) {
 }
 
 const lua::LuaVm* SimHost::scoring_vm() const {
-#ifdef ALAMO_SIM_HAVE_STORY
     return scoring_vm_.get();
-#else
-    return nullptr;
-#endif
 }
 
 // legacy docs/re/GAME_SCORING.md §1.1 / §1.2: release the old script, then a fresh unpooled state: the file's top level (require),
 // Base_Definitions(), the main thread (created, not resumed). Errors are kept as messages; the session goes on without
 // the script's globals.
 void SimHost::create_scoring(GameMode& m) {
-#ifdef ALAMO_SIM_HAVE_STORY
     scoring_vm_.reset();
     scoring_players_.reset();  // start_galactic attaches a new one
     scoring_starts_.clear();
@@ -305,17 +308,17 @@ void SimHost::create_scoring(GameMode& m) {
     scoring_vm_ = std::move(vm);
     scoring_store_ = &m.primary();  // storyb t14
     scoring_collect();
-#else
-    (void)m;
-#endif
 }
 
 void SimHost::scoring_note(std::string_view what) {
+    constexpr size_t kMaxScoringMessages = 4096;  // limit: dynamic diagnostic scoring log window
+    if (scoring_messages_.size() >= kMaxScoringMessages)
+        scoring_messages_.erase(scoring_messages_.begin(),
+                                scoring_messages_.begin() + static_cast<std::ptrdiff_t>(kMaxScoringMessages / 2));
     scoring_messages_.push_back(std::to_string(frame_) + " " + scoring_name_ + ": " + std::string(what));
 }
 
 // q6 t09 (legacy docs/re/GAME_SCORING.md §2 / §3). Everything below runs on the sim thread at the fixed points listed in sim_host.hpp.
-#ifdef ALAMO_SIM_HAVE_STORY
 namespace {
 constexpr const char* scoring_mode_name(ModeKind k) {
     return k == ModeKind::Galactic ? "Galactic" : k == ModeKind::Land ? "Land" : "Space";  // [M strings]
@@ -345,11 +348,9 @@ lua::AiEventArg arg_type(uint32_t t) {
     return a;
 }
 }  // namespace
-#endif
 
 // New lines of the VM's message / error logs -> scoring_messages(); a new thread error is the exited flag.
 void SimHost::scoring_collect() {
-#ifdef ALAMO_SIM_HAVE_STORY
     if (!scoring_vm_) return;
     const std::vector<std::string>& msgs = scoring_vm_->messages();
     for (; scoring_seen_messages_ < msgs.size(); ++scoring_seen_messages_) scoring_note(msgs[scoring_seen_messages_]);
@@ -358,25 +359,22 @@ void SimHost::scoring_collect() {
         scoring_note("error: " + errs[scoring_seen_errors_]);
         scoring_failed_ = true;
     }
-#endif
+    scoring_vm_->clear_diagnostics();
+    scoring_seen_messages_ = 0;
+    scoring_seen_errors_ = 0;
 }
 
 void SimHost::scoring_release(std::string_view why) {
-#ifdef ALAMO_SIM_HAVE_STORY
     scoring_note(std::string("released (") + std::string(why) + ")");
     scoring_vm_.reset();
     scoring_players_.reset();
     scoring_starts_.clear();
     scoring_events_.clear();
     ++scoring_releases_;
-#else
-    (void)why;
-#endif
 }
 
 // §3: by global name; missing = skipped; protected, synchronous, not a thread. An error is the exited flag (§2 step 5).
 bool SimHost::scoring_call(std::string_view function, const std::vector<lua::AiEventArg>& args) {
-#ifdef ALAMO_SIM_HAVE_STORY
     if (!scoring_vm_ || !scoring_vm_->has_function(function)) return false;
     scoring_vm_->set_time(scoring_lua_time(frame_));
     scoring_vm_->set_frame(static_cast<uint32_t>(frame_));
@@ -389,25 +387,14 @@ bool SimHost::scoring_call(std::string_view function, const std::vector<lua::AiE
     }
     scoring_collect();
     return ok;
-#else
-    (void)function;
-    (void)args;
-    return false;
-#endif
 }
 
 void SimHost::scoring_mode_started(ModeKind kind, std::string map_name) {
-#ifdef ALAMO_SIM_HAVE_STORY
     if (scoring_vm_) scoring_starts_.emplace_back(scoring_mode_name(kind), std::move(map_name));
-#else
-    (void)kind;
-    (void)map_name;
-#endif
 }
 
 bool SimHost::scoring_game_stat(int32_t player, std::string_view control_id, bool tactical, double& number, std::string& text,
                                 bool& is_number) {
-#ifdef ALAMO_SIM_HAVE_STORY
     if (!scoring_vm_ || !scoring_vm_->has_function("Get_Game_Stat_For_Control_ID")) return false;
     lua::AiEventArg t;
     t.kind = lua::AiEventArg::Boolean;
@@ -417,21 +404,10 @@ bool SimHost::scoring_game_stat(int32_t player, std::string_view control_id, boo
                                            {arg_player(player), arg_string(std::string(control_id)), t}, number, text, is_number, &err);
     if (!ok && !err.empty()) scoring_note("Get_Game_Stat_For_Control_ID: " + err);
     return ok;
-#else
-    (void)player;
-    (void)control_id;
-    (void)tactical;
-    (void)number;
-    (void)text;
-    (void)is_number;
-    return false;
-#endif
 }
 
 void SimHost::scoring_reset_tactical_stats() {
-#ifdef ALAMO_SIM_HAVE_STORY
     scoring_call("Reset_Tactical_Stats", {});
-#endif
 }
 
 // mcx6 t07 (legacy docs/re/GAME_SCORING.md §9.1, sim_host.hpp): the skirmish's scaffold galaxy is hidden from the scoring script.
@@ -444,19 +420,16 @@ void SimHost::scoring_map_battle() {
 }
 
 void SimHost::scoring_flush_starts() {
-#ifdef ALAMO_SIM_HAVE_STORY
     std::vector<std::pair<std::string, std::string>> starts;
     starts.swap(scoring_starts_);
     for (auto& [mode, map] : starts) {
         if (mode == "Galactic" && map.empty()) map = scoring_campaign_.empty() ? session_.campaign : scoring_campaign_;
         scoring_call("Game_Mode_Starting_Event", {arg_string(mode), arg_string(map)});
     }
-#endif
 }
 
 // §2 Service, at GameModeManager::update's "gmm.scoring" step.
 void SimHost::service_scoring() {
-#ifdef ALAMO_SIM_HAVE_STORY
     if (!scoring_vm_) return;
     scoring_flush_starts();
     if (!scoring_vm_) return;
@@ -478,7 +451,6 @@ void SimHost::service_scoring() {
         return;
     }
     vm.set_number("LastService", now);
-#endif
 }
 
 // the neutral player of the galactic campaign (any depth: a battle sits on top of it), -1 without one.
@@ -489,7 +461,6 @@ int32_t SimHost::scoring_neutral_player() const {
 }
 
 void SimHost::scoring_tactical_death(objects::ObjectStore& store, objects::ObjectHandle object, int32_t killer) {
-#ifdef ALAMO_SIM_HAVE_STORY
     if (!scoring_vm_ || !store.alive(object) || !scoring_vm_->has_function("Tactical_Unit_Destroyed_Event")) return;
     const int32_t k = killer >= 0 ? killer : scoring_neutral_player();
     lua::AiEventArg obj = arg_object(object);
@@ -504,25 +475,14 @@ void SimHost::scoring_tactical_death(objects::ObjectStore& store, objects::Objec
     }
     scoring_call("Tactical_Unit_Destroyed_Event", {obj, k >= 0 ? arg_player(k) : lua::AiEventArg{}});
     if (other_store && scoring_vm_) lua::attach_object_bridge(*scoring_vm_, prev);
-#else
-    (void)store;
-    (void)object;
-    (void)killer;
-#endif
 }
 
 void SimHost::scoring_tactical_production(uint32_t type, int32_t player) {
-#ifdef ALAMO_SIM_HAVE_STORY
     if (scoring_vm_) scoring_call("Tactical_Production_End_Event", {arg_type(type), arg_player(player), lua::AiEventArg{}});
-#else
-    (void)type;
-    (void)player;
-#endif
 }
 
 // After T9: the galactic events the story drained this tick (stream order).
 void SimHost::scoring_deliver_events() {
-#ifdef ALAMO_SIM_HAVE_STORY
     if (scoring_scaffold_) scoring_events_.clear();  // a skirmish's scaffold galaxy raises nothing
     if (scoring_events_.empty()) return;
     std::vector<galactic::GalacticEvent> events;
@@ -582,38 +542,20 @@ void SimHost::scoring_deliver_events() {
             default: break;
         }
     }
-#endif
 }
 
 lua::GlobalValueStore* SimHost::global_values() {  // Int-final
-#ifdef ALAMO_SIM_HAVE_STORY
     return &globals_.attached;
-#else
-    return nullptr;
-#endif
 }
 
 lua::GlobalValueStore* SimHost::fallback_values() {
-#ifdef ALAMO_SIM_HAVE_STORY
     return &globals_.fallback;
-#else
-    return nullptr;
-#endif
-}
-
-bool SimHost::story_supported() {
-#ifdef ALAMO_SIM_HAVE_STORY
-    return true;
-#else
-    return false;
-#endif
 }
 
 bool SimHost::start_story(const StoryStart& start, std::vector<std::string>* diagnostics) {
     GalacticMode* g = galactic_mode();
-    if (!g || !g->sim() || !story_supported()) {
-        if (diagnostics) diagnostics->push_back(story_supported() ? "story: no galactic campaign running"
-                                                                  : "story: built without engine/lua");
+    if (!g || !g->sim()) {
+        if (diagnostics) diagnostics->push_back("story: no galactic campaign running");
         return false;
     }
     auto s = std::make_unique<StorySession>(*g->sim(), g->primary(), g->types(), random_);
@@ -630,21 +572,16 @@ bool SimHost::start_story(const StoryStart& start, std::vector<std::string>* dia
         return false;
     }
     story_ = std::move(s);
-#ifdef ALAMO_SIM_HAVE_STORY
     // the scoring VM reaches the session's players, objects and presentation like the plot scripts, and gets the
     // galactic events every T9 drain takes from the stream (delivered after T9).
     if (scoring_vm_) {
-#if defined(ALAMO_LUA_PLAYERS)
         lua::attach_player_world(*scoring_vm_, story_->player_world());
-#endif
         lua::attach_object_bridge(*scoring_vm_, story_->object_bridge());
         lua::attach_presentation(*scoring_vm_, story_->presentation());
     }
     scoring_players_.reset();  // the story's world replaces the scoring VM's own
     if (object_scripts_) {     // q6: the galactic objects' scripts get the story's world and object bridge
-#if defined(ALAMO_LUA_PLAYERS)
         object_scripts_->set_player_world(g->primary(), story_->player_world());
-#endif
         object_scripts_->set_bridge(g->primary(), story_->object_bridge());
         object_scripts_->set_presentation(story_->presentation());  // #918: every store's scripts reach the presenter
     }
@@ -653,7 +590,6 @@ bool SimHost::start_story(const StoryStart& start, std::vector<std::string>* dia
     story_->set_scoring_tap([this](const std::vector<galactic::GalacticEvent>& events) {
         if (scoring_vm_) scoring_events_.insert(scoring_events_.end(), events.begin(), events.end());
     });
-#endif
     return true;
 }
 
@@ -678,7 +614,6 @@ galactic::GalacticSim* SimHost::start_galactic(const galactic::GalacticRules& ru
         return nullptr;
     }
     mode.attach_sim(std::move(sim));
-#ifdef ALAMO_SIM_HAVE_STORY
     {   // storyb t14 (legacy docs/re/GAME_SCORING.md §3): the death and neutralized signals reach the scoring script while the objects live.
         galactic::GalacticSim::ScoringHooks hooks;
         hooks.destroyed = [this](objects::ObjectHandle h) {  // not from a skirmish's scaffold galaxy
@@ -690,8 +625,6 @@ galactic::GalacticSim* SimHost::start_galactic(const galactic::GalacticRules& ru
         };
         mode.sim()->set_scoring_hooks(std::move(hooks));
     }
-#endif
-#if defined(ALAMO_SIM_HAVE_STORY) && defined(ALAMO_LUA_PLAYERS)
     // q6 t03 (legacy docs/re/GAME_SCORING.md §3, the PlayerWrapper arguments; TR's plugins call Find_Player / Get_Name): until a story
     // session gives it the story's world, the scoring VM gets a player world of its own over the campaign's players. [port]
     // Not hashed: with a GalacticSim the facts it serves (credits, relations, tech locks) are the sim's, which the sim
@@ -701,8 +634,6 @@ galactic::GalacticSim* SimHost::start_galactic(const galactic::GalacticRules& ru
         scoring_players_->attach_galactic(mode.sim());
         lua::attach_player_world(*scoring_vm_, scoring_players_.get());
     }
-#endif
-#if defined(ALAMO_SIM_HAVE_STORY) && defined(ALAMO_LUA_PLAYERS)
     // q6 object scripts: the galactic objects' scripts (attached while the sim set the galaxy up) and the battle hosts'
     // tactical scripts without a story session reach the campaign's players through a world of their own [port].
     if (object_scripts_ && !story_) {
@@ -710,13 +641,11 @@ galactic::GalacticSim* SimHost::start_galactic(const galactic::GalacticRules& ru
         object_players_->attach_galactic(mode.sim());
         object_scripts_->set_player_world(mode.primary(), object_players_.get());
     }
-#endif
     scoring_mode_started(ModeKind::Galactic, {});  // map = the campaign name, resolved at delivery
     return mode.sim();
 }
 
 bool SimHost::end_game_mode() {
-#ifdef ALAMO_SIM_HAVE_STORY
     if (scoring_vm_ && modes_.top()) {  // Game_Mode_Ending_Event before the mode's shutdown (§3, signal 0x24)
         scoring_flush_starts();          // a mode set up and ended within one frame still started first
         // not for a skirmish's scaffold galaxy (scoring_map_battle)
@@ -727,7 +656,6 @@ bool SimHost::end_game_mode() {
         scoring_vm_.reset();
         scoring_players_.reset();  // after the VM that points to it
     }
-#endif
     if (object_scripts_ && modes_.top()) {  // q6: the mode's object scripts go before its store
         object_scripts_->mode_popping(*modes_.top());
         if (modes_.depth() <= 1) object_players_.reset();
@@ -747,6 +675,7 @@ bool SimHost::end_game_mode() {
 
 // ------------------------------------------------------------------------------------------- loop
 bool SimHost::tick_once() {
+    diagnostics::Work tick;
     if (modes_.empty()) return false;
     if (recorder_->log().records.empty()) recorder_->capture(frame_);  // initial state (after load)
     // T1 Begin_Tick.
@@ -774,9 +703,7 @@ bool SimHost::tick_once() {
     ctx.pf = &pf_;
     ctx.players = cfg_.players;
     ctx.trace = trace_;
-#ifdef ALAMO_SIM_HAVE_STORY
     if (scoring_vm_) ctx.scoring = [this] { service_scoring(); };  // legacy docs/re/GAME_SCORING.md §2
-#endif
     if (object_scripts_) ctx.object_scripts = [this](GameMode& m) { object_scripts_->service(m); };  // q6
     modes_.update(ctx);
     if (ship_names_) {  // the top mode's new SELECTABLE objects get their names (the synced state is read, not drawn)
@@ -813,12 +740,10 @@ bool SimHost::tick_once() {
         story_->service(frame_, mode_seconds, g != nullptr && modes_.top() == g);  // #51 t05: galactic plots on top only
         step("T9.story");
     }
-#ifdef ALAMO_SIM_HAVE_STORY
     if (scoring_vm_) {  // GameScoring galactic event calls (the events this T9 drained, stream order)
         scoring_deliver_events();
         step("T9.scoring");
     }
-#endif
     // --- OI host (owner: game host agent): pacing / parity inputs from this tick's presentation state ---
     if (after_story_) after_story_(*this);
     // --- end OI host ---
@@ -831,6 +756,7 @@ bool SimHost::tick_once() {
     if (crc_every_ <= 1 || frame_ % crc_every_ == 0) record_crc();  // checkpoint ticks only when the cadence is > 1
     step("T13.end_tick");
     profile::end_tick();
+    diagnostics::publish_headless_tick(frame_);
     return true;
 }
 
@@ -840,10 +766,10 @@ uint64_t SimHost::run_fast(uint64_t ticks) {
     return n;
 }
 
-bool SimHost::loop_iteration(uint32_t now_ms) {
+bool SimHost::loop_iteration(PacingTime now) {
     pacing_.set_stopped(modes_.empty());
     // [port] no per-frame mode update (vtable +0xb8, R1 d = 0.03 per tick): no mode overrides it.
-    return pacing_.pace(now_ms) && tick_once();
+    return pacing_.pace(now) && tick_once();
 }
 
 uint64_t SimHost::run_realtime(uint64_t ticks, const std::function<uint32_t()>& now_ms,
@@ -933,7 +859,7 @@ cmd::RejectReason SimHost::handle(uint64_t tick, const cmd::Command& c) {
         }
     }
     // --- end P host ---
-    cmd::RejectReason r = (g && g->sim()) ? g->sim()->handle_command(tick, c) : apply(player, c.payload);
+    cmd::RejectReason r = (g && g->sim()) ? g->sim()->handle_command(tick, c) : apply(player, c);
     if (r == cmd::RejectReason::Unhandled && g && g->sim() && galactic_cmd_) r = galactic_cmd_(*this, player, c.payload);  // Int-final
     // --- P4 host (owner: game host agent): an original event no system handled (e.g. Withdrawl 49) goes to the port hook ---
     if (r == cmd::RejectReason::Unhandled && port_hook_ && c.payload.type() != cmd::EventType::PortExtension)
@@ -942,6 +868,15 @@ cmd::RejectReason SimHost::handle(uint64_t tick, const cmd::Command& c) {
     if (r == cmd::RejectReason::None) ++applied_;
     else ++rejected_;
     return r;
+}
+
+bool SimHost::select_all_candidate(const objects::ObjectStore& store, ObjectHandle h) {
+    static const objects::BehaviorTypeId kExcluded[] = {
+        objects::behavior_type_id("DUMMY_GROUND_STRUCTURE"), objects::behavior_type_id("DUMMY_STAR_BASE"),
+        objects::behavior_type_id("DUMMY_ORBITAL_STRUCTURE"), objects::behavior_type_id("PROXIMITY_MINE")};
+    return store.active(h) && store.has_behavior(h, objects::beh::Selectable) &&
+           std::ranges::none_of(kExcluded, [&](objects::BehaviorTypeId b) { return store.has_behavior(h, b); }) &&
+           !store.exists(store.container(h));  // a parent (store link: contained / transported)
 }
 
 void SimHost::station_replaced(ObjectId old_station, ObjectId new_station) {
@@ -956,7 +891,8 @@ void SimHost::station_replaced(ObjectId old_station, ObjectId new_station) {
     }
 }
 
-cmd::RejectReason SimHost::apply(uint8_t player, const cmd::EventData& ev) {
+cmd::RejectReason SimHost::apply(uint8_t player, const cmd::Command& command) {
+    const auto& ev = command.payload;
     using R = cmd::RejectReason;
     using T = cmd::EventType;
     GameMode* top = modes_.top();
@@ -1018,21 +954,13 @@ cmd::RejectReason SimHost::apply(uint8_t player, const cmd::EventData& ev) {
         case T::SelectAll: {
             // q6 (COMMANDS §2.4.1): replace the selection with the issuer's SELECTABLE objects in owner-list order, without
             // base structures, star bases, orbital structures, mines and objects with a parent; no category filter, no cap.
-            static const objects::BehaviorTypeId kGroundStructure = objects::behavior_type_id("DUMMY_GROUND_STRUCTURE");
-            static const objects::BehaviorTypeId kStarBase = objects::behavior_type_id("DUMMY_STAR_BASE");
-            static const objects::BehaviorTypeId kOrbital = objects::behavior_type_id("DUMMY_ORBITAL_STRUCTURE");
-            static const objects::BehaviorTypeId kMine = objects::behavior_type_id("PROXIMITY_MINE");
             sel.clear();
             std::vector<ObjectId> members;
             auto add = [&sel](ObjectId id) {
                 if (std::find(sel.begin(), sel.end(), id) == sel.end()) sel.push_back(id);  // already selected: nothing
             };
             for (ObjectHandle h : store.owned_by(player)) {
-                if (!store.active(h) || !store.has_behavior(h, objects::beh::Selectable)) continue;
-                if (store.has_behavior(h, kGroundStructure) || store.has_behavior(h, kStarBase) || store.has_behavior(h, kOrbital) ||
-                    store.has_behavior(h, kMine))
-                    continue;
-                if (store.exists(store.container(h))) continue;  // a parent (store link: contained / transported)
+                if (!select_all_candidate(store, h)) continue;
                 members.clear();
                 if (select_all_hook_ && !select_all_hook_(*this, player, h, members)) continue;
                 add(store.id(h));
@@ -1086,6 +1014,10 @@ cmd::RejectReason SimHost::apply(uint8_t player, const cmd::EventData& ev) {
             for (ObjectHandle h : units) tm->clear_order(store.id(h));
             return units.empty() ? R::InvalidUnit : R::None;
         }
+        case T::PortExtension:
+            // The game host already had first refusal. Only scripts can issue Lua object orders here.
+            if (command.header.source != cmd::CommandSource::Script) return R::Unhandled;
+            [[fallthrough]];
         default: return (tm && tactical_cmd_) ? tactical_cmd_(*this, player, ev) : R::Unhandled;  // S10-int
     }
 }

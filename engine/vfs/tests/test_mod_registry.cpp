@@ -19,6 +19,7 @@
 #include "alamo/meg/meg.h"
 #include "alamo/vfs/mod_registry.hpp"
 #include "alamo/vfs/vfs.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 namespace fs = std::filesystem;
@@ -533,6 +534,7 @@ void test_junction(const Fixture& f) {
         return;
     }
     CHECK(av::same_folder(u8(link), u8(target)));
+    CHECK(av::mod_content_hash(u8(link)) == av::mod_content_hash(u8(target)));
     CHECK(av::folder_key(u8(link)) == av::folder_key(u8(f.game / "mods" / "aow" / ".")));
     CHECK(!av::same_folder(u8(link), u8(f.game / "Mods" / "CycA")));
     CHECK(av::path_key("Mods/AOW/") == "mods\\aow");
@@ -580,6 +582,8 @@ void test_content_hash(const Fixture& f) {
     const fs::path mod = f.T / "Hash" / "Mod";
     data_file(mod, "XML/Units.xml", "<Units/>");
     data_file(mod, "Art/Textures/hd.dds", "pixels");
+    // Save compatibility: ART/TEXTURES/HD.DDS (6 bytes), then XML/UNITS.XML (8 bytes).
+    CHECK(av::mod_content_hash(u8(mod)) == 0xdb426ea5d398acf1ULL);
     const auto meg_of = [](const std::vector<std::string>& names) {
         std::vector<Rec> recs;
         for (uint32_t i = 0; i < names.size(); ++i) recs.push_back({alamo::meg::name_crc(names[i]), 0, i});
@@ -625,11 +629,23 @@ void test_content_hash(const Fixture& f) {
     meg3.back() = meg3.back() == 'Z' ? 'Y' : 'Z';
     write_file(copy / "Data" / "Pack.meg", meg3);
     CHECK(av::mod_content_hash(u8(copy)) == h3);
+
+    // A file symlink contributes its target's path, even if the link itself is renamed.
+    const fs::path alias = copy / "Data" / "Alias.xml";
+    fs::create_symlink(fs::path("XML") / "Unitz.xml", alias, ec);
+    if (ec) {
+        std::printf("  SKIP: file symlink (%s)\n", ec.message().c_str());
+    } else {
+        const uint64_t linked = av::mod_content_hash(u8(copy));
+        CHECK(linked != h3);
+        fs::rename(alias, copy / "Data" / "Renamed.xml", ec);
+        CHECK(!ec && av::mod_content_hash(u8(copy)) == linked);
+    }
 }
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_vfs_registry_tests") {
     test_parse();
     test_meg();
     const Fixture f = make_fixture();

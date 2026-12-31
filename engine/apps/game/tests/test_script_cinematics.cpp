@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "alamo/game/script_cinematics.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo::game;
@@ -53,7 +54,7 @@ void emitter_test() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_game_script_cinematics_tests") {
     arrival_test();
     emitter_test();
     return alamo::test::report("script_cinematics");

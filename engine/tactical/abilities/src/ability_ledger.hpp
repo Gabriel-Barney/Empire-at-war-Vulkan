@@ -13,8 +13,9 @@
 #define ALAMO_ABILITY_LEDGER(SAVED, REBUILT, DERIVED, CHECKED) \
     SAVED(anim_plays_, unhashed) \
     REBUILT(host_, "host callbacks (set_host)") \
+    REBUILT(world_, "the battle's answers (set_world)") \
     DERIVED(slot_by_id_, "find()'s index-by-id table, rebuilt by read()") \
-    REBUILT(specific_faction_, "s78n t04: resolved by set_host from the type data") \
+    REBUILT(named_faction_, "s78n t04: resolved by set_host from the type data") \
     DERIVED(rng_, "the synced random stream bound by the battle (its state is saved by the battle)") \
     SAVED(spawns_, unhashed) \
     SAVED(spawn_serial_, hashed) \
@@ -23,7 +24,7 @@
     SAVED(player_entries_, hashed) \
     SAVED(source_entries_, hashed) \
     SAVED(remote_bombs_, hashed) \
-    DERIVED(scratch_, "per-call query scratch") \
+    DERIVED(scratch_, "the units of one pass") \
     DERIVED(member_scratch_, "per-call host query output") \
     SAVED(direct_ctx_, unhashed) \
     CHECKED(combat_, "the battle's CombatSystem; write() stores its player count, read() refuses another") \
@@ -37,5 +38,4 @@
     DERIVED(activation_serial_, "aud1 t10: presentation serial (never read by the sim)") \
     SAVED(overrides_, hashed) \
     SAVED(type_overrides_, hashed) \
-    SAVED(bm_blocked_, unhashed) \
-    REBUILT(fog_reveal_all_, "host callback (fog follow-up)")
+    SAVED(bm_blocked_, unhashed)

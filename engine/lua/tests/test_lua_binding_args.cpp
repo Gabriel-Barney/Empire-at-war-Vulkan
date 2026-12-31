@@ -5,6 +5,7 @@
 
 #include "alamo/lua/ai_bridge.hpp"
 #include "alamo/lua/lua_vm.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo::lua;
@@ -34,6 +35,19 @@ void accepts(LuaVm& vm, const std::string& call) {
         std::printf("Rejected %s: %s\n", call.c_str(), why.c_str());
     }
     CHECK(ok);
+}
+
+void return_counts() {
+    LuaVm vm(LuaHost{});
+    set_budget_global(vm, 1);
+    set_task_force_global(vm, "TF", 1, AiTaskForceKind::Generic);
+    accepts(vm, "function no_results(...) assert(arg.n == 0) end");
+    accepts(vm, "no_results(Script.Debug_Should_Issue_Event_Alert())");
+    accepts(vm, "no_results(TF.Withdraw_Units())");
+    accepts(vm, "no_results(Budget.Allocate_Resources(1))");
+    accepts(vm, "no_results(Budget.Flush_All_Resources())");
+    accepts(vm, "no_results(Budget.Flush_Unallocated_Resources())");
+    accepts(vm, "assert(Budget.Get_Spendable_Resources() == 0)");
 }
 
 void budget_counts() {
@@ -89,6 +103,7 @@ void tactical_counts() {
     for (const auto kind : {AiTaskForceKind::Land, AiTaskForceKind::Space}) {
         set_task_force_global(vm, "TF", 1, kind);
         const std::string cls = kind == AiTaskForceKind::Land ? "LandTaskForceClass" : "SpaceTaskForceClass";
+        rejects(vm, "TF.Withdraw_Units()", cls + "::Withdraw_Units -- No retreat coordinator!  What's going on?");
         for (const std::string method : {"Build", "Reinforce"}) {
             const std::string message = cls + "::" + method + " -- invalid number of parameters. Expected 1 or 2, got ";
             rejects(vm, "TF." + method + "()", message + "0.");
@@ -103,7 +118,8 @@ void tactical_counts() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_lua_binding_args_tests") {
+    return_counts();
     budget_counts();
     free_store_counts();
     task_force_counts();

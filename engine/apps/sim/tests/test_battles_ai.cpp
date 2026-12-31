@@ -2,8 +2,8 @@
 #include "test_battles_ai_common.hpp"
 
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include "alamo/sim/lane_host_writes.hpp"
+#include "alamo/test/runner.hpp"
 
 // Independent save-format checks for the worker batch fixture.
 static_assert(static_cast<uint8_t>(HostOp::Teleport) == 77);
@@ -73,11 +73,10 @@ static void test_lane_host_writes(const Data& data) {
     for (size_t i = 1; i < queued.size(); ++i) writes.apply(queued[i], store);
     CHECK(calls == 7);
 }
-#endif
 
 // S7 t22 / t25 (FIGHTER_FLYING §4.10 A, TACTICAL_COMBAT §2.8 "Targets of opportunity"): the response-range test 0x4160a0.
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_sim_battle_ai_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_battle_ai_tests";
     for (int i = 1; i < argc; ++i) {
@@ -85,7 +84,6 @@ int main(int argc, char** argv) {
         if (std::string(argv[i]) == "--hero-clash") return hero_clash_worker_check(argc, argv);  // s78n t06 review
     }
     auto d = make_data();
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (argc == 2 && std::string_view(argv[1]) == "--owner-change") {
         test_battle_ai_orders(*d);
         return g_fail ? 1 : 0;
@@ -95,6 +93,7 @@ int main(int argc, char** argv) {
     test_battle_ai_orders(*d);
     std::printf("#1529: space defender Attack_Target follows moving enemy and respects Stop hold\n");
     test_space_defender_attack_follow(*d);
+    test_space_guard_follow();
     test_campaign_defender_ai();
     std::printf("refixf t02: SPACE_OBSTACLE station as a static entry, per-unit Lua orders as one group move\n");
     test_space_obstacle_orders();
@@ -117,6 +116,9 @@ int main(int argc, char** argv) {
     test_ai_garrison_hooks();
     std::printf("#816: the AI VMs' space-station special weapon hooks (live and on the AI lane)\n");
     test_ai_station_hooks();
+    test_ai_hardpoint_range();
+    test_ai_ability_recovery();
+    test_ai_weapon_online();
     std::printf("q6: an attack ordered on a TEAM container (AI host and human order; nearest member, order ends with the container)\n");
     test_battle_attack_team();
     std::printf("a1g t04 follow-up: BattleAi::land_drop_ok (impassable / fogged / movers / enabling radius)\n");
@@ -126,7 +128,6 @@ int main(int argc, char** argv) {
     std::printf("#222: the AI plan's escrow credits raise the AI credit notification in a campaign battle, not in a skirmish\n");
     test_battle_ai_credit_notify(*d, false);
     test_battle_ai_credit_notify(*d, true);
-#endif
     std::printf("s78f t07: land team members registered with combat (TeamTargeting copy in a battle)\n");
     test_land_team_targeting();
     std::printf("s78j t03 / t04: land team SPEED = the container's value; Change_Owner spreads through the team; reserve drop facing\n");

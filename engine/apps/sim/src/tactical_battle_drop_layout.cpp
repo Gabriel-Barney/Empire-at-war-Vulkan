@@ -1,6 +1,8 @@
 #include "tactical_battle_internal.hpp"
 #include "alamo/sim/reinforcement.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 
@@ -180,35 +182,34 @@ bool land_drop_radius_ok(float x, float y, std::span<const LandDropRadiusObject>
     return enabled;
 }
 
-void drop_half_extents(const objects::GameObjectTypes& types, const BattleCatalog* catalog, uint32_t type, float& hx, float& hy) {
+void type_half_extents(const objects::GameObjectTypes& types, const BattleCatalog* catalog, uint32_t type, bool space, float& hx, float& hy) {
     hx = hy = 0.0f;
     if (type >= types.size()) return;
-    const float sc = types.scale_factor(type);
     const float cx = types.get(type, objects::tags::Custom_Hard_XExtent), cy = types.get(type, objects::tags::Custom_Hard_YExtent);
-    if (cx > 0.0f && cy > 0.0f) {
-        hx = cx * sc;
-        hy = cy * sc;
-        return;
-    }
-    // s78n t10 (TACTICAL_COMBAT §5.4.6 item 1 and port spec item 2, 0x371be0 with the land model; replaces a1h t06's
-    // |max| of the bind-pose box with a fallback to the other modes' models): no land model (0x3729f0 reads the land slot
-    // only) -> (0, 0), even with one custom set; else per axis the hard extent when > 0, else the |collision-bound half|
-    // of the land model. [port] a named land model that does not load (no art data, or no catalog): per axis the hard
-    // extent, else 0.
-    if (ascii_trim(types.get(type, objects::tags::Land_Model_Name)).empty()) return;
-    const tactical::movement::AvoidModel* am = catalog ? catalog->avoid_model(type, false) : nullptr;
-    hx = (cx > 0.0f ? cx : am ? std::fabs(am->bound_h.x) : 0.0f) * sc;
-    hy = (cy > 0.0f ? cy : am ? std::fabs(am->bound_h.y) : 0.0f) * sc;
+    const bool reads_model = catalog && !(cx > 0.0f && cy > 0.0f);
+    const mv::AvoidModel* am = reads_model ? catalog->avoid_model(type, space) : nullptr;
+    const mv::V2 half = mv::clearance_half_extents(cx, cy, types.scale_factor(type),
+                                                   types.has_model(type, space ? objects::ModeKind::Space : objects::ModeKind::Land),
+                                                   am ? am->bound_h.x : 0.0f, am ? am->bound_h.y : 0.0f);
+    hx = half.x;
+    hy = half.y;
+}
+
+void replace_deployed_extents(const objects::GameObjectTypes& types, uint32_t type, float& hx, float& hy) {
+    const float dx = types.get(type, objects::tags::Custom_Hard_XExtent_Deployed);
+    if (!(dx > 0.0f)) return;
+    const float sc = types.scale_factor(type);
+    hx = dx * sc;
+    hy = types.get(type, objects::tags::Custom_Hard_YExtent_Deployed) * sc;
+}
+
+void drop_half_extents(const objects::GameObjectTypes& types, const BattleCatalog* catalog, uint32_t type, float& hx, float& hy) {
+    type_half_extents(types, catalog, type, false, hx, hy);
 }
 
 void drop_deployed_extents(const objects::GameObjectTypes& types, const BattleCatalog* catalog, uint32_t type, float& hx, float& hy) {
     drop_half_extents(types, catalog, type, hx, hy);
-    if (type >= types.size()) return;
-    const float dx = types.get(type, objects::tags::Custom_Hard_XExtent_Deployed);
-    if (!(dx > 0.0f)) return;  // 0x371d20: the deployed pair applies only when the deployed x extent is set
-    const float sc = types.scale_factor(type);
-    hx = dx * sc;
-    hy = types.get(type, objects::tags::Custom_Hard_YExtent_Deployed) * sc;  // also when <= 0
+    if (type < types.size()) replace_deployed_extents(types, type, hx, hy);
 }
 
 LandDropShape land_drop_shape(const objects::GameObjectTypes& types, const BattleCatalog* catalog, const galactic::ConflictRules& rules,
@@ -225,14 +226,9 @@ LandDropShape land_drop_shape(const objects::GameObjectTypes& types, const Battl
     if (const uint32_t f = s.members.front(); f < types.size()) s.create_team = types.get(f, objects::tags::Create_Team);  // original member
     // a1h t06 (TACTICAL_GAPS §4.2.2 item 2): a member without a land model that names a Unique_Ground_Unit (+0x1b60; FoC:
     // General_Veers -> Veers_AT_AT_Walker) is laid out, passability-tested and box-tested as that type.
-    auto trimmed = [](std::string_view v) {
-        while (!v.empty() && (v.front() == ' ' || v.front() == '\t' || v.front() == '\r' || v.front() == '\n')) v.remove_prefix(1);
-        while (!v.empty() && (v.back() == ' ' || v.back() == '\t' || v.back() == '\r' || v.back() == '\n')) v.remove_suffix(1);
-        return v;
-    };
     for (uint32_t& t : s.members) {
-        if (t >= types.size() || !trimmed(types.get(t, objects::tags::Land_Model_Name)).empty()) continue;
-        const std::string_view name = trimmed(types.get(t, objects::tags::Unique_Ground_Unit));
+        if (t >= types.size() || types.has_model(t, objects::ModeKind::Land)) continue;
+        const std::string_view name = types.get(t, objects::tags::Unique_Ground_Unit);
         const objects::TypeIndex u = name.empty() ? objects::kNone : types.resolve_name(name);
         if (u != objects::kNone && u < types.size()) t = u;
     }
@@ -408,11 +404,7 @@ bool TacticalBattle::space_member_spots(TacticalMode& mode, const Participant& p
         out.assign(members.size(), at);
         return true;
     }
-    auto has_model = [&](uint32_t t) {
-        std::string_view v = types.get(t, objects::tags::Space_Model_Name);
-        while (!v.empty() && (v.front() == ' ' || v.front() == '\t' || v.front() == '\r' || v.front() == '\n')) v.remove_prefix(1);
-        return !v.empty();
-    };
+    auto has_model = [&](uint32_t t) { return types.has_model(t, objects::ModeKind::Space); };
     constexpr uint64_t kLayer20 = 0x20;  // Space_Layer 0x20: placed at P, never a blocker
     // Member boxes first: a member whose model is named but not loaded sends the whole drop to the rows of 6 [port].
     std::vector<FreePlacementBox> local(members.size());

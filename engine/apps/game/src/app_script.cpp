@@ -1,5 +1,7 @@
 // The smoke programs in execution order. Each command is implemented with its topic.
 #include "script_steps.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/conflicts.hpp"
 
 namespace alamo_game_app {
 
@@ -43,11 +45,12 @@ bool add_story_mission_shots(std::vector<ScriptStep>& s) {
     const std::vector<int> story_shots = frame_list_env("ALAMO_SMOKE_STORY_SHOTS");
     if (story_shots.empty()) return false;
     // a campaign that opens on the galaxy map (FoC's Tutorial_One) has no load screen: its frames count from the map. A
-    // campaign's first story event shows the map for a tick or two before its mission: only a map that stays counts.
+    // campaign's first story event shows the map for a tick or two before its mission: only a map that stays counts. A
+    // dedicated owner's ticks do not follow the drawn frames, so there its own ticks count.
     auto galactic = std::make_shared<bool>(false);
     s.push_back(script::step_wait("story mission load screen or galaxy map", [galactic, shown = 0](AppProbe& a) mutable {
         shown = a.screen() == Screen::Galactic ? shown + 1 : 0;
-        *galactic = shown > 10;
+        *galactic = a.dedicated_live() ? shown > 0 && a.live_tick() > 60 : shown > 10;
         return *galactic || (a.screen() == Screen::BattleLoad && a.ui().load.ready());
     }, 6000));
     for (ScriptStep st : {script::step_shot("game_story_load.png"), step_load_begin()})
@@ -89,7 +92,8 @@ std::vector<ScriptStep> script::make_script(const SmokeOptions& opt, AppProbe& p
                  },
                  static_cast<uint32_t>(last_shot) + 1200u});
     s.push_back(step_wait("menu shown", [](AppProbe& a) { return a.ui().gui.top() != nullptr && a.frames() > 2; }, 600));
-    if (opt.smoke == "dedicated") {
+    const int builder_row = std::atoi(env_or_empty("ALAMO_SMOKE_BUILDER_ROW").c_str());  // the fewest options to accept
+    if (opt.smoke == "dedicated" && builder_row <= 0) {
         add_dedicated_steps(s);
         return s;
     }
@@ -276,6 +280,7 @@ std::vector<ScriptStep> script::make_script(const SmokeOptions& opt, AppProbe& p
         const size_t unit_steps = s.size();
         s.push_back(step_ticks("selection drained", 3));
         add_control_group_steps(s);
+        add_card_click_steps(s);
         if (opt.fleet_groups) add_fleet_group_steps(s, prefix);
         s.push_back(step_encyclopedia("encyclopedia over a unit"));
         s.push_back(step_shot(prefix + "_encyclopedia.png"));
@@ -350,11 +355,12 @@ std::vector<ScriptStep> script::make_script(const SmokeOptions& opt, AppProbe& p
         }
         gate_steps(s, unit_steps, no_units);
         gate_battle_over(s, unit_steps);
-        // Battle end (time limit): the battle-end screen, then Continue.
+        // Battle end (time limit): the battle-end screen, then Esc, which is its Continue (#2272).
         s.push_back(step_wait("battle-end screen", [](AppProbe& a) { return a.battle_end_open() && a.ui().gui.find(ui::dlg::kBattleEnd); }, 20000));
         s.push_back(step_shot(prefix + "_battle_end.png"));
         if (env_or_empty("ALAMO_SMOKE_SCREENS") == "1") s.push_back(step_victory_screen(prefix + "_screen_victory.png"));
-        s.push_back(step_click_control(ui::dlg::kBattleEnd, "IDC_CONTINUE_BUTTON"));
+        s.push_back(step_key("close the results", ui::vk::kEscape));
+        s.push_back(step_wait("on from the results", [](AppProbe& a) { return !a.battle_end_open(); }, 120));
     };
     // Skirmish buy-units screen: buy the first row, sell everything again (the default fleet stays), Start game.
     // P4 host: the space skirmish keeps a bought fleet instead, larger than the space unit cap (reinforcement pool).
@@ -428,6 +434,7 @@ std::vector<ScriptStep> script::make_script(const SmokeOptions& opt, AppProbe& p
         s.push_back(step_shot(prefix + "_buy_units.png"));
         if (prefix == "game_skirmish") {
             for (int i = 0; i < kSmokeSkirmishBuys - 1; ++i) s.push_back(step_click_control(ui::dlg::kBuyUnits, "IDC_BUY_BUTTON"));
+            add_buy_steps(s, "_SQUADRON");  // a second type for the cards of the selection (add_card_click_steps)
         } else {
             s.push_back(step_click_control(ui::dlg::kBuyUnits, "IDC_SELL_ALL_BUTTON"));
         }
@@ -640,6 +647,15 @@ std::vector<ScriptStep> script::make_script(const SmokeOptions& opt, AppProbe& p
                 s.push_back(step_click_control("IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG", "IDC_PLAY_BUTTON"));
             }
             if (add_story_mission_shots(s)) return s;
+            if (builder_row > 0) {
+                s.push_back(step_wait("the campaign's battle loaded", [](AppProbe& a) {  // no load screen with the dedicated thread
+                    return a.screen() == Screen::Battle || (a.screen() == Screen::BattleLoad && a.ui().load.ready());
+                }, 6000));
+                s.push_back(step_load_begin());
+                s.push_back(step_ticks("battle settles", 60));
+                add_builder_row_steps(s, static_cast<uint32_t>(builder_row));
+                return s;
+            }
         }
         s.push_back(step_wait("galactic map", [](AppProbe& a) { return a.screen() == Screen::Galactic; }, 600));
         close_auto_holocron(s);

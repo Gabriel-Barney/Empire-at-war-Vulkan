@@ -143,9 +143,7 @@ struct AudioConfig {
     float default_bus_level = 0.8f; // §4
     std::string language = "English";  // §1.3 localization (captured per instance)
     // [port] Most entries the event log (log()) keeps; reaching it drops the oldest half, 0 keeps none. Unlimited by
-    // default (tests read the whole log). The live game keeps none unless ALAMO_AUDIO_LOG asks for it: every SFX start /
-    // reject / steal is logged, about 60,000 entries per second in a space battle (legacy docs/PERFORMANCE.md "Audio event
-    // log hitches").
+    // default (tests read the whole log). The live game keeps none unless ALAMO_AUDIO_LOG asks for it.
     size_t log_limit = static_cast<size_t>(-1);
 };
 
@@ -445,6 +443,7 @@ private:
         int32_t cycle = 0;
         int32_t volume = 100, pan = 50, pitch = 100, predelay_ms = 0, postdelay_ms = 0;
         uint32_t voice = 0;
+        bool voiceless = false;  // the last try found no voice: the next ones are not logged until one does (#2260)
         int64_t voice_start_us = 0;
         bool voice_loop = false;
         float fade_in_seconds = 0.0f;

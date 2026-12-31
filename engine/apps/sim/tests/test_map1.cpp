@@ -24,13 +24,17 @@
 #include "battle_test_fixture.hpp"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <thread>
 
+#include "alamo/tactical/hangar/hangar_system.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "tactical_battle_test_access.hpp"
+#include "alamo/test/runner.hpp"
 
 namespace {
 
@@ -44,6 +48,8 @@ std::string map1_types(std::string t) {
         " <SpecialStructure Name=\"M1_Yard\"><Variant_Of_Existing_Type>M1_Station</Variant_Of_Existing_Type></SpecialStructure>\n"
         " <Marker Name=\"M1_Yard_Position\"><Behavior>MARKER</Behavior>"
         "<Marker_For_Specific_Object_Type>M1_Yard</Marker_For_Specific_Object_Type></Marker>\n"
+        " <Marker Name=\"Team_00_Spawn_Point_Marker\"><Behavior>MARKER</Behavior></Marker>\n"
+        " <Marker Name=\"Team_01_Spawn_Point_Marker\"><Behavior>MARKER</Behavior></Marker>\n"
         " <SpecialStructure Name=\"M1_Shield\"><Base_Position>In_Base</Base_Position><Tactical_Health>500</Tactical_Health>"
         "<CategoryMask>Structure</CategoryMask><Behavior>SELECTABLE</Behavior></SpecialStructure>\n"
         " <StarBase Name=\"M1_Star_Base_E\"><Variant_Of_Existing_Type>S10_Star_Base_1</Variant_Of_Existing_Type>"
@@ -108,7 +114,8 @@ uint32_t count_of(const objects::ObjectStore& st, uint32_t type, int32_t owner) 
 // One map battle on `map` (start_map_battle), ticked until the battle's first frame; `check` sees the running battle.
 template <class Check>
 void run_map_battle(const Data& d, bool land, const terrain::MapData& map, galactic::GalacticSetup setup,
-                    const std::function<void(galactic::GalacticSim&, galactic::BattleRequest&)>& prepare, const Check& check) {
+                    const std::function<void(galactic::GalacticSim&, galactic::BattleRequest&)>& prepare, const Check& check,
+                    BattleConfig battle = {}) {
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -118,6 +125,7 @@ void run_map_battle(const Data& d, bool land, const terrain::MapData& map, galac
     CHECK(gs != nullptr);
     if (!gs) return;
     CampaignBattleOptions opt;
+    opt.battle = std::move(battle);
     opt.battle.max_frames = 0;
     CampaignBattles battles(host, d.crules, *d.catalog,
                             [map](const std::string& name, terrain::MapData& m) {
@@ -341,12 +349,13 @@ void test_land_placement_pose(const Data& d) {
 }
 
 // #709 (0x2a00b0 [H]): a land campaign defender's start company stands at the Defending Forces marker and its members
-// search from the carrier's door: the marker (yaw 0, facing -Y) + Exit_Door_Distance 400 along the facing turned by
+// search from the carrier's door: the marker (yaw 270, facing -Y) + Exit_Door_Distance 400 along the facing turned by
 // Exit_Door_Angle_Degrees 90, i.e. (900, 600). The plain S10_Squad (no door) stands at the marker itself.
 void test_land_exit_door(const Data& d, bool door) {
     const uint32_t trooper = type_of(d, "S10_Trooper");
     terrain::MapData m = land_map();
     m.objects.push_back(place("Defending Forces Position", 500.0f, 600.0f, 0));
+    m.objects.back().rotation_deg[2] = 270.0f;
     m.objects.push_back(place("Attacker Entry Position", 200.0f, 200.0f, 1));
     galactic::GalacticSetup setup = make_setup(d, true);
     const uint32_t company = type_of(d, door ? "M1_Door_Squad" : "S10_Squad");
@@ -532,19 +541,49 @@ void test_space(const Data& d) {
                 if (st.type(h) == fort) CHECK(pos.x == 350.0f && pos.y == 500.0f && pos.z == -150.0f);
             }
             CHECK(s.escorts == 2 && count_of(st, co, 0) == 2 && count_of(st, esc, 0) == 1);
-            CHECK(f0 && focus.x == 1000.0f && focus.y == 0.0f && !f1);
-            // #72 t01: the host's start view looks at that focus for the local defender; the attacker (no focus) looks at
-            // its own battle units (the frigate, its one unit).
+            // #2182: the Defending Forces marker wins over the station's; the attacker starts at its entry marker.
+            CHECK(f0 && focus.x == 800.0f && focus.y == 0.0f && f1 && other.x == -2000.0f && other.y == 0.0f);
+            CHECK(!b.start_camera_focus(2, other));
             const Vec3 look0 = b.start_look_at(tm, 0), look1 = b.start_look_at(tm, 1);
-            Vec3 frigate{};
-            for (const objects::ObjectHandle h : st.all_objects())
-                if (st.alive(h) && st.owner(h) == 1 && st.type(h) == fr) frigate = st.position(h);
-            std::printf("  start look-at: defender (%.0f, %.0f), attacker (%.0f, %.0f), frigate (%.0f, %.0f)\n",
-                        static_cast<double>(look0.x), static_cast<double>(look0.y), static_cast<double>(look1.x),
-                        static_cast<double>(look1.y), static_cast<double>(frigate.x), static_cast<double>(frigate.y));
-            CHECK(look0.x == 1000.0f && look0.y == 0.0f && look0.z == 0.0f);
-            CHECK(look1.x == frigate.x && look1.y == frigate.y && look1.z == 0.0f);
+            std::printf("  start look-at: defender (%.0f, %.0f), attacker (%.0f, %.0f)\n", static_cast<double>(look0.x),
+                        static_cast<double>(look0.y), static_cast<double>(look1.x), static_cast<double>(look1.y));
+            CHECK(look0.x == 800.0f && look0.y == 0.0f && look0.z == 0.0f);
+            CHECK(look1.x == -2000.0f && look1.y == 0.0f && look1.z == 0.0f);
         });
+}
+
+// #2182 (0x2a4fc0 [H]): a space skirmish side starts at the last of its team's spawn-point markers in map order.
+void test_space_skirmish_spawn_marker(const Data& d) {
+    const uint32_t fr = type_of(d, "S10_Frigate");
+    terrain::MapData m = space_map();
+    m.objects.push_back(place("Team_00_Spawn_Point_Marker", 1000.0f, 0.0f, 2));
+    m.objects.push_back(place("Team_01_Spawn_Point_Marker", -1000.0f, 0.0f, 2));
+    m.objects.push_back(place("Team_01_Spawn_Point_Marker", -1000.0f, 500.0f, 2));
+    m.objects.push_back(place("Team_00_Spawn_Point_Marker", 1500.0f, 500.0f, 2));
+    galactic::GalacticSetup setup = make_setup(d, false);
+    setup.forces = {{0, 1, fr}, {1, 2, fr}};
+    BattleConfig battle;
+    battle.skirmish = battle.skirmish_map = true;
+    run_map_battle(
+        d, false, m, setup,
+        [&](galactic::GalacticSim& gs, galactic::BattleRequest& r) {
+            r.forces.resize(2);
+            for (const objects::ObjectHandle h : galactic_of(gs, fr)) {
+                const int32_t owner = gs.store().owner(h);
+                r.forces[static_cast<size_t>(owner)].player = owner;
+                r.forces[static_cast<size_t>(owner)].start.push_back(h);
+            }
+        },
+        [&](galactic::GalacticSim&, TacticalBattle& b, TacticalMode&) {
+            const BattleStats& s = b.stats();
+            std::printf("  space skirmish: side 0 starts at (%.0f, %.0f), side 1 at (%.0f, %.0f)\n", static_cast<double>(s.skirmish_marker[0].x),
+                        static_cast<double>(s.skirmish_marker[0].y), static_cast<double>(s.skirmish_marker[1].x),
+                        static_cast<double>(s.skirmish_marker[1].y));
+            CHECK(s.skirmish_marked[0] && s.skirmish_marker[0].x == 1500.0f && s.skirmish_marker[0].y == 500.0f);
+            CHECK(s.skirmish_marked[1] && s.skirmish_marker[1].x == -1000.0f && s.skirmish_marker[1].y == 500.0f);
+            CHECK(s.first_start[0].x > 1400.0f && s.first_start[1].y > 400.0f);  // the start units stand there
+        },
+        std::move(battle));
 }
 
 // ---- t08: every retail map through the TacticalBattle map load ----
@@ -553,6 +592,34 @@ struct EveryMapTotals {
     uint32_t maps = 0, land = 0, space = 0, failed = 0, placements = 0, unknown = 0, unknown_maps = 0, companies = 0, members = 0;
     uint32_t hangar_off = 0, extra = 0, names = 0, names_skipped = 0, picks = 0, allowed = 0, hinted = 0, hinted_no_beh = 0,
              hints_skipped = 0;
+
+    void add(const EveryMapTotals& o) {
+        maps += o.maps;
+        land += o.land;
+        space += o.space;
+        failed += o.failed;
+        placements += o.placements;
+        unknown += o.unknown;
+        unknown_maps += o.unknown_maps;
+        companies += o.companies;
+        members += o.members;
+        hangar_off += o.hangar_off;
+        extra += o.extra;
+        names += o.names;
+        names_skipped += o.names_skipped;
+        picks += o.picks;
+        allowed += o.allowed;
+        hinted += o.hinted;
+        hinted_no_beh += o.hinted_no_beh;
+        hints_skipped += o.hints_skipped;
+    }
+};
+
+struct EveryMapOutcome {
+    EveryMapTotals delta;
+    int checks = 0;
+    int fails = 0;
+    std::vector<std::string> logs;
 };
 
 // Placements whose type is in no shipped XML or script of FoC or EaW (searched 2026-11-17: the CRCs match no name in the
@@ -568,7 +635,133 @@ uint32_t unknown_allowance(std::string_view map) {
     return 0;
 }
 
-void every_map(const char* label, vfs::VfsConfig vc, EveryMapTotals& tot) {
+EveryMapOutcome run_one_retail_map(const char* label, const vfs::Vfs& files, const Data& d,
+                                   const galactic::GalacticSetup& setup, const std::string& path,
+                                   objects::BehaviorTypeId hint_beh) {
+    EveryMapOutcome out;
+    char buf[1024];
+    auto local_check = [&](bool cond, const char* expr, int line) {
+        ++out.checks;
+        if (!cond) {
+            std::snprintf(buf, sizeof buf, "FAIL %s:%d: %s\n", ALAMO_TEST_FILE(), line, expr);
+            out.logs.emplace_back(buf);
+            ++out.fails;
+        }
+    };
+
+    std::string name = path.substr(path.find_last_of("\\/") + 1);
+    name = name.substr(0, name.size() - 4);
+    terrain::MapData map;
+    std::string err;
+    if (!terrain::load_map(files, name, map, &err)) {
+        std::snprintf(buf, sizeof buf, "FAIL %s %s: %s\n", label, name.c_str(), err.c_str());
+        out.logs.emplace_back(buf);
+        ++out.delta.failed;
+        ++out.fails;
+        return out;
+    }
+    const bool land = !map.is_space();
+    bool ran = false;
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    SimConfig cfg;
+    cfg.seed = 2026;
+    cfg.players = session_players(setup.players.size());
+    SimHost host(d.types, js, cfg);
+    galactic::GalacticSim* gs = host.start_galactic(d.rules, setup);
+    local_check(gs != nullptr, "gs != nullptr", __LINE__);
+    if (!gs) return out;
+    CampaignBattleOptions opt;
+    opt.battle.max_frames = 0;
+    CampaignBattles battles(host, d.crules, *d.catalog,
+                            [&map](const std::string&, terrain::MapData& m) {
+                                m = map;
+                                return true;
+                            },
+                            opt);
+    local_check(battles.attach(nullptr), "battles.attach(nullptr)", __LINE__);
+    galactic::BattleRequest r;
+    r.info.kind = land ? galactic::ConflictKind::Land : galactic::ConflictKind::Space;
+    r.info.planet = 0;
+    r.info.defender = 0;
+    r.info.attacker = 1;
+    r.info.map = r.map = name;
+    r.base_level = 5;  // [port] every map object (no base-level drop)
+    local_check(battles.start_map_battle(std::move(r)), "battles.start_map_battle(std::move(r))", __LINE__);
+    for (uint64_t t = 0; t < 40 && !ran; ++t) {
+        host.tick_once();
+        const TacticalBattle* b = battles.battle();
+        if (!b || b->frame() < 1) continue;
+        ran = true;
+        const MapLoadStats& s = b->map_load_stats();
+        ++out.delta.maps;
+        out.delta.land += land ? 1u : 0u;
+        out.delta.space += land ? 0u : 1u;
+        out.delta.placements += s.placements;
+        out.delta.unknown += s.unknown_types;
+        const uint32_t allow = unknown_allowance(name);
+        if (s.unknown_types > allow) {
+            std::snprintf(buf, sizeof buf, "FAIL %s %s: %u unknown types (allowance %u)\n", label, name.c_str(), s.unknown_types, allow);
+            out.logs.emplace_back(buf);
+            ++out.fails;
+        }
+        out.delta.allowed += std::min(s.unknown_types, allow);
+        out.delta.unknown_maps += s.unknown_types ? 1u : 0u;
+        out.delta.companies += s.companies;
+        out.delta.members += s.company_members;
+        out.delta.hangar_off += s.hangar_off;
+        out.delta.extra += s.extra_behaviors;
+        out.delta.names += s.marker_names;
+        out.delta.names_skipped += s.marker_names_skipped;
+        out.delta.picks += s.spawn_table_picks;
+        if (s.unknown_types || s.companies || s.hangar_off) {
+            std::snprintf(buf, sizeof buf,
+                          "    %s %s: %u placements, unknown %u, companies %u (%u members), hangar off %u, HINT %u, names %u\n", label,
+                          name.c_str(), s.placements, s.unknown_types, s.companies, s.company_members, s.hangar_off, s.extra_behaviors,
+                          s.marker_names);
+            out.logs.emplace_back(buf);
+        }
+        // Find_Hint walks HINT objects only (Q6_T30 §2 [H]) and the reader keeps a 0x482 hint only on an object
+        // with HINT (§3), so every object that got a map hint has HINT; the skipped hints are counted (FoC: 2, on
+        // _SPACE_PLANET_AETENII_PIRACY: a Star_Destroyer and a Calamari_Cruiser hinted "pointguard").
+        out.delta.hints_skipped += s.hints_skipped;
+        if (const TacticalMode* tm = host.tactical()) {
+            uint32_t bad = 0;
+            for (const objects::ObjectHandle h : tm->primary().all_objects()) {
+                if (!tm->primary().exists(h) || b->map_hint(tm->primary().id(h)).empty()) continue;
+                ++out.delta.hinted;
+                if (tm->primary().has_behavior(h, hint_beh)) continue;
+                ++bad;
+                const objects::TypeIndex ty = tm->primary().type(h);
+                std::snprintf(buf, sizeof buf, "    %s %s: hint '%s' on %s without HINT\n", label, name.c_str(),
+                              std::string(b->map_hint(tm->primary().id(h))).c_str(),
+                              static_cast<size_t>(ty) < d.types.size() ? std::string(d.types.raw().types().name[static_cast<size_t>(ty)]).c_str()
+                                                                       : "?");
+                out.logs.emplace_back(buf);
+            }
+            out.delta.hinted_no_beh += bad;
+            if (bad) {
+                std::snprintf(buf, sizeof buf, "FAIL %s %s: %u objects with a map hint but no HINT\n", label, name.c_str(), bad);
+                out.logs.emplace_back(buf);
+                ++out.fails;
+            }
+        }
+        if (s.companies && s.company_members < s.companies) {  // a company that spawned nothing is a dropped placement
+            std::snprintf(buf, sizeof buf, "FAIL %s %s: %u companies spawned %u members\n", label, name.c_str(), s.companies,
+                          s.company_members);
+            out.logs.emplace_back(buf);
+            ++out.fails;
+        }
+    }
+    if (!ran) {
+        std::snprintf(buf, sizeof buf, "FAIL %s %s: no battle frame\n", label, name.c_str());
+        out.logs.emplace_back(buf);
+        ++out.delta.failed;
+        ++out.fails;
+    }
+    return out;
+}
+
+void every_map(const char* label, vfs::VfsConfig vc, EveryMapTotals& tot, unsigned jobs) {
     std::string err;
     auto files = vfs::Vfs::create(vc, &err);
     CHECK(files != nullptr);
@@ -593,112 +786,42 @@ void every_map(const char* label, vfs::VfsConfig vc, EveryMapTotals& tot) {
     CHECK(setup.players.size() >= 3);
     if (setup.players.size() < 3) return;
     const auto maps = files->list("Data\\Art\\Maps\\*.ted");
-    std::printf("  %s: %zu maps, campaign %s (%zu players)\n", label, maps.size(), campaign.c_str(), setup.players.size());
+    const unsigned hw = std::thread::hardware_concurrency();
+    const unsigned requested = jobs > 0 ? jobs : std::clamp(hw ? hw : 1u, 1u, 8u);
+    const unsigned workers = maps.empty() ? 1u : static_cast<unsigned>(std::min<size_t>(requested, maps.size()));
+    std::printf("  %s: %zu maps, campaign %s (%zu players, %u jobs)\n", label, maps.size(), campaign.c_str(),
+                setup.players.size(), workers);
     const auto t0 = std::chrono::steady_clock::now();
-    for (const std::string& path : maps) {
-        std::string name = path.substr(path.find_last_of("\\/") + 1);
-        name = name.substr(0, name.size() - 4);
-        terrain::MapData map;
-        if (!terrain::load_map(*files, name, map, &err)) {
-            std::printf("FAIL %s %s: %s\n", label, name.c_str(), err.c_str());
-            ++tot.failed;
-            ++g_fail;
-            continue;
-        }
-        const bool land = !map.is_space();
-        bool ran = false;
-        jobs::JobSystem js(jobs::JobSystemConfig{0});
-        SimConfig cfg;
-        cfg.seed = 2026;
-        cfg.players = session_players(setup.players.size());
-        SimHost host(d->types, js, cfg);
-        galactic::GalacticSim* gs = host.start_galactic(d->rules, setup);
-        CHECK(gs != nullptr);
-        if (!gs) return;
-        CampaignBattleOptions opt;
-        opt.battle.max_frames = 0;
-        CampaignBattles battles(host, d->crules, *d->catalog,
-                                [&map](const std::string&, terrain::MapData& m) {
-                                    m = map;
-                                    return true;
-                                },
-                                opt);
-        CHECK(battles.attach(nullptr));
-        galactic::BattleRequest r;
-        r.info.kind = land ? galactic::ConflictKind::Land : galactic::ConflictKind::Space;
-        r.info.planet = 0;
-        r.info.defender = 0;
-        r.info.attacker = 1;
-        r.info.map = r.map = name;
-        r.base_level = 5;  // [port] every map object (no base-level drop)
-        CHECK(battles.start_map_battle(std::move(r)));
-        for (uint64_t t = 0; t < 40 && !ran; ++t) {
-            host.tick_once();
-            const TacticalBattle* b = battles.battle();
-            if (!b || b->frame() < 1) continue;
-            ran = true;
-            const MapLoadStats& s = b->map_load_stats();
-            ++tot.maps;
-            tot.land += land ? 1u : 0u;
-            tot.space += land ? 0u : 1u;
-            tot.placements += s.placements;
-            tot.unknown += s.unknown_types;
-            const uint32_t allow = unknown_allowance(name);
-            if (s.unknown_types > allow) {
-                std::printf("FAIL %s %s: %u unknown types (allowance %u)\n", label, name.c_str(), s.unknown_types, allow);
-                ++g_fail;
-            }
-            tot.allowed += std::min(s.unknown_types, allow);
-            tot.unknown_maps += s.unknown_types ? 1u : 0u;
-            tot.companies += s.companies;
-            tot.members += s.company_members;
-            tot.hangar_off += s.hangar_off;
-            tot.extra += s.extra_behaviors;
-            tot.names += s.marker_names;
-            tot.names_skipped += s.marker_names_skipped;
-            tot.picks += s.spawn_table_picks;
-            if (s.unknown_types || s.companies || s.hangar_off)
-                std::printf("    %s %s: %u placements, unknown %u, companies %u (%u members), hangar off %u, HINT %u, names %u\n", label,
-                            name.c_str(), s.placements, s.unknown_types, s.companies, s.company_members, s.hangar_off, s.extra_behaviors,
-                            s.marker_names);
-            // Find_Hint walks HINT objects only (Q6_T30 §2 [H]) and the reader keeps a 0x482 hint only on an object
-            // with HINT (§3), so every object that got a map hint has HINT; the skipped hints are counted (FoC: 2, on
-            // _SPACE_PLANET_AETENII_PIRACY: a Star_Destroyer and a Calamari_Cruiser hinted "pointguard").
-            tot.hints_skipped += s.hints_skipped;
-            if (const TacticalMode* tm = host.tactical()) {
-                static const objects::BehaviorTypeId kHint = objects::behavior_type_id("HINT");
-                uint32_t bad = 0;
-                for (const objects::ObjectHandle h : tm->primary().all_objects()) {
-                    if (!tm->primary().exists(h) || b->map_hint(tm->primary().id(h)).empty()) continue;
-                    ++tot.hinted;
-                    if (tm->primary().has_behavior(h, kHint)) continue;
-                    ++bad;
-                    const objects::TypeIndex ty = tm->primary().type(h);
-                    std::printf("    %s %s: hint '%s' on %s without HINT\n", label, name.c_str(),
-                                std::string(b->map_hint(tm->primary().id(h))).c_str(),
-                                static_cast<size_t>(ty) < d->types.size() ? std::string(d->types.raw().types().name[static_cast<size_t>(ty)]).c_str() : "?");
+    const objects::BehaviorTypeId kHint = objects::behavior_type_id("HINT");
+    std::vector<EveryMapOutcome> outcomes(maps.size());
+    if (workers <= 1u) {
+        for (size_t i = 0; i < maps.size(); ++i)
+            outcomes[i] = run_one_retail_map(label, *files, *d, setup, maps[i], kHint);
+    } else {
+        std::atomic<size_t> next{0};
+        std::vector<std::thread> pool;
+        pool.reserve(workers);
+        for (unsigned w = 0; w < workers; ++w) {
+            pool.emplace_back([&] {
+                for (;;) {
+                    const size_t i = next.fetch_add(1, std::memory_order_relaxed);
+                    if (i >= maps.size()) break;
+                    outcomes[i] = run_one_retail_map(label, *files, *d, setup, maps[i], kHint);
                 }
-                tot.hinted_no_beh += bad;
-                if (bad) {
-                    std::printf("FAIL %s %s: %u objects with a map hint but no HINT\n", label, name.c_str(), bad);
-                    ++g_fail;
-                }
-            }
-            if (s.companies && s.company_members < s.companies) {  // a company that spawned nothing is a dropped placement
-                std::printf("FAIL %s %s: %u companies spawned %u members\n", label, name.c_str(), s.companies, s.company_members);
-                ++g_fail;
-            }
+            });
         }
-        if (!ran) {
-            std::printf("FAIL %s %s: no battle frame\n", label, name.c_str());
-            ++tot.failed;
-            ++g_fail;
-        }
+        for (std::thread& th : pool) th.join();
+    }
+    for (const EveryMapOutcome& o : outcomes) {
+        for (const std::string& line : o.logs) std::printf("%s", line.c_str());
+        tot.add(o.delta);
+        alamo::test::g_checks += o.checks;
+        g_fail += o.fails;
     }
     std::printf("  %s: %.1f s\n", label, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
 }
 
-int run_every_map() {
+int run_every_map(unsigned jobs) {
     const std::string foc = alamo::test::env_or_empty("ALAMO_FOC_DATA"), eaw = alamo::test::env_or_empty("ALAMO_EAW_DATA");
     if (foc.empty() && eaw.empty()) {
         std::printf("every map: ALAMO_FOC_DATA / ALAMO_EAW_DATA not set, skipped\n");
@@ -708,13 +831,13 @@ int run_every_map() {
     if (!foc.empty()) {  // FoC (its EaW base layer is mounted too, as the game does)
         vfs::VfsConfig vc;
         vc.foc_root = foc;
-        every_map("FoC", vc, tot);
+        every_map("FoC", vc, tot, jobs);
     }
     if (!eaw.empty()) {  // EaW alone: its own data and maps
         vfs::VfsConfig vc;
         vc.foc_root = eaw;
         vc.eaw_root = std::string();
-        every_map("EaW", vc, tot);
+        every_map("EaW", vc, tot, jobs);
     }
     std::printf("every map: %u maps (%u land, %u space), %u failed; %u placements, %u unknown types in %u maps, %u companies -> %u "
                 "members, %u hangar-off placements, %u extra behaviours, %u marker names (%u skipped: no MARKER), %u spawn-table "
@@ -761,7 +884,7 @@ void write_spawn_bone_model(const fs::path& root) {
 
 // #44 t02 (R3G_ANIM_TIMED_RE §3 [H]; 0x594dc0 and 0x593960 read 2026-11-23): with Spawned_Squadron_Location_Bones the
 // spawn facing is the bone's world x axis (matrix column 0) and the fly-out point is spawn point + that facing x the bone's
-// fly-out distance. M1_Bone_Hangar faces +x (map yaw 90); its SPAWN_00 bone sits 30 in front of the nose (model
+// fly-out distance. M1_Bone_Hangar faces +x; its SPAWN_00 bone sits 30 in front of the nose (model
 // (0, -30, 0); ALO model space: nose -Y, left +X) with its x axis at model (0.6, -0.8): 0.8 forward and 0.6 to the left.
 // In the world: spawn point = hangar + (30, 0), facing (0.8, 0.6), fly-out point hangar + (110, 60); along the structure's
 // facing (the port before t02) it was hangar + (130, 0).
@@ -774,7 +897,6 @@ void test_land_spawn_bone(const Data& d, bool garrison) {
     m.objects.push_back(place("Defending Forces Position", 600.0f, 600.0f, 0));
     m.objects.push_back(place("Attacker Entry Position", 200.0f, 200.0f, 1));
     terrain::ObjectPlacement hp = place(garrison ? "M1_Bone_Garrison" : "M1_Bone_Hangar", 1000.0f, 1000.0f, 0);
-    hp.rotation_deg[2] = 90.0f;  // the map yaw: 0 faces -y, 90 faces +x
     m.objects.push_back(hp);
     // the battle as run_map_battle, ticked until the hangar's trooper shows up (the launch: ordered; the garrison: at the
     // fly-out point)
@@ -858,7 +980,6 @@ void test_land_spawn_bone(const Data& d, bool garrison) {
 // #57 t02 (0x594880, index 0xFFFF, loop): Structure Hold (two variants here) is still the spawner's clip, looping, more than
 // its 30 frames after the launch, and its variant is one of the two.
 void test_land_spawner_cycle(const Data& d) {
-#ifdef ALAMO_SIM_HAVE_ANIM
     const uint32_t trooper = type_of(d, "S10_Trooper"), bone_hangar = type_of(d, "M1_Bone_Hangar");
     const auto model = synth_model("M1_SPAWNBONE", {{anim::kAnimIdle, 30u}, {68, 20u}, {69, 30u}, {69, 30u}, {70, 20u}});
     SimAnimation animation(d.types, *d.files);
@@ -867,7 +988,7 @@ void test_land_spawner_cycle(const Data& d) {
     m.objects.push_back(place("Defending Forces Position", 600.0f, 600.0f, 0));
     m.objects.push_back(place("Attacker Entry Position", 200.0f, 200.0f, 1));
     terrain::ObjectPlacement hp = place("M1_Bone_Hangar", 1000.0f, 1000.0f, 0);
-    hp.rotation_deg[2] = 90.0f;  // faces +x: the fly-out point is hangar + (110, 60) (test_land_spawn_bone)
+    // It faces +x: the fly-out point is hangar + (110, 60) (test_land_spawn_bone).
     m.objects.push_back(hp);
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
@@ -959,13 +1080,7 @@ void test_land_spawner_cycle(const Data& d) {
     // the first service (30-frame steps from the first) at least 20 frames after Close started
     CHECK((idle - open) % 30 == 0 && idle - close >= 20 && idle - close < 50 && live == 1);
     CHECK(arrived > launched + 40 && hold == 1);
-#else
-    (void)d;
-    std::printf("  #44 t01 spawner cycle: skipped (no engine/anim)\n");
-#endif
 }
-
-}  // namespace
 
 // #699 (0x3952e0 [H]): in a campaign battle the post-load pass gives a map object with Always_Side_With_Defender to the
 // conflict's defender (player 0) and one with Always_Side_With_Invader to the invader (player 1); with both, the invader
@@ -993,10 +1108,22 @@ void test_land_always_side(const Data& d) {
         });
 }
 
-int main(int argc, char** argv) {
+}  // namespace
+
+ALAMO_TEST_MAIN_ARGS("alamo_sim_map1_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-    for (int i = 1; i < argc; ++i)
-        if (std::string(argv[i]) == "--every-map") return run_every_map();
+    bool every = false;
+    unsigned jobs = 0;  // 0 = default clamp(hardware_concurrency, 1, 8)
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--every-map") {
+            every = true;
+        } else if (arg == "--jobs" && i + 1 < argc) {
+            const long v = std::strtol(argv[++i], nullptr, 10);
+            if (v >= 1) jobs = static_cast<unsigned>(v);
+        }
+    }
+    if (every) return run_every_map(jobs);
     g_temp_prefix = "alamo_sim_map1_tests";
     auto d = make_data({}, {.types = map1_types, .data_extra = write_spawn_bone_model});
     std::printf("map1: land map load (companies, record data, hangar byte, structure memory)\n");
@@ -1010,6 +1137,7 @@ int main(int argc, char** argv) {
     test_land_always_side(*d);       // #699
     std::printf("map1: space start (starbase pick, escorts, camera focus)\n");
     test_space(*d);
+    test_space_skirmish_spawn_marker(*d);  // #2182
     std::printf("map1: a map special weapon stays registered (#57 t05)\n");
     test_land_special_weapon(*d);
     std::printf("map1: land spawner fly-out along the spawn bone (#44 t02)\n");

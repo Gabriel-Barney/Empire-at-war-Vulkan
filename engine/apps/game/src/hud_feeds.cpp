@@ -1,4 +1,5 @@
 #include "alamo/game/hud_feeds.hpp"
+#include "alamo/game/tactical_hud_feed.hpp"
 #ifdef ALAMO_GAME_HAVE_CONTROLS
 #include <algorithm>
 #include <charconv>
@@ -10,7 +11,11 @@
 #include "alamo/data/values.hpp"
 #include "alamo/ui/gui_menus.hpp"
 #include "alamo/ui/hud_buttons.hpp"
+#include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/economy.hpp"
+#include "alamo/galactic/galactic_events.hpp"
+#include "alamo/galactic/galactic_rules.hpp"
+#include "alamo/galactic/special_data.hpp"
 #include "alamo/objects/type_fields.hpp"
 
 namespace alamo::game {
@@ -161,8 +166,7 @@ std::vector<ui::HeroEntry> galactic_hero_entries(const galactic::GalacticSim& g,
     const objects::ObjectStore& st = g.store();
     auto selected = [&selection](uint32_t id) { return std::binary_search(selection.begin(), selection.end(), id); };
     std::vector<uint32_t> seen;  // one entry per hero type (§3.2 step 1)
-    // Is_Named_Hero of the type, or of a company's first member (heroes travel as *_Team companies).
-    auto named = [&](uint32_t t) { return is_named_hero(g, t); };
+    auto named = [&](uint32_t t) { return g.rules().is_named_hero(t); };
     auto keys = [&](ui::HeroEntry& e, uint32_t t) {  // §4 sort keys
         const uint32_t bar = hero_bar_type(g.rules(), t);
         e.ranking = ranking ? ranking(bar) : 0;
@@ -261,8 +265,23 @@ std::vector<ui::HeroEntry> galactic_hero_entries(const render::GalacticPanelSnap
     return out;
 }
 
-bool is_named_hero(const galactic::GalacticSim& g, uint32_t type) {
-    return type < g.rules().types.size() && (g.rules().types[type].named_hero || g.rules().special.type(type).named_hero);
+std::vector<ui::HeroEntry> battle_hero_entries(std::span<const HudHero> heroes, bool ally, bool space,
+                                               std::span<const ui::HudTypeInfo> hud_types, std::span<const uint32_t> selection,
+                                               const std::function<std::u32string(uint32_t type)>& label) {
+    std::vector<ui::HeroEntry> out;
+    for (const HudHero& h : heroes) {
+        if (h.ally != ally || h.type >= hud_types.size() || out.size() >= 11) continue;
+        const ui::HudTypeInfo& type = hud_types[h.type];
+        ui::HeroEntry& e = out.emplace_back();
+        e.object = h.object;
+        e.icon = type.icon_name;
+        e.health = h.health;
+        e.selected = std::binary_search(selection.begin(), selection.end(), h.object);
+        e.glow = space ? type.space_glow : type.land_glow;
+        e.container = h.container != 0 ? h.container : commands::kNoObject;
+        if (label) e.tooltip = label(h.type);
+    }
+    return out;
 }
 
 uint32_t hero_bar_type(const galactic::GalacticRules& rules, uint32_t type) {
@@ -286,7 +305,7 @@ BattleForceSummary battle_force_summary(const galactic::GalacticSim& g, std::spa
         if (out.hero) continue;
         std::string ic = icon ? icon(t) : std::string();
         if (ic.empty()) continue;
-        if (is_named_hero(g, t)) {
+        if (g.rules().is_named_hero(t)) {
             out.icon = std::move(ic);
             out.hero = true;
         } else if (lead.empty()) {

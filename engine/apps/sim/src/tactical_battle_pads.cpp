@@ -6,6 +6,7 @@
 
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"  // #128
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/ascii.hpp"
@@ -178,7 +179,7 @@ int32_t TacticalBattle::pad_build(TacticalMode& mode, objects::ObjectId pad, obj
     // starting at one service's worth [inferred]).
     const float start = frames > 0 ? 1.0f / static_cast<float>(frames) : 1.0f;
     hangar_runtime_.hg_spawn_off = skirmish_land() || skirmish_map();  // bkg3 b0028: the pad's byte (0 on every skirmish pad) is copied
-    const uint32_t adopted = bt_adopt_built(mode, uc, builder, start, bt_.synced_rng());
+    const uint32_t adopted = adopt_unit(mode, uc, bt_.synced_rng(), {ArrivalCause::Pad, builder, start});
     hangar_runtime_.hg_spawn_off = false;
     if (adopted != 0xFFFFFFFFu && frames > 0) {
         const objects::ObjectId id = st.id(uc);
@@ -261,7 +262,7 @@ void TacticalBattle::pads_tick(TacticalMode& mode) {
                         SimRng* prng = bt_.synced_rng() ? &svc_rng(static_cast<uint32_t>(tactical::services::StreamId::Pads),
                                                           static_cast<uint64_t>(static_cast<uint32_t>(s.pad)), *bt_.synced_rng(), own)
                                                : nullptr;
-                        bt_adopt_built(mode, bh, sp.owner, frac, prng);
+                        adopt_unit(mode, bh, prng, {ArrivalCause::Pad, sp.owner, frac});
                         hangar_runtime_.hg_spawn_off = false;
                     }
                 }

@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "alamo/core/bytes.hpp"
+#include "alamo/test/fake_world.hpp"
 #include "alamo/core/dmath.hpp"
 #include "alamo/tactical/abilities/x86_int.hpp"
 #include "alamo/core/hash.hpp"
@@ -35,7 +36,53 @@
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
 #include "alamo/test/support.hpp"
+#include "classes/absorb_blaster.hpp"
+#include "classes/arc_sweep.hpp"
+#include "classes/battlefield_modifier.hpp"
+#include "classes/berserker.hpp"
+#include "classes/blast.hpp"
+#include "classes/buzz_droids.hpp"
+#include "classes/cable.hpp"
+#include "classes/cluster_bomb.hpp"
+#include "classes/combat_bonus.hpp"
+#include "classes/corrupt_systems.hpp"
+#include "classes/delayed_creation.hpp"
+#include "classes/drain_life.hpp"
+#include "classes/eat_attack.hpp"
+#include "classes/enable_ability.hpp"
+#include "classes/energy_weapon.hpp"
+#include "classes/enhance_defense.hpp"
+#include "classes/find_weakness.hpp"
+#include "classes/flame_thrower.hpp"
+#include "classes/force_confuse.hpp"
+#include "classes/force_healing.hpp"
+#include "classes/force_lightning.hpp"
+#include "classes/force_sight.hpp"
+#include "classes/force_whirlwind.hpp"
+#include "classes/garrison_upgrade.hpp"
+#include "classes/generic_attack.hpp"
+#include "classes/grenade_attack.hpp"
+#include "classes/grip.hpp"
+#include "classes/infection.hpp"
+#include "classes/laser_defense.hpp"
+#include "classes/leech_shields.hpp"
+#include "classes/proximity_mines.hpp"
+#include "classes/redirect_blaster.hpp"
+#include "classes/remote_bomb.hpp"
+#include "classes/saber_throw.hpp"
+#include "classes/sensor_jamming.hpp"
+#include "classes/shield_flare.hpp"
+#include "classes/slowing_beam.hpp"
+#include "classes/spawn.hpp"
+#include "classes/stun_wave.hpp"
+#include "classes/super_laser.hpp"
+#include "classes/team_action.hpp"
+#include "classes/vehicle_thief.hpp"
+#include "classes/weapon_swap.hpp"
+#include "classes/weatherproof.hpp"
 #ifdef ALAMO_ABILITIES_TESTS_HAVE_VFS
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/vfs/vfs.hpp"
 #endif
 
@@ -120,6 +167,14 @@ uint32_t push_container(CombatData& cd, AbilityData& ad, AbilityObjectDesc a);
 uint32_t push(CombatData& cd, AbilityData& ad, const UnitDesc& u, AbilityObjectDesc a);
 UnitAbilityRecord rec(uint8_t type, float exp, float rech);
 uint32_t add_special(AbilityData& ad, SpecialAbilityDesc s);
+
+// `s`'s class fields to write, made on the first call.
+template <class Fields>
+Fields& edit_fields(SpecialAbilityDesc& s) {
+    if (!s.fields.has_value()) s.fields = Fields{};
+    return std::any_cast<Fields&>(s.fields);
+}
+
 void test_info_table();
 void test_countdown();
 void test_x86_timers();
@@ -378,7 +433,7 @@ struct SpecialWorld : World {
         s.cls = SpecialClass::TractorBeam;
         s.applicable_categories = kCatCorvette | kCatFrigate;
         s.max_range = 1000.0f;
-        s.target_speed_decrease = 0.75f;
+        edit_fields<SlowingFields>(s).speed_decrease = 0.75f;
         tractor_sp = add_special(ad, s);
         s = SpecialAbilityDesc{};
         s.style = ActivationStyle::UserInput;
@@ -391,7 +446,7 @@ struct SpecialWorld : World {
         lucky_sp = add_special(ad, s);
         s.name = "Concentrate";
         s.cls = SpecialClass::ConcentrateFire;
-        s.target_speed_decrease = 0.1f;
+        edit_fields<SlowingFields>(s).speed_decrease = 0.1f;
         cf_sp = add_special(ad, s);
         s = SpecialAbilityDesc{};
         s.style = ActivationStyle::UserInput;
@@ -399,7 +454,7 @@ struct SpecialWorld : World {
         s.name = "EnergyWeapon";
         s.cls = SpecialClass::EnergyWeapon;
         s.max_range = 800.0f;
-        s.damage_per_frame = 50.0f;
+        edit_fields<EnergyWeaponFields>(s).damage_per_frame = 50.0f;
         ew_sp = add_special(ad, s);
         s = SpecialAbilityDesc{};
         s.style = ActivationStyle::UserInput;
@@ -415,20 +470,20 @@ struct SpecialWorld : World {
         s.style = ActivationStyle::UserInput;
         s.name = "LaserDef";
         s.cls = SpecialClass::LaserDefense;
-        s.defense_duration = ld_secs;
-        s.protection_radius = 400.0f;
-        s.zap_recharge = 0.25f;
-        s.dist_travelled = 40.0f;
-        s.targeted_categories = 1u << 1;
+        edit_fields<LaserDefenseFields>(s).defense_secs = ld_secs;
+        edit_fields<LaserDefenseFields>(s).protection_radius = 400.0f;
+        edit_fields<LaserDefenseFields>(s).zap_recharge_secs = 0.25f;
+        edit_fields<LaserDefenseFields>(s).min_travelled = 40.0f;
+        edit_fields<LaserDefenseFields>(s).targeted_categories = 1u << 1;
         ld_sp = add_special(ad, s);
         s = SpecialAbilityDesc{};
         s.style = ActivationStyle::TakeDamage;
         s.name = "Redirect";
         s.cls = SpecialClass::RedirectBlaster;
         s.applicable_categories = ~uint64_t{0};
-        s.redirect_chance = 0.0f;
-        s.block_chance = 1.0f;
-        s.reaction_arc_deg = 360.0f;
+        edit_fields<RedirectBlasterFields>(s).redirect_chance = 0.0f;
+        edit_fields<RedirectBlasterFields>(s).block_chance = 1.0f;
+        edit_fields<RedirectBlasterFields>(s).reaction_arc_deg = 360.0f;
         rb_sp = add_special(ad, s);
 
         auto gui = [](uint8_t t, float exp, float rch, const char* name) {
@@ -613,6 +668,13 @@ struct OiWorld {
         return nullptr;
     }
 };
+
+// Allies in the combat table and for the abilities' relation test (WorldQueries::allied).
+inline void make_allies(OiWorld& w, int32_t p, int32_t q) {
+    w.sys->set_enemy(p, q, false);
+    w.sys->set_enemy(q, p, false);
+    ::alamo::test::fake_world(*w.ab).allied_fn = [p, q](int32_t a, int32_t b) { return a == b || (a == p && b == q) || (a == q && b == p); };
+}
 UnitDesc oi_unit(const char* name, float health, float radius = 5.0f, uint64_t cats = kCatFighter);
 SpecialAbilityDesc oi_special(const char* name, SpecialClass c, ActivationStyle st);
 UnitAbilityRecord oi_gui(uint8_t t, float exp, float rch, const char* name);
@@ -654,10 +716,10 @@ inline std::array<int, 2> oi_generic_timing(uint32_t count, float fps, float spe
     OiWorld w;
     SpecialAbilityDesc g = oi_special("Pound", SpecialClass::GenericAttack, ActivationStyle::UserInput);
     g.max_range = 100.0f;
-    g.damage_amount = 30.0f;
-    g.damage_frame = 10;
-    g.anim_speedup = speedup;
-    g.attack_anim = "POUND_ATTACK";
+    edit_fields<GenericAttackFields>(g).attack.damage_amount = 30.0f;
+    edit_fields<GenericAttackFields>(g).damage_frame = 10;
+    edit_fields<GenericAttackFields>(g).attack.anim_speedup = speedup;
+    edit_fields<GenericAttackFields>(g).attack.attack_anim = "POUND_ATTACK";
     const uint32_t gs = add_special(w.ad, g);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kTargetedHack, 0.0f, 0.0f, "Pound")};
@@ -666,14 +728,12 @@ inline std::array<int, 2> oi_generic_timing(uint32_t count, float fps, float spe
     const uint32_t td = push(w.cd, w.ad, oi_unit("Victim", 100.0f), AbilityObjectDesc{});
     w.make(GameMode::Land);
     if (count > 0) {
-        AbilityHost h;
-        h.anim_clip = [count, fps](ObjectId id, int32_t type, std::string_view name, uint32_t, uint32_t& n, float& f) {
+        ::alamo::test::fake_world(*w.ab).clip_fn = [count, fps](ObjectId id, int32_t type, std::string_view name, uint32_t, uint32_t& n, float& f) {
             if (id != 1 || type >= 0 || name != "POUND_ATTACK") return false;
             n = count;
             f = fps;
             return true;
         };
-        w.ab->set_host(std::move(h));
     }
     w.add(1, ud, 0, {0, 0, 0});
     w.add(2, td, 1, {50, 0, 0});
@@ -735,7 +795,7 @@ struct Battle {
         w.cd.projectiles[0].damage = 5.0f;
         w.cd.units[w.ywing].max_attack_distance = 900.0f;
         w.cd.units[w.xwing].max_attack_distance = 900.0f;
-        w.ad.specials[w.rb_sp].block_chance = 0.3f;
+        edit_fields<RedirectBlasterFields>(w.ad.specials[w.rb_sp]).block_chance = 0.3f;
         w.ad.specials[w.ew_sp].max_range = 1200.0f;
         // player 0: SD, Y-wing squadron (3), stealth corvette, missile boat
         spawn(1, w.sd, 0, {-600, 0, 0}, {1, 0, 0}, 0.3f, 300);
@@ -836,10 +896,10 @@ struct MineScene {
     MineScene() {
         SpecialAbilityDesc m = oi_special("Mines", SpecialClass::ProximityMines, ActivationStyle::UserInput);
         m.max_range = 200.0f;
-        m.spawn_count = 3;
+        edit_fields<ProximityMinesFields>(m).count = 3;
         m.spawn_type = 9;
-        m.trigger_radius = 3.0f;
-        m.activation_time = 0.5f;
+        edit_fields<ProximityMinesFields>(m).trigger_radius = 3.0f;
+        edit_fields<ProximityMinesFields>(m).arm_secs = 0.5f;
         const uint32_t ms = add_special(w.ad, m);
         AbilityObjectDesc a;
         UnitAbilityRecord r = oi_gui(kProximityMines, 0.0f, 30.0f, "Mines");
@@ -856,6 +916,7 @@ struct MineScene {
     }
 };
 void test_save_load_mines();
+void test_save_load_ownerless_mine_and_cloud();
 void walk(const data::XmlNode& n, const std::function<void(const data::XmlNode&)>& fn);
 void test_foc_data();
 void test_hero_clash_accepts();
@@ -966,7 +1027,7 @@ inline void test_lob_abilities() {
             "<Grenade_Attack_Ability Name=\"G\"><Grenade_Spawn_Bone>B_Hand_R</Grenade_Spawn_Bone></Grenade_Attack_Ability>", "g.xml");
         AbilityResolvers r;
         const SpecialAbilityDesc g = parse_special_ability(doc.root(), r, nullptr);
-        CHECK(g.cls == SpecialClass::GrenadeAttack && g.spawn_bone == "B_Hand_R");
+        CHECK(g.cls == SpecialClass::GrenadeAttack && class_fields<GrenadeAttackFields>(g).toss.bone == "B_Hand_R");
     }
     for (const int variant : {0, 1, 2}) {  // Grenade_Attack; 2: thrown from Grenade_Spawn_Bone (#728)
         const bool reachable = variant != 1;
@@ -975,8 +1036,8 @@ inline void test_lob_abilities() {
         SpecialAbilityDesc g = oi_special("Grenade", SpecialClass::GrenadeAttack, ActivationStyle::UserInput);
         g.max_range = 200.0f;
         g.projectile = 0;
-        g.fuse_time = 2.0f;
-        if (variant == 2) g.spawn_bone = "B_Grenade";
+        edit_fields<GrenadeAttackFields>(g).fuse_secs = 2.0f;
+        if (variant == 2) edit_fields<GrenadeAttackFields>(g).toss.bone = "B_Grenade";
         const uint32_t gs = add_special(w.ad, g);
         AbilityObjectDesc a;
         a.unit_abilities = {oi_gui(kStickyBomb, 0.0f, 30.0f, "Grenade")};
@@ -1022,8 +1083,8 @@ inline void test_lob_abilities() {
         SpecialAbilityDesc g = oi_special("Grenade", SpecialClass::GrenadeAttack, ActivationStyle::UserInput);
         g.max_range = 200.0f;
         g.projectile = 0;
-        g.fuse_time = 2.0f;
-        g.spawn_frame = 5.0f;
+        edit_fields<GrenadeAttackFields>(g).fuse_secs = 2.0f;
+        edit_fields<GrenadeAttackFields>(g).toss.spawn_frame = 5.0f;
         const uint32_t gs = add_special(w.ad, g);
         AbilityObjectDesc a;
         a.unit_abilities = {oi_gui(kStickyBomb, 0.0f, 30.0f, "Grenade")};
@@ -1050,7 +1111,7 @@ inline void test_lob_abilities() {
         SpecialAbilityDesc g = oi_special("Grenade", SpecialClass::GrenadeAttack, ActivationStyle::UserInput);
         g.max_range = 200.0f;
         g.projectile = 0;
-        g.fuse_time = 2.0f;
+        edit_fields<GrenadeAttackFields>(g).fuse_secs = 2.0f;
         const uint32_t gs = add_special(w.ad, g);
         AbilityObjectDesc a;
         a.unit_abilities = {oi_gui(kStickyBomb, 0.0f, 30.0f, "Grenade")};
@@ -1082,13 +1143,13 @@ inline void rb_world(OiWorld& w, Vec3 at, bool clips) {
     SpecialAbilityDesc r = oi_special("Remote", SpecialClass::RemoteBomb, ActivationStyle::UserInput);
     r.max_range = 200.0f;
     r.projectile = 0;
-    r.toss_anim = "BOMBTOSS";
-    r.spawn_frame = 12.0f;
-    r.spawn_bone = "MuzzleB_00";
+    edit_fields<RemoteBombFields>(r).toss.anim = "BOMBTOSS";
+    edit_fields<RemoteBombFields>(r).toss.spawn_frame = 12.0f;
+    edit_fields<RemoteBombFields>(r).toss.bone = "MuzzleB_00";
     SpecialAbilityDesc l = oi_special("Lightning", SpecialClass::ForceLightning, ActivationStyle::UserInput);
     l.max_range = 300.0f;
-    l.max_targets = 1;
-    l.targets_radius = 10.0f;
+    edit_fields<ForceLightningFields>(l).victims.max = 1;
+    edit_fields<ForceLightningFields>(l).victims.radius = 10.0f;
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kPlaceRemoteBomb, 0.0f, 30.0f, "Remote"), rec(kDetonateRemoteBomb, 0.0f, 0.0f),
                         oi_gui(kForceLightning, 0.0f, 30.0f, "Lightning")};
@@ -1103,7 +1164,7 @@ inline void rb_world(OiWorld& w, Vec3 at, bool clips) {
     if (clips) {
         AbilityHost h;
         h.anim_type = [](std::string_view n) { return n == "BOMBTOSS" ? 77 : -1; };
-        h.anim_clip = [](ObjectId, int32_t type, std::string_view name, uint32_t, uint32_t& n, float& f) {
+        ::alamo::test::fake_world(*w.ab).clip_fn = [](ObjectId, int32_t type, std::string_view name, uint32_t, uint32_t& n, float& f) {
             if (type == 0x28) n = 32;
             else if (type == 77 || name == "BOMBTOSS") n = 30;
             else return false;
@@ -1260,8 +1321,8 @@ inline void test_infection() {
         r.category = [](std::string_view n) -> uint64_t { return iequals(n, "Infantry") ? 16u : 0u; };
         std::vector<SpecialAbilityDesc> specials{SpecialAbilityDesc{}, parse_special_ability(doc.root(), r, nullptr)};
         const SpecialAbilityDesc& s = specials[1];
-        CHECK(s.cls == SpecialClass::Infection && s.distance_to_infect == 70.0f && s.seconds_to_infect == 2.0f);
-        CHECK(s.duration_secs == 30.0f && s.damage_per_second == 2.0f && s.infection_categories == 16u);
+        CHECK(s.cls == SpecialClass::Infection && class_fields<InfectionFields>(s).distance_to_infect == 70.0f && class_fields<InfectionFields>(s).seconds_to_infect == 2.0f);
+        CHECK(class_fields<InfectionFields>(s).duration_secs == 30.0f && class_fields<InfectionFields>(s).damage_per_second == 2.0f && class_fields<InfectionFields>(s).categories == 16u);
         AbilityObjectDesc a;
         a.specials = {0, 1};
         UnitDesc ud;
@@ -1545,7 +1606,7 @@ inline void test_s8_apply_facing_marker_deploy() {
             SpecialAbilityDesc g = oi_special("Grenade", SpecialClass::GrenadeAttack, ActivationStyle::UserInput);
             g.max_range = 200.0f;
             g.projectile = 0;
-            g.fuse_time = 2.0f;
+            edit_fields<GrenadeAttackFields>(g).fuse_secs = 2.0f;
             const uint32_t gs = add_special(w.ad, g);
             AbilityObjectDesc a;
             a.unit_abilities = {oi_gui(kStickyBomb, 0.0f, 30.0f, "Grenade")};
@@ -1646,7 +1707,7 @@ inline BribeRun oi_bribe(const AbilityObjectDesc& target, int32_t target_owner, 
             return true;
         };
         // the host's occupied-build-pad query (pad 1: the target is a pad holding a live object)
-        if (pad >= 0) h.occupied_build_pad = [pad](ObjectId id) { return pad == 1 && id == 2; };
+        if (pad >= 0) ::alamo::test::fake_world(*w.ab).pad_occupied_fn = [pad](ObjectId id) { return pad == 1 && id == 2; };
         w.ab->set_host(std::move(h));
     }
     w.add(1, ad, 0, {0, 0, 0});
@@ -1671,7 +1732,7 @@ inline void test_cu8f_abilities_disabled() {
     OiWorld w;
     const uint32_t cs = add_special(w.ad, oi_special("Cancel", SpecialClass::CancelSpecial, ActivationStyle::UserInput));
     SpecialAbilityDesc aura = oi_special("Aura", SpecialClass::CombatBonus, ActivationStyle::SpaceAutomatic);
-    aura.bonus[static_cast<size_t>(ModList::Damage)] = 0.25f;
+    edit_fields<CombatBonusFields>(aura).bonus[static_cast<size_t>(ModList::Damage)] = 0.25f;
     const uint32_t as = add_special(w.ad, aura);
     const uint32_t ld = add_special(w.ad, oi_special("LD", SpecialClass::LaserDefense, ActivationStyle::UserInput));  // interval 1
     const uint32_t eq = add_special(w.ad, oi_special("EQ", SpecialClass::Earthquake, ActivationStyle::SpecialAttack));  // interval 3
@@ -1850,6 +1911,7 @@ inline void test_maximum_firepower_incognito() {
     const uint32_t ms = add_special(w.ad, mf);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kMaximumFirepower, 5.0f, 10.0f, "MF")};
+    a.unit_abilities.front().projectile_override = {7, 8};
     a.specials = {ms};
     const uint32_t ad = push(w.cd, w.ad, oi_unit("User", 100.0f), a);
     const uint32_t td = push(w.cd, w.ad, oi_unit("Target", 100.0f), AbilityObjectDesc{});
@@ -1860,12 +1922,17 @@ inline void test_maximum_firepower_incognito() {
     CHECK(w.ab->targeted_ability(one, kMaximumFirepower, 2, -1, w.frame) == 1);
     w.tick();
     CHECK(w.ab->special_applied(1, name_crc("MF")));
+    int32_t projectile = 3;
+    CHECK(w.ab->shot_allowed(1, kNoObject, -1, projectile) && projectile == 3);
+    CHECK(w.ab->shot_allowed(1, 2, -1, projectile) && projectile == 7);
     w.sys->set_flag(1, kUnitIncognito | kUnitStolenVehicle, true);
     w.tick();
     CHECK(w.sys->flags(1) & kUnitIncognito);  // still running
     w.sys->kill_unit(2, kNoObject, kKindNormal, w.frame);
     for (int i = 0; i < 3; ++i) w.tick();
     CHECK(!w.ab->special_applied(1, name_crc("MF")));
+    projectile = 3;
+    CHECK(w.ab->shot_allowed(1, 2, -1, projectile) && projectile == 3);
     CHECK(!(w.sys->flags(1) & kUnitIncognito) && (w.sys->flags(1) & kUnitStolenVehicle));
 }
 
@@ -2179,8 +2246,8 @@ inline void test_hack_repair_range() {
 
 // the per-player writers Base_Power (TACTICAL_GAPS §7.3, 0x39a2c0), Weatherproof (§7.4), Enable_Ability (§2
 // table [M]) and Battlefield_Modifier (CU8F_T04_T06_RE §3.3, 0x6f1130) take the owner and the players allied with it by
-// the relation-0 test (the host's allied_players): a neutral player (relation 2: not an enemy, not allied) gets nothing.
-// Cancel_Special (0x6f4060) accepts a neutral target. Without the hook the fallback "not an enemy" counts the neutral.
+// the relation-0 test (WorldQueries::allied): a neutral player (relation 2: not an enemy, not allied) gets nothing.
+// Cancel_Special (0x6f4060) accepts a neutral target. Without a host only the owner itself is allied.
 // s78n t02 (TACTICAL_COMBAT §5.4.4 item 1): the too-close half of the ability range is slot 46 in full - E is the X
 // half-extent, or the Y one only when U's unnormalised offset along X's facing is <= 0.7071; a LAND_OBSTACLE target has
 // no E; the weapon-min-range retest picks the member nearest in 3-D; Tactical_Bribe's container T is too close when
@@ -2309,7 +2376,7 @@ inline void test_s78n_combat_bonus_and_enhance_defense() {
         for (const bool self : {false, true}) {
             OiWorld w;
             SpecialAbilityDesc cb = oi_special("CB", SpecialClass::CombatBonus, ActivationStyle::SpaceAutomatic);
-            cb.bonus[static_cast<size_t>(ModList::Damage)] = 0.25f;
+            edit_fields<CombatBonusFields>(cb).bonus[static_cast<size_t>(ModList::Damage)] = 0.25f;
             const uint32_t cs = add_special(w.ad, cb);
             AbilityObjectDesc hero;
             hero.specials = {cs};
@@ -2331,8 +2398,8 @@ inline void test_s78n_combat_bonus_and_enhance_defense() {
         auto run = [](const char* faction, std::array<float, 3>& out) {
             OiWorld w;
             SpecialAbilityDesc cb = oi_special("FactionBonus", SpecialClass::CombatBonus, ActivationStyle::SpaceAutomatic);
-            cb.bonus[static_cast<size_t>(ModList::Damage)] = 0.25f;
-            cb.specific_faction = faction;
+            edit_fields<CombatBonusFields>(cb).bonus[static_cast<size_t>(ModList::Damage)] = 0.25f;
+            edit_fields<CombatBonusFields>(cb).specific_faction = faction;
             const uint32_t cs = add_special(w.ad, cb);
             AbilityObjectDesc prop;
             prop.specials = {cs};
@@ -2346,7 +2413,7 @@ inline void test_s78n_combat_bonus_and_enhance_defense() {
                 return -1;
             };
             h.player_faction = [](int32_t p) -> int32_t { return p == 0 ? 0 : 1; };
-            h.allied_players = [](int32_t a, int32_t b) { return a == b; };
+            ::alamo::test::fake_world(*w.ab).allied_fn = [](int32_t a, int32_t b) { return a == b; };
             w.ab->set_host(std::move(h));
             for (int32_t p = 0; p < 3; ++p) w.add(1 + p, sd, p, {100.0f * static_cast<float>(p), 0, 0});
             w.add(10, pd, 0, {0, 500, 0});
@@ -2370,9 +2437,9 @@ inline void test_s78n_combat_bonus_and_enhance_defense() {
     };
     auto ed_world = [](OiWorld& w, const EdCase& c, uint32_t& cd, uint32_t& sd) {
         SpecialAbilityDesc ed = oi_special("ED", SpecialClass::EnhanceDefense, ActivationStyle::GroundAutomatic);
-        ed.bonus[static_cast<size_t>(ModList::Defense)] = c.value;
+        edit_fields<EnhanceDefenseFields>(ed).enhancement = c.value;
         ed.stacking_category = 0;
-        ed.apply_to_all_allies = c.all_allies;
+        edit_fields<EnhanceDefenseFields>(ed).all_allies = c.all_allies;
         const uint32_t es = add_special(w.ad, ed);
         AbilityObjectDesc cmd;
         cmd.specials = {es};
@@ -2380,7 +2447,7 @@ inline void test_s78n_combat_bonus_and_enhance_defense() {
         sd = push(w.cd, w.ad, oi_unit("Tank", 100.0f, 5.0f, 2), AbilityObjectDesc{});
         w.make(GameMode::Land, std::vector<PlayerInfo>(4));
         AbilityHost h;
-        h.allied_players = [](int32_t a, int32_t b) { return a == b || (a == 0 && b == 2) || (a == 2 && b == 0); };
+        make_allies(w, 0, 2);
         h.defense_player = [](int32_t owner) { return owner == 3 ? 1 : owner; };  // neutral -> the defender
         w.ab->set_host(std::move(h));
         for (int32_t p : {2, 3}) {
@@ -2453,23 +2520,23 @@ inline void test_s78n_allied_users() {
         std::array<float, 4> stealth{};
         uint32_t cancel_neutral = 0;
     };
-    auto run = [](bool hook) {
+    auto run = [](bool host) {
         OiWorld w;
         SpecialAbilityDesc tgt = oi_special("Target", SpecialClass::LaserDefense, ActivationStyle::UserInput);
         tgt.initially_enabled = false;
         const uint32_t ts = add_special(w.ad, tgt);
         const uint32_t ps = add_special(w.ad, oi_special("Power", SpecialClass::BasePower, ActivationStyle::GroundAutomatic));
         SpecialAbilityDesc wp = oi_special("Weatherproof", SpecialClass::Weatherproof, ActivationStyle::GroundAutomatic);
-        wp.apply_to_all_allies = true;
+        edit_fields<WeatherproofFields>(wp).all_allies = true;
         const uint32_t ws = add_special(w.ad, wp);
         SpecialAbilityDesc en = oi_special("Enable", SpecialClass::EnableAbility, ActivationStyle::GroundAutomatic);
-        en.ability_name_crc = name_crc("Target");
-        en.apply_to_all_allies = true;
+        edit_fields<EnableAbilityFields>(en).ability_name_crc = name_crc("Target");
+        edit_fields<EnableAbilityFields>(en).all_allies = true;
         const uint32_t es = add_special(w.ad, en);
         SpecialAbilityDesc bm = oi_special("BM", SpecialClass::BattlefieldModifier, ActivationStyle::GroundAutomatic);
-        bm.enable_bombing_runs = true;
-        bm.stealth_duration_multiplier = 1.25f;
-        bm.apply_to_all_allies = true;
+        edit_fields<BattlefieldModifierFields>(bm).bombing_runs = true;
+        edit_fields<BattlefieldModifierFields>(bm).stealth_duration = 1.25f;
+        edit_fields<BattlefieldModifierFields>(bm).all_allies = true;
         const uint32_t bs = add_special(w.ad, bm);
         const uint32_t cs = add_special(w.ad, oi_special("Cancel", SpecialClass::CancelSpecial, ActivationStyle::UserInput));
         AbilityObjectDesc src, holder, canceller;
@@ -2482,10 +2549,8 @@ inline void test_s78n_allied_users() {
         const uint32_t cd = push(w.cd, w.ad, oi_unit("Canceller", 100.0f), canceller);
         // players: 0 the source, 1 enemy, 2 ally, 3 neutral (not an enemy in the combat table, relation 2)
         w.make(GameMode::Land, std::vector<PlayerInfo>(4));
-        if (hook) {
-            AbilityHost h;
-            h.allied_players = [](int32_t a, int32_t b) { return a == b || (a == 0 && b == 2) || (a == 2 && b == 0); };
-            w.ab->set_host(std::move(h));
+        if (host) {
+            make_allies(w, 0, 2);
         }
         for (int32_t p : {2, 3}) {
             w.sys->set_enemy(0, p, false);
@@ -2516,8 +2581,8 @@ inline void test_s78n_allied_users() {
     CHECK(h.stealth[0] == 0.25f && h.stealth[1] == 0.0f && h.stealth[2] == 0.25f && h.stealth[3] == 0.0f);
     CHECK(h.cancel_neutral == 1);
     const R f = run(false);
-    CHECK(f.power[3] && !f.weather[3] && f.enabled[3] && f.gate[3] == 1 && f.stealth[3] == 0.25f);
-    CHECK(f.cancel_neutral == 0);
+    CHECK(f.power[0] && !f.power[2] && !f.power[3] && f.weather[3] && !f.enabled[3] && f.gate[3] == 0 && f.stealth[3] == 0.0f);
+    CHECK(f.cancel_neutral == 1);
 }
 
 // ================================================================================================
@@ -2554,13 +2619,14 @@ inline void test_cu8f_parse_defaults() {
     CHECK(lure.target_types == std::vector<int32_t>({7, 9}) && lure.particle_effect == "Lure_FX" && lure.effective_radius == 350.0f);
     CHECK(cap.max_spawned_objects == 2 && nocap.max_spawned_objects == -1);
     const SpecialAbilityDesc sl = parse_special_ability(e[3], r, nullptr);
-    CHECK(sl.cls == SpecialClass::SuperLaser && sl.face_target && sl.turn_rate == 10.0f && sl.firing_cone == 45.0f &&
-          sl.fire_continuation == 1.5f);
+    const auto& f = class_fields<SuperLaserFields>(sl);
+    CHECK(sl.cls == SpecialClass::SuperLaser && f.face_target && f.turn_rate == 10.0f && f.firing_cone == 45.0f && f.continuation_secs == 1.5f);
     const SpecialAbilityDesc sl2 = parse_special_ability(e[4], r, nullptr);
-    CHECK(sl2.turn_rate == 0.0f && sl2.firing_cone == 90.0f && !sl2.face_target);
+    const auto& f2 = class_fields<SuperLaserFields>(sl2);
+    CHECK(f2.turn_rate == 0.0f && f2.firing_cone == 90.0f && !f2.face_target);
     const SpecialAbilityDesc bm = parse_special_ability(e[5], r, nullptr);
-    CHECK(bm.cls == SpecialClass::BattlefieldModifier && bm.enable_bombing_runs && bm.enable_special_weapons &&
-          bm.enable_bombardment && bm.reverse_logic);
+    CHECK(bm.cls == SpecialClass::BattlefieldModifier && class_fields<BattlefieldModifierFields>(bm).bombing_runs && class_fields<BattlefieldModifierFields>(bm).special_weapons &&
+          class_fields<BattlefieldModifierFields>(bm).bombardment && class_fields<BattlefieldModifierFields>(bm).reverse);
 }
 
 inline void test_cu8f_lure() {
@@ -2596,8 +2662,7 @@ inline void test_cu8f_lure() {
     sq.name = "Bomber_Squad";
     const uint32_t sqd = push_container(w.cd, w.ad, sq);
     w.make();
-    w.sys->set_enemy(0, 2, false);  // player 2 is allied to 0
-    w.sys->set_enemy(2, 0, false);
+    make_allies(w, 0, 2);
     w.add(1, ld, 0, {0, 0, 0});
     w.add(2, d7, 1, {100, 0, 0});    // type 7, enemy, in range
     w.add(3, d9, 1, {0, 200, 100});  // type 9, 3-D 224
@@ -2851,14 +2916,14 @@ inline void test_cu8f_enable_gates() {
     // Disable_* entry is one keyed entry. A gate is the AND of its list (the host adds the empty-list rule).
     OiWorld w;
     SpecialAbilityDesc bm = oi_special("Enable", SpecialClass::BattlefieldModifier, ActivationStyle::SpaceAutomatic);
-    bm.enable_bombing_runs = true;
-    bm.enable_special_weapons = true;
-    bm.apply_to_all_allies = true;
+    edit_fields<BattlefieldModifierFields>(bm).bombing_runs = true;
+    edit_fields<BattlefieldModifierFields>(bm).special_weapons = true;
+    edit_fields<BattlefieldModifierFields>(bm).all_allies = true;
     const uint32_t bs = add_special(w.ad, bm);
     SpecialAbilityDesc rv = oi_special("Reverse", SpecialClass::BattlefieldModifier, ActivationStyle::SpaceAutomatic);
-    rv.enable_bombardment = true;
-    rv.reverse_logic = true;
-    rv.reinforcement_time_multiplier = 2.0f;  // the float lists swap too (Slower_Reinforcements)
+    edit_fields<BattlefieldModifierFields>(rv).bombardment = true;
+    edit_fields<BattlefieldModifierFields>(rv).reverse = true;
+    edit_fields<BattlefieldModifierFields>(rv).reinforcement_time = 2.0f;  // the float lists swap too (Slower_Reinforcements)
     const uint32_t rs = add_special(w.ad, rv);
     AbilityObjectDesc ha, ra;
     ha.specials = {bs};
@@ -2866,8 +2931,7 @@ inline void test_cu8f_enable_gates() {
     const uint32_t hd = push(w.cd, w.ad, oi_unit("Comm_Array", 100.0f), ha);
     const uint32_t rd = push(w.cd, w.ad, oi_unit("Reverse_Array", 100.0f), ra);
     w.make();
-    w.sys->set_enemy(0, 2, false);  // player 2 is allied to 0
-    w.sys->set_enemy(2, 0, false);
+    make_allies(w, 0, 2);
     auto gate = [&w](int32_t p, PlayerGate g, bool& all) { return w.ab->player_gate(p, g, all); };
     bool all = false;
     CHECK(gate(0, PlayerGate::BombingRuns, all) == 0 && all);
@@ -2916,11 +2980,11 @@ inline void test_cu8f_super_laser() {
         OiWorld& w = r.w;
         SpecialAbilityDesc s = oi_special("SuperLaser", SpecialClass::SuperLaser, ActivationStyle::UserInput);
         s.max_range = 5000.0f;
-        s.face_target = true;
-        s.turn_rate = rate;
-        s.firing_cone = cone;
-        s.fire_continuation = cont;
-        s.damage_per_frame = 5.0f;
+        edit_fields<SuperLaserFields>(s).face_target = true;
+        edit_fields<SuperLaserFields>(s).turn_rate = rate;
+        edit_fields<SuperLaserFields>(s).firing_cone = cone;
+        edit_fields<SuperLaserFields>(s).continuation_secs = cont;
+        edit_fields<SuperLaserFields>(s).damage_per_frame = 5.0f;
         const uint32_t ss = add_special(w.ad, s);
         r.sl = w.ad.specials[ss].name_crc;
         AbilityObjectDesc a;

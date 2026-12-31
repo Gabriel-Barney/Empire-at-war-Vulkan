@@ -48,7 +48,7 @@ the save load. The first difference was in `objects` at tick 186. This compariso
 ### Floating point and compilers
 
 - The pinned clang-cl is the only compiler (`docs/DECISIONS.md` "clang-cl is the only compiler").
-- IEEE single precision, no FMA contraction: `/fp:precise /clang:-ffp-contract=off` on every target, set once in the root
+- IEEE single precision, no FMA contraction: `/fp:precise -Xclang -ffp-contract=off` on every target, set once in the root
   `CMakeLists.txt`. `sqrt` only, which is correctly rounded.
 - No C-runtime transcendentals in sim code; `alamo/core/dmath.hpp` instead (lint `alamo_core_sim_math_lint`,
   `docs/DECISIONS.md` "No C-runtime math in sim code").
@@ -135,7 +135,7 @@ The refresh counts are exact with V-sync and approximate without it.
 
 - **Pool:** one worker per logical processor (SMT siblings included) of the performance cores (highest
   `EfficiencyClass`) of the largest last-level cache domain (then the larger L3), minus the sim thread and a reserved
-  AI-thread slot. The space planner's re-plan waves keep every worker busy, so the second hardware thread per core pays
+  AI-thread slot. A burst of space path plans keeps every worker busy, so the second hardware thread per core pays
   (fleet bench 2026-12-10: worst tick -35%, mean -5%). Workers are kept on the pool's
   cores only when they fit; `ALAMO_JOBS_CPUSETS=0` turns that off.
 - **Background-only workers (#127):** on a hybrid CPU, the automatic pool adds one worker per E-core that takes
@@ -412,7 +412,11 @@ system). Two forms:
 - **Per process (long runs):** `alamo_add_worker_count_check(<name> COMMAND ...)` in `engine/CMakeLists.txt`. One ctest
   entry per count so counts run side by side: `<name>` runs `--workers 0 --crc-out`, and `<name>_w1`, `_w4`, `_w16` and
   `_wmax` (hardware threads - 1, named the same on every machine) run `--workers N --golden` against it. 16 is above
-  the logical core count of most machines, so preemption inside a tick is covered. The entries are labelled `determinism`. A command must accept
+  the logical core count of most machines, so preemption inside a tick is covered. Non-synthetic (retail) checks omit
+  `_wmax` when `cores - 1` is already within ±1 of an explicit worker count (for example, 15 on a 16-thread machine
+  beside `_w16`), while synthetic checks always keep `_wmax` so `tests/required_synthetic.txt` stays machine-independent
+  across core counts. Flagship retail scenes keep the default `0/1/4/16` matrix; secondary overlapping retail variants
+  pass `WORKERS` to run `0/4` or `0/4/16`. The entries are labelled `determinism`. A command must accept
   `--workers`, `--crc-out` and `--golden` (every `alamo_headless` mode does).
 - **In process (unit tests, short runs):** `alamo::jobs::check_worker_counts(run, determinism_worker_counts())` in
   `alamo/jobs/crc_recorder.hpp` runs 0 / 1 / 4 / default and returns a `WorkerCountReport`.

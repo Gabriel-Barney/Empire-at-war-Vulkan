@@ -1,8 +1,11 @@
 #include "alamo/objects/game_object_types.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdint>
+#include <limits>
 
+#include "alamo/core/ascii.hpp"
 #include "alamo/core/hash.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/data/values.hpp"
@@ -74,8 +77,8 @@ struct Ids {
         squadron_units, company_transport, category_mask, property_flags, garrison_category, ai_power,
         hyperspace_speed, max_speed, turn_rate, min_speed, min_speed_fraction, hyperspace, hardpoints, affiliation,
         min_attack, max_attack, health, shield, energy, mass, scale, build_time, tech, score, population, land_fow,
-        space_fow, is_decoration, damage, galactic_behavior, land_behavior, space_behavior, create_team,
-        max_squad_size, space_pop, land_pop, place_marker, priority_set;
+        space_fow, is_decoration, damage, galactic_behavior, land_behavior, space_behavior,
+        space_pop, land_pop, place_marker, priority_set;
     Ids() {
         auto id = [](std::string_view t) { return find_type_field(t); };
         variant = id("Variant_Of_Existing_Type");
@@ -119,8 +122,6 @@ struct Ids {
         galactic_behavior = id("GalacticBehavior");
         land_behavior = id("LandBehavior");
         space_behavior = id("SpaceBehavior");
-        create_team = id("Create_Team");
-        max_squad_size = id("Max_Squad_Size");
         space_pop = id("Space_Override_Population_Value");
         land_pop = id("Land_Override_Population_Value");
         place_marker = id("Place_Other_Type_At_Every_Specific_Marker_Position");
@@ -139,6 +140,14 @@ bool list_has(const std::vector<std::string_view>& l, std::string_view s) {
     for (std::string_view x : l)
         if (iequals(x, s)) return true;
     return false;
+}
+
+bool parse_count(std::string_view s, CountRule rule, int32_t& out) {
+    if (rule == CountRule::NineDigits && (s.size() > 9 || s.starts_with('-'))) return false;
+    if (rule == CountRule::Signed && s.starts_with('+') && !s.starts_with("+-")) s.remove_prefix(1);
+    const auto r = std::from_chars(s.data(), s.data() + s.size(), out);
+    if (rule == CountRule::Signed && out == std::numeric_limits<int32_t>::min()) return false;
+    return r.ec == std::errc() && r.ptr == s.data() + s.size();
 }
 
 // Current mode type while the type database loads (§9.5): no mode exists yet -> -1.
@@ -479,7 +488,7 @@ bool GameObjectTypes::try_resolve(TypeIndex t, uint8_t pass) {
     return true;
 }
 
-void GameObjectTypes::derive(TypeIndex t) {
+void GameObjectTypes::derive(TypeIndex t, const HardpointIndex& hp_index) {
     const Ids& I = ids();
     State& s = state_[t];
     // 1. Weather_Category -1 -> 0.
@@ -523,21 +532,6 @@ void GameObjectTypes::derive(TypeIndex t) {
         }
         return out;
     };
-    // §9.5 member power: a nested member (own Company_Units, else Squadron_Units, whose first
-    // entry's type has Create_Team) contributes power x clamp(Max_Squad_Size / own list count, 0, 1)
-    // when the mode type != 0 (-1 at load). Ratio computed in float.
-    auto member_power = [&](TypeIndex m) {
-        float p = effective(m, I.ai_power).f;
-        if (kLoadModeType == 0) return p;
-        const std::vector<std::string_view>& cu = effective(m, I.company_units).items;
-        const std::vector<std::string_view>& list = !cu.empty() ? cu : effective(m, I.squadron_units).items;
-        if (list.empty()) return p;
-        const TypeIndex first = resolve_name(list.front());
-        if (first == kNone || !effective(first, I.create_team).b) return p;  // original: no null check
-        float r = static_cast<float>(effective(m, I.max_squad_size).i) / static_cast<float>(list.size());
-        r = r < 0.0f ? 0.0f : (r > 1.0f ? 1.0f : r);
-        return p * r;
-    };
     // 3. Company.
     if (!company.empty()) {
         const std::vector<TypeIndex> mem = members_of(company);
@@ -546,7 +540,7 @@ void GameObjectTypes::derive(TypeIndex t) {
         union_masks(mem, I.garrison_category);
         float power = 0.0f;
         for (TypeIndex m : mem) {
-            power += member_power(m);
+            power += tactical_combat_power(m);  // §9.5: no mode exists while the types load
             company_member_[m] = 1;
         }
         slot(s, I.ai_power).f = power;
@@ -558,7 +552,7 @@ void GameObjectTypes::derive(TypeIndex t) {
         union_masks(mem, I.property_flags);
         float power = 0.0f;
         for (TypeIndex m : mem) {
-            power += member_power(m);
+            power += tactical_combat_power(m);  // §9.5: no mode exists while the types load
             squadron_member_[m] = 1;
         }
         slot(s, I.ai_power).f = power;
@@ -604,9 +598,8 @@ void GameObjectTypes::derive(TypeIndex t) {
     if (have_hardpoints_) {
         std::vector<uint32_t> out;
         for (std::string_view n : effective(t, I.hardpoints).items) {
-            uint32_t k = 0;
-            while (k < hp_name_.size() && !iequals(hp_name_[k], n)) ++k;
-            if (k < hp_name_.size()) out.push_back(k);
+            const auto it = hp_index.find(normalize_name(n));
+            if (it != hp_index.end()) out.push_back(it->second);
         }
         if (!list_has(effective(t, I.behavior).items, "WEAPON")) {
             float d = effective(t, I.min_attack).f;
@@ -634,13 +627,13 @@ void GameObjectTypes::derive(TypeIndex t) {
     }
 }
 
-void GameObjectTypes::after_pass() {
+void GameObjectTypes::after_pass(const HardpointIndex& hp_index) {
     // Lazy references are resolved on read (resolve_name = first definition; all types exist after
     // pass 0), so only the derivations run here, on every type in index order.
-    for (TypeIndex t = 0; t < state_.size(); ++t) derive(t);
+    for (TypeIndex t = 0; t < state_.size(); ++t) derive(t, hp_index);
 }
 
-void GameObjectTypes::load_registries(const FileProvider& provider) {
+void GameObjectTypes::load_registries(const FileProvider& provider, HardpointIndex& hp_index) {
     // the shared list walk. Every child element of the list's root is an entry (not only <File>), in list
     // order; the listed documents stay alive in registry_docs_ (the tables keep views into them).
     data::ListedXmlOptions list_options;
@@ -677,12 +670,12 @@ void GameObjectTypes::load_registries(const FileProvider& provider) {
         if (name.empty()) return;
         const std::string_view rt = last_child_text(n, "Fire_Min_Range_Distance");
         const float range = rt.empty() ? 0.0f : static_cast<float>(c_atof(rt));
-        for (size_t k = 0; k < hp_name_.size(); ++k)
-            if (iequals(hp_name_[k], name)) {
-                hp_min_range_[k] = range;
-                ++stats_.hardpoints_redefined;
-                return;
-            }
+        const auto [it, inserted] = hp_index.try_emplace(normalize_name(name), static_cast<uint32_t>(hp_name_.size()));
+        if (!inserted) {
+            hp_min_range_[it->second] = range;
+            ++stats_.hardpoints_redefined;
+            return;
+        }
         hp_name_.push_back(name);
         hp_min_range_.push_back(range);
     });
@@ -740,12 +733,13 @@ bool GameObjectTypes::build(const ObjectTypeDatabase& raw, const FileProvider* p
     for (auto& b : bits_) b.assign(n, BehaviorBits{});
     hardpoint_ids_.assign(n, {});
     faction_ids_.assign(n, {});
+    HardpointIndex hp_index;  // lookup only during the build; hp_name_ keeps first-seen order
     if (provider) {
         // Enum converters are created before the object databases (§9.1).
         std::vector<std::string> enum_diag;
         enums_.load_dynamic(*provider, &enum_diag);
         for (std::string& d : enum_diag) warn(std::move(d));
-        load_registries(*provider);
+        load_registries(*provider, hp_index);
     }
     stats_.types = static_cast<uint32_t>(n);
 
@@ -763,7 +757,7 @@ bool GameObjectTypes::build(const ObjectTypeDatabase& raw, const FileProvider* p
             try_resolve(t, 0);
         }
     }
-    after_pass();
+    after_pass(hp_index);
     stats_.passes = 1;
     auto all_resolved = [&] {
         for (TypeIndex t = 0; t < n; ++t)
@@ -786,7 +780,7 @@ bool GameObjectTypes::build(const ObjectTypeDatabase& raw, const FileProvider* p
                 }
             begin = end;
         }
-        after_pass();
+        after_pass(hp_index);
     }
     for (TypeIndex t = 0; t < n; ++t) {
         if (variant_name(t).empty()) continue;
@@ -931,6 +925,38 @@ std::vector<TypeIndex> GameObjectTypes::get_type_refs(TypeIndex t, std::string_v
     std::vector<TypeIndex> out;
     for (std::string_view n : get_list(t, tag)) out.push_back(resolve_name(n));
     return out;
+}
+std::vector<TypeCount> GameObjectTypes::get_type_counts(TypeIndex t, const ListTag& k, CountRule rule) const {
+    std::vector<TypeCount> out;
+    const std::span<const std::string_view> words = get(t, k);
+    for (size_t i = 0; i + 1 < words.size(); ++i) {
+        int32_t count = 0;
+        if (!parse_count(words[i + 1], rule, count)) continue;
+        out.push_back({resolve_name(words[i]), count});
+        ++i;
+    }
+    return out;
+}
+std::vector<TypeIndex> GameObjectTypes::named_heroes(TypeIndex t) const {
+    std::vector<TypeIndex> out;
+    if (t >= size()) return out;
+    if (get(t, tags::Is_Named_Hero)) out.push_back(t);
+    for (const TypeIndex m : company_unit_refs(t))
+        if (m != kNone && get(m, tags::Is_Named_Hero)) out.push_back(m);
+    return out;
+}
+std::span<const std::string_view> GameObjectTypes::member_names(TypeIndex t) const {
+    const std::span<const std::string_view> company = get(t, tags::Company_Units);
+    return company.empty() ? get(t, tags::Squadron_Units) : company;
+}
+float GameObjectTypes::tactical_combat_power(TypeIndex t) const {
+    const float power = get(t, tags::AI_Combat_Power);
+    const std::span<const std::string_view> members = member_names(t);
+    if (members.empty()) return power;
+    const TypeIndex first = resolve_name(members.front());
+    if (first == kNone || !get(first, tags::Create_Team)) return power;
+    const float share = static_cast<float>(get(t, tags::Max_Squad_Size)) / static_cast<float>(members.size());
+    return power * std::clamp(share, 0.0f, 1.0f);
 }
 uint32_t GameObjectTypes::behavior_count(TypeIndex t, std::string_view name) const {
     uint32_t k = 0;

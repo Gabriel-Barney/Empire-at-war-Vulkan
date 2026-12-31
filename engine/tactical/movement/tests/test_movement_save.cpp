@@ -28,7 +28,7 @@
 #include <utility>
 #include <vector>
 
-#include "alamo/test/engagement_fns.hpp"
+#include "alamo/test/fake_world.hpp"
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
@@ -36,6 +36,7 @@
 #include "alamo/tactical/movement/movement_system.hpp"
 #include "alamo/tactical/movement/special_locomotors.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -1181,7 +1182,7 @@ void build_t18_states(World& w) {
     const V2 lane = cell_center(14, 35);
     // s78n t26 review round 2 (MOVEMENT §4.3 "Correction, s78n t19" [H]): rows rank by attack range (shortest in front), no longer by max speed: the slower 251 keeps the front
     // row with the shorter range (80 against 100), so 250 walks behind it
-    alamo::test::engagement_of(w.sys).attack_range_fn = ([](ObjectId id) { return id == 251 ? 80.0f : 100.0f; });
+    alamo::test::fake_world(w.sys).attack_range_fn = ([](ObjectId id) { return id == 251 ? 80.0f : 100.0f; });
     vehicle(250, lane - V2{40.0f, 0.0f}, 10.0f, 6.0f, 1.0f, 12.0f, 1);
     vehicle(251, lane, 10.0f, 6.0f, 0.8f, 12.0f, 1);
     vehicle(252, lane + V2{80.0f, 0.0f}, 30.0f, 20.0f, 0.02f, 40.0f, 2);
@@ -1401,7 +1402,7 @@ void build_t25_attack(World& w) {
     t.hard_x = t.hard_y = 5.0f;
     t.owner = 2;
     CHECK(w.sys.add_unit(t));
-    alamo::test::set_fire_test<V2>(alamo::test::engagement_of(w.sys), [c](ObjectId, V2 p, ObjectId, bool, V2, float) { return distance(p, c) <= 255.0f; });
+    alamo::test::set_fire_test<V2>(alamo::test::fake_world(w.sys), [c](ObjectId, V2 p, ObjectId, bool, V2, float) { return distance(p, c) <= 255.0f; });
 }
 
 void t25_attack_before(World& w, uint32_t f) {
@@ -1448,7 +1449,7 @@ void mov3_heights_save(bool trim, float fire_range) {
         t.hard_x = t.hard_y = 5.0f;
         t.owner = 2;
         CHECK(w.sys.add_unit(t));
-        alamo::test::set_fire_test<V2>(alamo::test::engagement_of(w.sys),
+        alamo::test::set_fire_test<V2>(alamo::test::fake_world(w.sys),
                                        [c, fire_range](ObjectId, V2 p, ObjectId, bool, V2, float) { return distance(p, c) <= fire_range; });
     };
     // the t25.2 order with the target's height C z = 40: the slot leg's G carries it
@@ -1696,13 +1697,14 @@ void test_s78o_unit_rejections() {
         if (std::equal(th.begin(), th.end(), good.begin() + static_cast<std::ptrdiff_t>(i)) &&
             std::equal(rh.begin(), rh.end(), good.begin() + static_cast<std::ptrdiff_t>(i + 4)))
             hits.push_back(i);
-    CHECK(hits.size() == 1 && hits[0] >= 177);
-    if (hits.size() != 1 || hits[0] < 177) return;
+    CHECK(hits.size() == 1 && hits[0] >= 197);
+    if (hits.size() != 1 || hits[0] < 197) return;
     // 131 = the bytes from the end of the wt block to atk_theta (bkm1, version 31: + end_z / end_at / yaw2 and lane_z;
     // version 32: + the fleet cohesion speed; version 33: + the trn1 t03 conform pitch / roll; version 34: + mov1's
     // form_first / coord_id / near_end / approx_countdown, 13 bytes; version 35: + mov2's trk_static, 1 byte; version 41:
-    // + the #157 cohesion group, 4 bytes)
-    const size_t at_th = hits[0], at_wt = at_th - 157 - 20;
+    // + the #157 cohesion group, 4 bytes; versions 43 and 44: + the
+    // #2217 plan, 20 bytes)
+    const size_t at_th = hits[0], at_wt = at_th - 177 - 20;
     const uint8_t idle[20] = {0xFF, 0xFF, 0xFF, 0xFF};  // wt_clip -1, then 4 x 0.0f
     CHECK(std::equal(std::begin(idle), std::end(idle), good.begin() + static_cast<std::ptrdiff_t>(at_wt)));
     World t(sc.cfg);
@@ -2102,7 +2104,11 @@ void test_rejections() {
     CHECK(rejects(u.sys, bad));
     put_u32(bad, 0, 41);  // 41: before #1242's UnitDesc::special_submit (42)
     CHECK(rejects(u.sys, bad));
-    put_u32(bad, 0, 43);
+    put_u32(bad, 0, 42);  // 42: before #2217's Unit::tries (43)
+    CHECK(rejects(u.sys, bad));
+    put_u32(bad, 0, 43);  // 43: before #2217's SpacePlan::since (44)
+    CHECK(rejects(u.sys, bad));
+    put_u32(bad, 0, 45);
     CHECK(rejects(u.sys, bad));
     bad = good;
     bad[4] = static_cast<uint8_t>(bad[4] ^ 3);  // mode
@@ -2140,7 +2146,7 @@ void test_rejections() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_tactical_movement_save_tests") {
     test_grid();
     test_space_occupancy();
     test_collision_layer();

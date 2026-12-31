@@ -4,8 +4,8 @@
 // the name. Resolving it needs the game database, which this library does not depend on: callers
 // pass a TypeResolver (engine/data GameDatabase in the test / app; see the test for the
 // reference implementation: first definition by CRC, model = Land_Model_Name for land maps,
-// Space_Model_Name for space maps, falling back to the other and to Galactic_Model_Name, following
-// Variant_Of_Existing_Type when the variant has no model of its own; Scale_Factor likewise).
+// Space_Model_Name for space maps, following Variant_Of_Existing_Type when the variant has no model of
+// its own; Scale_Factor likewise).
 //
 // What a placement needs for drawing:
 //   * position: 0x4B0 mini 04 as stored. Its z is the absolute world height (the editor snapped it
@@ -13,8 +13,8 @@
 //     shows, so the default is "use z as stored". PlacementOptions::snap_to_terrain replaces z with
 //     Terrain::sample_height(x, y) (useful for edited maps).
 //   * rotation: mini 05, Euler degrees; z = yaw. 6633 vanilla placements (374 of the 445 FoC + EaW maps) also have
-//     x / y (props, asteroids, debris; #335). Matrix R = Rz(z) * Ry(y) * Rx(x): retail's object matrix 0x3ac530 is
-//     Rz(z) Ry(y) Rx(x) Rz(90 deg) [H], the trailing Rz(90) being the model-side frame the port's yaw convention takes.
+//     x / y (props, asteroids, debris; #335). Matrix R = Rz(z) Ry(y) Rx(x) Rz(90 deg), retail's object matrix 0x3ac530
+//     [H]: the nose of a model (-Y) at yaw z points along (cos z, sin z), as an object's facing (#2240).
 //   * scale: the type's Scale_Factor (XML, default 1). Mini 03 is NOT a scale: it is the starting
 //     health fraction (health / max tactical health), exposed as initial_health_fraction for the
 //     sim (non-finite -> 1.0 with a warning). Some vanilla props store < 1 (Endor mineral pads 0.08).

@@ -1,13 +1,15 @@
 #include "alamo/sim/battle_ai.hpp"
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include <algorithm>
 #include <utility>
 
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/game_modes.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/sim/tactical_battle.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 
@@ -255,7 +257,6 @@ void BattleAi::wrap_lane_hooks() {
     }, [](auto& live, const lua::LaneWrite& w, objects::ObjectHandle h, const objects::ObjectStore&) {
         live(h, w.value, w.on != 0);
     });
-#ifdef ALAMO_LUA_HAVE_FOG
     // slice 4e (part 3): the fogged test from the capture; Reveal_All / Temporary_Reveal / Disable_Rendering queued
     fog_hooks_.object_hidden = [this, vid, f = fog_hooks_.object_hidden](objects::ObjectHandle o, int32_t player, bool force) {
         if (!lane_view()) return f ? f(o, player, force) : false;
@@ -274,7 +275,6 @@ void BattleAi::wrap_lane_hooks() {
         lane_live_read("fog_object");
         return false;
     };
-#endif
     // #816: Fire_Special_Weapon on a space station - the readiness and the can-fire test from the capture, the order queued.
     k.station_readiness = [this, vid, f = k.station_readiness](objects::ObjectHandle h) {
         if (!lane_view()) return f(h);
@@ -474,9 +474,7 @@ void BattleAi::bind_lane_effects() {
         [this](const lua::LaneWrite& w, auto, const auto&) {
             if (auto* fog = b_->fog_rw()) fog->disable_rendering(w.seconds != 0.0f);
         });
-#ifdef ALAMO_LUA_HAVE_FOG
     if (world_->ai_lane()) fog_hooks_.lane_write = std::move(writer);
-#endif
     auto* br = world_->ai_lane() ? &world_->object_bridge() : nullptr;
     host_writes_.bind_switch(HostOp::GarrisonSpawn, br ? &br->garrison_spawn_changed : nullptr, store,
         [this](const lua::LaneWrite& w, auto h, const auto& st) {
@@ -489,4 +487,3 @@ void BattleAi::bind_lane_effects() {
 }
 
 }  // namespace alamo::sim
-#endif

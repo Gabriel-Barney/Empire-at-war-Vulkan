@@ -115,7 +115,7 @@ const galactic::GalacticSim* galactic_of(Call& c, const LuaPlayerWorld* w) {
     return (sim && c.vm->host.store == &sim->store()) ? sim : nullptr;
 }
 
-// ---- instances of WeightedTypeList / DiscreteDistribution: registry table id -> {items, weights}.
+// ---- instances of WeightedTypeList / DiscreteDistribution: weak-key registry table ud -> {items, weights}.
 
 void push_instances(lua_State* L) {
     lua_pushstring(L, kInstancesKey);
@@ -123,6 +123,11 @@ void push_instances(lua_State* L) {
     if (lua_type(L, -1) == LUA_TTABLE) return;
     lua_pop(L, 1);
     lua_newtable(L);
+    lua_newtable(L);
+    lua_pushstring(L, "__mode");
+    lua_pushstring(L, "k");
+    lua_rawset(L, -3);
+    lua_setmetatable(L, -2);
     lua_pushstring(L, kInstancesKey);
     lua_pushvalue(L, -2);
     lua_rawset(L, LUA_REGISTRYINDEX);
@@ -138,7 +143,11 @@ int new_instance(Call& c, uint32_t cls) {
     lua_pushstring(L, "n");
     lua_pushnumber(L, n);
     lua_rawset(L, -3);
-    lua_pushnumber(L, n);
+    Ud ud;
+    ud.cls = cls;
+    ud.value = static_cast<uint64_t>(n);
+    detail::push_engine_userdata(L, ud);
+    lua_pushvalue(L, -1);
     lua_newtable(L);
     lua_pushstring(L, "items");
     lua_newtable(L);
@@ -146,21 +155,18 @@ int new_instance(Call& c, uint32_t cls) {
     lua_pushstring(L, "weights");
     lua_newtable(L);
     lua_rawset(L, -3);
-    lua_rawset(L, -3);
-    lua_pop(L, 1);
-    Ud ud;
-    ud.cls = cls;
-    ud.value = static_cast<uint64_t>(n);
-    detail::push_engine_userdata(L, ud);
+    lua_rawset(L, -4);
+    lua_remove(L, -2);
     return 1;
 }
 
 bool is_instance(const Ud* u, uint32_t cls) { return u && u->cls == cls && u->binding == detail::kNoBinding && u->value != 0; }
 
-// Pushes field `field` ("items" / "weights") of instance `id`; false (nothing pushed) if absent.
-bool push_instance_field(lua_State* L, uint64_t id, const char* field) {
+// Pushes field `field` ("items" / "weights") of the instance userdata at `ud_idx` (positive stack index or
+// lua_upvalueindex(2)); false (nothing pushed) if absent.
+bool push_instance_field(lua_State* L, int ud_idx, const char* field) {
     push_instances(L);
-    lua_pushnumber(L, static_cast<lua_Number>(id));
+    lua_pushvalue(L, ud_idx);
     lua_rawget(L, -2);
     if (lua_type(L, -1) != LUA_TTABLE) {
         lua_pop(L, 2);
@@ -393,20 +399,25 @@ int m_release_credits_for_tactical(Call& c) {
 }
 
 // One boolean switch; `missing_style`: the "Missing required parameter." contract instead of the count one.
-// `ok` (optional): set when the switch was stored (an error returns 0 like a success).
-int bool_switch(Call& c, const char* name, bool missing_style, bool LuaPlayerState::*field, bool* ok = nullptr) {
-    if (ok) *ok = false;
+// Return whether the switch was stored so only valid changes reach the host.
+bool bool_switch(Call& c, const char* name, bool missing_style, bool LuaPlayerState::*field) {
     LuaPlayerWorld* w = self_world(c);
-    if (!w) return bad_player(c, name);
+    if (!w) return false;
     if (missing_style) {
-        if (c.nargs < 1) return c.script_error_stop("PlayerWrapper::%s -- Missing required parameter.", name);
+        if (c.nargs < 1) {
+            c.script_error_stop("PlayerWrapper::%s -- Missing required parameter.", name);
+            return false;
+        }
     } else if (c.nargs != 1) {
-        return c.script_error_stop("PlayerWrapper::%s -- invalid number of parameters. Expected 1, got %d.", name, c.nargs);
+        c.script_error_stop("PlayerWrapper::%s -- invalid number of parameters. Expected 1, got %d.", name, c.nargs);
+        return false;
     }
-    if (!is_bool(c, 1)) return c.script_error_stop("PlayerWrapper::%s -- invalid type for parameter 1. Expected boolean.", name);
+    if (!is_bool(c, 1)) {
+        c.script_error_stop("PlayerWrapper::%s -- invalid type for parameter 1. Expected boolean.", name);
+        return false;
+    }
     w->states()[static_cast<size_t>(c.self->id)].*field = to_bool(c, 1);
-    if (ok) *ok = true;
-    return 0;
+    return true;
 }
 // L1 final: the land strike managers of the mode (ScriptHooks, script_remaining.hpp) get the switch too.
 ScriptHooks* strike_hooks(Call& c) {
@@ -414,41 +425,36 @@ ScriptHooks* strike_hooks(Call& c) {
     return b ? b->script_hooks : nullptr;
 }
 int m_disable_bombing_run(Call& c) {
-    bool ok = false;
-    const int r = bool_switch(c, "Disable_Bombing_Run", false, &LuaPlayerState::bombing_run_disabled, &ok);
+    const bool ok = bool_switch(c, "Disable_Bombing_Run", false, &LuaPlayerState::bombing_run_disabled);
     if (ok)
         if (ScriptHooks* hk = strike_hooks(c); hk && hk->set_bombing_run_disabled) hk->set_bombing_run_disabled(c.self->id, to_bool(c, 1));
-    return r;
+    return 0;
 }
 int m_disable_orbital_bombardment(Call& c) {
-    bool ok = false;
-    const int r = bool_switch(c, "Disable_Orbital_Bombardment", false, &LuaPlayerState::orbital_bombardment_disabled, &ok);
+    const bool ok = bool_switch(c, "Disable_Orbital_Bombardment", false, &LuaPlayerState::orbital_bombardment_disabled);
     if (ok)
         if (ScriptHooks* hk = strike_hooks(c); hk && hk->set_bombardment_disabled) hk->set_bombardment_disabled(c.self->id, to_bool(c, 1));
-    return r;
+    return 0;
 }
 int m_remove_orbital_bombardment(Call& c) {
-    bool ok = false;
-    const int r = bool_switch(c, "Remove_Orbital_Bombardment", false, &LuaPlayerState::orbital_bombardment_removed, &ok);
+    const bool ok = bool_switch(c, "Remove_Orbital_Bombardment", false, &LuaPlayerState::orbital_bombardment_removed);
     if (ok)
         if (ScriptHooks* hk = strike_hooks(c); hk && hk->remove_bombardment) hk->remove_bombardment(c.self->id, to_bool(c, 1));
-    return r;
+    return 0;
 }
 // P4 lua: the switches are the sim's player flags (P +0x448 / +0x449: black-market tutorial prices, tutorial sabotage
 // cost; P4_SIM_SYSTEMS 1.3 / 2.4); the Lua-side copy stays for setups without a galactic sim.
 int m_set_black_market_tutorial(Call& c) {
-    bool ok = false;
-    const int r = bool_switch(c, "Lua_Set_Black_Market_Tutorial", true, &LuaPlayerState::black_market_tutorial, &ok);
+    const bool ok = bool_switch(c, "Lua_Set_Black_Market_Tutorial", true, &LuaPlayerState::black_market_tutorial);
     if (galactic::GalacticSim* sim = self_world(c) ? self_world(c)->galactic() : nullptr; ok && sim)
         sim->set_bm_tutorial(c.self->id, to_bool(c, 1));
-    return r;
+    return 0;
 }
 int m_set_sabotage_tutorial(Call& c) {
-    bool ok = false;
-    const int r = bool_switch(c, "Lua_Set_Sabotage_Tutorial", true, &LuaPlayerState::sabotage_tutorial, &ok);
+    const bool ok = bool_switch(c, "Lua_Set_Sabotage_Tutorial", true, &LuaPlayerState::sabotage_tutorial);
     if (galactic::GalacticSim* sim = self_world(c) ? self_world(c)->galactic() : nullptr; ok && sim)
         sim->set_sabotage_tutorial(c.self->id, to_bool(c, 1));
-    return r;
+    return 0;
 }
 
 int m_enable_advisor_hints(Call& c) {
@@ -645,7 +651,7 @@ int evaluate_perception(Call& c, const LuaPlayerWorld* w, const PerceptionSource
     return push_num(c, r.value);
 }
 
-int g_evaluate_perception(Call& c) {
+int evaluate_perception_call(Call& c) {
     ALAMO_PROFILE_SCOPE("lua.eval_perc");
     if (c.nargs != 2 && c.nargs != 3)
         return c.script_error_stop("Evaluate_Perception: Invalid number of parameters. Expected 2 or 3, got %d.", c.nargs);
@@ -675,6 +681,15 @@ int g_evaluate_perception(Call& c) {
     if (c.nargs == 3 && !perception_target(c, w, 3, target))
         return c.script_error_stop("Evaluate_Perception: Invalid parameter type for parameter 3. Expected AI target or game object.");
     return evaluate_perception(c, w, w->perception(), name, p, target);
+}
+
+int g_evaluate_perception(Call& c) {
+    const int results = evaluate_perception_call(c);
+    if (c.vm->coverage_recorder && (results == 0 || lua_isnil(c.L, -1))) {
+        const std::string_view name = c.is_string(1) ? c.string(1) : "<invalid name>";
+        c.vm->coverage_recorder->count(coverage::Table::PerceptionFailures, name, results == 0 ? "error" : "nil");
+    }
+    return results;
 }
 
 // 0x69e1b0 in a tactical mode with a parent galaxy (players.hpp TacticalGalacticContext, A1_READINGS §38).
@@ -757,9 +772,10 @@ int m_list_parse(Call& c) {
     const int names = c.idx(1), weights = c.idx(2);
     const int n = array_length(L, names);
     const int nw = array_length(L, weights);
-    if (!push_instance_field(L, c.self->value, "items")) return c.script_error_stop("WeightedTypeListClass -- Invalid parameters");
+    if (!push_instance_field(L, lua_upvalueindex(2), "items"))
+        return c.script_error_stop("WeightedTypeListClass -- Invalid parameters");
     const int items = lua_gettop(L);
-    if (!push_instance_field(L, c.self->value, "weights")) {
+    if (!push_instance_field(L, lua_upvalueindex(2), "weights")) {
         lua_pop(L, 1);
         return c.script_error_stop("WeightedTypeListClass -- Invalid parameters");
     }
@@ -842,7 +858,7 @@ int g_evaluate_type_list(Call& c) {
     const objects::GameObjectTypes* types = c.vm->host.types;
     std::vector<ListEntry> entries;
     std::vector<std::string> names;
-    if (!push_instance_field(c.L, list->value, "items")) return push_nil(c);
+    if (!push_instance_field(c.L, c.idx(3), "items")) return push_nil(c);
     const int items_index = lua_gettop(c.L);
     const int n = array_length(c.L, items_index);
     for (int i = 1; i <= n; ++i) {
@@ -911,9 +927,10 @@ int m_dist_insert(Call& c) {
     if (!is_instance(c.self, cls_distribution()) || lua_isnil(c.L, c.idx(1)))
         return c.script_error_stop("DiscreteDistribution::Insert -- invalid type for parameter 1.");
     lua_State* L = c.L;
-    if (!push_instance_field(L, c.self->value, "items")) return c.script_error_stop("DiscreteDistribution::Insert -- invalid distribution.");
+    if (!push_instance_field(L, lua_upvalueindex(2), "items"))
+        return c.script_error_stop("DiscreteDistribution::Insert -- invalid distribution.");
     const int items = lua_gettop(L);
-    if (!push_instance_field(L, c.self->value, "weights")) {
+    if (!push_instance_field(L, lua_upvalueindex(2), "weights")) {
         lua_pop(L, 1);
         return c.script_error_stop("DiscreteDistribution::Insert -- invalid distribution.");
     }
@@ -934,9 +951,9 @@ int m_dist_sample(Call& c) {
     GameRandom* rng = c.vm->host.rng;
     if (!rng) return c.script_error_stop("DiscreteDistribution::Sample -- no game random attached to this script");
     lua_State* L = c.L;
-    if (!push_instance_field(L, c.self->value, "items")) return push_nil(c);
+    if (!push_instance_field(L, lua_upvalueindex(2), "items")) return push_nil(c);
     const int items = lua_gettop(L);
-    if (!push_instance_field(L, c.self->value, "weights")) {
+    if (!push_instance_field(L, lua_upvalueindex(2), "weights")) {
         lua_pop(L, 1);
         return push_nil(c);
     }

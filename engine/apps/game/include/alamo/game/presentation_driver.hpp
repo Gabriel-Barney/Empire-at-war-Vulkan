@@ -9,7 +9,7 @@
 #include "alamo/game/bench_menu.hpp"
 #include "alamo/game/benchmark.hpp"
 #include "alamo/objects/object_store.hpp"
-#include "alamo/sim/story_session.hpp"
+#include "alamo/sim/story_ui_types.hpp"
 #include "alamo/tactical/geometry.hpp"
 
 namespace alamo::game {

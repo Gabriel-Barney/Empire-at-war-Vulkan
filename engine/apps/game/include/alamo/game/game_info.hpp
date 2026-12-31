@@ -24,12 +24,10 @@
 #include "alamo/ui/hud_panels.hpp"
 #include "alamo/ui/hud_world.hpp"
 
-#ifdef ALAMO_SIM_HAVE_STORY
 namespace alamo::lua {
 struct StoryDialogEntry;
 class StoryHolocron;
 }
-#endif
 
 namespace alamo::game {
 
@@ -49,11 +47,10 @@ ui::EncyclopediaEntry encyclopedia_entry(const GameData& d, const ui::TextDataba
 ui::EncyclopediaEntry weather_entry(const GameData& d, const ui::TextDatabase& text, objects::TypeIndex t);
 
 // Story dialog scripts (GALACTIC_DIALOGS §2.8): every name a plot set asked to load (lua::StoryModel::dialog_loads: plot
-// load, Lua Set_Dialog, save load) goes into the cache once, in request order. `loads` keeps the per-set cursors.
+// load, Lua Set_Dialog, save load) goes into the cache once, in request order.
 void sync_story_script_names(std::span<const std::string> names, const GameData& d, StoryDialogCache& cache);
-void sync_story_scripts(const GameSession& s, const GameData& d, StoryDialogCache& cache, StoryScriptLoads& loads);
 
-// Fire step 6 records (legacy docs/re/STORY.md §1.6) of every plot set since `cursor` (advanced), in firing order: the holocron list is
+// Fire step 6 records (legacy docs/re/STORY.md §1.6) of every plot set, in firing order: the holocron list is
 // global (GALACTIC_DIALOGS §2.8), so every player's records count. With the loaded Story_Dialog script chapter
 // (story_script.hpp): its title, lines with their TEXTCOLOR colours and WAIT times (TEXT through Story_Var), SFX / DIALOG
 // cues, IMAGE, and the event's Add_Dialog_Text lines as they are at EXTRA_TEXT; its MOVIE / MOVIE_ONCE goes to `movies`.
@@ -78,8 +75,6 @@ bool story_dialog_chapter(const StoryDialogCache& cache, const ui::TextDatabase&
 std::vector<ui::StoryDialogInfo> build_story_dialogs(std::span<const CopiedStoryDialogEntry> entries, const StoryDialogCache& cache,
                                                      const ui::TextDatabase& text, std::vector<StoryMovie>* movies = nullptr,
                                                      std::vector<StoryDialogMeta>* meta = nullptr);
-std::vector<ui::StoryDialogInfo> new_story_dialogs(const GameSession& s, const StoryDialogCache& cache, const ui::TextDatabase& text, size_t& cursor,
-                                                   std::vector<StoryMovie>* movies = nullptr, std::vector<StoryDialogMeta>* meta = nullptr);
 // IDD_STORY_SUMMARY_DIALOG from the holocron list (GALACTIC_DIALOGS §2.8, fill_holocron_summary): the tab's rows (labels
 // looked up add-if-missing, colours dimmed once read / completed), the selected record's chapter (TITLE, TEXT with
 // Story_Var, EXTRA_TEXT lines as stored). row_ids = the records' ids per row; selected_index = the selected record's index
@@ -89,10 +84,8 @@ struct HolocronSummaryView {
     std::vector<uint64_t> row_ids;
     size_t selected_index = SIZE_MAX;
 };
-#ifdef ALAMO_SIM_HAVE_STORY
 CopiedStoryDialogEntry copy_story_dialog_entry(const lua::StoryHolocron& holo, const lua::StoryDialogEntry& e);
 std::vector<HolocronRecord> copy_holocron_records(const lua::StoryHolocron& holo);
-#endif
 HolocronSummaryView holocron_summary_from_records(const std::vector<HolocronRecord>& records, const StoryDialogCache& cache,
                                                   const ui::TextDatabase& text, bool completed, uint64_t selected_id);
 HolocronSummaryView holocron_summary(const GameSession& s, const StoryDialogCache& cache, const ui::TextDatabase& text, bool completed,

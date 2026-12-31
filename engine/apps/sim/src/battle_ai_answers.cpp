@@ -1,6 +1,5 @@
 #include "battle_ai_impl.hpp"
 
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include <algorithm>
 #include <cmath>
 
@@ -11,6 +10,8 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/game_modes.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/tactical/abilities/ability_types.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/movement/land_path.hpp"    // line_passable (attack position terrain check)
 #include "alamo/tactical/movement/unit_params.hpp"
 
@@ -773,7 +774,7 @@ std::vector<at::OpportunityTargetEvent> BattleAi::opportunity_targets() {
 
 std::vector<at::AttackStateSignal> BattleAi::attack_state_signals() {
     std::vector<at::AttackStateSignal> out;
-    for (const tc::AttackStateEvent& e : b_->combat_system()->attack_state_events()) out.push_back({e.unit, e.target});
+    for (const tc::AttackStateEvent& e : b_->combat_system()->attack_state_events()) out.push_back({e.unit, e.target, e.hardpoint});
     return out;
 }
 
@@ -920,14 +921,28 @@ float BattleAi::sight_weather_factor(int32_t type, int32_t) {
     return c < 0 ? 1.0f : b_->weather().sight_modifier(weather_categories_[static_cast<size_t>(c)]);
 }
 
-// the six signal lists in one call (the world takes each right before it handles it, or all at publish).
+// The world takes each list right before it handles it, or all at publish.
 void BattleAi::frame_events(uint32_t kinds, at::FrameEvents& out) {
     if (kinds & at::FrameEvents::kOpportunity) out.opportunity = opportunity_targets();
     if (kinds & at::FrameEvents::kAttackStates) out.attack_states = attack_state_signals();
     if (kinds & at::FrameEvents::kDamaged) out.damaged = unit_damaged_signals();
     if (kinds & at::FrameEvents::kAbilityFinished) out.ability_finished = ability_finished();
+    if (kinds & at::FrameEvents::kAbilityAvailability) {
+        out.ability_availability.clear();
+        for (const auto& e : b_->records().ability_availability())
+            out.ability_availability.push_back({e.id, tactical::abilities::ability_type_info(e.type).name, e.cancelled});
+    }
     if (kinds & at::FrameEvents::kUnloaded) out.unloaded = reinforcements_unloaded();
     if (kinds & at::FrameEvents::kProduced) out.produced = production_completed();
+    if (kinds & at::FrameEvents::kWeaponsOnline) {
+        namespace ta = tactical::abilities;
+        out.weapons_online.clear();
+        const auto& weapons = b_->special_weapons();
+        // FoC 0x492010: only SPECIAL_WEAPON with a nonzero timer. Lobbing weapons share Ready feedback.
+        for (const auto& e : b_->records().special_weapon_events())
+            if (e.kind == ta::SwEventKind::Ready && (weapons.kinds(e.id) & ta::kSwSpecialWeapon) && weapons.ready_frame(e.id) != 0)
+                out.weapons_online.push_back(e.id);
+    }
 }
 
 // one rule per fact family, read from the battle. A FactTable family's lane answer is the same rule's answer at
@@ -998,4 +1013,3 @@ void BattleAi::wire_facts() {
 }
 
 }  // namespace alamo::sim
-#endif

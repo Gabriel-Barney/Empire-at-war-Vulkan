@@ -1,4 +1,4 @@
-// alamo_render - [port] screen-space ambient occlusion (the original game renders none; render/shaders/ssao.hlsl).
+// alamo_render - [port] screen-space ambient occlusion (GTAO; the original game renders none; render/shaders/ssao.hlsl).
 // Off by default (RecordOptions::ambient_occlusion). Renderer::render() runs it after the opaque buckets and the
 // stencil-shadow darken, before water / transparent / lasers / particles / post, so glass, glows and bloom keep
 // their brightness. Depth only: half-res AO from the sampled scene depth, separable depth-aware blur, depth-aware
@@ -32,6 +32,15 @@ Float3 ssao_view_position(const SsaoProjection& k, float u, float v, float d);
 // View-space point -> screen uv + depth (the inverse of ssao_view_position; tests).
 void ssao_project(const SsaoProjection& k, const Float3& p, float& u, float& v, float& d);
 
+// CPU mirror of PSAo's visibility (ssao.hlsl) for one slice: a plane through the view direction V and a direction T
+// perpendicular to it, in which the surface normal projects to nv V + nt T (nv > 0). The horizons are the cosines between V
+// and the highest occluder on the +T and -T side (-1: none). `seen` is the cosine-weighted visibility between them, `open`
+// that of the same slice without an occluder; a point's visibility is sum(seen) / sum(open) over its slices.
+struct GtaoSlice {
+    float seen = 0, open = 0;
+};
+GtaoSlice gtao_slice(float nv, float nt, float horizon_plus, float horizon_minus);
+
 class SsaoPass {
 public:
     SsaoPass() = default;
@@ -47,12 +56,12 @@ public:
     bool warm(VkFormat color_format, VkSampleCountFlagBits samples) { return apply_pipeline(color_format, samples) != VK_NULL_HANDLE; }
     // Records outside rendering: `depth_src` depth -> DepthRead (left there; the next scene pass transitions it back),
     // AO + blur into the half-res targets (recreated on a size change), then the multiply into the colour of `scene`
-    // (color_format = its format, `samples` its sample count; [port] MSAA: a multisampled scene with its resolved depth in
-    // `depth_src`, else both the same target). `depth_empty` = the depth clear value (sky / nothing drawn: no AO).
+    // (attached with `ops`; color_format = its format, `samples` its sample count; [port] MSAA: a multisampled scene with its
+    // resolved depth in `depth_src`, else both the same target). `depth_empty` = the depth clear value (sky / nothing drawn: no AO).
     // strength 0..1 (0 = off), radius in world units. False (nothing applied) on a failed pipeline / allocation.
     bool record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, rhi::RenderTarget& depth_src,
-                VkFormat color_format, VkSampleCountFlagBits samples, const ViewMatrices& view, float strength, float radius,
-                float depth_empty, const rhi::PassMarks& marks);
+                const rhi::RenderingOps& ops, VkFormat color_format, VkSampleCountFlagBits samples,
+                const ViewMatrices& view, float strength, float radius, float depth_empty, const rhi::PassMarks& marks);
 
 private:
     struct Push;
@@ -72,7 +81,6 @@ private:
     };
     std::vector<Apply> apply_;  // per scene colour format + sample count (kept until shutdown: frames in flight may use them)
     rhi::RenderTarget ao_a_, ao_b_;  // half res, RG16F (visibility, view distance)
-    bool targets_ = false;
 };
 
 }  // namespace alamo::render

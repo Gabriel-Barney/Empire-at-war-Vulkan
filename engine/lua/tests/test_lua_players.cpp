@@ -21,6 +21,7 @@
 
 #include "alamo/lua/bindings.hpp"
 #include "alamo/lua/lua_vm.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/galactic_dummies.hpp"
 
@@ -31,6 +32,7 @@
 #include "alamo/commands/pipeline.hpp"
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
+#include "alamo/core/run_coverage.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/galactic/campaign.hpp"
@@ -369,15 +371,17 @@ void test_players() {
                   "ge = emp.Get_Enemy(); ge_id = ge.Get_ID(); ne = neu.Get_Enemy()") == "");
     CHECK(gtrue(vm, "a1") && !gtrue(vm, "a2") && gtrue(vm, "a3") && !gtrue(vm, "a4") && gnum(vm, "ge_id") == 1.0 &&
           gnil(vm, "ne"));
-    CHECK(run(vm, "emp.Make_Ally(und); b1 = und.Is_Ally(emp); b2 = und.Is_Enemy(emp); ge2 = emp.Get_Enemy(); "
-                  "emp.Make_Enemy(neu); b3 = neu.Is_Enemy(emp)") == "");
-    CHECK(gtrue(vm, "b1") && !gtrue(vm, "b2") && gnil(vm, "ge2") && gtrue(vm, "b3"));
-    CHECK(g.world.relation(0, 1) == PlayerRelation::Ally && g.world.relation(2, 0) == PlayerRelation::Enemy);
+    // Each call writes the caller's own entry only (#1841).
+    CHECK(run(vm, "emp.Make_Ally(und); b0 = emp.Is_Ally(und); b1 = und.Is_Ally(emp); b2 = und.Is_Enemy(emp); "
+                  "ge2 = emp.Get_Enemy(); emp.Make_Enemy(neu); b3 = emp.Is_Enemy(neu); b5 = neu.Is_Enemy(emp)") == "");
+    CHECK(gtrue(vm, "b0") && !gtrue(vm, "b1") && gtrue(vm, "b2") && gnil(vm, "ge2") && gtrue(vm, "b3") && !gtrue(vm, "b5"));
+    CHECK(run(vm, "und.Make_Ally(emp)") == "");
+    CHECK(g.world.relation(0, 1) == PlayerRelation::Ally && g.world.relation(2, 0) == PlayerRelation::Neutral);
     // OI lua: the GalacticSim's table is the one written / read.
     CHECK(g.sim->relation(1, 0) == galactic::Relation::Ally && g.sim->relation(0, 2) == galactic::Relation::Enemy);
-    g.sim->set_relation(0, 1, galactic::Relation::Enemy);
+    g.sim->set_relation(1, 0, galactic::Relation::Enemy);
     CHECK(run(vm, "b4 = und.Is_Enemy(emp)") == "" && gtrue(vm, "b4"));
-    g.sim->set_relation(0, 1, galactic::Relation::Ally);
+    g.sim->set_relation(1, 0, galactic::Relation::Ally);
     CHECK(run(vm, "emp.Is_Enemy()").find("PlayerWrapper::Lua_Is_Enemy -- invalid number of parameters. Expected 1, got 0.") !=
           std::string::npos);
     CHECK(run(vm, "emp.Make_Ally(5)").find("PlayerWrapper::Make_Ally -- invalid type for parameter 1. Expected player.") !=
@@ -500,6 +504,7 @@ void test_players() {
 // ------------------------------------------------------------------------------------------
 
 void test_perception() {
+    alamo::coverage::Recording rec;
     Galaxy g;
     LuaVm vm(g.host());
     attach_player_world(vm, &g.world);
@@ -572,6 +577,13 @@ void test_perception() {
     CHECK(run(vm, "EvaluatePerception('X')").find("Evaluate_Perception: Invalid number of parameters. Expected 2 or 3, got 1.") !=
           std::string::npos);
     CHECK(run(vm, "EvaluatePerception('X', 3)").find("Expected player object.") != std::string::npos);
+    const auto snapshot = rec.snapshot();
+    const auto& failures = snapshot.counts[static_cast<size_t>(alamo::coverage::Table::PerceptionFailures)];
+    CHECK(failures.contains({"Missing_Token", "nil", ""}));
+    CHECK(failures.contains({"No_Such_Equation", "nil", ""}));
+    CHECK((failures.at({"X", "error", ""}) == 2));
+    const auto& rejected = snapshot.counts[static_cast<size_t>(alamo::coverage::Table::BindingRejections)];
+    CHECK(rejected.size() == 2);  // wrong count, wrong type
     CHECK(run(vm, "Evaluate_In_Galactic_Context(1, und)") == "" &&
           last_message_has(vm, "Evaluate_In_Galactic_Context: This function may only be used in tactical games spawned from campaign mode."));
 
@@ -887,6 +899,9 @@ void test_galactic_particle_count() {
     auto& sim = *g.sim;
     LuaVm vm(g.host());
     attach_player_world(vm, &g.world);
+    PresentationLog log;
+    attach_presentation(vm, &log);
+    vm.set_frame(500);  // the session's frame, which runs on under a pause and a battle
     CHECK(sim.planets()[0].owner == 0);
     vm.set_object_global("P", g.planet(0));
     StateHasher before, after;
@@ -902,6 +917,9 @@ void test_galactic_particle_count() {
     CHECK(sim.attached_particle_count(0) == 1);
     CHECK(run(vm, "P.Attach_Particle_Effect(Find_Object_Type('Influence_T'), 'Bone_A')") == "");
     CHECK(sim.attached_particle_count(0) == 2);
+    // The saved request holds the galactic frame it was made on, so a load can tell how much of its life is left.
+    CHECK(log.particle_effects().size() == 2 && log.particle_effects()[0].frame == 0 && log.particle_effects()[1].frame == 1 &&
+          log.events()[1].frame == 500);
     sim.update();
     CHECK(sim.attached_particle_count(0) == 1);
     sim.update();
@@ -1723,48 +1741,94 @@ void test_mcx8_t12_can_land() {
     CHECK(!gtrue(vm, "c1") && gtrue(vm, "c2") && !gtrue(vm, "c3"));  // A full; B hidden but not tested; a fleet: false
 }
 
+// #2269: WeightedTypeList.Create() and DiscreteDistribution.Create() store instance data in weak-key registry table
+// alamo.players.instances so dropped wrappers do not accumulate after GC.
+void test_weak_registry_instances() {
+    Galaxy g;
+    LuaVm vm(g.host());
+    attach_player_world(vm, &g.world);
+
+    auto instance_table_entries = [&vm]() -> size_t {
+        lua_State* L = vm.state();
+        lua_pushstring(L, "alamo.players.instances");
+        lua_rawget(L, LUA_REGISTRYINDEX);
+        if (lua_type(L, -1) != LUA_TTABLE) {
+            lua_pop(L, 1);
+            return 0;
+        }
+        size_t n = 0;
+        lua_pushnil(L);
+        while (lua_next(L, -2) != 0) {
+            ++n;
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+        return n;
+    };
+
+    CHECK(run(vm, "live_wl = WeightedTypeList.Create() live_wl.Parse({'Trooper_T'}, {1})\n"
+                  "live_dd = DiscreteDistribution.Create() live_dd.Insert('keep', 2)\n"
+                  "for i = 1, 200 do\n"
+                  "  local wl = WeightedTypeList.Create() wl.Parse({'Trooper_T'}, {1})\n"
+                  "  local dd = DiscreteDistribution.Create() dd.Insert('tmp', 1) dd.Sample()\n"
+                  "end") == "");
+    vm.collect_garbage();
+    // Only the monotonic counter key "n" plus live_wl and live_dd remain.
+    CHECK(instance_table_entries() == 3u);
+    CHECK(run(vm, "kept_sample = live_dd.Sample()") == "" && gstr(vm, "kept_sample") == "keep");
+
+    CHECK(run(vm, "live_wl = nil live_dd = nil") == "");
+    vm.collect_garbage();
+    CHECK(instance_table_entries() == 1u);
+}
+
 }  // namespace
 
-int main() {
-    test_players();
-    test_mcx8_t12();
-    test_mcx8_t12_can_land();
-    test_spawn_assemble();  // a1g t06
-    test_special_systems();
-    test_company_member_views();  // refix t04
-    test_perception();
-    test_shipped_equations();
-    test_determinism();
-    test_sliceable_unlock();  // OI lua
-    test_setup_players();
-    test_galactic_ops();
-    test_prefer_ground_over_space();  // cu8f t04b
-    test_galactic_particle_count();
-    const BindingCoverage cov = binding_coverage();
-    std::printf("  coverage: globals implemented %u/%u, methods implemented %u/%u, RE call sites %llu/%llu\n",
-                cov.globals_implemented, cov.globals, cov.methods_implemented, cov.methods,
-                static_cast<unsigned long long>(cov.calls_implemented), static_cast<unsigned long long>(cov.calls_total));
-    // This family's share: table rows implemented by impl_players() (no duplicates with other families).
-    uint32_t fam_rows = 0;
-    uint64_t fam_calls = 0;
-    for (const BindingInfo& b : binding_table())
-        for (const detail::ImplEntry& e : detail::impl_players())
-            if (e.kind == b.kind && std::strcmp(e.name, b.name) == 0 &&
-                (b.kind == BindingKind::Global || std::strcmp(e.cls, b.cls) == 0)) {
-                ++fam_rows;
-                fam_calls += b.calls;
+ALAMO_TEST_MAIN("alamo_lua_players_tests") {
+    if (::alamo::test::run_synthetic_part()) {
+        test_players();
+        test_weak_registry_instances();  // #2269
+        test_mcx8_t12();
+        test_mcx8_t12_can_land();
+        test_spawn_assemble();  // a1g t06
+        test_special_systems();
+        test_company_member_views();  // refix t04
+        test_perception();
+        test_determinism();
+        test_sliceable_unlock();  // OI lua
+        test_setup_players();
+        test_galactic_ops();
+        test_prefer_ground_over_space();  // cu8f t04b
+        test_galactic_particle_count();
+        const BindingCoverage cov = binding_coverage();
+        std::printf("  coverage: globals implemented %u/%u, methods implemented %u/%u, RE call sites %llu/%llu\n",
+                    cov.globals_implemented, cov.globals, cov.methods_implemented, cov.methods,
+                    static_cast<unsigned long long>(cov.calls_implemented), static_cast<unsigned long long>(cov.calls_total));
+        // This family's share: table rows implemented by impl_players() (no duplicates with other families).
+        uint32_t fam_rows = 0;
+        uint64_t fam_calls = 0;
+        for (const BindingInfo& b : binding_table())
+            for (const detail::ImplEntry& e : detail::impl_players())
+                if (e.kind == b.kind && std::strcmp(e.name, b.name) == 0 &&
+                    (b.kind == BindingKind::Global || std::strcmp(e.cls, b.cls) == 0)) {
+                    ++fam_rows;
+                    fam_calls += b.calls;
+                }
+        CHECK(fam_rows == detail::impl_players().size());
+        for (const detail::ImplEntry& e : detail::impl_players()) {
+            int same = 0;
+            for (const detail::ImplEntry& o : detail::implementations())
+                if (o.kind == e.kind && std::strcmp(o.name, e.name) == 0 && std::strcmp(o.cls, e.cls) == 0) ++same;
+            if (same != 1) {
+                std::printf("  DUPLICATE binding %s.%s (%d implementations)\n", e.cls, e.name, same);
+                ++g_fail;
             }
-    CHECK(fam_rows == detail::impl_players().size());
-    for (const detail::ImplEntry& e : detail::impl_players()) {
-        int same = 0;
-        for (const detail::ImplEntry& o : detail::implementations())
-            if (o.kind == e.kind && std::strcmp(o.name, e.name) == 0 && std::strcmp(o.cls, e.cls) == 0) ++same;
-        if (same != 1) {
-            std::printf("  DUPLICATE binding %s.%s (%d implementations)\n", e.cls, e.name, same);
-            ++g_fail;
         }
+        std::printf("  players family: %u bindings, %llu RE call sites\n", fam_rows, static_cast<unsigned long long>(fam_calls));
     }
-    std::printf("  players family: %u bindings, %llu RE call sites\n", fam_rows, static_cast<unsigned long long>(fam_calls));
+    if (::alamo::test::run_retail_part()) {
+        test_shipped_equations();
+    }
     if (g_fail) {
         std::printf("alamo_lua_players_tests: %d FAILED\n", g_fail);
         return 1;
@@ -1775,7 +1839,7 @@ int main() {
 
 #else  // !ALAMO_LUA_PLAYERS
 
-int main() {
+ALAMO_TEST_MAIN("alamo_lua_players_tests") {
     std::printf("alamo_lua_players_tests: skipped (players family needs galactic_sim + ai modules)\n");
     return g_fail;
 }

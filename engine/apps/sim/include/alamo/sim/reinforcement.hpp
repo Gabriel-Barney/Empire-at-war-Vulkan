@@ -44,6 +44,7 @@ struct BattleParticipant {
     bool unplaced = false;  // §3.2 step 4: a structure with no free marker is not spawned
     int32_t other_type = -1;  // §3.2 step 3: Place_Other_Type_At_Every_Specific_Marker_Position (one per spot)
     bool escort = false;  // a Space_Escort_Unit_Types object of a start unit (built, deployed with its side) [not saved: setup only]
+    bool released = false;  // #755: a dead flagship's contents, which appear as themselves and not in a transport (#2147)
     std::vector<std::pair<Vec3, Vec3>> spots;  // marker positions / facings (starbase, structures, step 3 types)
 
     bool in_reserve() const { return reserve && !deployed; }

@@ -567,7 +567,7 @@ int run_sim_check(const Opt& opt) {
         render::capture_snapshot(s.host(), table, *snap, jobs::make_parallel_for(js));
         buf.publish(std::move(snap));
         const render::SnapshotBuffer::Pair p = buf.latest();
-        render::interpolate(p.prev.get(), *p.curr, 1.0f, render::InterpMode::Smooth, frame);
+        render::interpolate(p.prev.get(), p.curr, 1.0f, render::InterpMode::Smooth, frame);
         builder.build(frame, models, fg, bg);
         as = sync_sim_frame(attach, frame, table, models, builder);
         world.update(ParticleWorld::tick_delta(1));  // one sim tick in this loop iteration

@@ -1,5 +1,12 @@
 // test_gui_screens: main and the tests that stayed (see test_gui_screens_common.hpp; the others are in test_gui_screens_*.cpp).
 #include "test_gui_screens_common.hpp"
+#include "alamo/test/runner.hpp"
+#ifdef ALAMO_UI_HAVE_ABILITIES
+#include "alamo/core/sim_rng.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
+#endif
 
 namespace test_gui_screens_t {
 
@@ -224,6 +231,7 @@ void test_real_data() { std::printf("real screens: alamo_vfs not configured, ski
 
 using namespace test_gui_screens_t;
 
+namespace {
 
 // P2 completion: targeting controller (BeginAbilityTargeting / BeginReinforcement), radar jump, the galactic
 // g_special_ability rows, and the S9 ability feed.
@@ -250,6 +258,7 @@ void test_targeting() {
     CHECK(ability_target_kind(10) == TargetKind::None);  // LURE
     CHECK(ability_target_kind(12) == TargetKind::None);  // AVOID_DANGER
     TacticalCameraController cam;  // space defaults: the screen centre looks at the origin
+    cam.set_distance(1000.0f);      // half a pixel is less than 1 there
     OrderContext ctx;
     ctx.mode = UiMode::Space;
     ctx.local_player = 0;
@@ -563,6 +572,8 @@ void test_targeting() {
 #endif
 }
 
+}  // namespace
+
 namespace test_gui_screens_t {
 void test_skirmish_maps();  // test_gui_skirmish_maps.cpp
 void test_skirmish_options();  // test_gui_skirmish_maps.cpp
@@ -577,39 +588,44 @@ void test_custom_faction_list();  // #2176
 void test_skirmish_start_icons();  // #2176
 }
 
-int main() {
-    test_skirmish_maps();
-    test_skirmish_options();
-    test_skirmish_preview();
-    test_skirmish_colours();
-    test_skirmish_slot_defaults();
-    test_skirmish_default_teams();
-    test_skirmish_control_points();
-    test_custom_tech_range();
-    test_custom_map_picture();
-    test_custom_faction_list();
-    test_skirmish_start_icons();
-    test_screens();
-    test_advanced_video();
-    test_video_vsync_mode();
-    test_video_port_text();
-    test_resolution_confirm();
-    test_options_polish();
-    test_advanced_video_port();
-    test_panels();
-    test_encyclopedia_fade_anchor();
-    test_camera_hotkeys();
-    test_info_screens();
-    test_cursor();
-    test_credits_roll();
-    test_anim_hack_drag();
-    test_drag_over_planet_index();
-    test_galactic_sell_button();  // #1840
-    test_galactic_pause_banner();
-    test_controls();
-    test_build_tab_art();
-    test_targeting();
-    test_real_data();
+ALAMO_TEST_MAIN("alamo_ui_screens_tests") {
+    if (alamo::test::run_synthetic_part()) {
+        test_skirmish_maps();
+        test_skirmish_options();
+        test_skirmish_preview();
+        test_skirmish_colours();
+        test_skirmish_slot_defaults();
+        test_skirmish_default_teams();
+        test_skirmish_control_points();
+        test_custom_tech_range();
+        test_custom_map_picture();
+        test_custom_faction_list();
+        test_skirmish_start_icons();
+        test_screens();
+        test_escape_of_session_dialogs();
+        test_advanced_video();
+        test_video_vsync_mode();
+        test_video_port_text();
+        test_resolution_confirm();
+        test_options_polish();
+        test_advanced_video_port();
+        test_panels();
+        test_encyclopedia_fade_anchor();
+        test_camera_hotkeys();
+        test_info_screens();
+        test_cursor();
+        test_credits_roll();
+        test_anim_hack_drag();
+        test_drag_over_planet_index();
+        test_galactic_sell_button();  // #1840
+        test_galactic_pause_banner();
+        test_controls();
+        test_build_tab_art();
+        test_targeting();
+    }
+    if (alamo::test::run_retail_part()) {
+        test_real_data();
+    }
     if (g_fail) {
         std::printf("alamo_ui_screens_tests: %d failure(s)\n", g_fail);
         return 1;

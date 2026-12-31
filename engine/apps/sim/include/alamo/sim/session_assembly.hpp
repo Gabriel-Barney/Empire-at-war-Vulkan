@@ -24,12 +24,8 @@
 #include "alamo/sim/battle_catalog.hpp"
 #include "alamo/sim/campaign_battles.hpp"
 #include "alamo/sim/sim_host.hpp"
-#ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"
-#endif
-#ifdef ALAMO_SIM_SESSION_HAVE_GALACTIC_AI
 #include "alamo/sim/galactic_ai_wiring.hpp"
-#endif
 
 namespace alamo::sim {
 
@@ -66,12 +62,8 @@ SessionDataResult load_session_data(const FileProvider& files, const SessionData
 struct SessionParts {
     std::unique_ptr<SimHost>* host = nullptr;               // required
     std::unique_ptr<CampaignBattles>* battles = nullptr;    // required
-#ifdef ALAMO_SIM_HAVE_ANIM
     std::unique_ptr<SimAnimation>* animation = nullptr;     // required with SessionOptions::animation
-#endif
-#ifdef ALAMO_SIM_SESSION_HAVE_GALACTIC_AI
     GalacticAiWiring* galactic_ai = nullptr;                // the galactic AI's battle hooks and world (null: none)
-#endif
 };
 
 // What the session is built from. The pointers must outlive the session.
@@ -106,18 +98,14 @@ struct SessionOptions {
     // The battles glue: its options (the battle options hook adds to them) and map loader.
     CampaignBattleOptions battle;
     CampaignBattles::MapLoader map_loader;
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     // The tactical AI of fought battles (CampaignBattleOptions::tactical_ai; null: none), its AI lane and amortization
     // included (TacticalAiSetup::ai_lane / amortize_ai).
     std::shared_ptr<const TacticalAiSetup> tactical_ai;
-#endif
-#ifdef ALAMO_SIM_SESSION_HAVE_GALACTIC_AI
     // The galactic AI (needs SessionParts::galactic_ai): `galactic_resolver` as GalacticAiWiring::wire_battle_options;
     // `galactic_ai` starts the world last, from `galactic_ai_start` (assemble_session fills its host, gs and battles).
     bool galactic_resolver = false;
     bool galactic_ai = false;
     GalacticAiStart galactic_ai_start;
-#endif
 };
 
 // The host's own steps, each at its fixed point in the order (empty: none). A hook returning false fails the assembly.

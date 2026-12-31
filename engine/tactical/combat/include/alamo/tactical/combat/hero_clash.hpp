@@ -25,7 +25,7 @@
 
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/sim_rng.hpp"
-#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/combat/combat_data.hpp"
 
 namespace alamo {
 class ByteWriter;
@@ -222,7 +222,7 @@ public:
         return false;
     }
     virtual void play_default_clip(ObjectId /*id*/, float /*blend*/) {}  // the type's default clip (0x395920), its loop flag
-    // 0 when the current clip is not of the type named `anim` (0x3956a0), 1 while it runs, 2 once it ended (0x395660).
+    // -1 without an animation service, 0 for another clip (0x3956a0), 1 while running, 2 once ended (0x395660).
     virtual int32_t clip_state(ObjectId /*id*/, std::string_view /*anim*/) { return 0; }
     // WeaponBehaviorClass fire 0x54ade0: shooter, the firing bone (index of `bone` in the model, 0 when absent), target,
     // the projectile type named `projectile`.

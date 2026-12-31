@@ -4,11 +4,41 @@
 
 #include "alamo/core/hash.hpp"
 #include "alamo/data/values.hpp"
+#include "alamo/objects/ability_element.hpp"
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
+#ifdef ALAMO_UI_HAVE_ABILITIES
+#include "alamo/tactical/abilities/ability_types.hpp"
+#endif
 #include "alamo/ui/hud_world.hpp"
 
 namespace alamo::ui {
+
+namespace {
+void set_ability_slots([[maybe_unused]] const objects::GameObjectTypes& types, [[maybe_unused]] objects::TypeIndex t,
+                       [[maybe_unused]] HudTypeInfo& h) {
+#ifdef ALAMO_UI_HAVE_ABILITIES
+    const auto abilities = types.get_sub_objects(t, "Unit_Abilities_Data");
+    for (size_t k = 0; k < std::min<size_t>(abilities.size(), 2); ++k)
+        h.ability_slots[k] = tactical::abilities::ability_type_from_name(
+            objects::ability_text(types.raw(), abilities[k], "Type", objects::AbilityValues::Every));
+#endif
+}
+
+void set_hero_glow(const objects::GameObjectTypes& types, objects::TypeIndex t, HudTypeInfo& h) {
+    using objects::ActivationStyle;
+    for (const objects::FieldIndex ability : types.get_sub_objects(t, "Abilities")) {
+        const objects::AbilityElement e(types.raw(), ability, objects::AbilityValues::Every);
+        const ActivationStyle style = objects::parse_activation_style(e.text("Activation_Style"));
+        bool enabled = true;  // "On" reads as true here, and a word that is no boolean changes nothing
+        for (std::string_view v : e.texts("Initially_Enabled")) enabled = data::parse_bool_or(v, enabled);
+        if (!enabled) continue;
+        const bool both = style == ActivationStyle::CombatAutomatic;
+        h.space_glow = h.space_glow || both || style == ActivationStyle::SpaceAutomatic;
+        h.land_glow = h.land_glow || both || style == ActivationStyle::GroundAutomatic;
+    }
+}
+}  // namespace
 
 std::vector<HudTypeInfo> build_hud_type_table(const objects::GameObjectTypes& types) {
     std::vector<HudTypeInfo> out(types.size());
@@ -31,7 +61,10 @@ std::vector<HudTypeInfo> build_hud_type_table(const objects::GameObjectTypes& ty
         h.is_hero = types.get_bool(t, "Is_Named_Hero");
         h.generic_hero = types.get_bool(t, "Is_Generic_Hero");
         h.show_hero_head = types.get_bool(t, "Show_Hero_Head");  // #1548: command ships / flagships
+        if (h.is_hero || h.show_hero_head) set_hero_glow(types, t, h);
         h.squadron_member = types.squadron_member(t);
+        h.homogeneous = types.get_bool(t, "Is_Homogeneous");  // ledger: consumes GameObjectType.Is_Homogeneous
+        set_ability_slots(types, t, h);
         h.icon_name = std::string(data::trim(types.get_string(t, "Icon_Name")));
         // The GameObjectType constructor (0x368459 / 0x368b7e): an unset Radar_Icon_Name is i_radar_default_blip.tga and an
         // unset Radar_Icon_Size 0.05 0.05. [port] an empty <Radar_Icon_Name/> reads as unset (TR sets it only on squadron

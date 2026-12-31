@@ -129,10 +129,23 @@ void ConflictManager::land_survivors(int32_t attacker, PlanetIndex planet, const
         if (sim_->is_live_ground_structure(s) && sim_->is_hostile(store.owner(s), attacker)) return;
     for (ObjectHandle s : p.surface)
         if (store.alive(s) && sim_->is_hostile(store.owner(s), attacker)) return;
-    std::vector<ObjectHandle> alive;
-    for (ObjectHandle u : units)
-        if (store.alive(u)) alive.push_back(u);
-    if (!alive.empty()) sim_->invade(attacker, planet, alive);
+    // FoC 0x2a77a6 tests the live surface count before each landing. Pick the first eligible
+    // survivors in invasion order and leave the rest in their fleets, including unused reserves.
+    const int32_t limit = sim_->rules().constants.max_ground_forces_on_planet;
+    int32_t occupied = sim_->surface_forces(planet);
+    if (occupied >= limit) return;
+    const auto orbit = sim_->fleets_at(planet, attacker);
+    std::vector<ObjectHandle> landing;
+    for (ObjectHandle u : units) {
+        if (!store.alive(u) || sim_->rules().types[store.type(u)].kind != UnitKind::GroundUnit) continue;
+        const uint32_t f = sim_->fleet_containing(u, attacker);
+        if (std::find(orbit.begin(), orbit.end(), f) == orbit.end() || sim_->fleets()[f].moving) continue;
+        if (std::find(landing.begin(), landing.end(), u) != landing.end()) continue;
+        landing.push_back(u);
+        if (++occupied == limit) break;
+    }
+    // An empty span requests all troops.
+    if (!landing.empty()) sim_->invade(attacker, planet, landing);
 }
 
 void ConflictManager::post_results(const ConflictInfo& head, int32_t winner, int32_t loser, int32_t retreat, uint8_t victory) {

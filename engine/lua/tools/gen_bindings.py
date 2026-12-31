@@ -34,9 +34,15 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
+_LINT_DIR = str(ROOT / "tools" / "lint")
+if _LINT_DIR not in sys.path:
+    sys.path.insert(0, _LINT_DIR)
+import repo_cache  # noqa: E402
+
 SRC = ROOT / "docs" / "re" / "lua_api.json"
 OUT = ROOT / "engine" / "lua" / "src" / "binding_table.inc"
 LUA_SRC = ROOT / "engine" / "lua" / "src"
+TYPES_OUT = LUA_SRC / "argument_types.inc"
 PRESENTATION_HPP = ROOT / "engine" / "lua" / "include" / "alamo" / "lua" / "presentation.hpp"
 PRESENTATION_CPP = LUA_SRC / "presentation.cpp"
 GAME_DIRS = ["engine/apps/game", "engine/ui", "engine/render", "engine/audio", "engine/video"]
@@ -56,8 +62,9 @@ def c_str(s: str) -> str:
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def table_rows():
-    api = json.loads(SRC.read_text(encoding="utf-8"))["api"]
+def table_rows(api=None):
+    if api is None:
+        api = json.loads(repo_cache.read_text(SRC, encoding="utf-8", errors="strict"))["api"]
     globals_ = [e for e in api if e["kind"] == "global"]
     methods = [e for e in api if e["kind"] == "method"]
     rows = []
@@ -74,12 +81,12 @@ def table_rows():
 
 def presentation_ops():
     """{binding key ("Name" / "Class.Name"): PresentationOp enumerator}, from presentation.hpp and op_name()."""
-    hpp = PRESENTATION_HPP.read_text(encoding="utf-8")
+    hpp = repo_cache.read_text(PRESENTATION_HPP, encoding="utf-8", errors="strict")
     body = hpp[hpp.index("enum class PresentationOp"):]
     body = body[body.index("{") + 1:body.index("Count")]
     body = re.sub(r"//[^\n]*", "", body)
     enums = [e.strip() for e in body.split(",") if e.strip()]
-    cpp = PRESENTATION_CPP.read_text(encoding="utf-8")
+    cpp = repo_cache.read_text(PRESENTATION_CPP, encoding="utf-8", errors="strict")
     table = cpp[cpp.index("kNames[] = {"):]
     table = table[:table.index("};")]
     names = re.findall(r'"([^"]+)"', table)
@@ -88,42 +95,51 @@ def presentation_ops():
     return dict(zip(names, enums))
 
 
-def op_consumers():
+def op_consumers(ops=None):
     """{PresentationOp enumerator: [alamo_game files handling it]}."""
     pat = re.compile(r"\b(?:PresentationOp|Op|P)::([A-Za-z0-9_]+)")
     note = re.compile(r"binding-consumer:\s*([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)?)")
-    ops = presentation_ops()
+    if ops is None:
+        ops = presentation_ops()
     out = {}
     for d in GAME_DIRS:
-        base = ROOT / d
-        if not base.is_dir():
-            continue
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = sorted(x for x in dirnames if x not in ("tests", "tools"))
-            rel_dir = pathlib.Path(dirpath).relative_to(ROOT).as_posix()
-            for name in sorted(filenames):
-                if not name.endswith((".cpp", ".hpp", ".h")):
-                    continue
-                text = (pathlib.Path(dirpath) / name).read_text(encoding="utf-8", errors="replace")
+        for path in repo_cache.walk_files(ROOT, d, ("tests", "tools"), (".cpp", ".hpp", ".h")):
+            text = repo_cache.read_text(path, encoding="utf-8", errors="replace")
+            has_op = "Op::" in text or "P::" in text
+            has_note = "binding-consumer:" in text
+            if not has_op and not has_note:
+                continue
+            rel_path = path.relative_to(ROOT).as_posix()
+            if has_op:
                 for m in pat.finditer(text):
-                    out.setdefault(m.group(1), set()).add(f"{rel_dir}/{name}")
+                    out.setdefault(m.group(1), set()).add(rel_path)
+            if has_note:
                 for m in note.finditer(text):  # an indirect consumer (a request list the host reads)
                     if m.group(1) in ops:
-                        out.setdefault(ops[m.group(1)], set()).add(f"{rel_dir}/{name}")
+                        out.setdefault(ops[m.group(1)], set()).add(rel_path)
     return {k: sorted(v) for k, v in out.items()}
 
 
-def annotations():
+def _lua_sources():
+    return {
+        p.name: repo_cache.read_text(p, encoding="utf-8", errors="replace").splitlines()
+        for p in sorted(LUA_SRC.glob("*.cpp"))
+    }
+
+
+def annotations(sources=None):
+    if sources is None:
+        sources = _lua_sources()
     out, problems = {}, []
-    for path in sorted(LUA_SRC.glob("*.cpp")):
-        for ln, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+    for name, lines in sources.items():
+        for ln, line in enumerate(lines, 1):
             if "binding-effect:" not in line:
                 continue
             m = ANNOTATION.search(line)
             if not m:
-                problems.append(f"{path.name}:{ln}: malformed binding-effect annotation")
+                problems.append(f"{name}:{ln}: malformed binding-effect annotation")
                 continue
-            out[m.group(1)] = (m.group(2), m.group(3).strip(), f"{path.name}:{ln}")
+            out[m.group(1)] = (m.group(2), m.group(3).strip(), f"{name}:{ln}")
     return out, problems
 
 
@@ -238,7 +254,7 @@ def bridge_hooks():
     name and is not attributed to a binding either."""
     out, seen = [], {}
     for struct, header, opener in HOOK_STRUCTS:
-        text = (INCLUDE / header).read_text(encoding="utf-8")
+        text = repo_cache.read_text(INCLUDE / header, encoding="utf-8", errors="strict")
         i = text.index(opener) + len(opener)
         depth, j = 1, i
         while depth:
@@ -271,7 +287,7 @@ def ambiguous_hook_names():
     """Hook names that are also std::function members declared outside the hook structs (any engine/lua header)."""
     counts = {}
     for path in sorted(INCLUDE.glob("*.hpp")):
-        text = re.sub(r"//[^\n]*", "", path.read_text(encoding="utf-8"))
+        text = re.sub(r"//[^\n]*", "", repo_cache.read_text(path, encoding="utf-8", errors="strict"))
         for m in re.finditer(r"std::function<", text):
             k, depth = m.end(), 1
             while depth and k < len(text):
@@ -424,15 +440,24 @@ def call_functions(sources):
     return out
 
 
-def count_shape(funcs, file, name, literals=None, depth=0):
+def count_shape(funcs, file, name, literals=None, depth=0, _cache=None):
     """(rejected counts, highest argument read or ARGS_ANY, returns a value: True / False) of Call& function `name`
     resolved from `file` (its own definition first, else the one shape all files' definitions agree on), with `literals`
     {parameter: integer} bound; None if not found."""
+    cache_key = None
+    if _cache is not None:
+        lit_key = tuple(sorted(literals.items())) if literals else ()
+        cache_key = (file, name, lit_key, depth)
+        if cache_key in _cache:
+            return _cache[cache_key]
     defs = funcs.get(name, [])
     d = next((x for x in defs if x[0] == file), defs[0] if len(defs) == 1 else None)
     if d is None:
-        shapes = [count_shape(funcs, x[0], name, literals, depth) for x in defs]  # file-local copies (push_num)
-        return shapes[0] if shapes and all(s == shapes[0] for s in shapes) else None
+        shapes = [count_shape(funcs, x[0], name, literals, depth, _cache) for x in defs]  # file-local copies (push_num)
+        res = shapes[0] if shapes and all(s == shapes[0] for s in shapes) else None
+        if cache_key is not None:
+            _cache[cache_key] = res
+        return res
     _, names, c, body = d
     for p, v in (literals or {}).items():
         body = re.sub(r"\b" + re.escape(p) + r"\b", str(v), body)
@@ -475,7 +500,7 @@ def count_shape(funcs, file, name, literals=None, depth=0):
         sub = None
         if depth < ARGS_DEPTH:
             args = body[m.end(1):_matching(body, m.end(1), "(", ")")]
-            sub = count_shape(funcs, file, m.group(1), _literals(funcs, file, m.group(1), args), depth + 1)
+            sub = count_shape(funcs, file, m.group(1), _literals(funcs, file, m.group(1), args), depth + 1, _cache)
         helpers[m.start()] = sub
         if sub is None:
             read = ARGS_ANY
@@ -495,7 +520,10 @@ def count_shape(funcs, file, name, literals=None, depth=0):
     rejected = set().union(*checks)
     if len(rejected) == ARGS_PROBE:  # the guards sit on exclusive branches (one per mode): any branch's count is accepted
         rejected = set(range(ARGS_PROBE)) - set().union(*(set(range(ARGS_PROBE)) - r for r in checks))
-    return rejected, read, returns
+    res = (rejected, read, returns)
+    if cache_key is not None:
+        _cache[cache_key] = res
+    return res
 
 
 def _literals(funcs, file, name, args):
@@ -554,27 +582,65 @@ def retail_entry_args(entry):
     return retail_args(entry.get("arg_contract"))
 
 
-def args_notes():
+def literal_types(messages):
+    """Unambiguous parameter positions only. Skip alternatives and conflicting diagnostics."""
+    types = {}
+
+    def add(position, kind):
+        types.setdefault(int(position), set()).add({"bool": "boolean", "float": "number"}.get(kind, kind))
+
+    kind = r"(string|bool(?:ean)?|float|number|table)\b"
+    for message in messages:
+        s = message.lower()
+        if " or " in s:
+            continue
+        for i, t in re.findall(r"\bparameter (\d+)(?:[.,;] (?:expected|should be)| (?:must be|is not)) "
+                               r"(?:an? )?(?:valid |positive |lua |text id )?" + kind, s):
+            add(i, t)
+        for t, i in re.findall(r"\b" + kind + r" (?:for )?param(?:eter)? (\d+)\b", s):
+            add(i, t)
+        if "expected two string parameters" in s:
+            add(1, "string")
+            add(2, "string")
+        if "expected 3 float parameters" in s:
+            for i in range(1, 4):
+                add(i, "number")
+    return [(i, next(iter(t))) for i, t in sorted(types.items()) if len(t) == 1]
+
+
+def render_types():
+    api = json.loads(repo_cache.read_text(SRC, encoding="utf-8", errors="strict"))["api"]
+    lines = ["// GENERATED by engine/lua/tools/gen_bindings.py from lua_api.json. Binding, position (1-based), literal type."]
+    for entry in sorted(api, key=api_key):
+        for i, kind in literal_types(entry.get("arg_contract") or []):
+            lines.append(f"{{{c_str(api_key(entry))}, {i}, {c_str(kind)}}},")
+    return "\n".join(lines) + "\n"
+
+
+def args_notes(sources=None):
+    if sources is None:
+        sources = _lua_sources()
     out, problems = {}, []
-    for path in sorted(LUA_SRC.glob("*.cpp")):
-        for ln, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+    for name, lines in sources.items():
+        for ln, line in enumerate(lines, 1):
             if "binding-args:" not in line:
                 continue
             m = ARGS_NOTE.search(line)
             if not m:
-                problems.append(f"{path.name}:{ln}: malformed binding-args annotation")
+                problems.append(f"{name}:{ln}: malformed binding-args annotation")
                 continue
-            out[m.group(1)] = (int(m.group(2)), ARGS_ANY if m.group(3) == "any" else int(m.group(3)), f"{path.name}:{ln}")
+            out[m.group(1)] = (int(m.group(2)), ARGS_ANY if m.group(3) == "any" else int(m.group(3)), f"{name}:{ln}")
     return out, problems
 
 
 def binding_shapes(sources, entries):
     """{binding key: (min, max, highest argument read, returns a value)} of the registered bindings the code resolves."""
     funcs = call_functions(sources)
+    cache = {}
     out = {}
     for file, rows in entries.items():
         for name, fn, classes in rows:
-            shape = count_shape(funcs, file, fn)
+            shape = count_shape(funcs, file, fn, _cache=cache)
             if shape is None:
                 continue
             lo, hi = args_range(shape[0])
@@ -594,18 +660,18 @@ def render_hooks():
 
 def render():
     """(binding_table.inc text, annotation problems), computed from lua_api.json and the code."""
-    rows, n_globals, n_methods = table_rows()
+    api = json.loads(repo_cache.read_text(SRC, encoding="utf-8", errors="strict"))["api"]
+    rows, n_globals, n_methods = table_rows(api)
     ops = presentation_ops()
-    consumers = op_consumers()
-    notes, problems = annotations()
-    sources = {p.name: p.read_text(encoding="utf-8", errors="replace").splitlines() for p in sorted(LUA_SRC.glob("*.cpp"))}
+    consumers = op_consumers(ops)
+    sources = _lua_sources()
+    notes, problems = annotations(sources)
     entries = {file: list(registrations(lines)) for file, lines in sources.items()}
     inferred, inferred_by_name, claimed = inferred_sites(sources, entries)
     hook_reads = binding_hook_reads(sources, entries)
     shapes = binding_shapes(sources, entries)
-    arg_notes, arg_problems = args_notes()
+    arg_notes, arg_problems = args_notes(sources)
     problems += arg_problems
-    api = json.loads(SRC.read_text(encoding="utf-8"))["api"]
     retail = {api_key(e): retail_entry_args(e) for e in api}
     retail_returns = {}  # key -> retail's return count, None = unknown (gen_retail_returns.py)
     for e in api:
@@ -672,7 +738,8 @@ def main() -> int:
         return 1
     OUT.write_text(text, encoding="utf-8", newline="\n")
     HOOKS_OUT.write_text(render_hooks(), encoding="utf-8", newline="\n")
-    print(f"wrote {OUT} and {HOOKS_OUT}")
+    TYPES_OUT.write_text(render_types(), encoding="utf-8", newline="\n")
+    print(f"wrote {OUT}, {HOOKS_OUT} and {TYPES_OUT}")
     return 0
 
 

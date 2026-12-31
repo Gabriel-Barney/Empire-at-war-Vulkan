@@ -7,6 +7,7 @@
 // A key is never removed or changed in meaning without raising that document's version (docs/MODS.md "Load report (alamo.mod_report)").
 #include "alamo/game/mod_check.hpp"
 #include "alamo/game/mod_conflicts.hpp"
+#include "alamo/game/open_game_data.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -23,7 +24,7 @@
 #include "alamo/vfs/install_locations.hpp"
 #include "alamo/vfs/mod_registry.hpp"
 #include "alamo/vfs/steam_workshop.hpp"  // kFocSteamAppId
-#include "json_text.hpp"  // the JSON string escaper, shared with benchmark.cpp
+#include "alamo/core/json_text.hpp"  // the JSON string escaper, shared with benchmark.cpp
 
 namespace alamo::game {
 
@@ -163,6 +164,8 @@ void write_run_inventory(Json& j, const RunInventory& inv) {
         j.open('{');
         j.key("file");
         j.str(s.file);
+        j.key("reachable");
+        j.boolean(s.reachable);
         j.key("functions");
         j.open('[');
         for (const InventoryFunction& f : s.functions) {
@@ -464,6 +467,8 @@ std::string format_mod_report_json(const ModCheckReport& r) {
     j.key("schema");
     j.str("alamo.mod_report");
     count(j, "version", 5);  // files.vfs_warnings gone (the VFS findings are `issues` records)
+    j.key("build_id");
+    j.str(audit_build_id());
     j.key("result");
     j.str(r.error_count() ? "errors" : "ok");
     count(j, "errors", r.error_count());
@@ -988,6 +993,10 @@ std::string format_mod_report_json(const ModCheckReport& r) {
         j.str(q.kind);
         j.key("phrase");
         j.str(q.phrase);
+        j.key("context");
+        j.str(q.context);
+        j.key("reachable");
+        j.boolean(q.reachable);
         j.key("text");
         j.str(q.text);
         j.close('}');

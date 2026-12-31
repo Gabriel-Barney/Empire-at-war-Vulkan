@@ -1,6 +1,9 @@
+#include "alamo/core/log.hpp"
 #include "script_steps.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <optional>
 
 namespace alamo_game_app::script {
 
@@ -45,7 +48,7 @@ void add_fleet_group_steps(std::vector<ScriptStep>& s, const std::string& prefix
                      const uint32_t tabs = a.ui().tactical_hud.stats().fleet_tabs;
                      std::printf("script: fleet groups: %u header tab(s) in the selected-unit bar\n", tabs);
                      if (tabs == 0) {
-                         std::fprintf(stderr, "script: no fleet group tab in the selected-unit bar\n");
+                         alamo::log::errorf("script", "no fleet group tab in the selected-unit bar");
                          a.control().failed = true;
                      }
                      return true;
@@ -68,7 +71,7 @@ void add_fleet_group_steps(std::vector<ScriptStep>& s, const std::string& prefix
                      if (st->phase < 0) {  // released last frame: done
                          std::printf("script: fleet groups: move preview shown while aiming %d\n", st->shown ? 1 : 0);
                          if (!st->shown) {
-                             std::fprintf(stderr, "script: no fleet group move preview while aiming\n");
+                             alamo::log::errorf("script", "no fleet group move preview while aiming");
                              a.control().failed = true;
                          }
                          return true;
@@ -103,17 +106,23 @@ void add_fleet_group_steps(std::vector<ScriptStep>& s, const std::string& prefix
     s.push_back(step_shot(prefix + "_fleet_ungrouped.png"));
 }
 
+namespace {
+// Ctrl + the group's digit. The counter is per step: a run with a second battle (ALAMO_SMOKE_INVADE) adds the steps again.
+ScriptStep step_assign_group(char digit) {
+    return {std::string("assign control group ") + digit, [n = std::make_shared<int>(0), digit](AppProbe&, ui::InputFrame& f) {
+                if (++*n == 2) {
+                    f.keys_down.set(ui::vk::kControl);
+                    f.keys_down.set(ui::vk::key(digit));
+                    f.keys_pressed.set(ui::vk::key(digit));
+                }
+                return *n > 4;
+            },
+            100};
+}
+}  // namespace
+
 void add_control_group_steps(std::vector<ScriptStep>& s) {
-    // per-step counters: a run with a second battle (ALAMO_SMOKE_INVADE) adds these steps again
-    s.push_back({"assign control group 1 (Ctrl+1)", [n = std::make_shared<int>(0)](AppProbe&, ui::InputFrame& f) {
-                     if (++*n == 2) {
-                         f.keys_down.set(ui::vk::kControl);
-                         f.keys_down.set(ui::vk::key('1'));
-                         f.keys_pressed.set(ui::vk::key('1'));
-                     }
-                     return *n > 4;
-                 },
-                 100});
+    s.push_back(step_assign_group('1'));
     s.push_back(step_wait("group 1 assigned", [](AppProbe& a) {
         return !a.control_group(1).empty();
     }, 300));
@@ -138,12 +147,97 @@ void add_control_group_steps(std::vector<ScriptStep>& s) {
                      const double dx = cp.target.x - (k ? x / k : 0.0), dy = cp.target.y - (k ? y / k : 0.0);
                      std::printf("script: control group 1: %zu units, camera %.0f units from their centroid\n", g.size(), std::sqrt(dx * dx + dy * dy));
                      if (k == 0 || dx * dx + dy * dy > 400.0 * 400.0) {
-                         std::fprintf(stderr, "script: the camera did not jump to control group 1\n");
+                         alamo::log::errorf("script", "the camera did not jump to control group 1");
                          a.control().failed = true;
                      }
                      return true;
                  },
                  100});
+}
+
+void add_buy_steps(std::vector<ScriptStep>& s, std::string part) {
+    s.push_back(step_select_row(ui::dlg::kBuyUnits, "IDC_SKIRMISH_BUY_FORCES_LISTBOX", [part = std::move(part)](AppProbe& a) {
+        const std::vector<ui::BuyUnitEntry>& units = a.buy().units;
+        const auto row = std::find_if(units.begin(), units.end(), [&](const ui::BuyUnitEntry& u) {
+            return u.can_buy && u.cost <= a.buy().credits && ascii_upper(u.type).find(part) != std::string::npos;
+        });
+        return row == units.end() ? size_t{0} : static_cast<size_t>(row - units.begin());
+    }));
+    s.push_back(step_click_control(ui::dlg::kBuyUnits, "IDC_BUY_BUTTON"));
+}
+
+// #2279: a click on a card leaves that card's unit, or its block when there are several (#2282), for the HUD as for the next order: in a pause,
+// where the simulation's own selection stands still, and while it runs. In the pause the control groups and Select All answer at once
+// too, also a group assigned in that pause (#2284). Needs group 1 (add_control_group_steps) selected.
+void add_card_click_steps(std::vector<ScriptStep>& s) {
+    struct State {
+        size_t units = 0;
+        uint32_t cards = 0;
+        int frames = 0;
+        size_t clicked = 0;  // units left by the last click
+    };
+    auto st = std::make_shared<State>();
+    auto one_card = std::make_shared<bool>(false);
+    const auto cards = [](AppProbe& a) { return a.ui().tactical_hud.stats().panel_slots; };
+    const auto click = [&s, st, one_card, cards](const std::string& when) {
+        const size_t from = s.size();
+        s.push_back(step_click_hud("s_select_00"));
+        s.push_back(step_wait("only the clicked card " + when, [st, cards, when](AppProbe& a) {
+            if (cards(a) > 0 && cards(a) < st->cards && !a.selection().empty() && a.selection().size() < st->units) {
+                std::printf("script: card click %s: %zu of %zu units, %u of %u cards\n", when.c_str(), a.selection().size(), st->units, cards(a),
+                            st->cards);
+                st->clicked = a.selection().size();
+                return true;
+            }
+            if (++st->frames < 60) return false;
+            alamo::log::errorf("script", "card click %s: still %zu of %zu units, %u of %u cards", when.c_str(), a.selection().size(),
+                         st->units, cards(a), st->cards);
+            return a.control().failed = true;
+        }, 300));
+        gate_steps(s, from, one_card);
+    };
+    s.push_back(step_wait("cards of the selection", [st, one_card, cards](AppProbe& a) {
+        if (cards(a) == 0 && ++st->frames < 1200) return false;  // a battle's entry shot hides the HUD
+        *st = {a.selection().size(), cards(a)};
+        *one_card = st->cards < 2;
+        if (*one_card) a.control().notes.push_back("card click: the selection has " + std::to_string(st->cards) + " card(s), not checked");
+        return true;
+    }));
+    s.push_back(step_hotkey("pause for the card click", ui::hk::kPause));
+    s.push_back(step_wait("paused for the card click", [](AppProbe& a) { return a.sim_paused(); }, 300));
+    click("in a pause");
+    const auto shown = [&s, st, cards](const std::string& what, std::function<bool(AppProbe&)> want) {
+        s.push_back(step_wait(what + " in a pause", [st, cards, what, want = std::move(want), frames = std::make_shared<int>(0)](AppProbe& a) {
+            if (a.sim_paused() && want(a)) {
+                std::printf("script: %s in a pause: %zu units, %u cards\n", what.c_str(), a.selection().size(), cards(a));
+                return true;
+            }
+            if (++*frames < 60) return false;
+            alamo::log::errorf("script", "%s in a pause: still %zu units, %u cards", what.c_str(), a.selection().size(), cards(a));
+            return a.control().failed = true;
+        }, 300));
+    };
+    const auto whole = [st, cards](AppProbe& a) { return a.selection().size() == st->units && cards(a) == st->cards; };
+    s.push_back(step_assign_group('2'));
+    s.push_back(step_key("recall group 1 in a pause", ui::vk::key('1')));
+    shown("group 1", whole);
+    const size_t second = s.size();
+    s.push_back(step_key("recall group 2 in a pause", ui::vk::key('2')));
+    shown("the new group 2", [st](AppProbe& a) { return a.selection().size() == st->clicked; });
+    gate_steps(s, second, one_card);
+    s.push_back(step_hotkey("select all in a pause", ui::hk::kSelectAll));
+    shown("select all", [st, cards](AppProbe& a) { return a.selection().size() >= st->units && cards(a) >= st->cards; });
+    s.push_back(step_hotkey("resume after the card click", ui::hk::kPause));
+    const auto recall = [&s, st, whole](const std::string& when) {
+        s.push_back(step_key("recall group 1 " + when, ui::vk::key('1')));
+        s.push_back(step_wait("group 1 is back " + when, [st, whole](AppProbe& a) {
+            st->frames = 0;
+            return !a.sim_paused() && whole(a);
+        }, 600));
+    };
+    recall("after the pause");
+    click("while the game runs");
+    recall("at the end");
 }
 
 ScriptStep step_skirmish_faction() {
@@ -534,7 +628,6 @@ ScriptStep step_combat(bool land) {
                 // Sim-only end condition (frame counts, no render state): the run's ticks stay machine independent.
                 if (bs.shots == 0 || bs.deaths == 0 || st->n < st->first_death + 60) return false;
                 if (land && a.battle_draw_stats().corpses == 0) a.control().notes.push_back("land combat: no corpse drawn yet");
-#ifdef ALAMO_SIM_HAVE_ANIM
                 // Animation feed: land infantry / vehicles walk, idle and attack (anim plays); every battle's shots flash
                 // muzzles. FoC's space capital ships ship no idle / move / attack clips (only _D_DIE_00), so space
                 // skirmishes legitimately log 0 anim plays.
@@ -542,7 +635,6 @@ ScriptStep step_combat(bool land) {
                     if (land && bs.anim_plays == 0) a.control().notes.push_back("land combat: no animation played");
                     if (an->stats().muzzle_flashes == 0) a.control().notes.push_back("combat: no muzzle flash");
                 }
-#endif
                 // a mod may draw its bolts as projectile models (Thrawn's Revenge: Proj_Space_Laser_*.alo) instead of
                 // procedural lasers; only a battle with neither is noted. Vanilla lines unchanged.
                 if (!land && a.battle_draw_stats().lasers_peak == 0)
@@ -783,6 +875,88 @@ ScriptStep step_ability_pick() {
                 return true;
             },
             600};
+}
+
+namespace {
+// Holds the cursor on a HUD component until its info card has replaced the one before it, then takes a picture. The simulation
+// is held, so a queued item stays.
+ScriptStep step_card_over(std::string component, std::string file) {
+    struct State {
+        uint64_t shown = 0;
+        std::optional<std::chrono::steady_clock::time_point> since;
+    };
+    auto st = std::make_shared<State>();
+    return {"the info card over " + component, [st, component, file](AppProbe& a, ui::InputFrame& f) {
+                const int32_t ci = a.ui().components.find(component);
+                if (ci < 0) return false;
+                const ui::Vec2f at = a.ui().tactical_hud.layout().placement(static_cast<uint32_t>(ci)).center;
+                const ui::Vec2f px = a.ui().tactical_hud.canvas().canvas_to_pixel(at.x, at.y);
+                f.mouse_x = static_cast<int32_t>(px.x);
+                f.mouse_y = static_cast<int32_t>(px.y);
+                f.mouse_inside = true;
+                a.control().hold_sim = true;
+                const auto now = std::chrono::steady_clock::now();
+                if (!st->since) st->since = now, st->shown = a.encyclopedia_shown();
+                if (now - *st->since < std::chrono::seconds(3) || a.encyclopedia_shown() < st->shown + 30) return false;
+                a.control().hold_sim = false;
+                if (!a.options().png_dir.empty()) a.control().shot_path = a.options().png_dir + "/" + file;
+                return true;
+            },
+            20000};
+}
+}  // namespace
+
+void add_builder_row_steps(std::vector<ScriptStep>& s, uint32_t options) {
+    struct State {
+        std::set<objects::ObjectId> tried;
+        int waited = 0;
+        int32_t x = 0, y = 0;
+        ClickState click{4};  // idle: no unit chosen
+    };
+    auto st = std::make_shared<State>();
+    // Every local unit on the screen is tried until one shows options: which of them builds is the mod's business.
+    s.push_back({"a builder selected by a click", [st, options](AppProbe& a, ui::InputFrame& f) {
+                     if (st->click.phase <= 3) {
+                         click_at(st->click, f, st->x, st->y, ui::Button::Left);
+                         st->waited = 0;
+                         return false;
+                     }
+                     if (const ui::TacticalHudStats& shown = a.ui().tactical_hud.stats(); shown.build_options >= options) {
+                         std::printf("script: builder row - click %zu: %zu selected, %u options, %u portraits\n", st->tried.size(),
+                                     a.selection().size(), shown.build_options, shown.panel_slots);
+                         return true;
+                     }
+                     if (++st->waited < 30) return false;
+                     const ui::View v = ui::make_view(a.battle_params(), a.width(), a.height());
+                     for (const DrawnUnit& o : a.drawn_units()) {
+                         float x = 0, y = 0;
+                         if (o.owner != a.local_player() || st->tried.contains(o.id) || !ui::project(v, {o.position.x, o.position.y, o.position.z}, x, y))
+                             continue;
+                         if (x < 40 || y < 10 || x > static_cast<float>(a.width()) - 40 || y > static_cast<float>(a.height()) * 0.7f) continue;
+                         st->tried.insert(o.id);
+                         st->x = static_cast<int32_t>(x), st->y = static_cast<int32_t>(y);
+                         st->click = {};
+                         return false;
+                     }
+                     if (st->waited < 600) return false;  // the campaign's script may still create them
+                     std::printf("script: builder row - none of %zu local units on the screen shows %u options\n", st->tried.size(), options);
+                     a.control().failed = true;
+                     return true;
+                 },
+                 6000});
+    s.push_back(step_shot("game_builder_row.png"));
+    for (uint32_t i = 0; i < std::min(options, 5u); ++i) s.push_back(step_click_hud("s_select_0" + std::to_string(i)));
+    s.push_back(step_wait("the option is in production", [](AppProbe& a) {
+        if (a.ui().tactical_hud.stats().queue_entries == 0) return false;
+        for (int i = 0; i < ui::kTacticalQueueSlots; ++i) {
+            const std::string place = "tqueue0" + std::to_string(i);
+            if (const auto queued = a.ui().tactical_hud.build_subject(a.ui().components.find(place)))
+                std::printf("script: builder row - %s: %s\n", place.c_str(), a.ui().hud_types[queued->type_index].name.c_str());
+        }
+        return true;
+    }, 600));
+    s.push_back(step_card_over("s_select_00", "game_builder_card.png"));
+    s.push_back(step_card_over("tqueue05", "game_builder_queue_card.png"));
 }
 
 }  // namespace alamo_game_app::script

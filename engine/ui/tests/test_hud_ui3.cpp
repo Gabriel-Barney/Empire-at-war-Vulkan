@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "alamo/data/xml.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/ui/camera.hpp"
 #include "alamo/ui/gui_menus.hpp"
@@ -129,6 +130,7 @@ const char* kUi3Xml = R"(<?xml version="1.0"?>
   <CommandBarComponent Name="b_special_weapon2"><Type>Button</Type><Disabled>True</Disabled></CommandBarComponent>
   <CommandBarComponent Name="b_beacon_t"><Type>TextButton</Type></CommandBarComponent>
   <CommandBarComponent Name="b_camera_t"><Type>TextButton</Type></CommandBarComponent>
+  <CommandBarComponent Name="b_story_arc_t"><Type>Button</Type></CommandBarComponent>
   <CommandBarComponent Name="reinforcement_counter"><Type>TextButton</Type></CommandBarComponent>
   <CommandBarComponent Name="r_pop_icon"><Type>Button</Type></CommandBarComponent>
   <CommandBarComponent Name="r_pop_text"><Type>TextButton</Type></CommandBarComponent>
@@ -176,6 +178,8 @@ void test_tactical_controls() {
     hud.init(t, atlas, fonts);
     hud.resize(1280, 720);
     std::vector<HudTypeInfo> types(1);
+    types[0].ability_slots[0] = 7;
+    types[0].ability_slots[1] = 12;
     std::vector<HudUnit> units(2);
     for (uint32_t i = 0; i < 2; ++i) {
         units[i].id = 40 + i;
@@ -251,6 +255,11 @@ void test_tactical_controls() {
     using RL = TacticalHud::ReinforceListToggle;
     hud.build(fr, units, types);
     CHECK(!hud.reinforce_list_open() && hud.stats().reinforcements == 0 && state("r_pop_text") && state("r_pop_text")->hidden);
+    // #2180 (0x312570 [H]): b_story_arc_t is always drawn, disabled while the battle has no objectives.
+    CHECK(state("b_story_arc_t") && !state("b_story_arc_t")->hidden && state("b_story_arc_t")->disabled);
+    fr.command_buttons.story_enabled = true;
+    hud.build(fr, units, types);
+    CHECK(!state("b_story_arc_t")->hidden && !state("b_story_arc_t")->disabled);
     CHECK(hud.toggle_reinforce_list(false) == RL::Refused && !hud.reinforce_list_open());
     CHECK(hud.toggle_reinforce_list(true) == RL::Opened && hud.reinforce_list_open());
     hud.build(fr, units, types);
@@ -334,8 +343,6 @@ void test_tactical_controls() {
     CHECK(shown == 1 && hud.stats().objectives == 0);
 }
 
-}  // namespace
-
 // #462: the battle cam's key mapping (0x2127f0) and b_camera_t's pitch / yaw test and snap (0x2ce420 / 0x2cf880).
 void test_battle_cam_hooks() {
     HotkeyTable t;
@@ -367,7 +374,9 @@ void test_battle_cam_hooks() {
     CHECK(cam.target_distance() == zoomed && zoomed != dist);  // the distance is kept
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_ui_hud_ui3_tests") {
     test_edit_box_order();
     test_ability_slots();
     test_selection_keys();

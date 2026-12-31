@@ -13,16 +13,16 @@ Call the Skill tool with "eaw-tdd" where possible, at pre-agreed seams.
 
 Build and test as you go with `dev.cmd check --target <target> --quick`.
 
-**Verify before review.** For code changes, call the Skill tool with "eaw-deslop" on this task's changes. Run the affected tests, `dev.cmd check` and any launcher checks required by `AGENTS.md`.
+**Clean up before review.** For code changes, call the Skill tool with "eaw-deslop" on this task's changes and confirm the affected targeted tests pass.
 
 Call the Skill tool with "eaw-code-review" on the task diff. Supply the implementation brief, the task's starting commit as the fixed point and any unrelated changes to exclude.
 
-If review leads to edits, repeat the verification step above on the revised work, including cleanup for code changes. Commit only after the final edits pass. Reuse passing results when review led to no edits.
+If review leads to edits, apply the fixes and repeat cleanup for code changes. Then run the full verification once (`dev.cmd check` and any launcher checks required by `AGENTS.md`). Commit only after the final verification passes.
 
-Commit only the verified task changes to the task branch. At the final PR head, run `dev.cmd suite <name>` for each required local suite (`retail`, `vulkan`, `traces`). After a review fix moves the head, rerun affected suites and update the PR evidence with the new SHA, counts and skip reasons (`docs/DECISIONS.md` "Retail and GPU evidence is a recorded local run").
+Commit only the verified task changes to the task branch. At the final PR head, run `dev.cmd suite <name>` for each required local suite (`retail`, `vulkan`, `traces`), or the matching subsystem-scoped suite when `eaw-suite-record` allows it. After a review fix moves the head, rerun affected suites and update the PR evidence with the new SHA, counts and skip reasons (`docs/DECISIONS.md` "Retail and GPU evidence is a recorded local run").
 
 ## In this repository
 
 When the ticket is in a **batch** (it carries a `Batch: #<n>` line, or later tickets name it in theirs; see `eaw-to-tickets`), work the batch's tickets on one branch in blocking order, one commit per ticket with that ticket's number in the message, and open one pull request for the batch.
 
-Unless the user requested an earlier stop, push the branch once the task or entire batch passes and call the Skill tool with "eaw-pr" for the pull request body. Open or update the PR, wait for `landing`, squash-merge the verified head into `main` and run `dev.cmd sync` as described above.
+Unless the user requested an earlier stop, push the branch once the task or entire batch passes and call the Skill tool with "eaw-pr" for the pull request body. Open or update the PR, then run `dev.cmd land` in the background. It waits for `landing`, squash-merges the verified head and syncs local `main`. When it refuses, follow its message.

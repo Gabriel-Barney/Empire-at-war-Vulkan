@@ -44,6 +44,8 @@ bool Frame::preallocate(ThreadPools& t, bool secondary, uint32_t count) {
         list.resize(at);
         return false;
     }
+    for (size_t i = at; i < list.size(); ++i)
+        ctx_->set_name(VK_OBJECT_TYPE_COMMAND_BUFFER, reinterpret_cast<uint64_t>(list[i]), secondary ? "frame secondary" : "frame primary");
     return true;
 }
 
@@ -120,7 +122,7 @@ bool FrameRing::init(Context& ctx, Allocator& alloc, const FrameRingDesc& desc) 
                 shutdown();
                 return false;
             }
-            if (!t.descriptors.init(ctx, desc.descriptors)) {
+            if (!t.descriptors.init(ctx, desc.descriptors, "frame descriptors")) {
                 frames_.push_back(std::move(f));
                 shutdown();
                 return false;

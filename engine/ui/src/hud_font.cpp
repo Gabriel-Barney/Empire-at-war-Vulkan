@@ -10,6 +10,7 @@
 
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/log.hpp"
+#include "alamo/core/utf8.hpp"
 #include "alamo/ui/hud_canvas.hpp"
 
 #include <windows.h>
@@ -26,19 +27,6 @@ uint32_t be32(const uint8_t* p) {
            p[3];
 }
 bool tag_is(const uint8_t* p, const char* t) { return std::equal(p, p + 4, reinterpret_cast<const uint8_t*>(t)); }
-
-void append_utf8(std::string& s, uint32_t c) {
-    if (c < 0x80) {
-        s.push_back(static_cast<char>(c));
-    } else if (c < 0x800) {
-        s.push_back(static_cast<char>(0xC0 | (c >> 6)));
-        s.push_back(static_cast<char>(0x80 | (c & 0x3F)));
-    } else {
-        s.push_back(static_cast<char>(0xE0 | (c >> 12)));
-        s.push_back(static_cast<char>(0x80 | ((c >> 6) & 0x3F)));
-        s.push_back(static_cast<char>(0x80 | (c & 0x3F)));
-    }
-}
 
 // Name table: per name id the best record (Windows Unicode US English > Windows Unicode > Mac Roman).
 void read_names(const uint8_t* t, size_t len, TrueTypeFontInfo& out) {

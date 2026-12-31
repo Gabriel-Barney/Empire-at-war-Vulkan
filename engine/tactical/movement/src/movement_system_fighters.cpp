@@ -787,7 +787,7 @@ bool MovementSystem::fighter_copy_path(ObjectId squad, ObjectId from, uint32_t f
     if (cfg_.mode != MoveMode::Space) return false;
     const Unit* s = unit_ptr(from);
     if (!s || is_fighter(*s) || !s->following || s->wps.empty()) return false;
-    const float t = static_cast<float>(frame - s->path_start) + s->path_lag;  // from's playback time (tick_space)
+    const float t = static_cast<float>(frame - s->path_start) + s->path_lag;  // from's playback time (play_timed_paths)
     uint32_t at = 0;
     while (at < s->wps.size() && !(s->wps[at].time > t)) ++at;
     if (at >= s->wps.size()) return false;  // the object's path is complete: not moving
@@ -809,7 +809,6 @@ bool MovementSystem::fighter_copy_path(ObjectId squad, ObjectId from, uint32_t f
         u->need_path = false;
         u->arrived = false;
         u->failed = false;
-        u->fallback = false;
         u->following = true;
         u->path_start = frame;
         u->path_lag = 0.0f;

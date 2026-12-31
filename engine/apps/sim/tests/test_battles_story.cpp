@@ -1,18 +1,61 @@
 // alamo_sim_battle_story_tests: S10 battle transitions, host side (legacy docs/re/BATTLE_TRANSITIONS.md): story battles (L1/S4 wave 2a), linked battles, story victory rewards, Invade() of scripted fleets, S4 story battles.
 // Split out of test_battles.cpp; the fixture (synthetic data, maps, run_campaign) is battle_test_fixture.hpp.
 
+#include <limits>
+
 #include "battle_test_fixture.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/core/sim_crc.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/bindings.hpp"
+#include "alamo/lua/script_remaining.hpp"
+#include "alamo/ai/tactical/group_order.hpp"
+#include "alamo/lua/players.hpp"
 #include "alamo/sim/battle_script_hooks.hpp"
-#endif
+#include "alamo/sim/campaign_missions.hpp"
+#include "alamo/sim/story_session.hpp"
+#include "alamo/ai/perception_equations.hpp"
+#include "alamo/sim/battle_ai.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/test/runner.hpp"
 
 namespace {
 
-#ifdef ALAMO_SIM_HAVE_STORY
+void test_raid_after_battle_host_teardown(const Data& d) {
+    const fs::path x = d.root / "Data/XML";
+    write_file(x / "Story_Plots_Raid.xml", "<Story_Mode_Plots><Active_Plot>Story_Raid.xml</Active_Plot></Story_Mode_Plots>");
+    write_file(x / "Story_Raid.xml", R"(<Story>
+        <Event Name="Arrival"><Event_Type>STORY_ENTER</Event_Type><Event_Param1>S10_B</Event_Param1></Event>
+        <Event Name="Raid"><Event_Type>STORY_ENTER</Event_Type><Event_Param1>S10_B</Event_Param1><Event_Param7>1</Event_Param7></Event>
+    </Story>)");
+    DirectoryProvider files(path_to_utf8(d.root));
+    // The Empire fleet at S10_B has one frigate and one corvette.
+    auto rules = d.crules;
+    rules.raid_limited_mask = rules.type(type_of(d, "S10_Frigate")).categories;
+    rules.raid_free_mask = rules.type(type_of(d, "S10_Corvette")).categories;
+    rules.raid_max_limited = 1;
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    for (const bool detach : {false, true}) {
+        SimHost host(d.types, js, SimConfig{});
+        auto* gs = host.start_galactic(d.rules, make_setup(d, false));
+        CHECK(gs);
+        if (!gs) return;
+        CHECK(host.start_story({.files = &files, .plot_sets = {{0, "Story_Plots_Raid.xml"}}}));
+        if (!host.story()) return;
+        auto battles = std::make_unique<CampaignBattles>(host, rules, *d.catalog, CampaignBattles::MapLoader{});
+        CHECK(battles->attach());
+        host.tick_once();  // install the story hooks
+        if (detach) battles.reset();
+
+        gs->post_event({.kind = galactic::GalacticEventKind::FleetArrived, .player = 0, .planet = 1, .value = galactic::kArriveFinal});
+        // Only the story session can run after teardown. Host ticks also capture the battle CRCs.
+        host.story()->service(host.frame(), StorySession::t9_seconds(host.galactic_mode()->frame()), true);
+        const auto& log = host.story()->log();
+        CHECK(std::ranges::any_of(log, [](const auto& e) { return e.event == "Arrival"; }));
+        CHECK(std::ranges::any_of(log, [](const auto& e) { return e.event == "Raid"; }) == !detach);
+    }
+}
+
 // L1/S4 wave 2a story hookup: a galactic plot whose STORY_SPACE_TACTICAL names tactical plots; CampaignBattles
 // attaches them at the push (StorySession::begin_battle with the battle's bridge), feeds deaths, ends with
 // VICTORY. The tactical script activates POWER_TO_WEAPONS through the battle's AbilitySystem (no command 43 is
@@ -26,8 +69,20 @@ struct StoryRun {
     // sets wire (taken once the battle runs); hooks_checked = the sets were seen.
     std::vector<std::string> unwired;
     bool hooks_checked = false;
+    int32_t tactical_player = -1;  // the running battle's story plots: their player and file
+    std::vector<TacticalPlots> tactical_plots;
+    // the parent galaxy the story scripts see (Evaluate_In_Galactic_Context): its target planet in the battle (-2: none
+    // seen), and whether it is still set once the battle has ended
+    int32_t parent_target = -2;
+    bool parent_after = false;
 };
-StoryRun run_story_battle(const Data& d, const FileProvider& files, int32_t workers) {
+struct NoTokens final : ai::TokenResolver {
+    bool resolve(const ai::EvalContext&, const ai::TokenRef&, double&) const override { return false; }
+    bool implements(ai::Root, std::span<const ai::TokenId>, const ai::TokenTable&) const override { return false; }
+};
+StoryRun run_story_battle(const Data& d, const FileProvider& files, int32_t workers,
+                          std::vector<StoryPlotSet> plot_sets = {{0, "Story_Plots_S10.xml"}},
+                          [[maybe_unused]] bool parent_galaxy = false) {
     StoryRun out;
     jobs::JobSystem js(jobs::JobSystemConfig{workers});
     SimConfig cfg;
@@ -42,13 +97,19 @@ StoryRun run_story_battle(const Data& d, const FileProvider& files, int32_t work
     if (!gs) return out;
     StoryStart st;
     st.files = &files;  // a provider created after the story files were written
-    st.plot_sets = {{0, "Story_Plots_S10.xml"}};
+    st.plot_sets = std::move(plot_sets);
     std::vector<std::string> diag;
     CHECK(host.start_story(st, &diag));
     for (const auto& m : diag) std::printf("  story diag: %s\n", m.c_str());
     CampaignBattleOptions opt;
     opt.conflict.human_choice = galactic::BattleChoice::Fight;
     opt.battle.max_frames = 6000;
+    const NoTokens tokens;
+    if (parent_galaxy) {
+        opt.tactical_ai = std::make_shared<TacticalAiSetup>();  // no AI definitions: nobody gives orders, the time limit ends it
+        opt.galactic_resolver = [&tokens]() -> const ai::TokenResolver* { return &tokens; };
+        opt.battle.max_frames = 300;
+    }
     CampaignBattles battles(host, d.crules, *d.catalog,
                             [](const std::string& name, terrain::MapData& m) {
                                 if (name != "S10_Space_B") return false;
@@ -62,6 +123,15 @@ StoryRun run_story_battle(const Data& d, const FileProvider& files, int32_t work
     if (!uf.empty()) CHECK(gs->move_fleet(1, uf[0], 1) == commands::RejectReason::None);
     for (uint64_t t = 0; t < 2500; ++t) {
         host.tick_once();
+        if (host.story()) {
+            const lua::TacticalGalacticContext* parent = host.story()->player_world()->tactical_galactic();
+            if (battles.battle()) {
+                out.tactical_player = host.story()->tactical_player();
+                out.tactical_plots = {host.story()->tactical_plots().begin(), host.story()->tactical_plots().end()};
+                if (parent) out.parent_target = parent->target;
+            }
+            out.parent_after = parent != nullptr;
+        }
         if (battles.battle()) out.activations = battles.battle()->stats().activations;
         if (battles.battle() && !out.hooks_checked && host.story() && host.story()->tactical_model() && battles.battle()->frame() > 30) {
             lua::BridgeHookSets sets = battles.script_hook_sets();
@@ -181,7 +251,7 @@ struct LinkedRun {
     uint32_t fought = 0;
     std::string log, conflicts;
     // the record's P9-P14 as the battle sees them, and the P13 banner (ask = the battle dialog answers Pending).
-    CampaignBattles::LinkedPresentation presentation;
+    CampaignMissions::LinkedPresentation presentation;
     galactic::LinkedResolution resolution = galactic::LinkedResolution::None, resolution_after = galactic::LinkedResolution::None;
     bool skipped_dialog = false;
     uint64_t banner_tick = 0, begin_tick = 0;
@@ -246,9 +316,9 @@ LinkedRun run_linked(const Data& d, bool space, bool sandbox, const std::string&
         const size_t fired = host.story() ? host.story()->linked_tactical().size() : 0;
         host.tick_once();
         // the record waits while its banner is up (the flag stays set then, so it is only tracked outside it)
-        out.flag_after_tick = out.flag_after_tick || (gs->linked_battle_pending() && !battles.linked_banner_up() && !battles.linked_record());
+        out.flag_after_tick = out.flag_after_tick || (gs->linked_battle_pending() && !battles.missions().linked_banner_up() && !battles.missions().linked_record());
         if (host.story() && fired == 0 && !host.story()->linked_tactical().empty()) out.reward_tick = host.frame();
-        if (battles.linked_banner_up()) {
+        if (battles.missions().linked_banner_up()) {
             if (out.banner_tick == 0) out.banner_tick = host.frame();
             out.paused_in_banner = out.paused_in_banner && gs->paused();
             if (host.frame() == out.banner_tick + 20 && out.begin_tick == 0) {
@@ -261,8 +331,8 @@ LinkedRun run_linked(const Data& d, bool space, bool sandbox, const std::string&
         if (battles.battle() && !out.started) {
             out.started = true;
             out.start_tick = host.frame();
-            out.presentation = battles.linked_presentation();
-            out.resolution = battles.linked_resolution();
+            out.presentation = battles.missions().linked_presentation();
+            out.resolution = battles.missions().linked_resolution();
             out.land = battles.battle()->ground_height(0.0f, 0.0f) > -1e30f;
             const galactic::BattleRequest& r = battles.conflicts().active_request();
             out.forces = r.forces.size();
@@ -285,8 +355,8 @@ LinkedRun run_linked(const Data& d, bool space, bool sandbox, const std::string&
         }
     }
     out.fought = battles.battles_fought();
-    out.resolution_after = battles.linked_resolution();
-    out.skipped_dialog = battles.linked_presentation().last_battle_skipped_dialog;
+    out.resolution_after = battles.missions().linked_resolution();
+    out.skipped_dialog = battles.missions().linked_presentation().last_battle_skipped_dialog;
     for (const std::string& l : battles.log()) out.log += l + "; ";
     for (const auto& e : battles.conflicts().log()) out.conflicts += e.text(*gs) + "; ";
     return out;
@@ -568,7 +638,8 @@ void test_linked_map_objects(const Data& d) {
 // dies) whose tactical plot holds the victory monitor at its start (ENABLE_VICTORY 0), names an unknown faction at 1 s
 // (logged, nothing) and ends with VICTORY Underworld (Param2 1: 1 s, silent) at 12 s, past the 300-frame time limit, which
 // does not run while the monitor is held. The tactical script calls Resume_Hyperspace_In after 20 services: the P9 = 2
-// reinforcement hold is up at the start (TacticalBattle::arrival_held) and cleared by the script.
+// reinforcement hold is up at the start (TacticalBattle::arrival_held) and cleared by the script. The neutral player's plot
+// names plots for the battle too: they run beside the linked battle's own, which load last.
 struct StoryRewardRun {
     bool started = false, held_at_start = false, hold_at_start = false, resumed = false, ended = false;
     int32_t hold = -1;
@@ -577,6 +648,7 @@ struct StoryRewardRun {
     int32_t declared_player = -2;
     bool silent = false;
     std::string summary, log;
+    std::vector<TacticalPlots> plots;
 };
 StoryRewardRun run_story_rewards(const Data& d) {
     StoryRewardRun out;
@@ -590,6 +662,13 @@ StoryRewardRun run_story_rewards(const Data& d) {
                "<Reward_Param6></Reward_Param6><Reward_Param7>Story_Plots_VTac.xml</Reward_Param7><Reward_Param8>0</Reward_Param8>"
                "<Reward_Param9>2</Reward_Param9></Event>\n"
                "</Story>\n");
+    write_file(x / "Story_Plots_VOther.xml", "<Story_Mode_Plots><Active_Plot>Story_VOther.xml</Active_Plot></Story_Mode_Plots>\n");
+    write_file(x / "Story_VOther.xml",
+               "<Story><Event Name=\"Other\"><Event_Type>STORY_SPACE_TACTICAL</Event_Type>"
+               "<Event_Param1>Story_Plots_VOther_Tac.xml</Event_Param1></Event></Story>\n");
+    write_file(x / "Story_Plots_VOther_Tac.xml", "<Story_Mode_Plots><Active_Plot>Story_VOther_Tac.xml</Active_Plot></Story_Mode_Plots>\n");
+    write_file(x / "Story_VOther_Tac.xml",
+               "<Story><Event Name=\"Other_Start\"><Event_Type>STORY_ELAPSED</Event_Type><Event_Param1>0</Event_Param1></Event></Story>\n");
     write_file(x / "Story_Plots_VTac.xml",
                "<Story_Mode_Plots><Lua_Script>Story_VTac</Lua_Script><Active_Plot>Story_VTac.xml</Active_Plot></Story_Mode_Plots>\n");
     write_file(x / "Story_VTac.xml",
@@ -615,7 +694,7 @@ StoryRewardRun run_story_rewards(const Data& d) {
     if (!gs) return out;
     StoryStart st;
     st.files = &files;
-    st.plot_sets = {{0, "Story_Plots_VLink.xml"}};
+    st.plot_sets = {{0, "Story_Plots_VLink.xml"}, {2, "Story_Plots_VOther.xml"}};
     std::vector<std::string> diag;
     CHECK(host.start_story(st, &diag));
     CampaignBattleOptions opt;
@@ -644,10 +723,12 @@ StoryRewardRun run_story_rewards(const Data& d) {
         if (!out.started) {
             out.started = true;
             out.held_at_start = b->arrival_held();
-            out.hold_at_start = battles.linked_presentation().hyperspace_hold;
+            out.hold_at_start = battles.missions().linked_presentation().hyperspace_hold;
+            const auto plots = host.story()->tactical_plots();
+            out.plots.assign(plots.begin(), plots.end());
         }
         if (out.hold < 0 && b->victory_hold() > 0) out.hold = b->victory_hold();
-        if (!out.resumed && !battles.linked_presentation().hyperspace_hold) {
+        if (!out.resumed && !battles.missions().linked_presentation().hyperspace_hold) {
             out.resumed = true;
             out.resume_frame = b->frame();
             CHECK(!b->arrival_held());
@@ -800,6 +881,203 @@ void test_arrival_hold() {
     std::printf("  arrival hold, then a declared victory: declared %d, pool %zu, Reinforce decided %d\n", declared ? 1 : 0,
                 pool_after, static_cast<int>(decided));
     CHECK(declared && pool_after > 0 && decided == R::NotAllowed);
+}
+
+// #1841: a script's Make_Ally / Make_Enemy during the battle reaches the running battle (one relation table in retail,
+// player +0x370, read live by every test). Thrawn's Revenge's Fleet Builder makes every pair of factions allied for its
+// setup and hostile again at the start of the battle.
+CrcLog run_relation_change(const Data& d, int32_t workers) {
+    jobs::JobSystem js(jobs::JobSystemConfig{workers});
+    SimConfig cfg;
+    cfg.seed = 2026;
+    cfg.players = 4;
+    SimHost host(d.types, js, cfg);
+    galactic::GalacticSim* gs = host.start_galactic(d.rules, make_setup(d, false));
+    CHECK(gs != nullptr);
+    if (!gs) return {};
+    CampaignBattleOptions opt;
+    opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    opt.battle.max_frames = 6000;
+    CampaignBattles battles(host, d.crules, *d.catalog, [](const std::string& name, terrain::MapData& m) {
+        if (name != "S10_Space_B") return false;
+        m = space_map();
+        return true;
+    }, opt);
+    CHECK(battles.attach(nullptr));
+    for (const auto f : gs->fleets_at(2, 1)) CHECK(gs->move_fleet(1, f, 1) == commands::RejectReason::None);
+    for (int i = 0; i < 2500 && (!battles.battle() || !battles.battle()->frame()); ++i) host.tick_once();
+    TacticalBattle* b = battles.battle();
+    TacticalMode* tm = host.tactical();
+    CHECK(b && tm);
+    if (!b || !tm) return {};
+    lua::LuaPlayerWorld world;
+    world.attach_galactic(gs);
+    lua::LuaVm vm(lua::LuaHost{});
+    lua::attach_player_world(vm, &world);
+    const auto script = [&vm](const char* code) {
+        std::string err;
+        CHECK(vm.run(code, "test", &err));
+        if (!err.empty()) std::printf("  lua: %s\n", err.c_str());
+    };
+    script("emp = Find_Player('Empire') und = Find_Player('Underworld')");
+    const tactical::combat::CombatSystem& combat = b->combat();
+    // Shots and hits over `ticks`, and whether any ship still aims at the other side at the end.
+    struct Fire {
+        uint64_t shots = 0, hits = 0;
+        bool aiming = false;
+    };
+    bool over = false;  // the battle ended under the test
+    const auto fight = [&](int ticks, bool until_hit = false) {
+        if (over) return Fire{};
+        const uint64_t shots = combat.stats().shots, hits = combat.stats().hits;
+        for (int i = 0; i < ticks; ++i) {
+            host.tick_once();
+            if (battles.battle() != b) {
+                over = true;
+                return Fire{};
+            }
+            if (until_hit && combat.stats().hits > hits) break;
+        }
+        Fire f{combat.stats().shots - shots, combat.stats().hits - hits, false};
+        for (const auto& u : b->units())
+            f.aiming = f.aiming || (combat.has_unit(u.id) && combat.current_target(u.id) != tactical::combat::kNoObject);
+        return f;
+    };
+
+    script("emp.Make_Ally(und) und.Make_Ally(emp)");
+    const Fire setup = fight(900);
+    // The battle as saved during the peace, read back below: the pair is not in the campaign's lists.
+    ByteWriter peace;
+    b->write_part(TacticalBattle::SavePart::Combat, peace);
+    script("emp.Make_Enemy(und) und.Make_Enemy(emp)");
+    const Fire war = fight(1500, true);
+    script("emp.Make_Ally(und) und.Make_Ally(emp)");
+    fight(120);  // the shots in flight land or expire
+    const Fire truce = fight(300);
+    CHECK(!over);
+    if (over) return {};
+    script("und.Make_Enemy(emp)");  // 0x288800 writes the caller's own row only
+    CHECK(!combat.is_enemy(0, 1) && combat.is_enemy(1, 0));
+    std::printf("  relation change, %d workers: shots / hits allied %llu / %llu, hostile %llu / %llu, allied again %llu / %llu, frame %u\n",
+                workers, static_cast<unsigned long long>(setup.shots), static_cast<unsigned long long>(setup.hits),
+                static_cast<unsigned long long>(war.shots), static_cast<unsigned long long>(war.hits),
+                static_cast<unsigned long long>(truce.shots), static_cast<unsigned long long>(truce.hits), b->frame());
+    CHECK(setup.shots == 0 && setup.hits == 0 && !setup.aiming);
+    CHECK(war.shots > 0 && war.hits > 0 && war.aiming);
+    CHECK(truce.shots == 0 && truce.hits == 0 && !truce.aiming);
+    ByteReader r(peace.bytes());
+    CHECK(b->read_part(TacticalBattle::SavePart::Combat, r));
+    CHECK(!combat.is_enemy(0, 1) && !combat.is_enemy(1, 0));
+    CHECK(TacticalBattleTestAccess::relation(*b, 0, 1) == 0 && TacticalBattleTestAccess::relation(*b, 1, 0) == 0);
+    return host.crc_log();
+}
+
+void test_relation_change(const Data& d) {
+    const auto a = run_relation_change(d, 0);
+    CHECK(!first_divergence(a, run_relation_change(d, 4)).diverged);
+}
+
+// #2550: a game-object script orders the human defender with no tactical AI installed.
+void test_object_script_orders(int32_t workers) {
+    WorldPatches patches;
+    patches.types = [](std::string xml) {
+        const std::string tag = "<SpaceUnit Name=\"S10_Frigate\">";
+        xml.insert(xml.find(tag) + tag.size(), "<Lua_Script>Orders</Lua_Script>");
+        return xml;
+    };
+    patches.data_extra = [](const std::filesystem::path& root) {
+        write_file(root / "Data/Scripts/GameObject/Orders.lua", R"(
+function Base_Definitions() ServiceRate = 0 end
+function main()
+    if Get_Game_Mode() ~= "Space" or Object.Get_Owner() ~= Find_Player("Empire") then return end
+    for i=1,60 do coroutine.yield(true) end
+    local block = Object.Attack_Move(Create_Position(0, 0, 0))
+    if block.IsFinished() then return end
+    GlobalValue.Set("OrderPhase", "moving")
+    for i=1,20 do coroutine.yield(true) end
+    Object.Stop()
+    if block.IsFinished() then GlobalValue.Set("OrderPhase", "stopped") end
+end
+)");
+    };
+    const char* const prefix = g_temp_prefix;
+    g_temp_prefix = "alamo_sim_battle_story_tests_orders";
+    const auto dp = make_data({}, patches);
+    g_temp_prefix = prefix;
+    const Data& d = *dp;
+    jobs::JobSystem js(jobs::JobSystemConfig{workers});
+    SimConfig cfg;
+    cfg.players = 4;
+    cfg.object_scripts = true;
+    SimHost host(d.types, js, cfg);
+    host.set_object_script_files(d.files.get());
+    auto* gs = host.start_galactic(d.rules, make_setup(d, false));
+    CHECK(gs);
+    if (!gs) return;
+    CampaignBattleOptions opt;
+    opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    CampaignBattles battles(host, d.crules, *d.catalog, [](const std::string&, terrain::MapData& m) {
+        m = space_map();
+        return true;
+    }, opt);
+    CHECK(battles.attach(nullptr));
+    for (const auto f : gs->fleets_at(2, 1)) CHECK(gs->move_fleet(1, f, 1) == commands::RejectReason::None);
+    const auto phase = [&] { return host.global_values()->get("OrderPhase").text; };
+    using R = commands::RejectReason;
+    using Source = commands::CommandSource;
+    using Order = lua::LuaOrder;
+    const auto order = [](Order kind, objects::ObjectId id, objects::ObjectId target = objects::kNoObjectId,
+                          float x = 0.0f, uint32_t arg = 0) {
+        const uint32_t wire[] = {static_cast<uint32_t>(id)};
+        return *ai::tactical::tf_group_order_event(lua::kLuaOrderSubtype + static_cast<uint32_t>(kind), wire,
+                                                   target, x, 0.0f, 0.0f, arg);
+    };
+    CHECK(host.execute_direct(0, Source::Script, order(Order::Stop, 1)) == R::Unhandled);
+    for (int i = 0; i < 2500 && (!battles.battle() || battles.battle()->frame() < 90) && phase().empty(); ++i)
+        host.tick_once();
+    auto* b = battles.battle();
+    CHECK(b && host.tactical() && !battles.tactical_ai());
+    CHECK(phase() == "moving");
+    if (!b || !host.tactical() || phase() != "moving") return;
+    const auto& st = host.tactical()->primary();
+    objects::ObjectId ship = objects::kNoObjectId, base = objects::kNoObjectId;
+    for (const auto& u : b->units()) {
+        if (!u.alive || st.owner(u.h) != 0) continue;
+        if (u.type == type_of(d, "S10_Frigate")) ship = u.id;
+        if (!u.movable) base = u.id;
+    }
+    CHECK(base != objects::kNoObjectId);
+    CHECK(b->movement().has_unit(ship));
+    if (!b->movement().has_unit(ship)) return;
+    CHECK(b->movement().view(ship).has_goal);
+    const auto stop = order(Order::Stop, ship);
+    for (const Source source : {Source::Player, Source::Network, Source::AI})
+        CHECK(host.execute_direct(0, source, stop) == R::Unhandled);
+    CHECK(host.execute_direct(1, Source::Script, stop) == R::InvalidUnit);
+    const auto issue = [&](const commands::EventData& ev) { return host.execute_direct(0, Source::Script, ev); };
+    CHECK(issue(order(Order::Guard, ship)) == R::Unhandled);
+    CHECK(issue(order(Order::Stop, ship, base)) == R::Malformed);
+    CHECK(issue(order(Order::Stop, objects::kNoObjectId)) == R::InvalidUnit);
+    CHECK(issue(order(Order::Stop, base)) == R::InvalidUnit);
+    CHECK(issue(order(Order::AttackMove, base)) == R::InvalidUnit);
+    CHECK(issue(order(Order::AttackMove, ship, 0x7FFFFFFF)) == R::InvalidTarget);
+    CHECK(issue(order(Order::AttackMove, ship, objects::kNoObjectId, std::numeric_limits<float>::infinity())) == R::InvalidPosition);
+    CHECK(issue(order(Order::AttackMove, ship, objects::kNoObjectId, 0.0f, 1)) == R::Malformed);
+    auto bad = stop;
+    bad.set_bytes("data", {});
+    CHECK(issue(bad) == R::Malformed);
+    const std::vector<uint8_t> group(lua::kLuaOrderPayloadBytes + 4);
+    bad.set_bytes("data", group);
+    CHECK(issue(bad) == R::Malformed);
+    CHECK(b->movement().view(ship).has_goal);
+    const auto before = st.position(st.find(ship));
+    for (int i = 0; i < 15; ++i) host.tick_once();
+    const auto after = st.position(st.find(ship));
+    CHECK(before.x != after.x || before.y != after.y);
+    CHECK(b->movement().view(ship).has_goal);
+    for (int i = 0; i < 10 && phase() != "stopped"; ++i) host.tick_once();
+    CHECK(phase() == "stopped");
+    CHECK(!b->movement().view(ship).has_goal);
 }
 
 // #1778: the TR object script cancels the original flight, reads its destination synchronously,
@@ -978,7 +1256,10 @@ void test_story_victory_rewards(const Data& d) {
     CHECK(r.win_frame > 300 && r.ended && r.end_frame == r.win_frame + 30);
     CHECK(r.summary.find("winner Underworld, victory 16, retreated Empire") != std::string::npos);
     CHECK(r.log.find("Unable to find faction Nobody to force victory") != std::string::npos);
+    CHECK(r.plots == std::vector<TacticalPlots>({{2, "Story_Plots_VOther_Tac.xml"}, {0, "Story_Plots_VTac.xml"}}));
     test_arrival_hold();
+    test_object_script_orders(0);
+    test_object_script_orders(4);
     test_scripted_arrival(0);
     test_scripted_arrival(4);
 }
@@ -1109,8 +1390,8 @@ void test_story_block_host(const Data& d) {
 
 // #815: one wiring of the battle script hooks. Wired with no battle (no hook runs; only the slots are set), each VM gets
 // exactly its column of battle_script_hook_table(), and the table keeps today's sets: 56 hooks for story and AI VMs alike,
-// 13 more for the story VMs, 6 more with object scripts (opportunity_fire_changed among them, which the AI VMs also get),
-// order_finished for the AI VMs only (the fog library adds 3 rows: 2 for both, 1 story-only).
+// 13 more for the story VMs, 7 more with object scripts (including opportunity_fire_changed and order_finished,
+// which the AI VMs also get). The fog library adds 3 rows: 2 for both, 1 story-only.
 // The table records why each story or object-script hook missing from AI VMs is absent.
 void test_battle_script_hook_table() {
     const std::span<const BattleScriptHookRow> table = battle_script_hook_table();
@@ -1121,11 +1402,6 @@ void test_battle_script_hook_table() {
         CHECK(known);
         for (size_t j = 0; j < i; ++j) CHECK(table[j].name != table[i].name);
     }
-#ifdef ALAMO_LUA_HAVE_FOG
-    constexpr size_t kFog = 3;
-#else
-    constexpr size_t kFog = 0;
-#endif
     for (const BattleVm vm : {BattleVm::Story, BattleVm::ObjectScripts, BattleVm::Ai}) {
         lua::ObjectBridge b;
         lua::ScriptHooks k;
@@ -1140,10 +1416,8 @@ void test_battle_script_hook_table() {
         src.evaluate_object = [](std::string_view, int32_t, objects::ObjectHandle, double&) { return false; };
         src.fog_set_globals = [](bool, bool) {};
         BattleScriptHookSlots slots{b, k};
-#ifdef ALAMO_LUA_HAVE_FOG
         lua::FogScriptHooks f;
         slots.fog = &f;
-#endif
         wire_battle_script_hooks(vm, std::move(src), slots);
         lua::BridgeHookSets sets;
         sets.objects = {&b};
@@ -1155,21 +1429,13 @@ void test_battle_script_hook_table() {
             if (!row.name.starts_with("FogScriptHooks.")) {
                 got = lua::bridge_hook_wired(sets, row.name);
             } else {
-#ifdef ALAMO_LUA_HAVE_FOG
                 got = row.name == "FogScriptHooks.object" ? static_cast<bool>(f.object)
                       : row.name == "FogScriptHooks.object_hidden" ? static_cast<bool>(f.object_hidden)
                       : row.name == "FogScriptHooks.set_globals" ? static_cast<bool>(f.set_globals) : true;
-#else
-                got = want;
-#endif
             }
             if (got != want) std::printf("  %.*s: wired %d, table %d\n", static_cast<int>(row.name.size()), row.name.data(), got, want);
             CHECK(got == want);
-            bool counted = want;
-#ifndef ALAMO_LUA_HAVE_FOG
-            counted = counted && !row.name.starts_with("FogScriptHooks.");  // fog rows are wired only with the fog VM
-#endif
-            wired += counted ? 1 : 0;
+            wired += want ? 1 : 0;
         }
         for (const lua::BridgeHookInfo& h : lua::bridge_hook_table()) {  // nothing outside the table
             const std::string q = qualified(h);
@@ -1179,7 +1445,7 @@ void test_battle_script_hook_table() {
             if (!listed) std::printf("  %s: wired, not in the table\n", q.c_str());
             CHECK(listed);
         }
-        const size_t want_count = vm == BattleVm::Story ? 69 + kFog : vm == BattleVm::ObjectScripts ? 75 + kFog : 62 + (kFog ? 2 : 0);
+        const size_t want_count = vm == BattleVm::Story ? 72 : vm == BattleVm::ObjectScripts ? 79 : 64;
         std::printf("  %s VMs: %zu hooks\n", vm == BattleVm::Story ? "story" : vm == BattleVm::ObjectScripts ? "object-script" : "AI", wired);
         CHECK(wired == want_count);
     }
@@ -1285,13 +1551,28 @@ void test_story_battle(const Data& d) {
     CHECK(a.log.find("BattleStarted") != std::string::npos && a.log.find("BattleEnded") != std::string::npos &&
           a.log.find("TacDestroyed") != std::string::npos);
     CHECK(!a.log.empty() && a.log == b.log);
-#ifdef ALAMO_LUA_HAVE_FOG
+    const StoryRun parent = run_story_battle(d, files, 0, {{0, "Story_Plots_S10.xml"}}, true);
+    CHECK(parent.log.find("BattleEnded") != std::string::npos);
+    CHECK(parent.parent_target == 1 && !parent.parent_after);  // S10_B; gone with the battle
+    // Every player's galactic plots get the battle's start (0x32e5f0, 0x455710 [H]): the neutral player's name plots too, for
+    // that player.
+    CHECK(a.tactical_player == 0 && a.tactical_plots == std::vector<TacticalPlots>({{0, "Story_Plots_S10_Tac.xml"}}));
+    const StoryRun bystander = run_story_battle(d, files, 0, {{2, "Story_Plots_S10.xml"}});
+    CHECK(bystander.tactical_player == 0 && bystander.tactical_plots == std::vector<TacticalPlots>({{2, "Story_Plots_S10_Tac.xml"}}));
+    CHECK(bystander.log.find(" Go_Space ") != std::string::npos && bystander.log.find(" Script_Saw ") != std::string::npos);
+    write_file(x / "Story_Plots_S10_Other.xml", "<Story_Mode_Plots><Active_Plot>Story_S10_Other.xml</Active_Plot></Story_Mode_Plots>\n");
+    write_file(x / "Story_S10_Other.xml",
+               "<Story><Event Name=\"Other_Space\"><Event_Type>STORY_SPACE_TACTICAL</Event_Type>"
+               "<Event_Param1>Story_Plots_S10_Missing.xml</Event_Param1></Event></Story>\n");
+    const DirectoryProvider both(path_to_utf8(d.root));
+    const StoryRun first = run_story_battle(d, both, 0, {{2, "Story_Plots_S10_Other.xml"}, {0, "Story_Plots_S10.xml"}});
+    CHECK(first.log.find(" Other_Space ") != std::string::npos);
+    CHECK(first.tactical_player == 0 && first.tactical_plots == std::vector<TacticalPlots>({{0, "Story_Plots_S10_Tac.xml"}}));
     // fog follow-up: FogOfWar.Reveal from the tactical script -> STORY_FOG_POSITION_REVEAL -> ENABLE_FOW 0.
     std::printf("  fog: Script_Fog %d, Fog_Point %d, Fog_Object %d, FOW active seen %d / off seen %d\n", fired("Script_Fog") ? 1 : 0,
                 fired("Fog_Point") ? 1 : 0, fired("Fog_Object") ? 1 : 0, a.fog_on_seen ? 1 : 0, a.fog_off_seen ? 1 : 0);
     CHECK(fired("Script_Fog") && fired("Fog_Point") && fired("Fog_Object"));
     CHECK(a.fog_on_seen && a.fog_off_seen);
-#endif
 }
 
 // --- S4 (owner: S4 agent): the remaining S4 event sources in story land battles (s4_types data; docs/re/
@@ -1314,7 +1595,7 @@ void test_story_battle(const Data& d) {
 //   battle frame 80  battles.change_owner on the Underworld hero: STORY_CAPTURE_HERO still never fires (§4.3)
 //   the troopers on the post capture it (1 s, countdown 0)                -> STORY_CAPTURE_STRUCTURE (Param2 Empire)
 // The corruption runs make the Underworld human (a mission needs a non-AI corrupter) and start its Kidnapping corruption
-// at S10_B (CampaignBattles::start_corruption with its orbit ground units, or the hero alone): a land battle with
+// at S10_B (CampaignMissions::start_corruption with its orbit ground units, or the hero alone): a land battle with
 // Story_Plots_S4_Mission.xml -> STORY_CORRUPTION_TACTICAL_COMPLETE / _FAILED by the winner; the Piracy option of S10_A
 // (no mission) then applies at once. In the plain run the AI Underworld's Piracy at S10_A applies directly too.
 struct S4Run {
@@ -1331,7 +1612,7 @@ struct S4Run {
     uint32_t garrisoned_frames = 0;
     int mission = -1, piracy = -1;
     int32_t winner = -2;
-    std::vector<CampaignBattles::CorruptionSpeechNote> speech;  // #62 t05: the corruption speech feed at the end
+    std::vector<CampaignMissions::CorruptionSpeechNote> speech;  // #62 t05: the corruption speech feed at the end
     size_t mission_units = 99;          // galactic units in the mission battle's request (start + reserve)
     uint64_t mission_tick = 0, battle_tick = 0;
     int32_t corruption_b = -2, corruption_a = -2;
@@ -1344,24 +1625,53 @@ struct S4Run {
 
 terrain::MapData s4_map(bool sensor = false) {
     terrain::MapData m = land_map();
-    auto place = [&m](const char* type, float x, float y, uint32_t owner, float yaw = 0.0f) {
+    auto place = [&m](const char* type, float x, float y, uint32_t owner) {
         terrain::ObjectPlacement p;
         p.type_crc = name_crc(type);
         p.owner = owner;
         p.position[0] = x;
         p.position[1] = y;
-        p.rotation_deg[2] = yaw;
         m.objects.push_back(p);
     };
     // REMAINING_GAPS §3.3: placements keep their map owner (player id): the post and the bunker belong to the neutral
     // player (2) of this galaxy.
-    // Yaw 90 = facing +x (a placement's facing is Rz(yaw) x the model nose -Y): the facings this scenario was laid out
-    // with (defenders' row along y, the bunker's door side).
-    place("Defending Forces Position", 900.0f, 660.0f, 0, 90.0f);  // the defenders' anchor (marker, no type needed)
-    place("S4_Post", 900.0f, 660.0f, 2, 90.0f);                    // on the defender anchor
-    place("S4_Bunker", 900.0f, 700.0f, 2, 90.0f);                  // among the defenders' first row
-    if (sensor) place("S4_Sensor", 940.0f, 660.0f, 2, 90.0f);      // next to the defenders, neutral
+    // Everything faces +x: the defenders' row runs along y, and so does the bunker's door side.
+    place("Defending Forces Position", 900.0f, 660.0f, 0);  // the defenders' anchor (marker, no type needed)
+    place("S4_Post", 900.0f, 660.0f, 2);                    // on the defender anchor
+    place("S4_Bunker", 900.0f, 700.0f, 2);                  // among the defenders' first row
+    if (sensor) place("S4_Sensor", 940.0f, 660.0f, 2);      // next to the defenders, neutral
     return m;
+}
+
+// The "battles" chunk of a corruption mission waiting for its push: the mission's fields sit on both sides of the tactical AI
+// log and the battle in flight. Everything but the request in the middle is spelled out here.
+bool pending_mission_chunk_order(std::span<const uint8_t> chunk, const CampaignBattles& battles, uint64_t triggers_seen) {
+    ByteWriter head;
+    head.u32(6).u32(battles.battles_fought()).boolean(true).boolean(true).boolean(false).boolean(false);  // fog, auto-resolve, direct
+    head.u8(static_cast<uint8_t>(CampaignMissions::CorruptionStart::Refused));  // no corruption command was given
+    head.u32(static_cast<uint32_t>(battles.log().size()));
+    for (const std::string& l : battles.log()) head.str(l);
+    const auto mission = [&head](uint32_t planet, int32_t player, int8_t type, const char* plots) {
+        head.u32(planet).i32(player).u8(static_cast<uint8_t>(type)).u8(static_cast<uint8_t>(galactic::ConflictKind::Land)).str(plots);
+    };
+    head.u32(1);
+    mission(1, 1, 2, "Story_Plots_S4_Mission.xml");
+    mission(kInvalidPlanet, -1, -1, "");  // no mission battle runs yet
+    head.boolean(true).u64(0);            // LINK_TACTICAL entries consumed
+    head.u32(0).u8(1);                    // no tactical AI log; the battle in flight is pending
+
+    ByteWriter tail;
+    tail.boolean(false).boolean(false).str("corruption: mission").u8(0);  // no record, no banner, its log prefix, no resolution
+    tail.u32(0).u64(triggers_seen);                                       // the last-invade vector went into the battle
+    tail.u8(1).u32(kInvalidPlanet).i32(-1).str("").str("").u32(galactic::kNoIndex).str("");  // the cleared record
+    tail.boolean(false).i32(1).boolean(false).boolean(false);
+    tail.u8(static_cast<uint8_t>(galactic::LinkedResolution::DestroyAi)).boolean(true).boolean(true).boolean(false).u8(0xFF);
+    tail.i32(1).boolean(true).boolean(false).boolean(false).boolean(false).boolean(false);  // P9 = 1, no hold, no overlays
+    tail.boolean(true).boolean(false);  // the next battle end skips its dialog; none has yet
+    const auto& h = head.bytes();
+    const auto& t = tail.bytes();
+    return chunk.size() > h.size() + t.size() && std::equal(h.begin(), h.end(), chunk.begin()) &&
+           std::equal(t.begin(), t.end(), chunk.end() - static_cast<std::ptrdiff_t>(t.size()));
 }
 
 // corruption: 0 none, 1 mission, 2 hero alone, 3 mission with no Underworld unit near S10_B; attack_sensor: the map gets a neutral S4_Sensor and the Empire
@@ -1437,18 +1747,19 @@ S4Run run_s4_battle(const Data& d, const FileProvider& files, int32_t workers, i
     objects::ObjectId bunker = objects::kNoObjectId, post = objects::kNoObjectId, sensor = objects::kNoObjectId;
     const objects::TypeIndex trooper_t = d.types.resolve_name("S10_Trooper");
     for (uint64_t t = 0; t < 3000; ++t) {
+        const uint64_t triggers_seen = host.story()->triggers().size();  // the battle hook runs before the tick's story service
         host.tick_once();
         // GRC 4.3: early enough for the 5 s gain (150 galactic frames) to complete and raise CORRUPTION_CHANGED.
         if (t >= 2700 && host.modes().depth() == 1 && out.piracy < 0) {
             out.corruption_b = gs->planets()[1].corruption;
             // S10_A's Piracy option has no mission: applied directly (AI or human corrupter) as a 5 s timed gain (GRC 4.3).
-            out.piracy = static_cast<int>(battles.start_corruption(0, 1, 1));
+            out.piracy = static_cast<int>(battles.missions().start_corruption(0, 1, 1));
             out.corruption_a = gs->corruption_transition_active(0) ? gs->effective_corruption_type(0) : int8_t{-2};
         }
         if (corruption == 3 && !invaded && host.modes().depth() == 1) {  // the linked start needs no unit in orbit
             CHECK(gs->fleets_at(1, 1).empty());
             out.credits_before = gs->credits(1);
-            out.mission = static_cast<int>(battles.start_corruption(1, 1, 2));
+            out.mission = static_cast<int>(battles.missions().start_corruption(1, 1, 2));
             out.credits_after = gs->credits(1);
             out.mission_tick = host.frame();
             invaded = true;
@@ -1458,6 +1769,7 @@ S4Run run_s4_battle(const Data& d, const FileProvider& files, int32_t workers, i
         if (!out.pending_saved && battles.battle_pending()) {
             ByteWriter w;
             battles.write_state(w);
+            CHECK(pending_mission_chunk_order(w.bytes(), battles, triggers_seen));
             {  // #961: only version 6 is read (1-5 were read before): each older stamp is refused before anything changes
                 std::vector<std::string> warnings;
                 alamo::log::set_sink([&warnings](alamo::log::Level level, std::string_view channel, std::string_view message) {
@@ -1501,10 +1813,10 @@ S4Run run_s4_battle(const Data& d, const FileProvider& files, int32_t workers, i
                             if (gs->store().type(h) == d.types.resolve_name("S4_Hero")) hero.push_back(h);
                         ground = hero;
                     }
-                    CHECK(battles.start_corruption(1, 1, 5) == CampaignBattles::CorruptionStart::Refused);  // no Bribery option
-                    CHECK(battles.start_corruption(1, 0, 2) == CampaignBattles::CorruptionStart::Refused);  // own planet
+                    CHECK(battles.missions().start_corruption(1, 1, 5) == CampaignMissions::CorruptionStart::Refused);  // no Bribery option
+                    CHECK(battles.missions().start_corruption(1, 0, 2) == CampaignMissions::CorruptionStart::Refused);  // own planet
                     out.credits_before = gs->credits(1);
-                    out.mission = static_cast<int>(battles.start_corruption(1, 1, 2, ground));
+                    out.mission = static_cast<int>(battles.missions().start_corruption(1, 1, 2, ground));
                     out.credits_after = gs->credits(1);
                 } else {
                     CHECK(gs->invade(1, 1, {}) == R::None);
@@ -1619,7 +1931,7 @@ S4Run run_s4_battle(const Data& d, const FileProvider& files, int32_t workers, i
         out.lua = host.story()->lua_messages();
     }
     out.battles = battles.log();
-    out.speech.assign(battles.corruption_speech().begin(), battles.corruption_speech().end());
+    out.speech.assign(battles.missions().corruption_speech().begin(), battles.missions().corruption_speech().end());
     out.crc = host.crc_log();
     return out;
 }
@@ -1627,9 +1939,9 @@ S4Run run_s4_battle(const Data& d, const FileProvider& files, int32_t workers, i
 // #62 t05: the corruption speech feed of an S4 run, as "kind planet player type" lines (C commencing, S success, F failure).
 std::vector<std::string> speech_lines(const S4Run& r) {
     std::vector<std::string> out;
-    for (const CampaignBattles::CorruptionSpeechNote& n : r.speech) {
-        const char k = n.kind == CampaignBattles::CorruptionSpeechNote::Kind::Commencing ? 'C'
-                       : n.kind == CampaignBattles::CorruptionSpeechNote::Kind::Success  ? 'S'
+    for (const CampaignMissions::CorruptionSpeechNote& n : r.speech) {
+        const char k = n.kind == CampaignMissions::CorruptionSpeechNote::Kind::Commencing ? 'C'
+                       : n.kind == CampaignMissions::CorruptionSpeechNote::Kind::Success  ? 'S'
                                                                                           : 'F';
         out.push_back(std::string(1, k) + " " + std::to_string(n.planet) + " " + std::to_string(n.player) + " " + std::to_string(n.type));
     }
@@ -1727,7 +2039,7 @@ void test_s4_battle(const Data& d) {
     CHECK(a.garrisoned_frames >= 60 && a.garrison_flag && a.fire_query && a.can_query && a.contained && a.left && a.readded &&
           a.bunker_taken && a.post_taken);
     // The AI Underworld's corruption applies directly (no mission option at S10_A anyway).
-    CHECK(a.piracy == static_cast<int>(CampaignBattles::CorruptionStart::Applied) && a.corruption_a == 1 && fired("Pirated"));
+    CHECK(a.piracy == static_cast<int>(CampaignMissions::CorruptionStart::Applied) && a.corruption_a == 1 && fired("Pirated"));
     CHECK(speech_lines(a) == std::vector<std::string>{"S 0 1 1"});  // #62 t05: a direct corruption speaks its success
     // Determinism: the story log and the per-tick CRCs (story system included) for 0 / 1 / 4 / 15 workers.
     for (const int32_t w : {1, 4, 15}) {
@@ -1757,14 +2069,14 @@ void test_s4_battle(const Data& d) {
     std::printf("  corruption: mission %d (credits %.0f -> %.0f), winner %d, B corruption %d, A piracy %d; Corrupt_Done %d, Corrupt_Failed %d\n",
                 c.mission, static_cast<double>(c.credits_before), static_cast<double>(c.credits_after), c.winner, c.corruption_b, c.piracy,
                 fired_in(c.log, "Corrupt_Done") ? 1 : 0, fired_in(c.log, "Corrupt_Failed") ? 1 : 0);
-    CHECK(c.mission == static_cast<int>(CampaignBattles::CorruptionStart::MissionQueued) && c.credits_after == c.credits_before - 500.0f);
+    CHECK(c.mission == static_cast<int>(CampaignMissions::CorruptionStart::MissionQueued) && c.credits_after == c.credits_before - 500.0f);
     CHECK(c.winner == 0 || c.winner == 1);
     CHECK(fired_in(c.log, c.winner == 1 ? "Mission_Won_U" : "Mission_Won_E"));
     CHECK(fired_in(c.log, "Corrupt_Done") == (c.winner == 1) && fired_in(c.log, "Corrupt_Failed") == (c.winner != 1));
     CHECK(!fired_in(c.log, "Corrupt_Wrong_Type"));
     if (c.winner == 1) CHECK(c.corruption_b == 2);
     CHECK(c.log.find("CorruptionMission") != std::string::npos);
-    CHECK(c.piracy == static_cast<int>(CampaignBattles::CorruptionStart::Applied) && fired_in(c.log, "Pirated"));
+    CHECK(c.piracy == static_cast<int>(CampaignMissions::CorruptionStart::Applied) && fired_in(c.log, "Pirated"));
     CHECK(c.mission_units == 0);  // not sandbox, the map and the mission plots supply every unit
     // #62 t05: the mission battle's push (Commencing), its end by the winner, then S10_A's direct Piracy (Success).
     CHECK((speech_lines(c) == std::vector<std::string>{"C 1 1 2", c.winner == 1 ? "S 1 1 2" : "F 1 1 2", "S 0 1 1"}));
@@ -1774,7 +2086,7 @@ void test_s4_battle(const Data& d) {
     for (const auto& m : n.battles) std::printf("  %s\n", m.c_str());
     std::printf("  corruption, no units in orbit: mission %d (tick %" PRIu64 ", battle tick %" PRIu64 ", galactic units %zu), winner %d\n",
                 n.mission, n.mission_tick, n.battle_tick, n.mission_units, n.winner);
-    CHECK(n.mission == static_cast<int>(CampaignBattles::CorruptionStart::MissionQueued) && n.credits_after == n.credits_before - 500.0f);
+    CHECK(n.mission == static_cast<int>(CampaignMissions::CorruptionStart::MissionQueued) && n.credits_after == n.credits_before - 500.0f);
     CHECK(n.battle_tick == n.mission_tick + 1 && n.mission_units == 0 && (n.winner == 0 || n.winner == 1));
     CHECK(n.log.find("CorruptionMission") != std::string::npos);
     CHECK(fired_in(n.log, "Corrupt_Done") == (n.winner == 1) && fired_in(n.log, "Corrupt_Failed") == (n.winner != 1));
@@ -1793,7 +2105,7 @@ void test_s4_battle(const Data& d) {
                 f.winner, f.corruption_b, fired_in(f.log, "Corrupt_Done") ? 1 : 0, fired_in(f.log, "Corrupt_Failed") ? 1 : 0);
     // the mission starts through the linked record (not sandbox): no galactic unit enters, so the units the
     // test picks no longer matter; the story events follow the winner.
-    CHECK(f.mission == static_cast<int>(CampaignBattles::CorruptionStart::MissionQueued) && (f.winner == 0 || f.winner == 1));
+    CHECK(f.mission == static_cast<int>(CampaignMissions::CorruptionStart::MissionQueued) && (f.winner == 0 || f.winner == 1));
     CHECK(fired_in(f.log, "Corrupt_Failed") == (f.winner != 1) && fired_in(f.log, "Corrupt_Done") == (f.winner == 1) &&
           (f.winner == 1 ? f.corruption_b == 2 : f.corruption_b == -1));
     CHECK(speech_lines(f).size() >= 2 && speech_lines(f)[0] == "C 1 1 2" && speech_lines(f)[1] == (f.winner == 1 ? "S 1 1 2" : "F 1 1 2"));
@@ -1827,29 +2139,28 @@ void test_s4_battle(const Data& d) {
             host.tick_once();
             host.tick_once();
             std::printf("  corruption command: S10_A corruption %d, result %d\n", gs->planets()[0].corruption,
-                        static_cast<int>(battles.last_corruption_start()));
+                        static_cast<int>(battles.missions().last_corruption_start()));
             CHECK(gs->effective_corruption_type(0) == 1 && gs->corruption_transition_active(0) &&
-                  battles.last_corruption_start() == CampaignBattles::CorruptionStart::Applied);
+                  battles.missions().last_corruption_start() == CampaignMissions::CorruptionStart::Applied);
             for (int t = 0; t < 2000 && gs->corruption_transition_active(0); ++t) host.tick_once();  // GRC 4.3: 5 s gain
             CHECK(gs->planets()[0].corruption == 1 && !gs->corruption_transition_active(0));
         }
     }
 }
 // --- end S4 ---
-#endif
 
 }  // namespace
 
 
-int main(int argc, char** argv) {
+ALAMO_TEST_MAIN_ARGS("alamo_sim_battle_story_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_battle_story_tests";
     for (int i = 1; i < argc; ++i)
         if (std::string(argv[i]) == "--regen") g_regen = true;
     auto d = make_data();
+    test_raid_after_battle_host_teardown(*d);
     std::printf("story block freezes the conflict state machines and the galactic frame (a1j t05)\n");
     test_story_block_host(*d);
-#ifdef ALAMO_SIM_HAVE_STORY
     std::printf("battle script hooks: one wiring, the table's sets per VM (#815)\n");
     test_battle_script_hook_table();
     std::printf("story battle (L1/S4 wave 2a)\n");
@@ -1860,6 +2171,8 @@ int main(int argc, char** argv) {
     test_linked_battle(*d);
     test_linked_params(*d);  // story t07
     test_linked_map_objects(*d);  // story t10
+    std::printf("#1841: Make_Ally / Make_Enemy during a battle\n");
+    test_relation_change(*d);
     std::printf("story t09 / t11 / t12: victory rewards (tactical, galactic) and the P9 hyperspace hold\n");
     test_story_victory_rewards(*d);
     test_galactic_story_victory(*d);
@@ -1871,7 +2184,6 @@ int main(int argc, char** argv) {
         auto ds4 = make_data({.s4 = true});  // S4
         test_s4_battle(*ds4);
     }
-#endif
     if (g_fail) {
         std::printf("%d check(s) FAILED\n", g_fail);
         return 1;

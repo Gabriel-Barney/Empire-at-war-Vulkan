@@ -12,14 +12,17 @@
 #include "tactical_battle_common.hpp"
 #include "save_io.hpp"
 #include "tactical_battle_ledger.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/garrison/capture.hpp"
 #include "alamo/tactical/garrison/garrison.hpp"
+#include "alamo/tactical/hangar/hangar_system.hpp"
 
 namespace alamo::sim {
 
 namespace {
 
-constexpr uint32_t kBattleStateVersion = 36;  // 36: #1778 cinematic arrivals; 35: #733 the turned / attached hit particles; 34: #1205 the structure turrets; 33: #1171 the hyperspace arrival's target, direction and start; 32: #1174 the participants' Reinforce_Unit block; 31: #335 map placement tilts and 0x2B ALTs; 30: #758 the contained units (their host, state, release transform); 29: #660 campaign-battle production (the _Campaign build lists join the type tables); 28: #510 the land formation records' state-6 wait; 27: #402 how far the combat event lists are consumed; 26: #488 land formation records hold the block stack; 25: #357 spin-away wrecks and the units' motion snapshots; 24: #84 land retreat list taken at the request; 23: #222 HgOrderCost::ai (AI production entries keep their price); 22: tru2 t01 INDIGENOUS_UNIT list and spawner homes; 21: aitac t05 space reinforcement arrivals (ArrivalRec::reinforce); 20: ref2 t01 save ledger (BOMBARD_DELAY reward, map hints, marker names, pad levels); 19: cmb2 t03 / t04 AttackBlock::retry / hp; 18: cmb1 t01 land formation records; 17: skm2 t02 skirmish sides 2..7 (anchors, facings, records); 16: r3g t01 landing Land / Takeoff clip timing; 15: skm1 t07 skirmish garrison re-delivery; 14: TRU1 t06 retreat flight, t05 / t07 spawners and debris; 13: [port] fleet cohesion per player; 2: S7 t22 fighter formations; 3: S7 t24 formation follow_next / a1i t04 landing objects (two branches); 4: S7 t37 follow_next dropped (the follow is in the movement layer); 5: both merged (formations + landing objects); 6: story t06 victory monitor (replaces the end-hold fields); 7: q6 attacks on TEAM containers / s78f t02 FighterFormationRecord::pushed dropped (the auto blocks are in the movement save) (two branches); 8: both merged; 9: ccpgt t02 domination timer; 10: cu8k t01 Saber_Throw thrower machines; 11: cu8l t03 start fleet arrivals; 12: s78n t20 land attack blocks (exact: older versions are refused)
+constexpr uint32_t kBattleStateVersion = 38;  // 38: #2147 the released contents' mark; 37: #2240 map placements face (cos yaw, sin yaw), so the facings and tilts of older battles do not fit their map; 36: #1778 cinematic arrivals; 35: #733 the turned / attached hit particles; 34: #1205 the structure turrets; 33: #1171 the hyperspace arrival's target, direction and start; 32: #1174 the participants' Reinforce_Unit block; 31: #335 map placement tilts and 0x2B ALTs; 30: #758 the contained units (their host, state, release transform); 29: #660 campaign-battle production (the _Campaign build lists join the type tables); 28: #510 the land formation records' state-6 wait; 27: #402 how far the combat event lists are consumed; 26: #488 land formation records hold the block stack; 25: #357 spin-away wrecks and the units' motion snapshots; 24: #84 land retreat list taken at the request; 23: #222 HgOrderCost::ai (AI production entries keep their price); 22: tru2 t01 INDIGENOUS_UNIT list and spawner homes; 21: aitac t05 space reinforcement arrivals (ArrivalRec::reinforce); 20: ref2 t01 save ledger (BOMBARD_DELAY reward, map hints, marker names, pad levels); 19: cmb2 t03 / t04 AttackBlock::retry / hp; 18: cmb1 t01 land formation records; 17: skm2 t02 skirmish sides 2..7 (anchors, facings, records); 16: r3g t01 landing Land / Takeoff clip timing; 15: skm1 t07 skirmish garrison re-delivery; 14: TRU1 t06 retreat flight, t05 / t07 spawners and debris; 13: [port] fleet cohesion per player; 2: S7 t22 fighter formations; 3: S7 t24 formation follow_next / a1i t04 landing objects (two branches); 4: S7 t37 follow_next dropped (the follow is in the movement layer); 5: both merged (formations + landing objects); 6: story t06 victory monitor (replaces the end-hold fields); 7: q6 attacks on TEAM containers / s78f t02 FighterFormationRecord::pushed dropped (the auto blocks are in the movement save) (two branches); 8: both merged; 9: ccpgt t02 domination timer; 10: cu8k t01 Saber_Throw thrower machines; 11: cu8l t03 start fleet arrivals; 12: s78n t20 land attack blocks (exact: older versions are refused)
 constexpr uint32_t kBattlePartVersion = 3;  // 3: mcx4 t05 cash points in the Garrison part; 2: s78n t06 running hero clashes in
                                             // the Combat part (only the current version is read, #961)
 
@@ -98,6 +101,7 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
         x(p.galactic, p.galactic_id, p.owner, save_io::type(p.type), p.side, p.reserve, p.starbase, p.structure, p.deployed, p.built);
         x(p.pop, p.power, p.spawned, p.alive, p.map, p.third, p.unplaced, save_io::type(p.other_type), p.spots);
         x(p.script_block);  // #1174 (state version 32)
+        x(p.released);      // #2147 (state version 38)
     });
     // #758 (state version 30): the contained units, after the participants their releases created
     a.seq(b.contained_, [](auto& x, auto& c) { x(c.galactic, c.flagship, c.owner, save_io::type(c.type), c.state, c.at, c.face, c.participant); });
@@ -250,8 +254,6 @@ bool TacticalBattle::check_save_ledger(std::string* err) const {
 #define ALAMO_LEDGER_SAVED(m, how, crc) note(#m, #how, std::addressof(m), sizeof(m));
 #define ALAMO_LEDGER_OTHER(m, why) static_assert(sizeof(m) > 0, #m);
     ALAMO_TACTICAL_BATTLE_LEDGER(ALAMO_LEDGER_SAVED, ALAMO_LEDGER_OTHER, ALAMO_LEDGER_OTHER)
-    ALAMO_TACTICAL_BATTLE_LEDGER_ANIM(ALAMO_LEDGER_SAVED, ALAMO_LEDGER_OTHER, ALAMO_LEDGER_OTHER)
-    ALAMO_TACTICAL_BATTLE_LEDGER_AI(ALAMO_LEDGER_SAVED, ALAMO_LEDGER_OTHER, ALAMO_LEDGER_OTHER)
 #undef ALAMO_LEDGER_SAVED
 #undef ALAMO_LEDGER_OTHER
     LedgerProbe probe;
@@ -318,12 +320,8 @@ void TacticalBattle::write_part(SavePart p, ByteWriter& w) const {
             put_system(w, &fog_state_.system);
             break;
         case SavePart::Damage:
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
             w.boolean(true);
             put_system(w, &damage_tracking_);
-#else
-            w.boolean(false);
-#endif
             break;
         case SavePart::Count: break;
     }
@@ -454,12 +452,8 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
         }
         case SavePart::Damage: {
             const bool has = r.boolean();
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
             if (!has) return false;
             return get_system(r, &damage_tracking_) && r.done();
-#else
-            return r.ok() && !has && r.done();
-#endif
         }
         case SavePart::Count: break;
     }
@@ -474,9 +468,7 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
 //        Movement's units) and the running hero clash pairs (the HeroClashManager read with Combat -> CombatSystem).
 void TacticalBattle::finalize_load() {
     teams_.index_containers();
-    share_groups_sync();
-    feed_pair_gates();
-    hero_clash_sync();
+    refresh_unit_facts(FactMoment::AfterLoad);
 }
 
 }  // namespace alamo::sim

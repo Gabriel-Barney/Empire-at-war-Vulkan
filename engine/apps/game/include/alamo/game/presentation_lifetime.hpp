@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -46,12 +47,6 @@ struct RunTotals {
     uint64_t reward_movies = 0, reward_speeches = 0;
 };
 
-struct StoryScriptLoads {
-    std::vector<size_t> cursor;    // per galactic plot set
-    const void* tactical = nullptr;  // the tactical plot set the cursor below belongs to
-    size_t tactical_cursor = 0;
-};
-
 struct BattleTally {
     uint32_t kills = 0, losses = 0;  // units destroyed by / of the local player (battle deaths)
 };
@@ -69,6 +64,42 @@ struct ScreenLine {
 };
 
 struct BattlePresentation {
+    enum class Start { Inline, Dedicated, Benchmark, ReducedBenchmark, Attract };
+    struct View {
+        std::function<bool()> open;
+        std::function<void()> reset_history, camera, colors, preload, radar, audio;
+        std::function<bool()> capture;
+        std::function<void()> stop;
+    };
+
+    void reset_streams() {
+        audio_stream = std::make_unique<OrderedBattleAudioStream>(512);
+        audio_cursor.reset();
+        notice_stream = std::make_unique<OrderedBattleNoticeStream>(512);
+        notice_cursor.reset();
+    }
+
+    // The first capture borrows the view's type table. Apply the palette before
+    // publishing it, including on re-entry with the same simplified-colour setting.
+    bool enter_view(Start kind, const View& view) {
+        if (!view.open()) return false;
+        view.reset_history();
+        view.camera();
+        battle_simplified.reset();
+        view.colors();
+        if (kind != Start::Attract && kind != Start::ReducedBenchmark) view.preload();
+        if (kind != Start::Attract) view.radar();
+        if (kind != Start::ReducedBenchmark) view.audio();
+        if (view.capture()) return true;
+        leave_view(view.stop);
+        return false;
+    }
+
+    void leave_view(const std::function<void()>& stop) {
+        stop();
+        battle_simplified.reset();
+    }
+
     TacticalHudState hud;
     TacticalTargeting targeting;
     ui::WorldPickTests pick_tests;  // callbacks over the current battle (#804)
@@ -79,12 +110,20 @@ struct BattlePresentation {
     BattleAudioCursor audio_cursor;
     std::unique_ptr<OrderedBattleNoticeStream> notice_stream = std::make_unique<OrderedBattleNoticeStream>();
     BattleNoticeCursor notice_cursor;
+    // #2235 / #2245: a battle of the dedicated sim thread whose view starts once its load screen is up
+    // (App::start_battle_view). The owner holds its first tick until the battle is shown.
+    struct DedicatedStart {
+        std::shared_ptr<const void> info;  // the app's BattleView::StartInfo
+        std::function<bool(LiveSessionHost&, std::string* err)> attach;
+    };
+    std::optional<DedicatedStart> dedicated_start;
     BattleRadar radar;
     std::u32string win_banner;  // mcx4 t14 (0x365150): from victory declaration until battle end
     ui::Rgba8 win_banner_color{};
     std::vector<uint32_t> autofire_seen;  // local objects already given their default autofire (sorted)
     uint64_t autofire_stamp = 0;          // ObjectStore::stamp() when autofire_seen was last checked
-    uint64_t observers_change_frame = ~uint64_t{0};  // TacticalMode::frame() when capture_changes last ran
+    std::optional<uint64_t> bombard_tick;            // the last tick the bombardment lights stepped
+    uint64_t observers_change_tick = ~uint64_t{0};
     uint64_t overlay_radar_tick = ~uint64_t{0};      // #1934: last published overlay/radar batch tick consumed
     std::shared_ptr<PreviewQueryChannel> preview_channel = std::make_shared<PreviewQueryChannel>();  // #1934
     struct SpaceWeaponCache {
@@ -98,17 +137,10 @@ struct BattlePresentation {
         bool station = false;
     };
     mutable SpaceWeaponCache space_weapon_cache;
-    struct HoverPickCache {
-        uint64_t frame = ~uint64_t{0};
-        int32_t mx = -1, my = -1;
-        Vec3 eye{};
-        Vec3 look{};
-        uint32_t hover = 0;
-    };
-    HoverPickCache hover_cache;
     bool tsw_pressed = false;
     BattleCamera camera;
     Encyclopedia encyclopedia;
+    BattleObservers::Intro intro;  // picked, not said yet
     std::string intro_movie_line;
     bool interface_hidden = false;    // ToggleInterface key (byte 0x140b3069b)
 };
@@ -119,10 +151,10 @@ struct SessionPresentation {
     SessionPresentation& operator=(SessionPresentation&&) = default;
     ~SessionPresentation() { live_sim.reset(); }
 
-    // #1931/#1932: type-erased LiveSessionHost (keeps App member count at cap). #2042: its SimOwner polls media_gate_ptr
+    // #1931/#1932: the dedicated session host. #2042: its SimOwner polls media_gate_ptr
     // and writes battle.audio_stream / notice_stream through raw pointers until it is joined, so it goes before them: the
     // destructor resets it, and as the first member it is what a move-assignment replaces first (#2077).
-    std::shared_ptr<void> live_sim;
+    std::shared_ptr<LiveSessionHost> live_sim;
     GalacticPanels panels;
     Holocron holocron;
     bool summary_completed = false;
@@ -151,7 +183,6 @@ struct SessionPresentation {
     bool planet_map_open = false;  // GALACTIC_DIALOGS §4: the FoC planet map (organiser's advanced_planetary button)
     uint32_t planet_map_planet = 0;  // the planet the map was opened for (another selection closes it)
     BattleTransition transition;
-    uint32_t last_fleet_sel = 0;  // galactic: the fleet selection of the last frame (organiser planet)
     uint32_t selected_planet = 0;        // galactic planet selection (object id, 0 = none)
     // §2 mission holocron. The list itself is sim state (sim::StorySession::holocron, GALACTIC_DIALOGS §2.8); here the
     // presented adds (Story_Dialog events, oldest first; presentation log only), the loaded story dialog scripts and the
@@ -169,7 +200,7 @@ struct SessionPresentation {
     std::vector<ScreenLine> screen_lines;
     std::vector<ui::GalacticScreenText> screen_text;  // this frame's notices below the transmission column
     StoryDialogCache story_scripts;
-    StoryScriptLoads story_loads;
+    StoryCapture story_capture;
     StoryUiFeed story_ui;
     uint32_t zoom_planet = 0;
     // #1022 (0x3d5050): the zoomed planet whose slot-0 fleets were last consolidated (0 = none, reset by a zoom out).
@@ -188,7 +219,7 @@ struct SessionPresentation {
     // (planet, queue) -> the queue head's start frame and remaining seconds last seen (build countdown speech)
     std::map<std::pair<uint32_t, uint32_t>, std::pair<int32_t, float>> countdown_speech_seen;
     double last_approach_s = -1e9;              // wall clock of the last enemy-approach announcement
-    size_t corruption_speech_seen = 0;  // CampaignBattles::corruption_speech read position (reset per session)
+    size_t corruption_speech_seen = 0;  // CampaignMissions::corruption_speech read position (reset per session)
 
     void set_tooltip_config(const ui::TooltipConfig& config) {
         encyclopedia.panel.set_config(config);

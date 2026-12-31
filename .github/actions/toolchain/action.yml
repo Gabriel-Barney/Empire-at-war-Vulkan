@@ -7,20 +7,30 @@ inputs:
   save:
     description: "'true' saves what the caches did not have."
     default: "false"
+  slim:
+    description: "'true' uses the slim CI fast-build cache (excludes VVL, upscaler DLLs, MSVC tools, debug libs and extra LLVM tools)."
+    default: "false"
+outputs:
+  cache-hit:
+    description: "'true' when the toolchain directory was restored from cache."
+    value: ${{ steps.toolchain.outputs.cache-hit }}
 runs:
   using: composite
   steps:
-    # LLVM 22.1.8, MSVC 14.51 libraries, SDK 28000, CMake, Ninja, Vulkan headers, DXC, validation layers, Lua, miniaudio,
-    # FFmpeg, FidelityFX and XeSS, keyed on the setup scripts and the Python version.
+    # LLVM 22.1.8, ccache 4.14.4, MSVC 14.51 libraries, SDK 28000, CMake, Ninja, Vulkan headers, DXC, validation layers,
+    # Lua, miniaudio, FFmpeg, FidelityFX and XeSS, keyed on the setup scripts and the Python version. Slim CI runners
+    # (landing.yml engine) use the separate toolchain-engine-ci-* family.
     - id: toolchain
       uses: actions/cache/restore@v6
       with:
         path: toolchain
-        key: toolchain-engine-${{ inputs.python-version }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}
+        key: toolchain-engine-${{ inputs.slim == 'true' && 'ci-' || '' }}${{ inputs.python-version }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}
     # The two parts that are compiled from source take 18 of an install's 20 minutes. They have their own entry, keyed on
     # their own scripts, so that a change to another part (a new LLVM) does not build them again: those scripts leave a
-    # finished build alone. With a full toolchain this only looks whether the entry exists, for the save below.
+    # finished build alone. With a full toolchain hit, only full runners that may save check whether this entry exists,
+    # skipping the redundant lookup on helper and slim runners.
     - id: compiled
+      if: steps.toolchain.outputs.cache-hit != 'true' || (inputs.save == 'true' && inputs.slim != 'true')
       uses: actions/cache/restore@v6
       with:
         path: |
@@ -33,9 +43,21 @@ runs:
       shell: cmd
       # --accept-msvc-license: the Visual Studio license is accepted for CI installs (approved by Gabriel, 2026-11-21).
       run: |
-        if not exist toolchain\vvl echo 4_validation_layers compiles for about 15 minutes and prints nothing meanwhile (toolchain\vvl.log).
-        call toolchain\2_setup.cmd --engine-only --accept-msvc-license || exit /b 1
+        set "_slim="
+        if "${{ inputs.slim }}"=="true" set "_slim=--slim"
+        if not defined _slim if not exist toolchain\vvl echo 4_validation_layers compiles for about 15 minutes and prints nothing meanwhile (toolchain\vvl.log).
+        call toolchain\2_setup.cmd --engine-only %_slim% --accept-msvc-license || exit /b 1
         if exist toolchain\downloads rmdir /s /q toolchain\downloads
+        if exist toolchain\mingit rmdir /s /q toolchain\mingit
+        if exist toolchain\msys64 rmdir /s /q toolchain\msys64
+    - name: Add bundled ccache to PATH
+      shell: cmd
+      run: |
+        set "_ccache_bin="
+        for /d %%D in ("%GITHUB_WORKSPACE%\toolchain\ccache-*") do if exist "%%~D\bin\ccache.exe" set "_ccache_bin=%%~D\bin"
+        if not defined _ccache_bin (echo bundled ccache.exe not found under toolchain\ccache-*& exit /b 1)
+        echo %_ccache_bin%>> "%GITHUB_PATH%"
+        "%_ccache_bin%\ccache.exe" --version || exit /b 1
     - name: Save the toolchain
       if: inputs.save == 'true' && steps.toolchain.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
@@ -43,7 +65,7 @@ runs:
         path: toolchain
         key: ${{ steps.toolchain.outputs.cache-primary-key }}
     - name: Save the compiled parts
-      if: inputs.save == 'true' && steps.compiled.outputs.cache-hit != 'true'
+      if: inputs.save == 'true' && inputs.slim != 'true' && steps.compiled.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:
         path: |

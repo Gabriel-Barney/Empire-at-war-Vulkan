@@ -365,6 +365,14 @@ float add_text(HudDrawList& dl, uint32_t layer, HudList list, FontCache& fonts, 
     return width;
 }
 
+std::u32string without_empty_lines(std::u32string_view text) {
+    std::u32string out;
+    for (const char32_t c : text)
+        if (c != U'\n' || (!out.empty() && out.back() != U'\n')) out.push_back(c);
+    if (!out.empty() && out.back() == U'\n') out.pop_back();
+    return out;
+}
+
 std::vector<std::u32string> wrap_text(FontCache& fonts, int32_t font, std::u32string_view text, float max_width_px) {
     std::vector<std::u32string> lines;
     if (font < 0) return lines;
@@ -421,6 +429,31 @@ std::vector<std::u32string> wrap_text(FontCache& fonts, int32_t font, std::u32st
         para = end + 1;
     }
     return lines;
+}
+
+std::u32string wrap_columns(std::u32string_view text, size_t limit) {
+    std::u32string out(text);
+    if (limit < 2) return out;
+    constexpr size_t npos = std::u32string::npos;
+    size_t start = 0, space = npos;
+    for (size_t i = 0; i < out.size(); ++i) {
+        if (out[i] != U'\n' && i - start + 1 >= limit) {
+            if (space != npos) {
+                out[space] = U'\n';
+                start = space + 1;
+                space = npos;
+            } else {
+                out.insert(i, 1, U'\n');
+            }
+        }
+        if (out[i] == U'\n') {
+            start = i + 1;
+            space = npos;
+        } else if (out[i] == U' ') {
+            space = i;
+        }
+    }
+    return out;
 }
 
 float wrap_width_px(const HudCanvas& canvas, float max_text_width_units, float scale) {

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 
+#include "alamo/core/utf8.hpp"
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
@@ -18,24 +19,6 @@ bool iequals(std::string_view a, std::string_view b) {
         if (lo(a[i]) != lo(b[i])) return false;
     }
     return true;
-}
-
-void append_utf8(std::string& out, uint32_t cp) {
-    if (cp < 0x80) {
-        out.push_back(static_cast<char>(cp));
-    } else if (cp < 0x800) {
-        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    } else if (cp < 0x10000) {
-        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    } else {
-        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    }
 }
 
 // UTF-16 code units of one line to UTF-8 (a lone surrogate becomes U+FFFD).
@@ -100,26 +83,28 @@ std::string ShipNames::roman(uint32_t n) {
     return out;
 }
 
-void ShipNames::load(std::string_view spec, const objects::GameObjectTypes& types, const ReadFile& read,
+void ShipNames::load(std::span<const std::string_view> specs, const objects::GameObjectTypes& types, const ReadFile& read,
                      std::vector<std::string>* log) {
     lists_.clear();
     by_type_.clear();
     names_.clear();
     shuffled_ = false;
     std::vector<std::string> tokens;
-    std::string cur;
-    for (const char ch : spec) {
-        if (ch == ' ' || ch == ',' || ch == '\t' || ch == '\n' || ch == '\r') {
-            if (!cur.empty()) tokens.push_back(std::move(cur));
-            cur.clear();
-        } else {
-            cur.push_back(ch);
+    for (const std::string_view spec : specs) {
+        std::string cur;
+        for (const char ch : spec) {
+            if (ch == ' ' || ch == ',' || ch == '\t' || ch == '\n' || ch == '\r') {
+                if (!cur.empty()) tokens.push_back(std::move(cur));
+                cur.clear();
+            } else {
+                cur.push_back(ch);
+            }
         }
-    }
-    if (!cur.empty()) tokens.push_back(std::move(cur));
-    if (tokens.size() % 2 != 0) {
-        if (log) log->push_back("Missing string value mapping type " + tokens.back() + " in type, string list ShipNameTextFiles");
-        tokens.pop_back();
+        if (!cur.empty()) tokens.push_back(std::move(cur));
+        if (tokens.size() % 2 != 0) {
+            if (log) log->push_back("Missing string value mapping type " + tokens.back() + " in type, string list ShipNameTextFiles");
+            tokens.pop_back();
+        }
     }
     for (size_t i = 0; i + 1 < tokens.size(); i += 2) {
         const std::string& type_name = tokens[i];

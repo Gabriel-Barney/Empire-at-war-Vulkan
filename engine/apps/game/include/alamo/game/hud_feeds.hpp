@@ -3,7 +3,7 @@
 //   day_cycle_fraction / galactic_cycle_fraction   §4: the fiscal-cycle (income) timer behind the 10 day pips:
 //                        (mode frame - cycle start frame) / round(30 x Fiscal_Cycle_Time_In_Secs), clamped 0..1; < 0
 //                        (pips hidden) without a cycle length.
-//   (the command-bar buttons of §5 / §9 are filled by TacticalHudFeed, tactical_hud_feed.hpp)
+//   (the command-bar buttons of §5 / §9 are filled by TacticalHudReader, tactical_hud_feed.hpp)
 //   bombing_run_style    §9.4 / §9.5: the faction's Bombing_Run_Shadow_Blob_Material_Name and Bombing_Run_Blob_Size.
 //   bombardment_style    #717: the bombardment pick's blob.
 //   hardpoint_type_name  §1.5: HardPointType name of a combat HardpointKind (the reticle texture table key).
@@ -17,7 +17,6 @@
 //   ar_result_magnitude  §3.1 / BATTLE_TRANSITIONS §4.1 step 4: the TEXT_AR_* magnitude (0 MAJOR, 1 REGULAR, 2 MINOR;
 //                        ui::auto_resolve_text's argument) from the recorded combatant losses n_own / n_other of the
 //                        viewpoint player: loss MAJOR n_own > 3 n_other, REGULAR n_own > n_other; win the same swapped.
-//   is_named_hero        Is_Named_Hero of the type or of a company's first member.
 //   galactic_build_options ui4 t02 (GALACTIC_DIALOGS §5.1, A2K_T01 §1): the galactic build pads of a player at a planet -
 //                        GalacticSim::buildable in type order; cost = build_cost_for (planet / player price modifiers,
 //                        corruption and tech-upgrade multipliers), block = can_enqueue's reason (galactic_build_block),
@@ -55,15 +54,22 @@
 #include <string_view>
 #include <vector>
 
-#include "alamo/galactic/campaign.hpp"
-#include "alamo/galactic/conflicts.hpp"
 #include "alamo/galactic/economy.hpp"
+#include "alamo/galactic/galactic_ids.hpp"
 #include "alamo/objects/game_object_types.hpp"
+#include "alamo/objects/object_store.hpp"
 #include "alamo/render/galactic/galactic_panel_snapshot.hpp"
 #include "alamo/ui/galactic_hud.hpp"
 #include "alamo/ui/hud_markers.hpp"
 #include "alamo/ui/hud_panels.hpp"
 #include "alamo/ui/tactical_hud.hpp"
+
+namespace alamo::galactic {
+class GalacticSim;
+struct GalacticEvent;
+struct GalacticRules;
+struct FleetState;
+}  // namespace alamo::galactic
 
 namespace alamo::game {
 
@@ -145,8 +151,6 @@ std::vector<ui::HeroEntry> galactic_hero_entries(const render::GalacticPanelSnap
                                                  const std::function<std::string(uint32_t type)>& icon,
                                                  std::span<const uint32_t> selection, size_t max_entries = 11,
                                                  const std::function<int32_t(uint32_t type)>& ranking = {});
-
-bool is_named_hero(const galactic::GalacticSim& g, uint32_t type);
 
 // FIXPASS_GALACTIC §2.4 (capture C3): the type a hero bar entry stands for. A company = its Company_Transport_Unit when that
 // is a named hero (Han_Solo_Team -> Millennium_Falcon), else its first Company_Units member when that is one
@@ -256,6 +260,12 @@ bool start_movie_plays(bool movies_disabled, bool play_mode_switch_movies);
 // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameObjectType.Show_Hero_Head family", tactical HUD 0x318720): an object qualifies for
 // the battle hero roster (hero head) when its type is a named hero or has Show_Hero_Head.
 constexpr bool shows_hero_head(bool named_hero, bool show_hero_head) { return named_hero || show_hero_head; }
+struct HudHero;
+// #2282: the entries of one battle hero bar: the `ally` bar's (own and allied heroes) or the enemy's, in battle order, at most
+// 11. `selection` is ascending.
+std::vector<ui::HeroEntry> battle_hero_entries(std::span<const HudHero> heroes, bool ally, bool space,
+                                               std::span<const ui::HudTypeInfo> hud_types, std::span<const uint32_t> selection,
+                                               const std::function<std::u32string(uint32_t type)>& label);
 // mcx4 t14 (MCX4_T14_RE_ANSWERS "Faction.Victory_Text family", game over screen 0x92bb0): the local faction's text key
 // (Victory_Text on a win, Defeat_Text on a loss) and image (Land_ / Space_Win_Image on a win, _Lose_Image on a loss; land
 // or space picked 50 / 50 by the UI random, `pick_land`). A missing land / space image falls back to the other one [port].

@@ -6,7 +6,11 @@
 <title>Road to Playable</title>
 <meta name="description" content="The project roadmap: stages, boxes and the GitHub issues in each, read live.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://raw.githubusercontent.com" crossorigin>
+<link rel="preconnect" href="https://api.github.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap"></noscript>
 <!--
   The project roadmap (docs/DEVELOPMENT.md "Roadmap"). The stages and boxes come from the open issue labelled roadmap-chart (a
   ```json block in its body); the work is the repository's other GitHub issues, and joins a box through the label
@@ -20,6 +24,10 @@
   --bg: #f3f4f7; --surface: #ffffff; --line: #d9dce5; --fg: #1a1e29; --muted: #5a6175;
   --accent: #b8650a; --edge: #8a91a5; --ok: #1f7a4d; --bad: #b3261e;
   --s-next: #1f7a4d; --s-partly: #a86a00; --s-open: #2563a8; --s-big: #8a5a14; --s-done: #5b6470; --s-out: #8b8f99;
+  --s-next-bg: #e0ede6; --s-next-trk: #cee2d8;
+  --s-partly-bg: #f3eadb; --s-partly-trk: #ecdcc2;
+  --s-big-bg: #efe8de; --s-big-trk: #e5dbcb;
+  --s-done-bg: #e8e9eb; --s-done-trk: #dbdde0;
   --chip-bg: #eceef3; --lane: #eef0f5; --table: #e8eaf0; --on-accent: #ffffff; --on-pill: #ffffff;
   --font-display: "Chakra Petch", "Segoe UI", system-ui, sans-serif;
   --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
@@ -30,6 +38,10 @@
   --bg: #11141c; --surface: #191d28; --line: #2c3242; --fg: #e6e8ef; --muted: #9aa1b5; --accent: #f0a23b; --edge: #6d7690;
   --ok: #4fc28a; --bad: #ef8b84;
   --s-next: #4fc28a; --s-partly: #e5a83a; --s-open: #6aa6ec; --s-big: #d9a457; --s-done: #9aa4b2; --s-out: #6b707b;
+  --s-next-bg: #213436; --s-next-trk: #25413e;
+  --s-partly-bg: #35302a; --s-partly-trk: #463c2c;
+  --s-big-bg: #34302f; --s-big-trk: #433b32;
+  --s-done-bg: #2b303b; --s-done-trk: #353b46;
   --chip-bg: #222736; --lane: #151925; --table: #0d1017; --on-accent: #1a1204; --on-pill: #11141c; color-scheme: dark;
 }
 
@@ -77,7 +89,7 @@ h1 { font-size: 21px; line-height: 1.2; }
 .mile.go b { color: var(--ok); }
 
 .main { display: grid; grid-template-columns: clamp(230px, 20vw, 340px) minmax(0, 1fr) clamp(340px, 30vw, 560px); grid-template-areas: "side chart panel"; min-height: 0; }
-.side { grid-area: side; overflow-y: auto; overflow-x: hidden; min-height: 0; min-width: 0; display: grid; gap: 14px; align-content: start; padding-block: 14px 40px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: 12px; background: var(--bg); border-right: 1px solid var(--line); overscroll-behavior: contain; }
+.side { grid-area: side; overflow-y: auto; overflow-x: hidden; min-height: 0; min-width: 0; display: grid; gap: 14px; align-content: start; padding-block: 14px 40px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: 12px; background: var(--bg); border-right: 1px solid var(--line); overscroll-behavior: contain; contain: layout style; }
 
 /* Chart pane: stage strip above, chart table below. */
 .chartpane { grid-area: chart; display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
@@ -92,7 +104,7 @@ h1 { font-size: 21px; line-height: 1.2; }
 .stop.side { border-left: 1px dashed var(--edge); border-radius: 0 5px 5px 0; }
 .stop .bar { height: 3px; margin-top: auto; }
 
-.table { position: relative; overflow: hidden; background-color: var(--table); background-image: radial-gradient(var(--line) 1px, transparent 1px); background-size: 22px 22px; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; min-height: 0; }
+.table { position: relative; overflow: hidden; background-color: var(--table); background-image: radial-gradient(var(--line) 1px, transparent 1px); background-size: 22px 22px; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; min-height: 0; contain: strict; }
 .table.drag { cursor: grabbing; }
 .table svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; font-family: var(--font-body); }
 #cam { transform-origin: 0 0; }
@@ -108,15 +120,15 @@ h1 { font-size: 21px; line-height: 1.2; }
 .edge { fill: none; stroke: var(--edge); stroke-width: 1.5; opacity: .55; }
 .edge.dash { stroke-dasharray: 5 4; }
 .edge.on { stroke: var(--accent); stroke-width: 2.4; opacity: 1; }
-.edge.off { opacity: .1; }
+#cam.has-focus .edge:not(.on):not(.lit) { opacity: .1; }
 #arr path { fill: var(--edge); } #arrOn path { fill: var(--accent); }
 .nd { cursor: pointer; outline: none; }
-.nd rect.box { fill: color-mix(in srgb, var(--c) 14%, var(--surface)); stroke: var(--c); stroke-width: 1.5; }
+.nd rect.box { fill: var(--cbg); stroke: var(--c); stroke-width: 1.5; }
 .nd text { fill: var(--fg); font-size: 13px; font-weight: 600; }
 .nd text.sub { font-size: 11px; font-weight: 400; fill: var(--muted); }
 .nd.isdone rect.box { fill: var(--surface); }
 .nd.isdone text { fill: var(--muted); }
-.nd .trk { fill: color-mix(in srgb, var(--c) 22%, var(--surface)); }
+.nd .trk { fill: var(--ctrk); }
 .nd .fil { fill: var(--c); }
 .nd text.cnt { font-size: 10px; font-weight: 500; fill: var(--muted); font-family: var(--font-mono); }
 .nd:hover rect.box { stroke-width: 3; }
@@ -124,8 +136,8 @@ h1 { font-size: 21px; line-height: 1.2; }
 .nd.sel rect.box { stroke: var(--accent); stroke-width: 3.5; }
 .nd .halo { fill: none; stroke: var(--accent); stroke-width: 7; opacity: 0; }
 .nd.sel .halo { opacity: .22; }
-.nd.dim { opacity: .28; }
-.nd.dim:hover { opacity: .8; }
+#cam.has-focus .nd:not(.lit) { opacity: .28; }
+#cam.has-focus .nd:not(.lit):hover { opacity: .8; }
 .badge circle { fill: var(--c); stroke: var(--surface); stroke-width: 2; }
 .nd .badge text { fill: var(--on-pill); font-size: 10.5px; font-weight: 600; font-family: var(--font-mono); text-anchor: middle; }
 @media (prefers-reduced-motion: no-preference) { .nd { transition: opacity .16s; } .edge { transition: opacity .16s; } }
@@ -138,16 +150,16 @@ h1 { font-size: 21px; line-height: 1.2; }
 .key hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 5px 0; }
 
 /* Panel. */
-.panel { grid-area: panel; display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-width: 0; min-height: 0; background: var(--bg); border-left: 1px solid var(--line); }
+.panel { grid-area: panel; display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-width: 0; min-height: 0; background: var(--bg); border-left: 1px solid var(--line); contain: layout style; }
 .psearch { padding: 8px 8px 8px 16px; padding-right: max(8px, env(safe-area-inset-right, 0px)); background: var(--surface); border-bottom: 1px solid var(--line); }
 .psearch input[type=search] { display: block; width: 100%; min-width: 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; }
 .tabs { display: flex; gap: 2px; overflow-x: auto; padding-left: 8px; background: var(--surface); border-bottom: 1px solid var(--line); }
 .tab { background: none; border: 0; border-bottom: 3px solid transparent; padding: 8px 12px 6px; font-family: var(--font-display); font-weight: 600; font-size: 14.5px; color: var(--muted); cursor: pointer; white-space: nowrap; }
 .tab:hover { color: var(--fg); }
 .tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
-.scroll { overflow-y: auto; overflow-x: hidden; min-height: 0; padding-block: 14px 40px; padding-left: 16px; padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 14px; align-content: start; grid-template-columns: minmax(0, 1fr); overscroll-behavior: contain; }
+.scroll { overflow-y: auto; overflow-x: hidden; min-height: 0; padding-block: 14px 40px; padding-left: 16px; padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 14px; align-content: start; grid-template-columns: minmax(0, 1fr); overscroll-behavior: contain; contain: layout style; }
 .view { display: grid; gap: 14px; min-width: 0; }
-@media (prefers-reduced-motion: no-preference) { .view.enter { animation: enter .18s ease-out; } @keyframes enter { from { transform: translateY(5px); opacity: .4; } } }
+@media (prefers-reduced-motion: no-preference) { .view:not([hidden]) { animation: enter .18s ease-out; } @keyframes enter { from { transform: translateY(5px); opacity: .4; } } }
 
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; display: grid; gap: 8px; min-width: 0; align-content: start; }
 .card.go { border-top: 3px solid var(--s-next); }
@@ -189,7 +201,10 @@ h1 { font-size: 21px; line-height: 1.2; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--fg); font: inherit; font-size: 13px; min-width: 0; max-width: 100%; }
 .iss-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.iss { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-items: baseline; padding: 6px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; font-size: 13px; }
+.iss { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-items: baseline; padding: 6px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; font-size: 13px; content-visibility: auto; contain-intrinsic-size: auto 58px; }
+.more-row { list-style: none; text-align: center; padding-top: 4px; }
+.morebtn { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px 14px; font-size: 13px; cursor: pointer; }
+.morebtn:hover { border-color: var(--edge); color: var(--accent); }
 .iss a.tx { color: var(--fg); text-decoration: none; overflow-wrap: anywhere; }
 .iss a.tx:hover { color: var(--accent); text-decoration: underline; }
 .iss a.tx .no { font-family: var(--font-mono); font-size: 12px; color: var(--muted); margin-right: 4px; }
@@ -218,6 +233,7 @@ select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; ba
 .stage-head h2 { font-size: 16.5px; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
 .here { font-family: var(--font-mono); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); font-weight: 500; }
 .stage-sum { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); white-space: nowrap; text-align: right; }
+.stage-details { display: grid; gap: 8px; min-width: 0; }
 .groups { display: grid; gap: 6px; min-width: 0; }
 .grp { background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: 6px; min-width: 0; }
 .grp.fin { opacity: .7; }
@@ -329,43 +345,53 @@ select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; ba
 </div>
 <script>
 "use strict";
-// The saved issue list. v2: issues carry state_reason. v3: the copy records when it was last read whole (`full`) and the
-// newest change it holds (`since`), so a reload reads only the issues changed since.
-const CACHE_KEY = "roadmap-issues-v3";
+// The saved issue list. v4 stores compact records (no issue bodies or URLs) plus the parsed chart and ETag, keeping
+// localStorage ~10x smaller and avoiding browser quota errors and warm-load regex scans.
+const CACHE_KEY = "roadmap-issues-v4";
 store(false, "roadmap-issues-v2", null, true);
-// Unsigned GitHub reads are limited to 60 an hour per address, and a whole read takes one request per 100 issues and
-// pull requests (12 at 1,200), each waiting on the one before for its cursor. So a copy is reused for five minutes, then brought up to date with the issues changed
-// since (usually one request), and read whole once a day: a "since" read can't see an issue deleted or moved away.
+store(false, "roadmap-issues-v3", null, true);
+// Unsigned GitHub reads are limited to 60 an hour per address. A CI workflow (.github/workflows/roadmap-snapshot.yml)
+// publishes a compact snapshot.json (~50 KB gzipped) to the orphan roadmap-data branch on issue edits and hourly.
+// Cold loads read that single CDN file and then apply a 1-request live `since` delta (with ETag/304) for recent edits.
 const REUSE_MS = 5 * 60 * 1000, WHOLE_MS = 24 * 60 * 60 * 1000;
 const REPO = "Gabriel-Barney/Empire-at-war-Vulkan";
+const SNAPSHOT_VERSION = 1;
+const SNAPSHOT_URL = `https://raw.githubusercontent.com/${REPO}/roadmap-data/snapshot.json`;
 // The chart is the open issue with this label: the first ```json block of its body (tools/roadmap_flow.py writes it,
 // with the same pattern). It is read with the other issues, so a chart edit shows on the next read, with no landing.
 const CHART_LABEL = "roadmap-chart";
 const CHART_KEY = "roadmap-chart-v1"; // the last chart that read cleanly, for when a hand edit breaks the JSON
 const isChart = (i) => i.state === "open" && i.labels.some((l) => (typeof l === "string" ? l : l.name) === CHART_LABEL);
 
-// The chart from the issues, or the last good one with the reason it was used instead.
-function chartOf(raw) {
-  const issue = raw.find(isChart);
+function parseChartBody(body, number) {
+  const m = /```json[ \t]*\r?\n([\s\S]*?)\r?\n```/.exec(body || "");
+  if (!m) throw new Error("it has no ```json block");
+  const flow = JSON.parse(m[1]);
+  if (!Array.isArray(flow.stages) || !flow.stages.length) throw new Error("it has no stages");
+  store(false, CHART_KEY, JSON.stringify(flow));
+  return { flow, issueNumber: number, note: "" };
+}
+
+// Parse the chart issue, or fall back to fallbackFlow / last good chart with the reason it was used instead.
+function chartOf(issue, fallbackFlow = null) {
   let why;
   if (!issue) why = `no open issue is labelled ${CHART_LABEL}`;
   else {
-    const m = /```json[ \t]*\r?\n([\s\S]*?)\r?\n```/.exec(issue.body || "");
     try {
-      if (!m) throw new Error("it has no ```json block");
-      const flow = JSON.parse(m[1]);
-      if (!Array.isArray(flow.stages) || !flow.stages.length) throw new Error("it has no stages");
-      store(false, CHART_KEY, JSON.stringify(flow));
-      return { flow, issue, note: "" };
+      return parseChartBody(issue.body, issue.number);
     } catch (e) {
       why = `the chart issue #${issue.number} could not be read (${e.message})`;
     }
   }
-  const last = JSON.parse(store(true, CHART_KEY) || "null");
+  const last = fallbackFlow || JSON.parse(store(true, CHART_KEY) || "null");
   if (!last) throw new Error(why);
-  return { flow: last, issue, note: `Showing the last chart read, because ${why}.` };
+  return { flow: last, issueNumber: issue ? issue.number : null, note: `Showing the last chart read, because ${why}.` };
 }
-const state = { flow: null, issues: [], boxes: new Map(), stages: [], selected: null, hot: null, view: "now", prev: "now", fetchedAt: null, openStages: new Map() };
+const state = {
+  flow: null, issues: [], boxes: new Map(), stages: [], stageById: new Map(), unsorted: [],
+  selected: null, hot: null, view: "now", prev: "now", fetchedAt: null, openStages: new Map(),
+  searchQuery: "", searchBoxes: null,
+};
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -378,85 +404,149 @@ function tierOf(title) {
   return m ? (m[1] === "no tier" ? "none" : m[1]) : "none";
 }
 function tasksOf(body) {
-  const open = (body.match(/^\s*[-*] \[ \]/gm) || []).length;
-  const done = (body.match(/^\s*[-*] \[[xX]\]/gm) || []).length;
+  if (!body) return { open: 0, done: 0 };
+  const open = (body.match(/^[ \t]*[-*] \[ \]/gm) || []).length;
+  const done = (body.match(/^[ \t]*[-*] \[[xX]\]/gm) || []).length;
   return { open, done };
 }
 // The triage role labels (docs/agents/triage-labels.md): who can take the issue next.
 const ROLES = { "ready-for-agent": "for an agent", "ready-for-human": "for a human", "needs-info": "needs info", "needs-triage": "needs triage" };
-function parseIssue(i) {
-  const labels = i.labels.map((l) => (typeof l === "string" ? l : l.name));
+
+// Compact one GitHub REST issue into the slim record stored in snapshot.json and localStorage (no body, no html_url).
+function compactRestIssue(i) {
+  const closed = i.state === "closed";
+  const labels = (i.labels || []).map((l) => (typeof l === "string" ? l : l.name));
+  const t = tasksOf(i.body || "");
+  const out = { n: i.number, t: i.title, u: i.updated_at || "" };
+  if (closed) {
+    out.c = 1;
+    if (i.state_reason === "not_planned") out.np = 1;
+  }
+  if (labels.length) out.l = labels;
+  if (t.open) out.to = t.open;
+  if (t.done) out.td = t.done;
+  return out;
+}
+
+function parseIssue(c, repo) {
+  const labels = c.l || [];
   // chart-exclude: not a unit of work (a status log, or an index of other issues). It keeps its box, so it is never
   // "not on the chart", but it is left out of the box's status and of every count.
   const excluded = labels.includes("chart-exclude");
   const role = labels.find((l) => l in ROLES) || "none";
   const box = (labels.find((l) => l.startsWith("roadmap:")) || "").slice(8) || null;
-  const t = tasksOf(i.body || "");
-  const closed = i.state === "closed";
+  const closed = !!c.c;
   // Closed as not planned (dropped, merged elsewhere, wontfix): not work done, so it is left out of every count.
-  const dropped = closed && i.state_reason === "not_planned";
+  const dropped = closed && !!c.np;
+  const openTasks = c.to || 0, doneTasks = c.td || 0;
   // A closed issue counts all its tasks done; an issue without a checklist counts as one task.
-  const total = Math.max(1, t.open + t.done);
+  const total = Math.max(1, openTasks + doneTasks);
   return {
-    number: i.number, title: i.title, url: i.html_url, closed, dropped, excluded, role, labels, box, tier: tierOf(i.title),
-    tasksTotal: total, tasksDone: closed ? total : Math.min(t.done, total), updated: i.updated_at,
+    number: c.n, title: c.t, url: `https://github.com/${repo}/issues/${c.n}`, closed, dropped, excluded, role, labels, box, tier: tierOf(c.t),
+    tasksTotal: total, tasksDone: closed ? total : Math.min(doneTasks, total), updated: c.u || "",
   };
 }
 
-// ?issues=<file> reads a saved copy of the API's issue list instead (gh api --paginate
-// "repos/<repo>/issues?state=all&per_page=100" --jq ".[]" | jq -s . > issues.json), for viewing without network.
-const ISSUES_FILE = new URLSearchParams(location.search).get("issues");
+// ?issues=<file> reads a saved copy of the API's issue list; ?snapshot=<file> reads a local snapshot.json.
+const PARAMS = new URLSearchParams(location.search);
+const ISSUES_FILE = PARAMS.get("issues");
+const SNAPSHOT_FILE = PARAMS.get("snapshot");
 
-// Reads the issues, or with `since` (an ISO time) only those changed since then. Returns them with `newest`, the
-// latest updated_at GitHub reported (pull requests included), which is where the next read can start.
-async function fetchIssues(repo, since) {
+function isValidSnapshot(x) {
+  return !!(x && x.v === SNAPSHOT_VERSION && x.flow && Array.isArray(x.flow.stages) && x.flow.stages.length && Array.isArray(x.issues));
+}
+
+async function fetchSnapshot(url) {
+  const r = await fetch(url, { headers: { Accept: "application/json" } });
+  if (!r.ok) throw new Error(`snapshot answered ${r.status}`);
+  const snap = await r.json();
+  if (!isValidSnapshot(snap)) throw new Error("snapshot is not well formed");
+  store(false, CHART_KEY, JSON.stringify(snap.flow));
+  return snap;
+}
+
+// Reads issues from GitHub REST API, compacting each page on the fly so full bodies are never retained.
+// Supports conditional `etag` on single-page reads (304 Not Modified costs 0 rate limit) and `onPage` progress hook.
+async function fetchIssues(repo, { since = null, stateFilter = "all", labels = null, etag = null, urlOverride = null, onPage = null } = {}) {
   const out = [];
-  let newest = null;
-  // Pages follow the Link header's "next" cursor: GitHub refuses ?page= past 1,000 items (422).
-  let url = ISSUES_FILE || `https://api.github.com/repos/${repo}/issues?state=all&per_page=100${since ? `&since=${encodeURIComponent(since)}` : ""}`;
+  let newest = null, chartRaw = null, firstEtag = null, pages = 0;
+  const qs = [`state=${stateFilter}`, "per_page=100"];
+  if (labels) qs.push(`labels=${encodeURIComponent(labels)}`);
+  if (since) qs.push(`since=${encodeURIComponent(since)}`);
+  let url = urlOverride || `https://api.github.com/repos/${repo}/issues?${qs.join("&")}`;
   for (let reads = 0; url && reads < 100; reads++) {
-    const r = await fetch(url, { headers: { Accept: "application/vnd.github+json" } });
+    const headers = { Accept: "application/vnd.github+json" };
+    if (reads === 0 && etag) headers["If-None-Match"] = etag;
+    const r = await fetch(url, { headers });
+    if (r.status === 304) return { notModified: true, issues: [], newest: null, chartRaw: null, etag };
     if (!r.ok) {
       const reset = r.headers.get("x-ratelimit-reset");
       const when = reset ? ` until ${new Date(reset * 1000).toLocaleTimeString()}` : "";
       throw new Error(r.status === 403 || r.status === 429 ? `GitHub's hourly limit for unsigned reads is used up${when}` : `GitHub answered ${r.status}`);
     }
+    pages++;
+    if (reads === 0) firstEtag = r.headers.get("etag") || null;
     const batch = await r.json();
-    for (const i of batch) if (!newest || i.updated_at > newest) newest = i.updated_at;
-    out.push(...batch.filter((i) => !i.pull_request).map((i) => ({
-      number: i.number, title: i.title, html_url: i.html_url, state: i.state, state_reason: i.state_reason, body: i.body || "",
-      labels: i.labels.map((l) => l.name), updated_at: i.updated_at,
-    })));
-    const next = ISSUES_FILE ? null : /<([^>]+)>;\s*rel="next"/.exec(r.headers.get("link") || "");
+    for (const i of batch) {
+      if (i.updated_at && (!newest || i.updated_at > newest)) newest = i.updated_at;
+      if (i.pull_request) continue;
+      if (isChart(i)) { chartRaw = i; continue; }
+      out.push(compactRestIssue(i));
+    }
+    if (onPage) onPage(out, pages);
+    const next = urlOverride ? null : /<([^>]+)>;\s*rel="next"/.exec(r.headers.get("link") || "");
     url = next ? next[1] : null;
   }
-  return { issues: out, newest };
+  return { notModified: false, issues: out, newest, chartRaw, etag: pages === 1 ? firstEtag : null };
 }
 
-// The saved copy with the changed issues put in, newest number first (GitHub's own order).
-function mergeIssues(old, changed) {
-  const byNumber = new Map(old.map((i) => [i.number, i]));
-  for (const i of changed) byNumber.set(i.number, i);
-  return [...byNumber.values()].sort((a, b) => b.number - a.number);
+// Merge compact issue lists, newest number first (GitHub's own order). Reports whether anything actually changed
+// (the 60s `since` overlap routinely returns the already-stored newest issue unchanged).
+function mergeIssues(old, changed, excludeNumber = null) {
+  const byNumber = new Map();
+  let modified = false;
+  for (const i of old) {
+    if (i.n === excludeNumber) { modified = true; continue; }
+    byNumber.set(i.n, i);
+  }
+  for (const i of changed) {
+    if (i.n === excludeNumber) continue;
+    const prev = byNumber.get(i.n);
+    if (!prev || JSON.stringify(prev) !== JSON.stringify(i)) modified = true;
+    byNumber.set(i.n, i);
+  }
+  return { issues: [...byNumber.values()].sort((a, b) => b.n - a.n), modified };
 }
 
 /* ---------- the model: boxes with their issues, stages with their boxes ---------- */
 // A box's colour on the chart. "start": not started yet, and every box with a solid arrow into it is done.
 const STATUS = {
-  done:   { label: "Done",          c: "--s-done" },
-  active: { label: "In progress",   c: "--s-partly" },
-  start:  { label: "Can start now", c: "--s-next" },
-  todo:   { label: "Not started",   c: "--s-big" },
+  done:   { label: "Done",          c: "--s-done",   bg: "--s-done-bg",   trk: "--s-done-trk" },
+  active: { label: "In progress",   c: "--s-partly", bg: "--s-partly-bg", trk: "--s-partly-trk" },
+  start:  { label: "Can start now", c: "--s-next",   bg: "--s-next-bg",   trk: "--s-next-trk" },
+  todo:   { label: "Not started",   c: "--s-big",    bg: "--s-big-bg",    trk: "--s-big-trk" },
 };
+const TIER_RANK = { T1: 1, T2: 2, T3: 3, none: 4 };
+const ALL_PAGE = 80;
 const look = (b) => (b.status === "done" ? "done" : b.status === "active" ? "active" : b.start ? "start" : "todo");
 const isSide = (s) => /^side goal/i.test(String(s.title || ""));
+
+let chainCache = new Map();
+let stopEls = new Map(), stopVis = new Map();
+const dirty = { all: true, unsorted: true, key: true };
+let allMatched = [], allShown = 0;
 
 function computeBoxes() {
   const flow = state.flow;
   state.boxes = new Map();
+  state.stageById = new Map();
+  chainCache = new Map();
   let order = 0;
   for (const s of flow.stages) for (const b of s.boxes) {
-    state.boxes.set(b.id, { ...b, stage: s.id, order: order++, issues: [], tracking: [], from: [] });
+    state.boxes.set(b.id, {
+      ...b, stage: s.id, order: order++, issues: [], tracking: [], from: [],
+      haystack: `${b.label} ${b.id}`.toLowerCase(),
+    });
   }
   for (const b of state.boxes.values()) for (const [to, kind] of Object.entries(b.to || {})) {
     const t = state.boxes.get(to);
@@ -464,47 +554,88 @@ function computeBoxes() {
   }
   for (const i of state.issues) if (!i.dropped && i.box && state.boxes.has(i.box)) state.boxes.get(i.box)[i.excluded ? "tracking" : "issues"].push(i);
   for (const b of state.boxes.values()) {
-    b.open = b.issues.filter((i) => !i.closed).length;
-    b.closedCount = b.issues.length - b.open;
-    b.tasksTotal = b.issues.reduce((n, i) => n + i.tasksTotal, 0);
-    b.tasksDone = b.issues.reduce((n, i) => n + i.tasksDone, 0);
-    b.status = b.open === 0 && (b.done || b.issues.length > 0) ? "done" : (b.tasksDone > 0 || b.closedCount > 0 ? "active" : "todo");
+    let open = 0, tasksTotal = 0, tasksDone = 0;
+    for (const i of b.issues) {
+      if (!i.closed) open++;
+      tasksTotal += i.tasksTotal;
+      tasksDone += i.tasksDone;
+    }
+    b.open = open;
+    b.closedCount = b.issues.length - open;
+    b.tasksTotal = tasksTotal;
+    b.tasksDone = tasksDone;
+    b.status = open === 0 && (b.done || b.issues.length > 0) ? "done" : (tasksDone > 0 || b.closedCount > 0 ? "active" : "todo");
   }
   for (const b of state.boxes.values()) {
-    b.start = b.status !== "done" && b.from.filter((f) => f.kind === "solid").every((f) => state.boxes.get(f.id).status === "done");
+    b.start = b.status !== "done" && b.from.every((f) => f.kind !== "solid" || state.boxes.get(f.id).status === "done");
   }
+  // Precompute numeric rank keys and lowercased search haystacks once, then sort state.issues once.
+  for (const i of state.issues) {
+    const b = i.box && state.boxes.get(i.box);
+    i.rankKey = (((TIER_RANK[i.tier] * 2 + (b && b.start ? 0 : 1)) * 10000 + (b ? b.order : 9999)) * 1e7) + i.number;
+    i.boxHaystack = `#${i.number} ${i.title}`.toLowerCase();
+    i.haystack = `${i.boxHaystack} ${i.labels.join(" ")} ${b ? b.label : ""}`.toLowerCase();
+  }
+  state.issues.sort((a, b) => a.rankKey - b.rankKey);
+  for (const b of state.boxes.values()) {
+    b.issues.sort((x, y) => (x.closed - y.closed) || (x.rankKey - y.rankKey));
+  }
+  state.unsorted = state.issues.filter((i) => !i.closed && !(i.box && state.boxes.has(i.box)));
   // Stage numbers come from ids like st5, so they stay put when a stage is removed; a side goal has no number.
   let num = -1, cur = false;
   state.stages = flow.stages.map((s) => {
     const side = isSide(s), m = /^st(\d+)$/.exec(s.id);
     if (!side) num = m ? Number(m[1]) : num + 1;
     const boxes = s.boxes.map((b) => state.boxes.get(b.id));
-    const st = {
-      ...s, num, side, boxes, cur: false,
-      total: boxes.reduce((n, b) => n + b.tasksTotal, 0), done: boxes.reduce((n, b) => n + b.tasksDone, 0),
-      boxesDone: boxes.filter((b) => b.status === "done").length,
-    };
-    st.fin = st.boxesDone === boxes.length;
+    let total = 0, done = 0, boxesDone = 0;
+    for (const b of boxes) {
+      total += b.tasksTotal;
+      done += b.tasksDone;
+      if (b.status === "done") boxesDone++;
+    }
+    const st = { ...s, num, side, boxes, cur: false, total, done, boxesDone, fin: boxesDone === boxes.length };
     if (!st.fin && !cur) { st.cur = true; cur = true; }
+    state.stageById.set(st.id, st);
     return st;
   });
+  updateSearchBoxes();
 }
-const stageOf = (id) => state.stages.find((s) => s.id === id);
+const stageOf = (id) => state.stageById.get(id);
 const stageLabel = (st) => (st.side ? st.title : `Stage ${st.num} · ${st.title}`);
 function pct(a, b) { return b ? Math.round((100 * a) / b) : 0; }
 const bar = (a, b, cls = "") => `<div class="bar ${cls}" aria-hidden="true"><i style="width:${b ? (100 * a) / b : 0}%"></i></div>`;
 
+function updateSearchBoxes() {
+  const q = $("search").value.trim().toLowerCase();
+  state.searchQuery = q;
+  if (!q) { state.searchBoxes = null; return; }
+  const hit = new Set();
+  for (const b of state.boxes.values()) {
+    if (b.haystack.includes(q) || b.issues.some((i) => i.boxHaystack.includes(q))) hit.add(b.id);
+  }
+  state.searchBoxes = hit;
+}
+
 /* ---------- top bar and stage strip ---------- */
-function renderHead() {
-  const open = state.issues.filter((i) => !i.closed);
-  const onChart = state.issues.filter((i) => i.box && state.boxes.has(i.box) && !i.dropped && !i.excluded);
-  const tasks = onChart.reduce((n, i) => n + i.tasksTotal, 0), tasksDone = onChart.reduce((n, i) => n + i.tasksDone, 0);
-  const boxes = [...state.boxes.values()], boxesDone = boxes.filter((b) => b.status === "done").length;
+function renderHead(skipMark = false) {
+  let openCount = 0, tasks = 0, tasksDone = 0;
+  for (const i of state.issues) {
+    if (!i.closed) openCount++;
+    if (i.box && state.boxes.has(i.box) && !i.dropped && !i.excluded) {
+      tasks += i.tasksTotal;
+      tasksDone += i.tasksDone;
+    }
+  }
+  let boxesTotal = 0, boxesDone = 0, canStart = 0;
+  for (const b of state.boxes.values()) {
+    boxesTotal++;
+    if (b.status === "done") boxesDone++;
+    if (b.start) canStart++;
+  }
   $("overall").innerHTML =
-    `<span><b>${pct(tasksDone, tasks)}%</b> of tasks on the chart · <b>${tasksDone}</b> of <b>${tasks}</b> done · ${open.length} open issues</span>${bar(tasksDone, tasks)}` +
-    `<span><b>${pct(boxesDone, boxes.length)}%</b> of boxes done · ${boxesDone} of ${boxes.length}</span>${bar(boxesDone, boxes.length, "bar-bx")}`;
-  const canStart = boxes.filter((b) => b.start).length;
-  const unsorted = open.filter((i) => !(i.box && state.boxes.has(i.box))).length;
+    `<span><b>${pct(tasksDone, tasks)}%</b> of tasks on the chart · <b>${tasksDone}</b> of <b>${tasks}</b> done · ${openCount} open issues</span>${bar(tasksDone, tasks)}` +
+    `<span><b>${pct(boxesDone, boxesTotal)}%</b> of boxes done · ${boxesDone} of ${boxesTotal}</span>${bar(boxesDone, boxesTotal, "bar-bx")}`;
+  const unsorted = state.unsorted.length;
   const cur = state.stages.find((s) => s.cur);
   $("miles").innerHTML =
     (cur ? `<div class="mile"><b>${cur.side ? "Side" : "Stage " + cur.num}</b><span>${esc(cur.title)}</span></div>` : `<div class="mile go"><b>Done</b><span>every stage</span></div>`) +
@@ -514,27 +645,28 @@ function renderHead() {
     `<button class="stop ${st.fin ? "fin" : ""} ${st.cur ? "cur" : ""} ${st.side ? "side" : ""}" type="button" data-st="${esc(st.id)}" ${st.cur ? 'aria-current="step"' : ""} title="Show this stage on the chart and in the panel">` +
     `<span class="n">${st.side ? "Side" : st.num}${st.fin ? " ✓" : ""} · ${st.boxesDone}/${st.boxes.length}</span><span class="t">${esc(st.title.replace(/^side goal:\s*/i, ""))}</span>` +
     `<span class="bar" aria-hidden="true"><i style="width:${st.total ? (100 * st.done) / st.total : st.fin ? 100 : 0}%"></i></span></button>`).join("");
-  markVisible();
+  stopEls = new Map();
+  stopVis = new Map();
+  for (const el of $("route").children) stopEls.set(el.dataset.st, el);
+  $("tab-unsorted").textContent = unsorted ? `Not on the chart (${unsorted})` : "Not on the chart";
+  if (!skipMark) markVisible();
 }
 $("route").addEventListener("click", (e) => { const b = e.target.closest(".stop"); if (b) selectStage(b.dataset.st); });
 
 /* ---------- most important ---------- */
-const TIER_RANK = { T1: 1, T2: 2, T3: 3, none: 4 };
-function rank(i) {
-  const b = i.box && state.boxes.get(i.box);
-  return [TIER_RANK[i.tier], b && b.start ? 0 : 1, b ? b.order : 9999, i.number];
-}
-function byRank(a, b) {
-  const x = rank(a), y = rank(b);
-  for (let k = 0; k < x.length; k++) if (x[k] !== y[k]) return x[k] - y[k];
-  return 0;
-}
 function tierTag(t) { return `<span class="tier ${t === "none" ? "" : t}">${t === "none" ? "no tier" : t}</span>`; }
 function shortTitle(i) { return i.title.replace(/^\[(T[123]|no tier)\]\s*/, ""); }
 
 function renderImportant() {
   const role = $("f-role-imp").value;
-  const list = state.issues.filter((i) => !i.closed && !i.excluded && i.tier !== "none" && i.box && state.boxes.has(i.box) && (!role || i.role === role)).sort(byRank).slice(0, 25);
+  // state.issues is already sorted by rankKey; collect the first 25 matching issues without sorting.
+  const list = [];
+  for (const i of state.issues) {
+    if (i.closed || i.excluded || i.tier === "none" || !i.box || !state.boxes.has(i.box)) continue;
+    if (role && i.role !== role) continue;
+    list.push(i);
+    if (list.length === 25) break;
+  }
   $("important").innerHTML = list.map((i, n) => {
     const b = state.boxes.get(i.box);
     const why = [esc(b.label), b.start ? "can start now" : "", i.tasksTotal > 1 ? `${i.tasksDone}/${i.tasksTotal} tasks` : "", ROLES[i.role] || ""].filter(Boolean).join(" · ");
@@ -569,11 +701,22 @@ function renderOverview() {
     return `<section class="stage ${st.fin ? "fin" : ""} ${st.cur ? "cur" : ""}" id="stage-${esc(st.id)}">` +
       `<div class="rail"><div class="num" aria-hidden="true">${st.fin ? "✓" : st.side ? "+" : st.num}</div><div class="ln"></div></div>` +
       `<div class="stage-body"><button class="stage-head" type="button" aria-expanded="${open}" data-stage="${esc(st.id)}">` +
-      `<h2>${esc(st.title)}${st.cur ? ' <span class="here">Current stage</span>' : ""}</h2><span class="stage-sum">${esc(right)} ${open ? "▾" : "▸"}</span></button>` +
+      `<h2>${esc(st.title)}${st.cur ? ' <span class="here">Current stage</span>' : ""}</h2><span class="stage-sum">${esc(right)} <span class="chev">${open ? "▾" : "▸"}</span></span></button>` +
       `${st.goal ? `<p class="goal">${esc(st.goal)}</p>` : ""}` +
-      `${open ? `${st.exit && !st.fin ? `<p class="exit"><b>Done when:</b> ${esc(st.exit)}</p>` : ""}<div class="groups">${st.boxes.map(boxCard).join("")}</div>` : ""}` +
+      `<div class="stage-details"${open ? "" : " hidden"}>${st.exit && !st.fin ? `<p class="exit"><b>Done when:</b> ${esc(st.exit)}</p>` : ""}<div class="groups">${st.boxes.map(boxCard).join("")}</div></div>` +
       `</div></section>`;
   }).join("");
+}
+function setStageOpen(id, open) {
+  state.openStages.set(id, open);
+  const sec = $(`stage-${id}`);
+  if (!sec) return;
+  const head = sec.querySelector(".stage-head");
+  const det = sec.querySelector(".stage-details");
+  const chev = sec.querySelector(".chev");
+  if (head) head.setAttribute("aria-expanded", String(open));
+  if (det) det.hidden = !open;
+  if (chev) chev.textContent = open ? "▾" : "▸";
 }
 
 /* ---------- panel: one box ---------- */
@@ -584,7 +727,7 @@ function renderBoxView() {
   const nb = (f) => { const x = state.boxes.get(f.id); return `<button class="nb ${f.kind === "dashed" ? "dash" : ""}" type="button" data-goto="${esc(x.id)}" style="--c:var(${STATUS[look(x)].c})" title="${f.kind === "dashed" ? "Feeds into" : "Needed first"}">${esc(x.label)}</button>`; };
   const before = b.from.map(nb).join("");
   const after = Object.entries(b.to || {}).filter(([id]) => state.boxes.has(id)).map(([id, kind]) => nb({ id, kind })).join("");
-  const issues = [...b.issues].sort((x, y) => (x.closed - y.closed) || byRank(x, y)).concat(b.tracking);
+  const issues = b.issues.concat(b.tracking);
   $("v-box").innerHTML = `<div class="boxhead">
       <div class="crumb"><button class="linkish" type="button" data-stage-go="${esc(st.id)}">${esc(stageLabel(st))}</button><button class="closex" type="button" data-close="1" aria-label="Close this box">Close · Esc</button></div>
       <h2>${esc(b.label)}</h2>
@@ -600,28 +743,55 @@ function renderBoxView() {
 }
 
 /* ---------- panel: all issues and the ones off the chart ---------- */
-function queryMatches(i, q) {
-  const b = i.box && state.boxes.get(i.box);
-  return (`#${i.number} ${i.title} ${i.labels.join(" ")} ${b ? b.label : ""}`).toLowerCase().includes(q);
+function renderAllChunk(append) {
+  const ul = $("all-list");
+  if (!allMatched.length) {
+    ul.innerHTML = '<li class="empty">Nothing matches. Clear the search or change a filter.</li>';
+    allShown = 0;
+    return;
+  }
+  const start = append ? allShown : 0;
+  const end = Math.min(allMatched.length, start + ALL_PAGE);
+  let html = "";
+  for (let idx = start; idx < end; idx++) html += issueLi(allMatched[idx]);
+  const rem = allMatched.length - end;
+  if (rem > 0) html += `<li class="more-row"><button class="morebtn" type="button" data-more="1">Show ${Math.min(ALL_PAGE, rem)} more (${rem} remaining)</button></li>`;
+  if (append) {
+    const oldMore = ul.querySelector(".more-row");
+    if (oldMore) oldMore.remove();
+    ul.insertAdjacentHTML("beforeend", html);
+  } else {
+    ul.innerHTML = html;
+  }
+  allShown = end;
 }
-function renderLists() {
-  const q = $("search").value.trim().toLowerCase(), tier = $("f-tier").value, st = $("f-state").value, role = $("f-role").value;
-  const list = state.issues.filter((i) => {
+function renderAllList() {
+  const q = state.searchQuery || "", tier = $("f-tier").value, st = $("f-state").value, role = $("f-role").value;
+  allMatched = state.issues.filter((i) => {
     if (st && (st === "open") === i.closed) return false;
     if (tier && i.tier !== tier) return false;
     if (role && i.role !== role) return false;
-    return !q || queryMatches(i, q);
-  }).sort(byRank);
-  $("all-list").innerHTML = list.slice(0, 400).map((i) => issueLi(i)).join("") || '<li class="empty">Nothing matches. Clear the search or change a filter.</li>';
-  const off = state.issues.filter((i) => !i.closed && !(i.box && state.boxes.has(i.box))).sort(byRank);
-  $("unsorted-list").innerHTML = off.map((i) => issueLi(i, false)).join("") || '<li class="empty">Every open issue has a box.</li>';
-  $("tab-unsorted").textContent = off.length ? `Not on the chart (${off.length})` : "Not on the chart";
+    return !q || i.haystack.includes(q);
+  });
+  renderAllChunk(false);
+  dirty.all = false;
+}
+function renderUnsorted() {
+  $("unsorted-list").innerHTML = state.unsorted.map((i) => issueLi(i, false)).join("") || '<li class="empty">Every open issue has a box.</li>';
+  dirty.unsorted = false;
 }
 
 /* ---------- flowchart: one band per stage, top to bottom in stage order; boxes wrap to fit the pane ---------- */
 const NW = 200, LPAD = 12, GAPX = 20, GAPY = 18, GAPB = 28, MARG = 8, MAXC = 4;
 let L = null;
 const Cam = { x: 0, y: 0, k: 1 };
+const chartRect = { w: 0, h: 0, left: 0, top: 0 };
+function syncChartRect() {
+  const r = $("chart").getBoundingClientRect();
+  chartRect.w = r.width; chartRect.h = r.height; chartRect.left = r.left; chartRect.top = r.top;
+  return chartRect;
+}
+const view = () => (chartRect.w ? chartRect : syncChartRect());
 const colsFor = (w) => Math.max(1, Math.min(MAXC, Math.floor((w - 2 * MARG - 2 * LPAD + GAPX) / (NW + GAPX))));
 function wrapText(s, max) {
   const out = []; let cur = "";
@@ -630,7 +800,7 @@ function wrapText(s, max) {
 }
 function buildChart() {
   const sts = state.stages;
-  const nm = {}, cols = colsFor(view().w), inner = cols * NW + (cols - 1) * GAPX, W = 2 * MARG + 2 * LPAD + inner;
+  const nm = {}, cols = colsFor(syncChartRect().w), inner = cols * NW + (cols - 1) * GAPX, W = 2 * MARG + 2 * LPAD + inner;
   let top = MARG;
   const lanes = sts.map((st) => {
     const tl = wrapText((st.side ? "" : st.num + " · ") + st.title, Math.floor(inner / 7.6)).slice(0, 2), lt = 14 + tl.length * 15;
@@ -651,7 +821,7 @@ function buildChart() {
     return l;
   });
   const H = top - GAPB + MARG, LW = W - 2 * MARG;
-  L = { W, H, lanes, nm, cols };
+  L = { W, H, lanes, nm, cols, camEl: null, ndEls: new Map(), edges: [], litNodes: new Set(), litEdges: new Set(), onEdges: new Set(), selId: null, hasFocus: false };
   let edges = "", nodesSvg = "", lanesSvg = "";
   /* Arrows sharing a side of a box fan out along it, ordered by where they go. */
   const list = [], ports = {}, port = (id, side, e, other) => { (ports[id + "|" + side] = ports[id + "|" + side] || []).push({ e, other, id, side }); };
@@ -685,7 +855,7 @@ function buildChart() {
       `<g class="lane-h" data-st="${esc(st.id)}"><rect x="${MARG}" y="${l.y}" width="${LW}" height="${l.lt - 2}"/>${l.tl.map((t, i) => `<text x="${MARG + LPAD}" y="${l.y + 18 + i * 15}">${esc(t)}</text>`).join("")}</g></g>`;
   });
   Object.values(nm).forEach((n) => {
-    const b = n.b, k = look(b); let ty = n.y + 22, t = "";
+    const b = n.b, k = look(b), sk = STATUS[k]; let ty = n.y + 22, t = "";
     n.lines.forEach((s) => { t += `<text x="${n.x + 12}" y="${ty}">${esc(s)}</text>`; ty += 16; });
     n.subl.forEach((s) => { t += `<text class="sub" x="${n.x + 12}" y="${ty - 3}">${esc(s)}</text>`; ty += 13; });
     const by = n.y + n.h - 14;
@@ -697,44 +867,84 @@ function buildChart() {
       t += `<text class="cnt" x="${n.x + 12}" y="${by + 6}">${b.done ? "done before issues" : "no issues yet"}</text>`;
     }
     const badge = b.open ? `<g class="badge"><circle cx="${n.x + NW - 2}" cy="${n.y + 2}" r="9"/><text x="${n.x + NW - 2}" y="${n.y + 6}">${b.open > 99 ? "99+" : b.open}</text></g>` : "";
-    const say = `${b.label}: ${STATUS[k].label}${b.tasksTotal ? `, ${b.tasksDone} of ${b.tasksTotal} tasks done` : ""}${b.open ? `, ${b.open} open issues` : ""}`;
-    nodesSvg += `<g class="nd ${b.status === "done" ? "isdone" : ""}" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(say)}" style="--c:var(${STATUS[k].c})">` +
+    const say = `${b.label}: ${sk.label}${b.tasksTotal ? `, ${b.tasksDone} of ${b.tasksTotal} tasks done` : ""}${b.open ? `, ${b.open} open issues` : ""}`;
+    nodesSvg += `<g class="nd ${b.status === "done" ? "isdone" : ""}" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(say)}" style="--c:var(${sk.c});--cbg:var(${sk.bg});--ctrk:var(${sk.trk})">` +
       `<rect class="halo" x="${n.x - 2}" y="${n.y - 2}" width="${NW + 4}" height="${n.h + 4}" rx="9"/><rect class="box" x="${n.x}" y="${n.y}" width="${NW}" height="${n.h}" rx="7"/>${t}${badge}</g>`;
   });
   return `<svg role="group" aria-label="Roadmap flowchart"><defs>` +
     `<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker>` +
     `<marker id="arrOn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs><g id="cam">${lanesSvg}${edges}${nodesSvg}</g></svg>`;
 }
-/* Everything that leads to a box and everything it leads to. */
+/* Everything that leads to a box and everything it leads to (memoized per box). */
 function chainOf(id) {
-  const anc = new Set(), desc = new Set(), rev = {};
-  Object.values(L.nm).forEach((n) => Object.keys(n.to).forEach((b) => { (rev[b] = rev[b] || []).push(n.id); }));
-  const walk = (x, next, seen) => (next(x) || []).forEach((y) => { if (!seen.has(y) && L.nm[y]) { seen.add(y); walk(y, next, seen); } });
-  walk(id, (x) => rev[x], anc); walk(id, (x) => Object.keys((L.nm[x] && L.nm[x].to) || {}), desc);
-  return { anc, desc };
+  let cached = chainCache.get(id);
+  if (cached) return cached;
+  const anc = new Set(), desc = new Set();
+  const walkUp = (x) => {
+    const b = state.boxes.get(x); if (!b) return;
+    for (const f of b.from) if (!anc.has(f.id) && state.boxes.has(f.id)) { anc.add(f.id); walkUp(f.id); }
+  };
+  const walkDown = (x) => {
+    const b = state.boxes.get(x); if (!b || !b.to) return;
+    for (const y of Object.keys(b.to)) if (!desc.has(y) && state.boxes.has(y)) { desc.add(y); walkDown(y); }
+  };
+  walkUp(id);
+  walkDown(id);
+  cached = { anc, desc };
+  chainCache.set(id, cached);
+  return cached;
 }
 function lightChart() {
-  if (!L) return;
-  const focus = state.hot || state.selected, ch = focus && L.nm[focus] ? chainOf(focus) : null;
-  const q = $("search").value.trim().toLowerCase();
-  const filt = q ? new Set([...state.boxes.values()].filter((b) => b.label.toLowerCase().includes(q) || b.id.toLowerCase().includes(q) ||
-    b.issues.some((i) => (`#${i.number} ${i.title}`).toLowerCase().includes(q))).map((b) => b.id)) : null;
-  document.querySelectorAll("#chart .nd").forEach((g) => {
-    const id = g.dataset.id;
-    g.classList.toggle("sel", id === state.selected);
-    g.classList.toggle("dim", ch ? !(id === focus || ch.anc.has(id) || ch.desc.has(id)) : filt ? !filt.has(id) : false);
-  });
-  document.querySelectorAll("#chart .edge").forEach((e) => {
-    const a = e.dataset.a, b = e.dataset.b;
-    const on = !!ch && ((ch.anc.has(a) && (b === focus || ch.anc.has(b))) || ((a === focus || ch.desc.has(a)) && ch.desc.has(b)));
-    e.classList.toggle("on", on); e.classList.toggle("off", (!!ch && !on) || (!ch && !!filt && !(filt.has(a) && filt.has(b))));
-    e.setAttribute("marker-end", on ? "url(#arrOn)" : "url(#arr)");
-  });
+  if (!L || !L.camEl) return;
+  const focus = state.hot || state.selected;
+  const ch = focus && L.nm[focus] ? chainOf(focus) : null;
+  const filt = !ch ? state.searchBoxes : null;
+  const nextFocus = !!(ch || filt);
+  if (L.hasFocus !== nextFocus) {
+    L.hasFocus = nextFocus;
+    L.camEl.classList.toggle("has-focus", nextFocus);
+  }
+  if (L.selId !== state.selected) {
+    if (L.selId && L.ndEls.has(L.selId)) L.ndEls.get(L.selId).classList.remove("sel");
+    if (state.selected && L.ndEls.has(state.selected)) L.ndEls.get(state.selected).classList.add("sel");
+    L.selId = state.selected;
+  }
+  const nextLitNodes = new Set();
+  if (ch) {
+    nextLitNodes.add(focus);
+    for (const id of ch.anc) nextLitNodes.add(id);
+    for (const id of ch.desc) nextLitNodes.add(id);
+  } else if (filt) {
+    for (const id of filt) nextLitNodes.add(id);
+  }
+  for (const id of L.litNodes) if (!nextLitNodes.has(id)) { const el = L.ndEls.get(id); if (el) el.classList.remove("lit"); }
+  for (const id of nextLitNodes) if (!L.litNodes.has(id)) { const el = L.ndEls.get(id); if (el) el.classList.add("lit"); }
+  L.litNodes = nextLitNodes;
+
+  const nextOnEdges = new Set(), nextLitEdges = new Set();
+  if (ch) {
+    for (const e of L.edges) {
+      if ((ch.anc.has(e.a) && (e.b === focus || ch.anc.has(e.b))) || ((e.a === focus || ch.desc.has(e.a)) && ch.desc.has(e.b))) {
+        nextOnEdges.add(e);
+      }
+    }
+  } else if (filt) {
+    for (const e of L.edges) if (filt.has(e.a) && filt.has(e.b)) nextLitEdges.add(e);
+  }
+  for (const e of L.onEdges) if (!nextOnEdges.has(e)) { e.el.classList.remove("on"); e.el.setAttribute("marker-end", "url(#arr)"); }
+  for (const e of nextOnEdges) if (!L.onEdges.has(e)) { e.el.classList.add("on"); e.el.setAttribute("marker-end", "url(#arrOn)"); }
+  L.onEdges = nextOnEdges;
+  for (const e of L.litEdges) if (!nextLitEdges.has(e)) e.el.classList.remove("lit");
+  for (const e of nextLitEdges) if (!L.litEdges.has(e)) e.el.classList.add("lit");
+  L.litEdges = nextLitEdges;
 }
-function renderChart() {
+function renderChart(skipCam = false) {
   if (!state.stages.length) { L = null; $("chartView").innerHTML = '<div class="empty">The flowchart has no stages yet.</div>'; return; }
   $("chartView").innerHTML = buildChart();
-  applyCam(false);
+  L.camEl = $("cam");
+  for (const g of L.camEl.querySelectorAll(".nd")) L.ndEls.set(g.dataset.id, g);
+  for (const el of L.camEl.querySelectorAll(".edge")) L.edges.push({ el, a: el.dataset.a, b: el.dataset.b });
+  if (!skipCam) applyCam(false);
   lightChart();
 }
 function renderKey() {
@@ -742,10 +952,11 @@ function renderKey() {
     "<hr><span>Top to bottom, one band per stage.</span><span>Solid arrow: needed first. Dashed arrow: feeds into.</span>" +
     "<span>Badge: open issues in the box. The bar counts closed issues and checked checklist items.</span>" +
     "<span>Drag or scroll to move, ctrl+scroll or pinch to zoom, arrow keys to step between boxes.</span>";
+  dirty.key = false;
 }
 
 /* ---------- camera ---------- */
-const view = () => { const r = $("chart").getBoundingClientRect(); return { w: r.width, h: r.height }; };
+let camRaf = 0;
 function clampCam() {
   if (!L) return;
   const v = view(), keep = 90;
@@ -753,19 +964,29 @@ function clampCam() {
   Cam.y = Math.min(v.h - keep, Math.max(keep - L.H * Cam.k, Cam.y));
 }
 function applyCam(animate) {
-  const c = $("cam"); if (!c) return;
+  if (camRaf) { cancelAnimationFrame(camRaf); camRaf = 0; }
+  const c = L && L.camEl; if (!c) return;
   clampCam();
   c.classList.toggle("anim", !!animate);
   c.style.transform = `translate(${Cam.x}px, ${Cam.y}px) scale(${Cam.k})`;
   markVisible();
 }
+function scheduleCam() {
+  if (camRaf) return;
+  camRaf = requestAnimationFrame(() => { camRaf = 0; applyCam(false); });
+}
 function markVisible() {
   if (!L) return;
   const v = view();
-  L.lanes.forEach((l) => {
-    const a = Cam.y + l.y * Cam.k, b = a + l.h * Cam.k, el = document.querySelector(`.stop[data-st="${CSS.escape(l.st.id)}"]`);
-    if (el) el.classList.toggle("vis", b > 30 && a < v.h - 30);
-  });
+  for (const l of L.lanes) {
+    const a = Cam.y + l.y * Cam.k, b = a + l.h * Cam.k, vis = b > 30 && a < v.h - 30;
+    const id = l.st.id;
+    if (stopVis.get(id) !== vis) {
+      stopVis.set(id, vis);
+      const el = stopEls.get(id);
+      if (el) el.classList.toggle("vis", vis);
+    }
+  }
 }
 function goHome(animate) {
   if (!L) return;
@@ -785,7 +1006,7 @@ function fitAll() {
 function zoomAt(cx, cy, f, animate) {
   const k = Math.min(1.6, Math.max(0.2, Cam.k * f)), r = k / Cam.k;
   Cam.x = cx - (cx - Cam.x) * r; Cam.y = cy - (cy - Cam.y) * r; Cam.k = k;
-  applyCam(animate);
+  if (animate) applyCam(true); else scheduleCam();
 }
 function panToNode(id) {
   const n = L && L.nm[id]; if (!n) return;
@@ -805,7 +1026,7 @@ function panToLane(id) {
   keepStopVisible(id);
 }
 function keepStopVisible(id) {
-  const r = $("route"), el = r.querySelector(`.stop[data-st="${CSS.escape(id)}"]`); if (!el) return;
+  const r = $("route"), el = stopEls.get(id); if (!el) return;
   const a = el.offsetLeft - r.offsetLeft, b = a + el.offsetWidth;
   if (a < r.scrollLeft) r.scrollLeft = a - 8; else if (b > r.scrollLeft + r.clientWidth) r.scrollLeft = b - r.clientWidth + 8;
 }
@@ -814,11 +1035,13 @@ function keepStopVisible(id) {
 (function chartInput() {
   const host = $("chart"), pts = new Map();
   let dragged = false, last = null, pinch = null, swallow = false;
-  const local = (e) => { const r = host.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  const local = (e) => ({ x: e.clientX - chartRect.left, y: e.clientY - chartRect.top });
   host.addEventListener("pointerdown", (e) => {
     if (e.target.closest(".ctl, .key")) return;
-    pts.set(e.pointerId, local(e));
-    if (pts.size === 1) { dragged = false; last = local(e); pinch = null; }
+    syncChartRect();
+    const p = local(e);
+    pts.set(e.pointerId, p);
+    if (pts.size === 1) { dragged = false; last = p; pinch = null; }
     if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); dragged = true; }
   });
   host.addEventListener("pointermove", (e) => {
@@ -832,11 +1055,11 @@ function keepStopVisible(id) {
     if (!dragged && Math.hypot(p.x - last.x, p.y - last.y) < 5) return;
     if (!dragged) { dragged = true; host.classList.add("drag"); try { host.setPointerCapture(e.pointerId); } catch (x) { /* pointer already gone */ } }
     Cam.x += p.x - last.x; Cam.y += p.y - last.y; last = p;
-    applyCam(false);
+    scheduleCam();
   });
   const up = (e) => { if (!pts.delete(e.pointerId)) return; host.classList.remove("drag"); if (dragged) { swallow = true; setTimeout(() => { swallow = false; }, 0); } if (pts.size === 1) last = [...pts.values()][0]; };
   host.addEventListener("pointerup", up); host.addEventListener("pointercancel", up);
-  host.addEventListener("wheel", (e) => { if (e.target.closest(".key")) return; e.preventDefault(); if (e.ctrlKey) { const p = local(e); zoomAt(p.x, p.y, Math.exp(-e.deltaY * 0.01), false); return; } const u = e.deltaMode === 1 ? 16 : 1; Cam.x -= e.deltaX * u; Cam.y -= e.deltaY * u; applyCam(false); }, { passive: false });
+  host.addEventListener("wheel", (e) => { if (e.target.closest(".key")) return; e.preventDefault(); if (e.ctrlKey) { if (!chartRect.w) syncChartRect(); const p = local(e); zoomAt(p.x, p.y, Math.exp(-e.deltaY * 0.01), false); return; } const u = e.deltaMode === 1 ? 16 : 1; Cam.x -= e.deltaX * u; Cam.y -= e.deltaY * u; scheduleCam(); }, { passive: false });
   host.addEventListener("scroll", () => { host.scrollTop = 0; host.scrollLeft = 0; });
   host.addEventListener("click", (e) => {
     if (swallow || e.target.closest(".ctl, .key")) return;
@@ -851,15 +1074,26 @@ function keepStopVisible(id) {
     const n = e.target.closest && e.target.closest(".nd"); if (!n) return;
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (n.dataset.id === state.selected) closeBox(); else select(n.dataset.id); return; }
     const to = stepNode(n.dataset.id, e.key);
-    if (to) { e.preventDefault(); const g = document.querySelector(`#chart .nd[data-id="${CSS.escape(to)}"]`); if (g) { g.focus({ preventScroll: true }); panToNode(to); } }
+    if (to) { e.preventDefault(); const g = L && L.ndEls.get(to); if (g) { g.focus({ preventScroll: true }); panToNode(to); } }
   });
   host.addEventListener("focusin", (e) => { const n = e.target.closest && e.target.closest(".nd"); host.scrollTop = 0; host.scrollLeft = 0; if (n && e.target.matches(":focus-visible")) panToNode(n.dataset.id); });
   $("cIn").onclick = () => { const v = view(); zoomAt(v.w / 2, v.h / 2, 1.25, true); };
   $("cOut").onclick = () => { const v = view(); zoomAt(v.w / 2, v.h / 2, 0.8, true); };
   $("cFit").onclick = fitAll;
   $("cNow").onclick = () => goHome(true);
-  $("cKey").onclick = () => { const k = $("key"); k.hidden = !k.hidden; $("cKey").setAttribute("aria-expanded", String(!k.hidden)); };
-  if (window.ResizeObserver) new ResizeObserver(() => { if (!L) return; if (colsFor(view().w) !== L.cols) { renderChart(); if (state.selected) panToNode(state.selected); else goHome(false); } else applyCam(false); }).observe(host);
+  $("cKey").onclick = () => {
+    const k = $("key");
+    if (k.hidden && dirty.key) renderKey();
+    k.hidden = !k.hidden;
+    $("cKey").setAttribute("aria-expanded", String(!k.hidden));
+  };
+  if (window.ResizeObserver) new ResizeObserver(() => {
+    syncChartRect();
+    if (!L) return;
+    if (colsFor(chartRect.w) !== L.cols) { renderChart(); if (state.selected) panToNode(state.selected); else goHome(false); }
+    else applyCam(false);
+  }).observe(host);
+  window.addEventListener("resize", syncChartRect, { passive: true });
 })();
 function stepNode(id, key) {
   const n = L && L.nm[id]; if (!n) return null;
@@ -879,10 +1113,11 @@ function setView(v) {
   if (v === "box" && state.view !== "box") state.prev = state.view;
   const changed = v !== state.view;
   state.view = v;
+  if (v === "all" && dirty.all && state.flow) renderAllList();
+  if (v === "unsorted" && dirty.unsorted && state.flow) renderUnsorted();
   for (const k of ["now", "box", "all", "unsorted"]) {
     const el = $("v-" + k), on = k === v;
     el.hidden = !on;
-    if (on && changed) { el.classList.remove("enter"); void el.offsetWidth; el.classList.add("enter"); }
     const t = $("tab-" + k); if (t) t.setAttribute("aria-selected", String(on));
   }
   if (changed) $("scroll").scrollTop = 0;
@@ -902,76 +1137,232 @@ function closeBox() {
   setView(state.prev === "box" ? "now" : state.prev);
   lightChart();
   try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* file:// */ }
-  const g = id && document.querySelector(`#chart .nd[data-id="${CSS.escape(id)}"]`);
+  const g = id && L && L.ndEls.get(id);
   if (g && document.activeElement && document.activeElement.closest && document.activeElement.closest("#v-box")) g.focus({ preventScroll: true });
 }
 function selectStage(id) {
-  state.selected = null; state.hot = null; state.openStages.set(id, true);
-  renderOverview(); setView("now"); lightChart();
+  state.selected = null; state.hot = null;
+  setStageOpen(id, true);
+  setView("now");
+  lightChart();
   const el = $(`stage-${id}`);
   if (el) { el.scrollIntoView({ block: "start" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1600); }
   panToLane(id);
 }
 
-function render() {
+function render(skipCam = false) {
   computeBoxes();
-  renderHead();
-  renderChart();
+  renderHead(skipCam);
+  renderChart(skipCam);
   renderImportant();
   renderOverview();
-  renderBoxView();
-  renderLists();
-  renderKey();
+  if (state.selected) renderBoxView();
+  dirty.all = true;
+  dirty.unsorted = true;
+  if (state.view === "all") renderAllList();
+  else if (state.view === "unsorted") renderUnsorted();
 }
 
-async function load(force) {
-  $("loaded").innerHTML = '<i class="dot"></i>Loading…';
+function setStatus(fetchedAt, { issuesNote = "", chartNote = "", statusLabel = "", loading = false } = {}) {
+  state.fetchedAt = fetchedAt;
+  const when = new Date(fetchedAt).toLocaleString();
+  $("loaded").title = statusLabel ? `${statusLabel} (${when})` : `Issues read ${when}`;
+  const dotCls = loading ? "" : issuesNote ? "err" : "live";
+  $("loaded").innerHTML = `<i class="dot ${dotCls}"></i><span class="lt">${esc(statusLabel || `Issues read ${when}`)}</span>`;
+  const staleMsg = issuesNote ? `Showing an older copy of the issues, read ${when}: ${issuesNote}. Changes since then are not shown.` : "";
+  $("stale").hidden = !staleMsg && !chartNote;
+  $("stale").textContent = [staleMsg, chartNote].filter(Boolean).join(" ");
+}
+
+function applyData(flow, compactIssues, fetchedAt, statusOpts = {}) {
+  const first = !state.flow;
+  state.flow = flow;
+  const repo = flow.repo || REPO;
+  $("title").textContent = flow.title;
+  $("repo-link").href = `https://github.com/${repo}/issues`;
+  state.issues = compactIssues.map((c) => parseIssue(c, repo));
+  const droppedSelection = state.selected && !flow.stages.some((s) => s.boxes.some((b) => b.id === state.selected));
+  if (droppedSelection) {
+    state.selected = null;
+    $("v-box").innerHTML = "";
+    if (state.view === "box") setView(state.prev === "box" ? "now" : state.prev);
+  }
+  render(first);
+  if (first) {
+    goHome(false);
+    const sel = decodeURIComponent(location.hash.slice(1));
+    if (state.boxes.has(sel)) select(sel);
+  }
+  setStatus(fetchedAt, statusOpts);
+}
+
+function saveCache(entry) {
+  if (ISSUES_FILE || SNAPSHOT_FILE) return;
+  store(false, CACHE_KEY, JSON.stringify(entry));
+}
+
+function readCache() {
+  const c = JSON.parse(store(true, CACHE_KEY) || "null");
+  return isValidSnapshot(c) ? c : null;
+}
+
+// Two-phase cold fallback when neither localStorage cache nor CDN snapshot is available:
+// fetch all open issues (which includes the open roadmap-chart issue) first (~1-2s), render immediately,
+// then backfill closed history. If closed history fails mid-flight, keep the open issues with a notice.
+async function fetchProgressiveFallback(seq) {
+  const openRes = await fetchIssues(REPO, { stateFilter: "open" });
+  if (seq !== loadSeq) return null;
+  const chart = chartOf(openRes.chartRaw);
+  let newest = openRes.newest || null;
+  applyData(chart.flow, openRes.issues, Date.now(), {
+    chartNote: chart.note,
+    statusLabel: "Loading closed history…",
+    loading: true,
+  });
+  let lastPaint = performance.now();
   try {
-    const cached = JSON.parse(store(true, CACHE_KEY) || "null");
-    let raw, note = "", chart;
-    // A copy saved before the chart moved into an issue has no chart in it, so it is read again rather than reused.
-    if (!ISSUES_FILE && !force && cached && Date.now() - cached.at < REUSE_MS && cached.issues.some(isChart)) {
-      raw = cached.issues; state.fetchedAt = cached.at;
+    const closedRes = await fetchIssues(REPO, {
+      stateFilter: "closed",
+      onPage: (closedSoFar, pages) => {
+        if (seq !== loadSeq) return;
+        const now = performance.now();
+        if (pages === 1 || now - lastPaint > 900) {
+          lastPaint = now;
+          const merged = mergeIssues(openRes.issues, closedSoFar, chart.issueNumber);
+          applyData(chart.flow, merged.issues, Date.now(), {
+            chartNote: chart.note,
+            statusLabel: `Loading closed history (${closedSoFar.length} read)…`,
+            loading: true,
+          });
+        }
+      },
+    });
+    if (seq !== loadSeq) return null;
+    if (closedRes.newest && (!newest || closedRes.newest > newest)) newest = closedRes.newest;
+    const all = mergeIssues(openRes.issues, closedRes.issues, chart.issueNumber);
+    return { flow: chart.flow, chartIssue: chart.issueNumber, chartNote: chart.note, issues: all.issues, newest, partialNote: "" };
+  } catch (e) {
+    if (seq !== loadSeq) return null;
+    return { flow: chart.flow, chartIssue: chart.issueNumber, chartNote: chart.note, issues: openRes.issues, newest, partialNote: e.message };
+  }
+}
+
+let loadSeq = 0;
+
+async function load(force) {
+  const seq = ++loadSeq;
+  try {
+    if (ISSUES_FILE) {
+      $("loaded").innerHTML = '<i class="dot"></i>Loading…';
+      const got = await fetchIssues(REPO, { urlOverride: ISSUES_FILE });
+      const chart = chartOf(got.chartRaw);
+      if (seq !== loadSeq) return;
+      applyData(chart.flow, got.issues, Date.now(), { chartNote: chart.note });
+      return;
+    }
+    if (SNAPSHOT_FILE) {
+      $("loaded").innerHTML = '<i class="dot"></i>Loading…';
+      const snap = await fetchSnapshot(SNAPSHOT_FILE);
+      if (seq !== loadSeq) return;
+      applyData(snap.flow, snap.issues, Date.now());
+      return;
+    }
+
+    const cached = readCache();
+    let base = cached;
+
+    // Fresh cache reuse (< 5 min, not forced): instant return with 0 network requests.
+    if (!force && cached && Date.now() - cached.at < REUSE_MS) {
+      if (!state.flow) applyData(cached.flow, cached.issues, cached.at, { chartNote: cached.chartNote || "" });
+      else setStatus(cached.at, { chartNote: cached.chartNote || "" });
+      return;
+    }
+
+    // Stale-While-Revalidate: render any existing cache immediately (<20ms) instead of blocking on a spinner.
+    if (cached && !state.flow) {
+      applyData(cached.flow, cached.issues, cached.at, { chartNote: cached.chartNote || "", statusLabel: "Checking for updates…", loading: true });
+    } else if (!state.flow) {
+      $("loaded").innerHTML = '<i class="dot"></i>Loading…';
     } else {
+      setStatus(state.fetchedAt || Date.now(), { chartNote: (cached && cached.chartNote) || "", statusLabel: "Updating…", loading: true });
+    }
+
+    // Phase 1 fast path: fetch compact snapshot.json from CDN when cold or when daily full sync is due.
+    const needsFull = !base || !base.since || Date.now() - base.full >= WHOLE_MS;
+    if (needsFull) {
       try {
-        const base = !ISSUES_FILE && cached && cached.since && Date.now() - cached.full < WHOLE_MS ? cached : null;
-        // A minute's overlap, so a change in the same second as the newest one held is not missed.
-        const since = base ? new Date(Date.parse(base.since) - 60 * 1000).toISOString() : null;
-        const got = await fetchIssues(REPO, since);
-        raw = base ? mergeIssues(base.issues, got.issues) : got.issues;
-        state.fetchedAt = Date.now();
-        if (!ISSUES_FILE) {
-          store(false, CACHE_KEY, JSON.stringify({
-            at: state.fetchedAt, full: base ? base.full : state.fetchedAt, since: got.newest || (base && base.since), issues: raw,
-          }));
+        const snap = await fetchSnapshot(SNAPSHOT_URL);
+        if (seq !== loadSeq) return;
+        const now = Date.now();
+        const snapshotChanged = !base || base.since !== snap.newest || base.issues.length !== snap.issues.length;
+        base = {
+          v: SNAPSHOT_VERSION, at: now, full: now, since: snap.newest,
+          etag: null, etagSince: null, flow: snap.flow, chartIssue: snap.chartIssue, chartNote: "", issues: snap.issues,
+        };
+        saveCache(base);
+        if (!state.flow || snapshotChanged) {
+          applyData(base.flow, base.issues, now, { statusLabel: "Checking for updates…", loading: true });
         }
       } catch (e) {
-        if (!cached) throw e;
-        raw = cached.issues; state.fetchedAt = cached.at;
-        note = e.message;
+        // Snapshot unavailable (e.g. before first CI publish or offline): fall back to GitHub API below.
       }
     }
-    const first = !state.issues.length;
-    chart = chartOf(raw);
-    state.flow = chart.flow;
-    state.chartIssue = chart.issue;
-    $("title").textContent = state.flow.title;
-    $("repo-link").href = `https://github.com/${state.flow.repo}/issues`;
-    state.issues = raw.filter((i) => !isChart(i)).map(parseIssue);
-    if (state.selected && !state.flow.stages.some((s) => s.boxes.some((b) => b.id === state.selected))) state.selected = null;
-    render();
-    if (first) {
-      goHome(false);
-      const sel = decodeURIComponent(location.hash.slice(1));
-      if (state.boxes.has(sel)) select(sel);
+
+    // Apply live 1-request `since` delta (with ETag/304) on top of snapshot or cache, or progressive REST fallback.
+    try {
+      if (base && base.since) {
+        // A minute's overlap, so a change in the same second as the newest one held is not missed.
+        const since = new Date(Date.parse(base.since) - 60 * 1000).toISOString();
+        const sendEtag = base.etag && base.etagSince === since ? base.etag : null;
+        const got = await fetchIssues(REPO, { since, etag: sendEtag });
+        if (seq !== loadSeq) return;
+        const now = Date.now();
+        if (got.notModified) {
+          const refreshed = { ...base, at: now };
+          saveCache(refreshed);
+          setStatus(now, { chartNote: base.chartNote || "" });
+          return;
+        }
+        const chartRes = got.chartRaw ? chartOf(got.chartRaw, base.flow) : { flow: base.flow, issueNumber: base.chartIssue, note: base.chartNote || "" };
+        const flowChanged = !!got.chartRaw && JSON.stringify(chartRes.flow) !== JSON.stringify(base.flow);
+        const merged = mergeIssues(base.issues, got.issues, chartRes.issueNumber);
+        const newest = got.newest && got.newest > base.since ? got.newest : base.since;
+        const nextSince = new Date(Date.parse(newest) - 60 * 1000).toISOString();
+        const updated = {
+          v: SNAPSHOT_VERSION, at: now, full: base.full, since: newest,
+          etag: nextSince === since ? got.etag : null,
+          etagSince: nextSince === since && got.etag ? since : null,
+          flow: chartRes.flow, chartIssue: chartRes.issueNumber, chartNote: chartRes.note, issues: merged.issues,
+        };
+        saveCache(updated);
+        if (merged.modified || flowChanged || !state.flow) {
+          applyData(updated.flow, updated.issues, now, { chartNote: chartRes.note });
+        } else {
+          setStatus(now, { chartNote: chartRes.note });
+        }
+      } else {
+        const built = await fetchProgressiveFallback(seq);
+        if (!built || seq !== loadSeq) return;
+        const now = Date.now();
+        if (built.partialNote) {
+          setStatus(now, { issuesNote: `only open issues loaded (${built.partialNote})`, chartNote: built.chartNote });
+          return;
+        }
+        const fresh = {
+          v: SNAPSHOT_VERSION, at: now, full: now, since: built.newest,
+          etag: null, etagSince: null, flow: built.flow, chartIssue: built.chartIssue, chartNote: built.chartNote, issues: built.issues,
+        };
+        saveCache(fresh);
+        applyData(fresh.flow, fresh.issues, now, { chartNote: built.chartNote });
+      }
+    } catch (e) {
+      if (seq !== loadSeq) return;
+      if (!base) throw e;
+      if (!state.flow) applyData(base.flow, base.issues, base.at, { issuesNote: e.message, chartNote: base.chartNote || "" });
+      else setStatus(base.at, { issuesNote: e.message, chartNote: base.chartNote || "" });
     }
-    const when = new Date(state.fetchedAt).toLocaleString();
-    $("loaded").title = `Issues read ${when}`;
-    $("loaded").innerHTML = `<i class="dot ${note ? "err" : "live"}"></i><span class="lt">Issues read ${esc(when)}</span>`;
-    const issuesNote = note ? `Showing an older copy of the issues, read ${when}: ${note}. Changes since then are not shown.` : "";
-    $("stale").hidden = !note && !chart.note;
-    $("stale").textContent = [issuesNote, chart.note].filter(Boolean).join(" ");
   } catch (e) {
+    if (seq !== loadSeq) return;
     $("loaded").innerHTML = `<i class="dot err"></i><span class="error">Could not load the roadmap: ${esc(e.message)}</span>`;
     if (!L) $("chartView").innerHTML = `<div class="empty">Could not load the roadmap: ${esc(e.message)}</div>`;
   }
@@ -985,7 +1376,8 @@ document.addEventListener("click", (e) => {
   if ((b = c("[data-goto]"))) { e.preventDefault(); if (b.dataset.goto !== state.selected) select(b.dataset.goto); return; }
   if ((b = c("[data-stage-go]"))) { selectStage(b.dataset.stageGo); return; }
   if (c("[data-close]")) { closeBox(); return; }
-  if ((b = c("[data-stage]"))) { const id = b.dataset.stage; state.openStages.set(id, b.getAttribute("aria-expanded") !== "true"); renderOverview(); const h = document.querySelector(`[data-stage="${CSS.escape(id)}"]`); if (h) h.focus({ preventScroll: true }); return; }
+  if (c("[data-more]")) { renderAllChunk(true); return; }
+  if ((b = c("[data-stage]"))) { const id = b.dataset.stage; setStageOpen(id, b.getAttribute("aria-expanded") !== "true"); return; }
   if ((b = c(".tab"))) { if (state.selected) closeBox(); state.hot = null; setView(b.dataset.v); lightChart(); }
 });
 for (const id of ["panel", "important"]) {
@@ -998,8 +1390,19 @@ document.addEventListener("keydown", (e) => {
   if (!$("key").hidden) { $("key").hidden = true; $("cKey").setAttribute("aria-expanded", "false"); return; }
   if (state.selected) closeBox();
 });
-$("search").addEventListener("input", () => { if (!state.flow) return; if (state.selected) closeBox(); setView("all"); renderLists(); lightChart(); });
-for (const id of ["f-tier", "f-state", "f-role"]) $(id).addEventListener("input", () => { if (state.flow) renderLists(); });
+let searchTimer = 0;
+$("search").addEventListener("input", () => {
+  if (!state.flow) return;
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    updateSearchBoxes();
+    if (state.selected) closeBox();
+    dirty.all = true;
+    setView("all");
+    lightChart();
+  }, 60);
+});
+for (const id of ["f-tier", "f-state", "f-role"]) $(id).addEventListener("input", () => { if (state.flow) renderAllList(); });
 $("f-role-imp").addEventListener("input", () => { if (state.flow) renderImportant(); });
 $("reload").addEventListener("click", () => load(true));
 $("theme").addEventListener("click", () => {

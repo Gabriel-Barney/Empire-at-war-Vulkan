@@ -6,6 +6,7 @@
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/sim/campaign_battles.hpp"
+#include "alamo/sim/campaign_missions.hpp"
 
 namespace alamo::game {
 
@@ -59,10 +60,10 @@ GalacticFeedbackBatch capture_galactic_feedback(GameSession& session, int32_t me
     const galactic::GalacticSim* g = session.galaxy();
 
     if (const sim::CampaignBattles* cb = session.battles()) {
-        const auto notes = cb->corruption_speech();
+        const auto notes = cb->missions().corruption_speech();
         if (corruption_seen > notes.size()) corruption_seen = 0;  // another battles host (a load)
         for (; corruption_seen < notes.size(); ++corruption_seen) {
-            const sim::CampaignBattles::CorruptionSpeechNote& n = notes[corruption_seen];
+            const sim::CampaignMissions::CorruptionSpeechNote& n = notes[corruption_seen];
             if (n.player != me || !g || n.planet >= g->planets().size()) continue;
             out.corruption.push_back({static_cast<uint8_t>(n.kind), g->planets()[n.planet].type, n.type});
         }

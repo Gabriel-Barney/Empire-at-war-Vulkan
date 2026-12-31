@@ -3,12 +3,16 @@
 
 #include <algorithm>
 
+#include "alamo/sim/battle_tables.hpp"
 #include "alamo/sim/tactical_battle.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 
 bool LiveBattleReadView::is_enemy(int32_t a, int32_t b) const { return b_->combat().is_enemy(a, b); }
+bool LiveBattleReadView::is_ally(int32_t a, int32_t b) const { return a == b || b_->combat().relation(a, b) == 0; }
 float LiveBattleReadView::population_used(int32_t player) const { return b_->population_used(player); }
 float LiveBattleReadView::population_cap(int32_t player) const { return b_->population_cap(player); }
 bool LiveBattleReadView::fleet_cohesion(uint8_t player) const { return b_->fleet_cohesion(player); }
@@ -112,16 +116,36 @@ std::span<const tactical::movement::V2> LiveBattleReadView::land_path(ObjectId i
 std::span<const tactical::movement::SpaceWaypoint> LiveBattleReadView::space_path(ObjectId id) const {
     return b_->movement().space_path(id);
 }
+#ifdef ALAMO_DEV_TOOLS
+BattleReadView::ActiveOrders LiveBattleReadView::active_orders(ObjectId unit) const {
+    return {b_->combat().ordered_target(unit), b_->combat().ordered_hardpoint(unit),
+            b_->abilities().pending_type(unit), b_->abilities().pending_target(unit)};
+}
+#endif
 std::vector<BattleReadView::QueuedOrder> LiveBattleReadView::queued_orders(ObjectId unit) const { return b_->queued_orders(unit); }
 float LiveBattleReadView::bribe_cost(std::span<const uint32_t> users, ObjectId target) const {
     const std::vector<tactical::abilities::ObjectId> ids(users.begin(), users.end());
     return b_->abilities().targeting_bribe_cost(ids, tactical::abilities::kTacticalBribe, target, frame());
 }
-const tactical::abilities::SpecialAbilityDesc* LiveBattleReadView::spent_flame(ObjectId id) const {
-    return b_->abilities().spent_flame(id);
+std::string_view LiveBattleReadView::spent_flame_emitter(ObjectId id) const {
+    return b_->abilities().spent_flame_emitter(id);
 }
 std::optional<tactical::abilities::AbilityDisplay> LiveBattleReadView::ability_display(ObjectId id, uint8_t type) const {
     return tactical::abilities::ability_display(b_->abilities(), id, type, frame());
+}
+std::optional<BattleReadView::AbilityRadii> BattleReadView::ability_radii(ObjectId id, uint8_t type) const {
+    const auto* r = ability_record(id, type);
+    if (!r) return std::nullopt;
+    return AbilityRadii{r->effective_radius, r->area_effect_decal_distance};
+}
+bool BattleReadView::can_enable_autofire(ObjectId id, uint8_t type) const {
+    if (!has_ability(id, type) || ability_autofire(id, type)) return false;
+    const auto* r = ability_record(id, type);
+    return r && r->supports_autofire;
+}
+BattleReadView::ObjectId BattleReadView::ability_target(ObjectId id, uint8_t type) const {
+    const auto* r = ability_record(id, type);
+    return r ? special_target(id, r->gui_name_crc) : objects::kNoObjectId;
 }
 
 void LiveBattleReadView::sidebar_feed(int32_t player, SidebarFeed& out) const { b_->sidebar_feed(player, out); }
@@ -144,6 +168,7 @@ std::span<const tactical::hangar::BuildOrder> LiveBattleReadView::production_que
     if (!b_->production_enabled()) return {};
     return b_->production()->queue(player);
 }
+int32_t LiveBattleReadView::tactical_price(objects::TypeIndex type) const { return b_->tactical_price(type); }
 
 bool LiveBattleReadView::bombing_run_available(int32_t player) const { return b_->bombing_run_available(player); }
 float LiveBattleReadView::bombing_run_cooldown_fraction(int32_t player) const { return b_->bombing_run_cooldown_fraction(player); }
@@ -164,7 +189,7 @@ int32_t LiveBattleReadView::tsw_state(ObjectId tsw) const { return b_->tsw_state
 
 int32_t LiveBattleReadView::retreat_block(int32_t player) const { return b_->retreat_block(player); }
 bool LiveBattleReadView::retreat_cancellable(int32_t player) const { return b_->retreat_cancellable(player); }
-float LiveBattleReadView::retreat_allowed_progress() const { return b_->retreat_allowed_progress(); }
+float LiveBattleReadView::retreat_allowed_progress(int32_t player) const { return b_->retreat_allowed_progress(player); }
 float LiveBattleReadView::retreat_countdown_progress() const { return b_->retreat_countdown_progress(); }
 
 // #811: the game host's remaining reads.
@@ -219,13 +244,16 @@ std::string_view LiveBattleReadView::hardpoint_fire_sfx(int32_t hardpoint) const
 std::span<const tactical::combat::ShotEvent> LiveBattleReadView::shot_events() const { return b_->combat().shot_events(); }
 std::span<const tactical::combat::ObjectId> LiveBattleReadView::cough_events() const { return b_->combat().cough_events(); }
 std::span<const tactical::combat::HardpointEvent> LiveBattleReadView::hardpoint_events() const { return b_->combat().hardpoint_events(); }
-std::span<const tactical::combat::CombatSystem::BaseShieldSetState> LiveBattleReadView::base_shield_set_states() const {
+std::span<const tactical::combat::BaseShieldSetState> LiveBattleReadView::base_shield_set_states() const {
     return b_->combat().base_shield_set_states();
 }
 size_t LiveBattleReadView::projectile_count() const { return b_->combat().projectile_count(); }
 tactical::combat::ProjectileView LiveBattleReadView::projectile(size_t index) const { return b_->combat().projectile(index); }
 
 std::vector<objects::ObjectId> LiveBattleReadView::movement_unit_ids() const { return b_->movement().unit_ids(); }
+bool LiveBattleReadView::team_slot(ObjectId member, ObjectId& container, tactical::movement::V2& slot) const {
+    return b_->movement().team_slot(member, container, slot);
+}
 const tactical::movement::PassabilityGrid& LiveBattleReadView::passability() const { return b_->movement().grid(); }
 uint32_t LiveBattleReadView::movement_mask(ObjectId id) const { return b_->movement().mask_of(id); }
 bool LiveBattleReadView::hyperspace_departing(ObjectId id) const { return b_->hyperspace().departing(id); }

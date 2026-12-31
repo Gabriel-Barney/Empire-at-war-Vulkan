@@ -2,6 +2,7 @@
 // (legacy docs/re/UI.md §7). The three panes q1 / q2 / q3 always exist; the HUD fills them by the fleets' orbit slots and the
 // orbit owner, not by provider order; foreign units are drawn but inert. No game data needed.
 #include "test_gui_screens_common.hpp"
+#include "alamo/test/runner.hpp"
 
 namespace {
 
@@ -204,6 +205,121 @@ struct Env {
         return acts;
     }
 };
+
+// Name the source and the drawn target. Preview must have the same verdict as release and leave no commands.
+void test_named_drops() {
+    GalacticFleetOrganiser organiser;
+    GalacticHudFrame frame;
+    organiser.begin_frame(frame, 100);
+    GalacticDrag unit;
+    unit.origin = 100;
+    unit.fleet_index = 0;
+    unit.fleet = 900;
+    unit.unit = 9001;
+    unit.stackable = true;
+    unit.stack = {9001, 9002};
+    std::vector<commands::EventData> out;
+    auto drop = [&](const GalacticDrag& source, GalacticFleetOrganiser::Hit target, bool ctrl = false) {
+        out.clear();
+        const bool preview = organiser.drop(source, target, ctrl);
+        CHECK(organiser.drop(source, target, ctrl, &out) == preview);
+        return preview;
+    };
+
+    GalacticFleetOrganiser::PadSlot pad;
+    pad.planet = 100;
+    pad.fleet_index = 1;
+    pad.fleet = 901;
+    CHECK(drop(unit, {.pad = &pad}, true));
+    CHECK(out.size() == 2 && out[0] == fleet_management_event(commands::kFleetMerge, 901, 900, 9001) &&
+          out[1] == fleet_management_event(commands::kFleetMerge, 901, 900, 9002));
+    pad.foreign = true;
+    CHECK(!drop(unit, {.pad = &pad}) && out.empty());
+    pad.foreign = false;
+    pad.lead_pad = true;
+    CHECK(drop(unit, {.pad = &pad}) && out.size() == 2 && out[1] == commands::ev::set_gui_index(9001, commands::kPathfinderGuiIndex));
+    unit.no_lead = true;
+    CHECK(!drop(unit, {.pad = &pad}) && out.empty());
+
+    GalacticFleetOrganiser::StackHit slot;
+    slot.planet = 101;
+    slot.slot = 2;
+    CHECK(!drop(unit, {.stack = &slot}) && out.empty());
+    slot.destination = true;
+    auto move = fleet_management_event(commands::kFleetMoveNew, 100, 900, 9001, 101);
+    move.set("b", 2u);
+    CHECK(drop(unit, {.stack = &slot}) && out.size() == 1 && out[0] == move);
+    // The same pane at a different selected planet cannot substitute for the one pressed.
+    organiser.begin_frame(frame, 102);
+    CHECK(!drop(unit, {.stack = &slot}) && out.empty());
+
+    frame.slot_sources = {{true, 900, 0, 101, {}, true}, {true, 901, 0, 101, {}, true}};
+    organiser.begin_frame(frame, 101);
+    slot.slot = 0;
+    out.clear();
+    CHECK(!organiser.highlight(slot));
+    CHECK(organiser.order_stack(slot, Button::Right, out) && out.empty());
+    slot.slot = 2;
+    CHECK(organiser.highlight(slot));
+    CHECK(organiser.order_stack(slot, Button::Right, out) && out.size() == 2);
+    CHECK(out.size() == 2 && out[0] == fleet_management_event(commands::kFleetMerge, 900, 901, commands::kNoObject));
+    frame.slot_sources.clear();
+
+    GalacticDrag fleet;
+    fleet.fleet_index = kMapFleetIndex;
+    fleet.fleet = 900;
+    fleet.planet = 100;
+    fleet.merged_fleets = {901};
+    CHECK(drop(fleet, {.stack = &slot}) && out.size() == 3 &&
+          out[0] == fleet_management_event(commands::kFleetMerge, 900, 901, commands::kNoObject) &&
+          out[2] == commands::ev::move_object_to_object(900, 101));
+
+    frame.advanced_map_open = true;
+    frame.planet_map.planet = 100;
+    organiser.begin_frame(frame, 100);
+    GalacticDrag structure;
+    structure.origin = 100;
+    structure.fleet_index = kMapBuildPadIndex;
+    structure.component = 1;
+    structure.map_tag = 1;
+    structure.map_marker = 40;
+    structure.unit = 51;
+    GalacticFleetOrganiser::PadSlot other;
+    other.planet = 100;
+    other.fleet_index = kMapBuildPadIndex;
+    other.component = 2;
+    other.build_target = true;
+    other.map_marker = 41;
+    other.unit = 52;
+    other.map_tag = 2;
+    CHECK(!drop(structure, {.pad = &other}) && out.empty());
+    other.map_tag = 1;
+    CHECK(drop(structure, {.pad = &other}) && out.size() == 2 &&
+          out[0] == commands::ev::set_marker_id(51, 41) && out[1] == commands::ev::set_marker_id(52, 40));
+    other.planet = 101;
+    CHECK(!drop(structure, {.pad = &other}) && out.empty());
+}
+
+void test_redraw_during_press() {
+    Env env;
+    env.build({make_fleet(900, 0, false, 1), make_fleet(901, 1, false, 1)}, true);
+    std::vector<commands::EventData> out;
+    RoutedInput input;
+    input.owner[static_cast<size_t>(Button::Left)] = PointerTarget::Hud;
+    input.hover_component = env.id("q1_0001");
+    input.hud = {{HudPointerEvent::Kind::Press, Button::Left, input.hover_component, 0, 0}};
+    env.hud.update_input(input, false, false, 1.0, out);
+    // Before the pointer crosses the drag threshold, another fleet occupies the same component.
+    env.build({make_fleet(902, 0, false, 1), make_fleet(901, 1, false, 1)}, true);
+    input.hud.clear();
+    input.world.mouse_x = GalacticHud::kDragThresholdPx + 1;
+    input.hover_component = env.id("q2_0001");
+    env.hud.update_input(input, false, false, 1.1, out);
+    CHECK(env.hud.drag().valid && env.hud.drag().unit == 9001 && env.hud.drag().fleet == 900);
+    input.hud = {{HudPointerEvent::Kind::Release, Button::Left, input.hover_component, input.world.mouse_x, 0}};
+    env.hud.update_input(input, false, false, 1.2, out);
+    CHECK(out.size() == 1 && out[0] == fleet_management_event(commands::kFleetMerge, 901, 900, 9001));
+}
 
 // #1083 (0x3e3a20 -> 0x3095c0 [H]): the garrison stands on the board, one unit per Pad_NN in feed order, "big_" art when
 // the atlas has it; unseen contents show i_button_unknown and give no unit pop-up; nothing without garrison_shown or with
@@ -837,8 +953,10 @@ void test_rename_prompt() {
 
 }  // namespace
 
-int main() {
+ALAMO_TEST_MAIN("alamo_ui_organizer_tests") {
     test_one_fleet();
+    test_named_drops();
+    test_redraw_during_press();
     test_garrison();
     test_hover_frame();
     test_names();

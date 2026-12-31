@@ -21,6 +21,7 @@
 #include "alamo/core/log.hpp"
 #include "alamo/lua/gc_schedule.hpp"
 #include "alamo/lua/lua_vm.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #ifdef ALAMO_LUA_HAVE_JOBS
 #include "alamo/jobs/job_system.hpp"
@@ -33,6 +34,8 @@ using namespace alamo;
 using namespace alamo::lua;
 
 using ::alamo::test::g_fail;
+
+namespace {
 
 static std::string run(LuaVm& vm, const std::string& code) {
     std::string err;
@@ -406,7 +409,9 @@ static void test_getn_finalizer() {
     }
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_lua_gc_tests") {
     log::set_min_level(log::Level::Error);
     test_due();
     test_schedule_takes_over();

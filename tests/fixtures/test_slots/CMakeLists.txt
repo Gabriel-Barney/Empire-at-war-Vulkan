@@ -3,5 +3,5 @@
 cmake_minimum_required(VERSION 3.28)
 project(alamo_test_slots_fixture NONE)
 enable_testing()
-add_test(NAME alamo_slot_fixture COMMAND ${CMAKE_COMMAND} -E sleep 2)
+add_test(NAME alamo_slot_fixture COMMAND ${CMAKE_COMMAND} -E sleep 0.4)
 set_tests_properties(alamo_slot_fixture PROPERTIES LABELS synthetic)

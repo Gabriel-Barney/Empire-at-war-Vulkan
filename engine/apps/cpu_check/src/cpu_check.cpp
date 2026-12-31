@@ -78,8 +78,9 @@ int __cdecl check_cpu() {
     DWORD written = 0;
     if (err && err != INVALID_HANDLE_VALUE) WriteFile(err, text.buf, text.size, &written, nullptr);
     if constexpr (ALAMO_CPU_CHECK_WINDOW != 0) {
-        if (!output_is_captured(err))
-            MessageBoxA(nullptr, text.buf, "Alamo", MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
+        // Windows plays its error sound for the icon, so a test's box has none.
+        const UINT icon = test ? 0 : MB_ICONERROR;
+        if (!output_is_captured(err)) MessageBoxA(nullptr, text.buf, "Alamo", MB_OK | icon | MB_SETFOREGROUND | MB_TOPMOST);
     }
     ExitProcess(alamo::cpu_check::kUnsupportedCpuExitCode);
 }

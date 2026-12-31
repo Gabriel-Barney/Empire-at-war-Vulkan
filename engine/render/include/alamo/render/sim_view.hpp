@@ -24,13 +24,12 @@
 #include <utility>
 #include <vector>
 
-#include "alamo/render/light_pulse.hpp"
 #include "alamo/render/camera.hpp"
 #include "alamo/render/hardpoints.hpp"
 #include "alamo/render/map_scene.hpp"
+#include "alamo/render/object_appearance.hpp"
 #include "alamo/render/renderer.hpp"
 #include "alamo/render/sim_snapshot.hpp"
-#include "alamo/render/stealth_fx.hpp"
 
 namespace alamo::render {
 
@@ -138,18 +137,13 @@ public:
     // passes, which share the instance's mesh mask, leave it out. Empty span = none. Same call rules as the pose source.
     using HiddenMeshSource = std::function<std::span<const std::string>(objects::ObjectId id)>;
     void set_hidden_mesh_source(HiddenMeshSource fn) { hidden_meshes_ = std::move(fn); }
-    // #1294 (Personal_Flame_Thrower 0x7061b0 [H]): the particle proxy (by name, any case) hidden on one object, on top of
-    // the masks above, so its particle system stops. Empty = none. Same call rules as the pose source.
+    // #1294 (Personal_Flame_Thrower 0x7061b0 [H]): the particle proxy (by name, any case) hidden on one object,
+    // so its particle system stops. Empty = none. Same call rules as the pose source.
     using HiddenProxySource = std::function<std::string_view(objects::ObjectId id)>;
     void set_hidden_proxy_source(HiddenProxySource fn) { hidden_proxy_ = std::move(fn); }
     // Lua Show_Emitter (0x581120 -> 0x265ae0, BKX1_RENDER_RE §1.1): per object, the particle prefix groups
-    // (particle_emitter_groups bits) a script showed / hid. Every particle proxy of the drawn model in a hidden group is
-    // hidden, else in a shown group shown, on top of the hardpoint / bone mask (a hide wins when a proxy is in both). On a
-    // SimpleSpace engine-glow unit the pe / pte groups are left to the glow rule, which retail's locomotor service
-    // re-applies every service [M]. {0, 0} = none. Same call rules as the pose source.
-    struct EmitterOverride {
-        uint8_t show = 0, hide = 0;
-    };
+    // (particle_emitter_groups bits) a script showed / hid. {0, 0} = none. Same call rules as the pose source.
+    using EmitterOverride = render::EmitterOverride;
     using EmitterSource = std::function<EmitterOverride(objects::ObjectId id)>;
     void set_emitter_source(EmitterSource fn) { emitters_ = std::move(fn); }
     // R5 HideWhenFogged presentation (ABILITY_VISUALS 1.4, 0x53ddc0): kSnapFogHidden objects fade out with the critically
@@ -163,40 +157,36 @@ public:
     // (Instance::no_shadow), as retail turns the model's stencil shadow off when it creates the blob. < 0 (default): off.
     void set_blob_shadow_detail(int32_t detail) { blob_detail_ = detail; }
     // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameConstants.Mouse_Over_Highlight_Scale", 0x3c26c0 from the colour callback
-    // 0x3a0c20): the object under the cursor draws with LIGHT_SCALE.rgb x hover_brighten(scale, amount). [port] the
-    // amount (object +0x44, 0..1) is 1 while hovered; kNoObjectId = none.
+    // 0x3a0c20): the object under the cursor, with the other members of its squad (0x44f00, #2264), draws with
+    // LIGHT_SCALE.rgb x hover_brighten(scale, amount) if it has the SELECTABLE behaviour (object +0x334 [H]; a landing
+    // transport has not, #2258). [port] the amount (behaviour +0x44, 0..1) is 1 while hovered; kNoObjectId = none.
     void set_hover(objects::ObjectId id, float scale) {
         hover_ = id;
-        hover_scale_ = scale;
+        lighting_.hover_scale = scale;
     }
-    static float hover_brighten(float scale, float amount) { return 1.0f + (scale - 1.0f) * amount; }
-    // mcx4 t15 (light_pulse.hpp): the running object light effects by object id and the wall time to evaluate them at.
-    // Null = none. Must outlive the build.
     // #732 Faction.Bribed_Color (colour callback 0x3a0c20 [H], docs/re/BRIBED_COLOR.md): a bribed object
-    // (SnapshotObject::bribed) draws with LIGHT_SCALE x its owner's entry, after the stealth tint. By owner (player index);
+    // (SnapshotObject::bribed) draws with LIGHT_SCALE x its owner's entry. By owner (player index);
     // an owner without an entry is not tinted.
-    void set_bribed_colors(std::vector<materials::float4> by_owner) { bribed_colors_ = std::move(by_owner); }
+    void set_bribed_colors(std::vector<materials::float4> by_owner) { lighting_.bribed_colors = std::move(by_owner); }
     // #734 GameConstants Nebula_Effect_Color (colour callback 0x3a0c20, space branch [H]): an object's in-nebula factor f
     // follows SnapshotObject::in_nebula (1 / 0) with a critically damped spring (0x437b60; smooth time kNebulaFadeTime
     // [port: the original's rate field +0x12c is not traced]), stepped once per new sim tick; while f > 0.01 LIGHT_SCALE.rgba
     // is multiplied by lerp(1, color, f). FoC (1, 1, 1, 64/255): a unit in a nebula fades to a quarter opacity. Unset: off.
-    void set_nebula_color(const materials::float4& color) {
-        nebula_color_ = color;
-        nebula_on_ = true;
-    }
+    void set_nebula_color(const materials::float4& color) { lighting_.nebula_color = color; }
     float nebula_factor(objects::ObjectId id) const;  // 0 when unknown
     // #1343 the Find_Weakness mark (SnapshotObject::weakness_marked): 0x392ba0(pick, 4) runs the colour cycle
     // (light_cycle_rgb) with GameConstants.GUI_Cycle_Color, GUI_Darken_Level and phase = wall time x GUI_Cycle_Speed
-    // [port: retail starts the phase at the pick]. It replaces the colour multiplier's RGB as a light effect does: one
-    // colour effect per object, the mark winning. darken <= 0: off.
+    // [port: retail starts the phase at the pick]. darken <= 0: off.
     void set_weakness_cycle(const float color[3], float phase, float darken) {
-        for (int k = 0; k < 3; ++k) weak_color_[k] = color[k];
-        weak_phase_ = phase;
-        weak_darken_ = darken;
+        for (int k = 0; k < 3; ++k) lighting_.weak_color[k] = color[k];
+        lighting_.weak_phase = phase;
+        lighting_.weak_darken = darken;
     }
+    // mcx4 t15 (light_pulse.hpp): the running object light effects by object id and the wall time to evaluate them at.
+    // Null = none. Must outlive the build.
     void set_light_pulses(const std::map<uint64_t, LightPulse>* pulses, double now) {
-        pulses_ = pulses;
-        pulse_now_ = now;
+        lighting_.pulses = pulses;
+        lighting_.pulse_now = now;
     }
     float fog_alpha(objects::ObjectId id) const;  // 1 when unknown
     // R5 stealth presentation (ABILITY_VISUALS 1.1-1.3): per object a critically damped spring 0 -> 1 over the type's
@@ -242,33 +232,14 @@ private:
         HardpointVisibility vis;
         const GpuModel* bound = nullptr;  // model the layout was built for
         uint64_t seen = 0;                // build generation
-        float fog_alpha = 1.0f;           // R5
-        float fog_vel = 0.0f;             // R5: velocity of the HideWhenFogged spring
-        uint64_t fog_tick = 0;            // R5: frame tick of the last fog step
-        StealthFx stealth;                // R5: stealth tint spring + shadow bit
-        uint64_t stealth_tick = 0;        // R5: frame tick of the last stealth step
-        bool stealth_init = false;
-        SmoothSpring nebula;              // #734 the in-nebula factor (0x437b60)
-        uint64_t nebula_tick = 0;
-        bool nebula_init = false;
-        // #733 DYNAMIC_TRANSFORM pack (0x638050 / 0x638100): delay frames left, colour and scale springs
-        int32_t dyn_delay = 0;
-        SmoothSpring dyn_color[4];
-        SmoothSpring dyn_scale;
-        uint64_t dyn_tick = 0;
-        bool dyn_init = false;
-        int alt = 0;                      // R1: applied _ALT index (obj +0x300 / model +0xc4)
-        std::vector<uint8_t> combined;    // R3: hardpoint mask & bone visibility & muzzles (storage for Instance::mesh_hidden)
-        bool use_combined = false;
+        ObjectSprings springs;
+        ObjectMask mask;
         std::vector<MaterialParamOverride> overrides;  // #733 storage for Instance::param_overrides
         assets::Mat3x4 tread_prev;                     // #733 TREAD_SCROLL: the transform drawn last
         float tread_offset[2] = {0.0f, 0.0f};          // Tread_L / Tread_R UVOffset.x
         bool tread_init = false;
-        std::vector<float> glow_color;    // #76 t01: per proxy, the engine glow tint (storage for Instance::proxy_color)
-        float glow_seconds = 0.0f;        // #76 t01: its smoothing
         std::vector<std::vector<uint8_t>> attach_masks;  // R3: per hardpoint, muzzle mask of its Model_To_Attach
-        std::vector<Mat3x4> holster;                     // #728: the pose with the holster bone moved
-        std::vector<Mat3x4> turret;                      // #728: the TURRET unit's pose with its turret / barrel turned
+        PoseStorage pose;
         std::vector<std::vector<Mat3x4>> attach_turret;  // #728: per hardpoint, its Model_To_Attach pose with the turret turned
         bool have_last = false;           // R5: last visible state (ghost source)
         SnapshotObject last;
@@ -290,13 +261,7 @@ private:
     float fog_smooth_time_ = kFogSpringTime;  // R5
     int32_t blob_detail_ = -1;                 // vis1 t02
     objects::ObjectId hover_ = objects::kNoObjectId;  // set_hover
-    const std::map<uint64_t, LightPulse>* pulses_ = nullptr;  // set_light_pulses
-    std::vector<materials::float4> bribed_colors_;            // set_bribed_colors
-    float weak_color_[3] = {1.0f, -1.0f, -1.0f}, weak_phase_ = 0.0f, weak_darken_ = 0.0f;  // set_weakness_cycle
-    materials::float4 nebula_color_{1, 1, 1, 1};              // set_nebula_color
-    bool nebula_on_ = false;
-    double pulse_now_ = 0.0;
-    float hover_scale_ = 1.5f;
+    ObjectLighting lighting_;
     AttachmentPoseSource attach_pose_;  // R3 T6
     bool ghosts_enabled_ = true;        // R5
     std::map<objects::ObjectId, Ghost> ghosts_;  // R5, ordered by id

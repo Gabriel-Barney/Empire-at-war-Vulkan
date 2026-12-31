@@ -25,6 +25,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/sim/scenario.hpp"
+#include "alamo/sim/story_session.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/mod_environment.hpp"
 #include "alamo/game/open_game_data.hpp"  // ref4 t05
@@ -142,10 +143,6 @@ int economy_run(const MapRunOptions& opt, const std::string& data_dir) {
 int story_run(const MapRunOptions& opt, const std::string& data_dir, const std::string& story_out,
               const std::string& story_golden) {
     using namespace alamo;
-    if (!sim::SimHost::story_supported()) {
-        std::fprintf(stderr, "--story: this build has no engine/lua\n");
-        return 2;
-    }
     std::unique_ptr<FileProvider> files;
     std::string err;
     if (!data_dir.empty()) {

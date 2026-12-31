@@ -21,6 +21,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -66,12 +67,12 @@ struct OpportunityTargetEvent {
     int32_t hardpoint_type = -1;  // HardPointType of the hard point (5..10 for weapons)
 };
 
-// signal 0x1E (TACTICAL_COMBAT §3.1.1 "s78f t08 answers" 4): a unit's targeting state entered 4 (attacking)
-// for the first time. `unit` = the object the signal is raised on (a team member's: its container), `target` = its
-// formation attack target, else its current target. Object ids.
+// Range signals 0x1E (unit entered attack state) and 0x20 (hardpoint began primary fire).
+// The team representative reports on its container. The formation attack target takes precedence.
 struct AttackStateSignal {
     int32_t unit = -1;
     int32_t target = -1;
+    bool hardpoint = false;
 };
 
 // signal 0x18 (SKAI_T15_UNIT_DAMAGED §1): one applied damage instance, raised by Take_Damage 0x3a9e30 through
@@ -117,8 +118,7 @@ struct FrameEvents {
     // STRATEGIC_GAPS §5.3: opportunity-fire acquisitions. A task force holding the owner (or its team container) raises plan
     // event 17 Hardpoint_Opportunity_Target_Acquired (unit, target) when it subscribed that HardPointType.
     std::vector<OpportunityTargetEvent> opportunity;
-    // signal 0x1E. A task force holding the unit (TaskForceClass::Add_Force 0x5f9a90 subscribes every unit it
-    // takes; handler 0x5fe5d0 case 0x1E) raises plan event 12 Target_In_Range (unit, target) when the target is live.
+    // The holding task force raises event 12 Target_In_Range or 16 Hardpoint_Target_In_Range (unit, target).
     std::vector<AttackStateSignal> attack_states;
     // signal 0x18, in damage order. A land / space task force holding the unit (Add_Force 0x6e9240 / 0x6e4e30
     // subscribe) queues plan event 14 Unit_Damaged (unit, attacker, deliberate), at most one waiting per task force
@@ -129,10 +129,18 @@ struct FrameEvents {
     // scripts' object bridge (blocking GameObjectWrapper.Activate_Ability), finishes the task-force AbilityBlockStatus
     // counts and raises plan event 19 <TF>_Unit_Ability_Finished(tf, unit) for task-force members that are not dying.
     std::vector<int32_t> ability_finished;
+    struct AbilityAvailability {
+        int32_t unit;
+        std::string name;
+        bool cancelled;
+    };
+    std::vector<AbilityAvailability> ability_availability;
     // the signal 0x19 records of the tick just run, in the order they were sent.
     std::vector<ReinforcementsUnloaded> unloaded;
     // Land and skirmish builds completed in the tick just run, in completion order.
     std::vector<ProductionCompleted> produced;
+    // Signal 0x1f. A special weapon completed its recharge this frame.
+    std::vector<int32_t> weapons_online;
     // The lists by bit (TacticalAiHost::frame_events), in the order the world handles them.
     enum Kind : uint32_t {
         kOpportunity = 1u,
@@ -141,7 +149,9 @@ struct FrameEvents {
         kAbilityFinished = 8u,
         kUnloaded = 16u,
         kProduced = 32u,
-        kAll = 63u
+        kWeaponsOnline = 64u,
+        kAbilityAvailability = 128u,
+        kAll = 255u
     };
 };
 

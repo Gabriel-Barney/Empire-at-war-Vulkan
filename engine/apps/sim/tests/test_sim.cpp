@@ -21,6 +21,7 @@
 // `alamo_sim_tests --regen` rewrites the streams and goldens;
 // `--regen-story` only the story logs; `--story-only` runs pacing + the synthetic story test.
 #include <algorithm>
+#include <chrono>
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
@@ -48,18 +49,19 @@
 #include "alamo/objects/object_types.hpp"
 #include "alamo/sim/scenario.hpp"
 #include "alamo/sim/sim_anim.hpp"
+#include "alamo/sim/story_session.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/test/galaxy_setup_builder.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/objects/type_remap.hpp"
 #include "save_io.hpp"
-#ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/story_model.hpp"  // dialog_log (L1/S4 wave 1 test)
 #include "alamo/lua/presentation.hpp"  // the movie state of the Esc test
 #include "alamo/galactic/conflicts.hpp"  // BattleRequest (L1/S4 wave 2a test)
 #include "alamo/lua/script_remaining.hpp"  // GlobalValueStore (q6 object-script test)
-#endif
+#include "shared_sim_data.hpp"
 
 using namespace alamo;
 using namespace alamo::sim;
@@ -67,6 +69,7 @@ namespace fs = std::filesystem;
 namespace cmd = alamo::commands;
 
 using ::alamo::test::g_fail;
+namespace {
 static bool g_regen = false;
 
 using ::alamo::test::env_or_empty;
@@ -185,6 +188,28 @@ static void test_pacing() {
     CHECK(fs.pace(0xFFFFFFF0u) && !fs.pace(0x10u) && fs.pace(0x11u));  // timeGetTime wrap
     fs.set_stopped(true);
     CHECK(!fs.pace(0x1000u));
+
+    // Two 60 Hz refreshes can take just 32.8 ms. Keep ticking on every second refresh.
+    FrameSynchronizer live;
+    live.set_stopped(false);
+    const auto refresh = [&](uint32_t us) { return live.pace(PacingTime(std::chrono::microseconds(us))); };
+    CHECK(refresh(0));
+    CHECK(!refresh(16667));
+    CHECK(refresh(32800));
+    CHECK(!refresh(50000));
+    CHECK(refresh(66667));
+
+    // The 1 ms tolerance starts at 32,334 us, even across a millisecond boundary.
+    live.reset();
+    CHECK(refresh(500));
+    CHECK(!refresh(32833));
+    CHECK(refresh(32834));
+    CHECK(refresh(200000));
+    CHECK(!refresh(216667));  // no catch-up after a stall
+    live.set_fast(true);
+    CHECK(refresh(216667));
+    CHECK(!refresh(223999));
+    CHECK(refresh(224000));  // fast still uses the retail 8 ms gate
 }
 
 // ---------------------------------------------------------------------------------- synthetic world
@@ -957,7 +982,6 @@ static void test_save_session(const World& w) {
     const CrcDivergence tdv = first_divergence(log_e, tl->host->crc_log());
     if (tdv.diverged) std::printf("  tactical save test: %s\n", tdv.message.c_str());
     CHECK(!tdv.diverged);
-#ifdef ALAMO_SIM_HAVE_ANIM
     {  // #956: with the animation service attached (its "anim" chunk holds one section per mode, the battle's included),
        // the battle save still loads: pass 1 leaves "anim" to pass 2. Before, pass 1 refused it, so every battle save of
        // alamo_game failed to load ("chunks failed to read: anim").
@@ -980,7 +1004,6 @@ static void test_save_session(const World& w) {
         CHECK(loaded && al->host->modes().depth() == 2 && ag->rebuilds == 1 && al->host->frame() == asave.tick);
         CHECK(std::find(arep.loaded.begin(), arep.loaded.end(), "anim") != arep.loaded.end());
     }
-#endif
     // Without a participant that rebuilds: the load stops after pass 1 with a named reason.
     auto g2 = build(11);
     CHECK(!g2->host->load(tsave, &err, &rep) && !rep.descriptor_error.empty());
@@ -1123,7 +1146,6 @@ static void check_text_golden(const std::string& name, const std::string& text) 
     std::printf("  wrote %s\n", path.c_str());
 }
 
-#ifdef ALAMO_SIM_HAVE_STORY
 namespace story_test {
 using namespace alamo::galactic;
 enum : uint32_t { tPA, tPB, tPC, tPD, tSB1, tCorvette, tInfantry, tBarracks, tFighters, tCount };
@@ -1733,7 +1755,6 @@ static void test_scoring_service(const World& w) {
         s.host->run_fast(40);
         CHECK(s.log() == "S:Galactic:Scoring_Campaign;" && s.host->scoring_services() == 0 && s.host->scoring_vm() != nullptr);
     }
-#if defined(ALAMO_LUA_PLAYERS)
     {  // no story session - the scoring VM has a player world of its own over the campaign's players (before,
        // Find_Player gave nil there and the first event call released the script).
         Session s = start("Scoring_Players");
@@ -1766,7 +1787,6 @@ static void test_scoring_service(const World& w) {
         CHECK(s.log().find("S:Galactic:Scoring_Campaign:true;") != std::string::npos);
         CHECK(s.host->end_game_mode());
     }
-#endif
     {  // GameRandom.Free_Random (ranged) draws from the free stream: the synced RNG and the frame CRCs are unchanged.
         Session a = start("Scoring_Free");
         Session b = start("Scoring_Plain");
@@ -2181,6 +2201,108 @@ static void test_story_handle_esc(const World& w) {
     CHECK(story.lua_messages().empty());
     std::printf("  story handle esc: 2 plots called, After_A at frame %" PRIu64 " (Esc after frame %" PRIu64 ")\n", after,
                 esc_frame);
+    remove_all_long(root, ec);
+}
+
+// #2269: StorySession bounds triggers_ (<= 4096), log_ (<= 8192), lines_ (<= 8192), and lua_messages_ (<= 4096)
+// while trigger_total() and hash() remain consistent across save/load.
+static void test_story_bounded_logs(const World& w) {
+    const fs::path root = fs::temp_directory_path() / "alamo_sim_story_bounded_logs";
+    std::error_code ec;
+    remove_all_long(root, ec);
+    write_file(root / "Data/XML/Story_Plots_Bounded.xml",
+               "<Story_Mode_Plots><Active_Plot>Story_Bounded.xml</Active_Plot></Story_Mode_Plots>\n");
+    write_file(root / "Data/XML/Story_Bounded.xml",
+               "<Story>\n"
+               " <Event Name=\"Ping_A\"><Event_Type>STORY_GENERIC</Event_Type><Event_Param1>PING</Event_Param1>"
+               "<Perpetual>True</Perpetual><Reward_Type>LOCK_UNIT</Reward_Type>"
+               "<Reward_Param1>No_Such_Unit</Reward_Param1></Event>\n"
+               " <Event Name=\"Ping_B\"><Event_Type>STORY_GENERIC</Event_Type><Event_Param1>PING</Event_Param1>"
+               "<Perpetual>True</Perpetual></Event>\n"
+               "</Story>\n");
+    DirectoryProvider files(path_to_utf8(root));
+    const GalacticRules r = rules();
+    const GalacticSetup s = setup();
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    SimConfig cfg;
+    cfg.seed = 7;
+    cfg.story_crc = true;
+    SimHost host(w.types, js, cfg);
+    CHECK(host.start_galactic(r, s) != nullptr);
+    StoryStart st;
+    st.files = &files;
+    st.plot_sets = {{pEmpire, "Story_Plots_Bounded.xml"}};
+    std::vector<std::string> diag;
+    CHECK(host.start_story(st, &diag) && host.story());
+    if (!host.story()) return;
+    StorySession& story = *host.story();
+
+    const uint32_t base_triggers = story.trigger_total();
+    const uint64_t base_lua = story.lua_messages_dropped() + story.lua_messages().size();
+    constexpr uint32_t kPings = 4500u;
+    for (uint32_t i = 0; i < kPings; ++i) story.notify_ui({StoryUiEvent::Generic, pEmpire, 0, "PING"});
+    host.tick_once();
+
+    auto count_log_lines = [](const std::string& text) -> size_t {
+        size_t lines = 0;
+        size_t pos = 0;
+        while (pos < text.size()) {
+            const size_t nl = text.find('\n', pos);
+            const size_t end = nl == std::string::npos ? text.size() : nl;
+            if (end > pos && text[pos] != '#') ++lines;
+            pos = nl == std::string::npos ? text.size() : nl + 1;
+        }
+        return lines;
+    };
+    auto story_hash = [](const StorySession& ss) -> uint64_t {
+        StateHasher h;
+        ss.hash(h);
+        return h.digest();
+    };
+
+    CHECK(story.triggers().size() <= 4096u && !story.triggers().empty());
+    CHECK(story.triggers_dropped() > 0u);
+    CHECK(story.trigger_total() == base_triggers + kPings);
+    CHECK(story.log().size() <= 8192u && !story.log().empty());
+    const size_t line_count = count_log_lines(story.log_text());
+    CHECK(line_count <= 8192u && line_count > 0u);
+    CHECK(story.lua_messages().size() <= 4096u && !story.lua_messages().empty());
+    CHECK(story.lua_messages_dropped() > 0u);
+    CHECK(story.lua_messages_dropped() + story.lua_messages().size() == base_lua + kPings);
+    CHECK(story.model(0).fired().size() <= 4096u && story.model(0).fired_dropped() > 0u);
+
+    const uint64_t digest_before = story_hash(story);
+    ByteWriter ws;
+    story.write(ws);
+
+    // Load into a fresh StorySession on an identically positioned SimHost and verify state + continuation.
+    SimHost host2(w.types, js, cfg);
+    CHECK(host2.start_galactic(r, s) != nullptr);
+    CHECK(host2.start_story(st, &diag) && host2.story());
+    if (!host2.story()) return;
+    host2.tick_once();  // align galactic/host frame before restoring the saved StorySession
+    StorySession& loaded = *host2.story();
+    ByteReader rs(ws.bytes());
+    CHECK(loaded.read(rs) && rs.done());
+    CHECK(loaded.trigger_total() == story.trigger_total());
+    CHECK(loaded.triggers_dropped() == story.triggers_dropped());
+    CHECK(loaded.triggers().size() == story.triggers().size());
+    CHECK(loaded.log().size() == story.log().size());
+    CHECK(loaded.lua_messages().size() == story.lua_messages().size());
+    CHECK(loaded.lua_messages_dropped() == story.lua_messages_dropped());
+    CHECK(loaded.log_text() == story.log_text());
+    CHECK(story_hash(loaded) == digest_before);
+    ByteWriter ws2;
+    loaded.write(ws2);
+    CHECK(ws2.bytes() == ws.bytes());
+
+    // Continue both sessions with one more trigger and verify identical progression.
+    story.notify_ui({StoryUiEvent::Generic, pEmpire, 0, "PING"});
+    loaded.notify_ui({StoryUiEvent::Generic, pEmpire, 0, "PING"});
+    host.tick_once();
+    host2.tick_once();
+    CHECK(loaded.trigger_total() == story.trigger_total() && loaded.trigger_total() == base_triggers + kPings + 1u);
+    CHECK(story_hash(loaded) == story_hash(story));
     remove_all_long(root, ec);
 }
 
@@ -3749,8 +3871,8 @@ static Result run(const objects::GameObjectTypes& types, const FileProvider& fil
         log::set_sink([&warnings](log::Level lv, std::string_view channel, std::string_view message) {
             if (lv == log::Level::Warn && channel == "save") warnings.emplace_back(message);
         });
-        bool refused = ws.bytes().size() > 4 && ws.bytes()[0] == 11 && wl.bytes().size() > 4 && wl.bytes()[0] == 4;
-        for (uint8_t v = 1; v < 11; ++v) {
+        bool refused = ws.bytes().size() > 4 && ws.bytes()[0] == 13 && wl.bytes().size() > 4 && wl.bytes()[0] == 4;
+        for (uint8_t v = 1; v < 13; ++v) {
             std::vector<uint8_t> older = ws.bytes();
             older[0] = v;
             ByteReader ro(older);
@@ -3769,9 +3891,9 @@ static Result run(const objects::GameObjectTypes& types, const FileProvider& fil
                    warnings[i].find(saved) != std::string::npos && warnings[i].find(reads) != std::string::npos;
         };
         ByteReader rs(ws.bytes()), rl(wl.bytes());  // the current bytes still read
-        out.old_versions_refused = refused && warnings.size() == 13 &&
-                                   names(9, "story (StorySession)", "save version 10", "reads only version 11") &&
-                                   names(12, "story.lua (StorySession scripts)", "save version 3", "reads only version 4") &&
+        out.old_versions_refused = refused && warnings.size() == 15 &&
+                                   names(11, "story (StorySession)", "save version 12", "reads only version 13") &&
+                                   names(14, "story.lua (StorySession scripts)", "save version 3", "reads only version 4") &&
                                    story.read(rs) && story.read_scripts(rl);
     }
     return out;
@@ -4127,11 +4249,9 @@ static void test_story_wave2a() {
 
 // Real FoC campaign opening: Full_Story_Campaign_Underworld (Story_Plots_Campaign_Underworld.XML +
 // Story_Campaign_Underworld.lua), 900 ticks hands-off.
-static void test_story_real(const FileProvider& files, const objects::GameObjectTypes& types) {
-    data::GameDatabase gdb;
-    galactic::GalacticRules rules;
+static void test_story_real(const FileProvider& files, const data::GameDatabase& gdb,
+                            const objects::GameObjectTypes& types, const galactic::GalacticRules& rules) {
     std::vector<std::string> diag;
-    CHECK(gdb.load(files, {}, &diag) && galactic::load_galactic_rules(files, gdb, types, rules, &diag));
     const char* name = "Full_Story_Campaign_Underworld";
     const data::CampaignDef* camp = nullptr;
     for (const auto& c : gdb.campaigns())
@@ -4172,7 +4292,6 @@ static void test_story_real(const FileProvider& files, const objects::GameObject
     CHECK(!la.empty() && la == lb && !first_divergence(ca, cb).diverged);
     check_text_golden("story_underworld_golden.txt", la);
 }
-#endif
 
 // -------------------------------------------------------------------------------------- real data
 static void test_real_data() {
@@ -4181,24 +4300,18 @@ static void test_real_data() {
         std::printf("real data: ALAMO_FOC_DATA not set, skipped\n");
         return;
     }
-    vfs::VfsConfig cfg;
-    cfg.foc_root = root;
+    const alamo::sim::testing::SharedSimFocData* shared = alamo::sim::testing::shared_sim_foc_data();
+    if (!shared) return;
+    const vfs::Vfs* files = shared->files;
+    const data::GameDatabase& gdb = shared->db;
+    const objects::GameObjectTypes& types = shared->types;
+    const galactic::GalacticRules& rules = shared->rules;
     std::string err;
-    auto files = vfs::Vfs::create(cfg, &err);
-    CHECK(files != nullptr);
-    if (!files) return;
-    objects::ObjectTypeDatabase db;
-    CHECK(db.load(*files));
-    objects::GameObjectTypes types;
-    CHECK(types.build(db, files.get()));
     const TypeCrcIndex index(types);
     // S3: a FoC galactic campaign with the real economy as the galactic mode tick, then a space battle
     // pushed over it (the galaxy freezes), popped again.
     {
-        data::GameDatabase gdb;
-        galactic::GalacticRules rules;
         std::vector<std::string> diag;
-        CHECK(gdb.load(*files, {}, &diag) && galactic::load_galactic_rules(*files, gdb, types, rules, &diag));
         const galactic::GalacticSetup setup =
             galactic::build_campaign_setup(gdb, rules, "Sandbox_Heart_Of_The_Maw_Underworld", {}, &diag);
         auto run = [&](int32_t workers, bool battle) {
@@ -4238,9 +4351,7 @@ static void test_real_data() {
             CHECK(g.save(golden, &gerr));
         }
     }
-#ifdef ALAMO_SIM_HAVE_STORY
-    test_story_real(*files, types);
-#endif
+    test_story_real(*files, gdb, types, rules);
     for (const char* name : {"_SPACE_PLANET_CORELLIA_PIRACY", "_LAND_PLANET_BYSS_KIDNAPPING"}) {
         terrain::MapData map;
         const bool map_loaded = terrain::load_map(*files, name, map, &err);
@@ -4289,9 +4400,15 @@ static void test_real_data() {
     }
 }
 
-int main(int argc, char** argv) {
-    test_save_io_type_fields();  // #144
+}  // namespace
+
+ALAMO_TEST_MAIN_ARGS("alamo_sim_tests") {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    const log::Level prev_log_level = log::min_level();
+    struct RestoreLogLevel {
+        log::Level level;
+        ~RestoreLogLevel() { log::set_min_level(level); }
+    } restore_log{prev_log_level};
     log::set_min_level(log::Level::Error);
     for (int i = 1; i < argc; ++i)
         if (std::strcmp(argv[i], "--regen") == 0) g_regen = g_regen_story = true;
@@ -4304,45 +4421,47 @@ int main(int argc, char** argv) {
         std::printf("%s: --regen / --write-golden needs --golden-out DIR (wr1 t07: no stored goldens in the source tree)\n", "alamo_sim_tests");
         return 2;
     }
-    test_pacing();
-    const auto world = make_world();
-#ifdef ALAMO_SIM_HAVE_STORY
-    test_story_synthetic(*world);
-    test_story_rewards_oi(*world);  // OI lua
-    test_story_t9_clock(*world);    // host follow-up: T9 time argument
-    test_story_load_pass(*world);   // load-time STORY_TECH_LEVEL pass, ELAPSED 0 at tick 2
-    test_story_load_construct(*world);  // starting-force / spawn CONSTRUCT and the load-time event stream
-    test_story_wave1();
-    test_story_wave2a();
-    story_test::test_many_players(*world);  // Q6
-    story_test::test_scoring_script(*world);  // q6 t06
-    story_test::test_scoring_service(*world);  // q6 t09
-    story_test::test_story_service_gate_51(*world);  // #51 t05
-    story_test::test_scoring_story(*world);    // q6 t09
-    story_test::test_scoring_deaths(*world);   // storyb t14
-    story_test::test_story_handle_esc(*world);  // bkc1 t01
-    story_test::test_story_esc_after_movie(*world);  // tst2 t02
-    story_test::test_story_dialog_text_lookup(*world);  // TR missions: Add_Dialog_Text through the host's text table
-    story_test::test_q6_story_chain(*world);   // q6: load-time resume, Perpetual ELAPSED, SWITCH_CONTROL hook
-    object_script_test::test_object_scripts();  // q6: game-object Lua scripts
-#else
-    std::printf("story: built without engine/lua, skipped\n");
-#endif
-    if (g_story_only) {
-        std::printf(g_fail ? "alamo_sim_tests: %d failure(s)\n" : "alamo_sim_tests: OK (story only)\n", g_fail);
-        return g_fail ? 1 : 0;
+    if (::alamo::test::run_synthetic_part()) {
+        test_save_io_type_fields();  // #144
+        test_pacing();
+        const auto world = make_world();
+        test_story_synthetic(*world);
+        test_story_rewards_oi(*world);  // OI lua
+        test_story_t9_clock(*world);    // host follow-up: T9 time argument
+        test_story_load_pass(*world);   // load-time STORY_TECH_LEVEL pass, ELAPSED 0 at tick 2
+        test_story_load_construct(*world);  // starting-force / spawn CONSTRUCT and the load-time event stream
+        test_story_wave1();
+        test_story_wave2a();
+        story_test::test_many_players(*world);  // Q6
+        story_test::test_scoring_script(*world);  // q6 t06
+        story_test::test_scoring_service(*world);  // q6 t09
+        story_test::test_story_service_gate_51(*world);  // #51 t05
+        story_test::test_scoring_story(*world);    // q6 t09
+        story_test::test_scoring_deaths(*world);   // storyb t14
+        story_test::test_story_handle_esc(*world);  // bkc1 t01
+        story_test::test_story_esc_after_movie(*world);  // tst2 t02
+        story_test::test_story_dialog_text_lookup(*world);  // TR missions: Add_Dialog_Text through the host's text table
+        story_test::test_q6_story_chain(*world);   // q6: load-time resume, Perpetual ELAPSED, SWITCH_CONTROL hook
+        story_test::test_story_bounded_logs(*world);  // #2269
+        object_script_test::test_object_scripts();  // q6: game-object Lua scripts
+        if (g_story_only) {
+            std::printf(g_fail ? "alamo_sim_tests: %d failure(s)\n" : "alamo_sim_tests: OK (story only)\n", g_fail);
+            return g_fail ? 1 : 0;
+        }
+        test_realtime_polls(*world);
+        test_mode_stack(*world);
+        test_tick_order(*world);
+        test_crc_cadence(*world);
+        test_commands(*world);
+        test_select_all();  // bkc1 t04
+        test_realtime_equals_fast(*world);
+        test_save_session(*world);  // N1
+        test_fingerprint_next_level_base();  // #121
+        determinism(world->types, make_synthetic_map(), "synthetic", 600);
     }
-    test_realtime_polls(*world);
-    test_mode_stack(*world);
-    test_tick_order(*world);
-    test_crc_cadence(*world);
-    test_commands(*world);
-    test_select_all();  // bkc1 t04
-    test_realtime_equals_fast(*world);
-    test_save_session(*world);  // N1
-    test_fingerprint_next_level_base();  // #121
-    determinism(world->types, make_synthetic_map(), "synthetic", 600);
-    test_real_data();
+    if (::alamo::test::run_retail_part()) {
+        test_real_data();
+    }
     std::printf(g_fail ? "alamo_sim_tests: %d failure(s)\n" : "alamo_sim_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;
 }

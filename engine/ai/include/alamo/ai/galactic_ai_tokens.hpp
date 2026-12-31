@@ -35,6 +35,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <shared_mutex>
 #include <unordered_map>
@@ -47,6 +48,7 @@
 
 #include "alamo/ai/galactic_perception.hpp"
 #include "alamo/ai/perception_equations.hpp"
+#include "alamo/ai/story_perception.hpp"
 #include "alamo/ai/pp_marshallers.hpp"  // PpContrastEntry and the shared contrast arithmetic
 #include "alamo/core/galaxy.hpp"
 #include "alamo/core/parallel.hpp"
@@ -101,7 +103,7 @@ struct GalacticAiTypeInfo {
     // STRATEGIC_GAPS §1.1 / §1.2 / §1.5 [H]:
     bool squadron_member = false;  // flag +0x29: listed in some type's Squadron_Units (0x377500)
     bool company_member = false;   // flag +0x2A: listed in some type's Company_Units
-    bool dummy_base = false;       // behaviour 0x5C DUMMY_STAR_BASE or 0x5B DUMMY_GROUND_BASE (generic base-level type)
+    uint8_t dummy_base = 0;        // behaviour 0x5C DUMMY_STAR_BASE or 0x5B DUMMY_GROUND_BASE (generic base-level type)
     bool super_category = false;   // CategoryMask contains "Super" (0x375270: never MagicPlan-spawned)
     // A non-empty Space_Model_Name (+0x200, after variant inheritance): the type has a space model (0x3729f0(T, 2) is
     // type +0x2a8, loaded from that name; [port] a non-empty name counts as a loaded model). A named hero with one is never
@@ -282,6 +284,12 @@ public:
         // name the definitions lack or a player without a galactic AI.
         std::function<bool(int32_t player, std::string_view category, int32_t& out)> active_goals;
         bool story_campaign = false;                          // Game.IsStoryCampaign
+        // Only the sim thread calls the host. Worker-side leaf evaluation reads this frame's snapshot.
+        std::function<StoryPerception(uint32_t)> story_perception;
+        StoryPerception story;
+        void refresh_story(uint32_t frame) {
+            story = story_perception ? story_perception(frame) : StoryPerception::at(frame);
+        }
         // #244 Hints.X (HintPerceptualEvaluator 0x6dee80): false = `player`'s faction has no markup file, so the planet
         // evaluator 0x65f7b0 never registered Hints and the token fails [M]. Else true, with `out` = the value the file
         // gives `hint` (upper-cased) at `planet`, left at the Galactic_Hints default when it gives none. Null = defaults.
@@ -314,6 +322,7 @@ public:
         std::function<int32_t(std::string_view name)> goal_category;
     };
     GalacticSimTokenResolver(const galactic::GalacticSim& sim, std::span<const GalacticAiTypeInfo> types, Hooks hooks);
+    ~GalacticSimTokenResolver() override;
 
     // Once per frame before evaluating: event stamps (signals 0x12 / 0x14 / 0x1A, corruption), neighbour lists.
     // `logic_frame` = the global logic frame (FrameSynchronizer +0, the host frame; it keeps counting while a battle
@@ -322,13 +331,11 @@ public:
     void refresh(int32_t frame, int64_t logic_frame = -1, const ParallelFor& pf = serial_for);
     void set_hooks(Hooks hooks) {
         hooks_ = std::move(hooks);
+        hooks_.refresh_story(static_cast<uint32_t>(logic_frame_));
         ++epoch_;
     }
     // The loaded GameObjectCategoryType enum for Parameter_Category masks and the Capital default (null = vanilla table).
-    void set_category_enum(const objects::EnumConverter* categories) {
-        categories_ = categories;
-        ++epoch_;
-    }
+    void set_category_enum(const objects::EnumConverter* categories);
     void clear_cache();
     // #635: while one lives, this thread's leaf-cache hits are not counted (cache_hits): the batched goal values, whose
     // hit pattern depends on the fan-out. The cache contents are what the serial evaluation leaves.
@@ -444,8 +451,8 @@ public:
     // a memo kept elsewhere under the same guard is stale when it differs from the number it was filled at (several
     // callers sync, so only one of them sees the change itself). Serial sim-thread callers only.
     uint64_t sync_function_memo() const;
-    // the number of a leaf parameter key: equal for equal keys, in this process (0 = the empty key); the leaf index's part
-    static uint32_t params_id(const std::string& key);
+    // the number of a leaf parameter key: equal for equal keys, in this resolver (0 = the empty key); the leaf index's part
+    uint32_t params_id(std::string_view key) const;
     bool implements(Root root, std::span<const TokenId> path, const TokenTable& tokens) const override;
     // mcx0 t05 (docs/MODS.md "AI token coverage"): the token path registry. path_registered: the root-relative, upper-case
     // path ("ENEMYFORCE.SPACETOTAL", "HOMEPLANET.TYPE.TOKEN") is one a handler evaluates on that root; implements() and
@@ -822,11 +829,19 @@ private:
         std::shared_mutex mu;
         LeafIndexMap map;
     };
+    struct ParamMemo;
+    uint64_t direct_param_set_id() const noexcept;
     struct LeafStore {
+        LeafStore();
+        ~LeafStore();
+        LeafStore(const LeafStore&) = delete;
+        LeafStore& operator=(const LeafStore&) = delete;
         std::array<CacheShard, kCacheShards> shards;
         std::array<IndexShard, kCacheShards> index;
         uint32_t serial_depth = 0;
         uint32_t parallel_depth = 0;
+        std::vector<std::pair<const CacheKey*, Entry*>> prepare_dirty;
+        std::unique_ptr<ParamMemo> param_memo;
         bool locking_needed() const noexcept { return parallel_depth != 0 || serial_depth == 0; }
     };
     mutable LeafStore cache_;

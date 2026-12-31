@@ -6,8 +6,11 @@
 #include <string_view>
 #include <vector>
 
-#include "alamo/galactic/campaign.hpp"
 #include "alamo/render/galactic/galactic_view.hpp"
+
+namespace alamo::galactic {
+class GalacticSim;
+}
 
 namespace alamo::render {
 

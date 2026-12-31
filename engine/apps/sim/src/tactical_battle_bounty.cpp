@@ -2,7 +2,6 @@
 // called from process_death; no synced draws; credits go through the host's credit hooks.
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <span>
 #include <string>
 #include <string_view>
@@ -11,46 +10,30 @@
 #include "alamo/core/ascii.hpp"
 #include "alamo/galactic/bounty.hpp"
 #include "alamo/galactic/campaign.hpp"
+#include "alamo/objects/ability_element.hpp"
 #include "alamo/objects/game_object_types.hpp"
-#include "alamo/objects/type_fields.hpp"
 #include "tactical_battle_common.hpp"
 
 namespace alamo::sim {
 
-namespace {
-
-float to_f(std::string_view v) { return static_cast<float>(std::atof(std::string(ascii_trim(v)).c_str())); }
-
-}  // namespace
-
 std::vector<BountyOnFactionDef> parse_bounty_on_faction(const objects::GameObjectTypes& types, uint32_t type) {
     std::vector<BountyOnFactionDef> out;
     if (type >= types.size()) return out;
-    const objects::ObjectTypeDatabase& raw = types.raw();
-    const objects::FieldColumns& fc = raw.fields();
     for (const objects::FieldIndex f : types.sub_objects(static_cast<objects::TypeIndex>(type), objects::tags::Abilities)) {
-        if (!ascii_iequals(raw.tag_name(f), "Bounty_On_Faction_Ability")) continue;
+        const objects::AbilityElement e(types.raw(), f, objects::AbilityValues::Every);
+        if (!ascii_iequals(e.tag(), "Bounty_On_Faction_Ability")) continue;
         BountyOnFactionDef d;
-        for (objects::FieldIndex c = f + 1; c < fc.size() && fc.depth[c] > fc.depth[f]; ++c) {
-            if (fc.parent[c] != f) continue;
-            const std::string_view k = raw.tag_name(c);
-            if (ascii_iequals(k, "Bounty_Percentage_Amount")) {
-                d.percentage = to_f(fc.text[c]);
-            } else if (ascii_iequals(k, "Stacking_Category")) {
-                d.category = static_cast<int32_t>(std::atoi(std::string(ascii_trim(fc.text[c])).c_str()));
-            } else if (ascii_iequals(k, "Apply_To_All_Allies")) {
-                d.all_allies = objects::parse_type_bool(ascii_trim(fc.text[c]));
-            } else if (ascii_iequals(k, "Target_Faction_Names")) {
-                std::string_view rest = fc.text[c];
-                while (!rest.empty()) {
-                    const size_t comma = rest.find(',');
-                    const std::string_view name = ascii_trim(rest.substr(0, comma));
-                    if (!name.empty()) d.factions.push_back(ascii_lower(name));
-                    if (comma == std::string_view::npos) break;
-                    rest.remove_prefix(comma + 1);
-                }
+        d.percentage = e.float_or("Bounty_Percentage_Amount", 0.0f);
+        d.category = e.int_or("Stacking_Category", 0);
+        d.all_allies = e.bool_or("Apply_To_All_Allies", false);
+        for (std::string_view rest : e.texts("Target_Faction_Names"))  // split at commas only
+            while (!rest.empty()) {
+                const size_t comma = rest.find(',');
+                const std::string_view name = ascii_trim(rest.substr(0, comma));
+                if (!name.empty()) d.factions.push_back(ascii_lower(name));
+                if (comma == std::string_view::npos) break;
+                rest.remove_prefix(comma + 1);
             }
-        }
         out.push_back(std::move(d));
     }
     return out;

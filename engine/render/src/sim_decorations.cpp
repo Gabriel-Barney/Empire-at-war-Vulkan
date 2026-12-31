@@ -169,7 +169,7 @@ void SimDecorations::update(const InterpolatedFrame& frame) {
     for (auto it = gens_.begin(); it != gens_.end();) it = it->second.seen != generation_ ? gens_.erase(it) : std::next(it);
     stats_.generators = static_cast<uint32_t>(gens_.size());
     // ---- foot plants (this tick's events): decal + one-shot puff at the foot
-    for (const SnapshotFootPlant& f : frame.foot_plants) {
+    for (const SnapshotFootPlant& f : frame.events().foot_plants) {
         ++stats_.foot_plants;
         const auto it = std::lower_bound(frame.objects.begin(), frame.objects.end(), f.id,
                                          [](const SnapshotObject& o, objects::ObjectId v) { return o.id < v; });

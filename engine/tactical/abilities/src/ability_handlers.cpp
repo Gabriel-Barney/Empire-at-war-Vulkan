@@ -3,196 +3,26 @@
 
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/tactical/abilities/x86_int.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
-#include "alamo/tactical/category_reduce.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
+#include "class_rules.hpp"
 
 namespace alamo::tactical::abilities {
 
 using combat::CombatSystem;
-using combat::ModList;
 
-// ================================================================================================
-// event-driven classes (TACTICAL_COMBAT §4.3 / §5.4, TACTICAL_GAPS §2.3.11, §7.3, §7.4)
-// ================================================================================================
-
-bool AbilitySystem::aura_target(const Obj& src, uint32_t di, const Obj& t) const {
-    // CombatBonusAbilityClass accept vf +0x28 (0x6f4bf0, TACTICAL_COMBAT §5.4.3 item 4), in order. s78n t04:
-    // Enhance_Defense no longer comes here (its accept is the constant-false stub; §5.4.4 item 3c, enhance_defense_apply).
-    const SpecialAbilityDesc& s = data_->specials[di];
-    if (s.cls != SpecialClass::CombatBonus) return false;
-    if (!t.combat_unit || t.dead || !alive_unit(t.id)) return false;
-    // 1. the target filter 0x48e290 always runs (§5.4.1: types, then categories - an empty mask rejects, then excluded
-    //    types); with no filter tags the aura affects no unit.
-    if (!target_filter(s, t.id)) return false;
-    // 2. owner: with Specific_Faction resolved (+0x1c0, s78n t04, §5.4.4 item 3a) the target owner's faction (player
-    //    +0x68) must equal it and the ally test is skipped [port: an owner without a known faction fails]; else the target
-    //    is allied with the source's owner (0x39a230: relation == 0, own player included; a neutral player is not
-    //    allied). Apply_To_All_Allies is not read here.
-    const int32_t sf = di < specific_faction_.size() ? specific_faction_[di] : -1;
-    if (sf >= 0) {
-        if (!host_.player_faction || host_.player_faction(t.owner) != sf) return false;
-    } else if (!friendly(src.owner, t.owner)) {
-        return false;
-    }
-    // 3. the target's type is neither the source type's Unique_Ground_Unit (+0x1b60) nor Unique_Space_Unit (+0x1b50).
-    const AbilityObjectDesc& sd = data_->objects[src.desc];
-    const int32_t ot = combat_->data().units[combat_->desc_index(t.id)].object_type;
-    if (ot >= 0 && (ot == sd.unique_ground_type || ot == sd.unique_space_type)) return false;
-    // 4. (the targeting data pack is created on demand in the port)
-    return true;
-}
-
-void AbilitySystem::enhance_defense_apply(Obj& src, SpecialState& sp, uint32_t frame) {
-    // s78n t04 (TACTICAL_COMBAT §5.4.4 item 3c, EnhanceDefenseAbilityClass apply 0x6fa920, reached only from SAP init at
-    // the source's creation - apply_automatic): one permanent entry {Enhancement_Percentage, keyed by Stacking_Category,
-    // source = S} appended to list 0 (defense) of the player's tactical ModifierSet, for p = the owner (a neutral owner ->
-    // the battle's defender through AbilityHost::defense_player; -1 -> nothing), or with Apply_To_All_Allies for every
-    // player whose relation to p is 0 (p included, player order). Never removed: not at the source's death or removal,
-    // not by an abilities-disabled cancel (the apply registers no target), so `applied` stays 0 and `aura` marks the one
-    // insert of this source (a second apply adds nothing [port]). The reader is every list-0 read of the player's objects
-    // (Gather_Modifiers merges the player set; max-then-sum per category, the 0.75 cap of list 0), so the version bump of
-    // the player's set invalidates their cached reductions (CombatSystem::ensure_cache). The validate 0x6fb080 sets a
-    // negative Enhancement_Percentage to 0.
-    if (sp.aura || src.dead) return;
-    const SpecialAbilityDesc& s = data_->specials[sp.desc];
-    const int32_t p = host_.defense_player ? host_.defense_player(src.owner) : src.owner;
-    const auto np = static_cast<int32_t>(combat_->player_count());
-    if (p < 0 || p >= np) return;
-    sp.aura = 1;
-    const float v = std::max(s.bonus[static_cast<size_t>(ModList::Defense)], 0.0f);
-    const uint32_t crc = desc(src).name_crc;  // the CRC of S's type name (type +0x120)
-    for (int32_t i = 0; i < np; ++i) {
-        if (i != p && !(s.apply_to_all_allies && friendly(i, p))) continue;
-        combat_->insert_player_modifier(i, ModList::Defense, s.stacking_category, v, combat::kPermanent, crc, src.id);
-    }
-    event(AbilityEventKind::EffectOn, sp.trigger, src.id, kNoObject, frame);  // the presentation 0x48e4d0
-}
-
-void AbilitySystem::aura_give(const Obj& src, const SpecialAbilityDesc& s, ObjectId target) {
-    // CombatBonusAbilityClass::vf30 (0x6f42d0): one APPEND insert per non-zero field into the target object's set,
-    // stacking category = Stacking_Category, source = the ability's owner, permanent. Health: current += new max - old.
-    if (!combat_->modifiers_of(target)) return;
-    const float before = combat_->max_health(target);
-    bool health = false;
-    for (uint32_t l = 0; l < combat::kModListCount; ++l) {
-        const float v = s.bonus[l];
-        if (v == 0.0f) continue;
-        combat_->insert_unit_modifier(target, static_cast<ModList>(l), s.stacking_category, v, combat::kPermanent, s.name_crc,
-                                      src.id);
-        health = health || l == static_cast<uint32_t>(ModList::MaxHealth);
-    }
-    if (health) {
-        combat_->modifier(target, ModList::MaxHealth);  // refresh the cached reduction
-        const float after = combat_->max_health(target);
-        combat_->set_health(target, combat_->health(target) + (after - before));
-    }
-}
-
-void AbilitySystem::aura_on(Obj& src, SpecialState& sp, uint32_t frame) {
-    const SpecialAbilityDesc& s = data_->specials[sp.desc];
-    if (sp.aura || src.dead) return;
-    sp.aura = 1;
-    sp.applied = 1;
-    const auto np = static_cast<int32_t>(combat_->player_count());
-    switch (s.cls) {
-        case SpecialClass::CombatBonus:
-            // s78n t04 (§5.4.4 item 3b, Create_Object 0x29f810): the new source offers its aura to every existing object
-            // but itself, unless its type has Apply_Special_Ability_To_Self_On_Creation (+0xe8).
-            for (Obj& t : objs_)  // ascending id
-                if ((t.id != src.id || desc(src).apply_self_on_creation) && aura_target(src, sp.desc, t))
-                    aura_give(src, s, t.id);
-            break;
-        case SpecialClass::BattlefieldModifier:
-            // 0x6f10b0 (apply): cu8g t05 (CU8F_T04_T06_RE §3.3 [H]): Reverse_Application_Logic swaps apply and remove, for
-            // the float lists and the reveal list as for the Enable_* gate lists.
-            modifier_entries(src, sp.desc, s, !s.reverse_logic);
-            break;
-        case SpecialClass::BasePower:  // 0x6efaf0: every player allied to the source (owner included), keyed by it
-            // s78n t07 (TACTICAL_GAPS §7.3): allied = 0x39a2c0, relation 0 (`friendly`); a neutral player gets no power.
-            for (int32_t p = 0; p < np; ++p)
-                if (friendly(src.owner, p)) combat_->add_base_power(p, src.id);
-            break;
-        case SpecialClass::Weatherproof:  // 0x711720: false, permanent; all allies with Apply_To_All_Allies [M faction flag]
-            // s78n t07 (TACTICAL_GAPS §7.4): "allied to the owner" = relation 0 (`friendly`); [port] the faction +0x20a8
-            // flag [M] is not read.
-            for (int32_t p = 0; p < np; ++p)
-                if (p == src.owner || (s.apply_to_all_allies && friendly(src.owner, p)))
-                    source_entries_.push_back(SourceEntry{p, src.id, s.name_crc, 2});
-            break;
-        case SpecialClass::GarrisonUpgrade:  // apply 0x6ffc60, only in a skirmish (0x6ffdb0)
-            // The owner, or with Apply_To_All_Allies (+0x178) every player allied with it (0x2823e0, relation 0), index order.
-            if (cfg_.skirmish && host_.garrison_types)
-                for (int32_t p = 0; p < np; ++p)
-                    if (p == src.owner || (s.apply_to_all_allies && friendly(src.owner, p))) host_.garrison_types(p, s.garrison_types, true);
-            break;
-        case SpecialClass::RetreatPrevention:  // the interdict list of the enemy players [M]
-            for (int32_t p = 0; p < np; ++p)
-                if (enemy(src.owner, p)) source_entries_.push_back(SourceEntry{p, src.id, s.name_crc, 1});
-            break;
-        case SpecialClass::EnableAbility:  // 0x6f8fb0 [M]: the named special for the owner / all allies
-            // s78n t07 (TACTICAL_GAPS §2 table): [port] "allies" read as relation 0 (`friendly`) like the other per-player
-            // writers; 0x6f8fb0's own test is not traced [M].
-            for (int32_t p = 0; p < np; ++p)
-                if (p == src.owner || (s.apply_to_all_allies && friendly(src.owner, p))) set_special_enabled(p, s.ability_name_crc, true);
-            break;
-        default: break;
-    }
-    event(AbilityEventKind::EffectOn, sp.trigger, src.id, kNoObject, frame);
-}
-
-void AbilitySystem::aura_off(Obj& src, SpecialState& sp, uint32_t frame) {
-    if (!sp.aura) return;
-    const SpecialAbilityDesc& s = data_->specials[sp.desc];
-    sp.aura = 0;
-    sp.applied = 0;
-    const auto np = static_cast<int32_t>(combat_->player_count());
-    switch (s.cls) {
-        case SpecialClass::CombatBonus:  // Enhance_Defense's entries are never removed
-            for (Obj& t : objs_) {
-                if (!t.combat_unit || !combat_->has_unit(t.id)) continue;
-                if (combat_->remove_unit_modifiers(t.id, src.id, s.name_crc) == 0) continue;
-                combat_->modifier(t.id, ModList::MaxHealth);
-                const float mh = combat_->max_health(t.id);  // [M] health clamped to the new maximum
-                if (combat_->health(t.id) > mh) combat_->set_health(t.id, mh);
-            }
-            break;
-        case SpecialClass::BattlefieldModifier:
-            // 0x6f17d0 (remove); with Reverse_Application_Logic it pushes (§3.3).
-            modifier_entries(src, sp.desc, s, s.reverse_logic);
-            break;
-        case SpecialClass::BasePower:  // 0x6eff70
-            for (int32_t p = 0; p < np; ++p) combat_->remove_base_power(p, src.id);
-            break;
-        case SpecialClass::Weatherproof:
-        case SpecialClass::RetreatPrevention:
-            source_entries_.erase(std::remove_if(source_entries_.begin(), source_entries_.end(),
-                                                 [&](const SourceEntry& e) { return e.source == src.id && e.crc == s.name_crc; }),
-                                  source_entries_.end());
-            break;
-        case SpecialClass::EnableAbility:
-            for (int32_t p = 0; p < np; ++p)
-                if (p == src.owner || (s.apply_to_all_allies && friendly(src.owner, p))) set_special_enabled(p, s.ability_name_crc, false);
-            break;
-        case SpecialClass::GarrisonUpgrade:  // remove 0x6ffe30, the same players (allies as they are now)
-            if (cfg_.skirmish && host_.garrison_types)
-                for (int32_t p = 0; p < np; ++p)
-                    if (p == src.owner || (s.apply_to_all_allies && friendly(src.owner, p))) host_.garrison_types(p, s.garrison_types, false);
-            break;
-        default: break;
-    }
-    (void)frame;  // remove_special raises Ended
-}
-
-void AbilitySystem::auras_unit_added(Obj& n, uint32_t /*frame*/) {
-    // Apply-on-unit-add (vf18): every live aura source (ascending id) gives its bonus to the new unit when it matches.
+void AbilitySystem::unit_added(Obj& n, uint32_t frame) {
     if (!n.combat_unit) return;
-    for (const Obj& src : objs_) {
+    for (Obj& src : objs_) {
         if (src.dead || src.id == n.id) continue;
-        for (const SpecialState& sp : src.specials) {
-            if (!sp.aura) continue;
-            const SpecialAbilityDesc& s = data_->specials[sp.desc];
-            if (s.cls == SpecialClass::CombatBonus && aura_target(src, sp.desc, n)) aura_give(src, s, n.id);
+        for (SpecialState& sp : src.specials) {
+            const SpecialAbilityDesc& s = desc(sp);
+            const ClassRules* rules = class_rules(s.cls);
+            if (!sp.applied || !rules || !rules->unit_added) continue;
+            ClassCall c{*this, src, sp, s, frame};
+            rules->unit_added(c, n);
         }
     }
 }

@@ -161,6 +161,29 @@ void test_encyclopedia_fade_anchor() {
             CHECK(near(rim[0].max.x - body[1].max.x, 4.0f) && rim[0].color.r == 17 && rim[0].color.a == 255);
             CHECK(near(body[0].max.x - body[1].max.x, 0.5f) && body[1].color.a == 128);
         }
+        // #1841 (0x2eb890 [H]): the price ends Text_Offset further right; a unit without a population number starts at the left.
+        ComponentTable price = env.table;
+        const auto price_doc = data::XmlDocument::parse(std::string_view(R"(<CommandBarComponents>
+          <CommandBarComponent Name="encyclopedia_back"><Type>TextButton</Type><Size>340 14</Size><Base_Layer>9</Base_Layer></CommandBarComponent>
+          <CommandBarComponent Name="encyclopedia_cost_text"><Type>TextButton</Type><Text_Offset>82 0</Text_Offset>
+            <Right_Justified>True</Right_Justified></CommandBarComponent></CommandBarComponents>)"), "price.xml");
+        price.parse(price_doc.root());
+        EncyclopediaPanel wide;
+        wide.init(price, env.atlas, env.fonts);
+        wide.update(-1, 9, 0.0);
+        wide.update(-1, 9, 2.0);
+        const auto text_span = [&](int32_t population) {
+            EncyclopediaEntry of = e;
+            of.population = population;
+            HudDrawList out;
+            wide.build(out, cv, of, layout);
+            Vec2f span{1.0e9f, -1.0e9f};
+            for (const HudQuad& q : out.items(9, HudList::Text)) span = {std::min(span.x, q.min.x - at.x), std::max(span.y, q.max.x - at.x)};
+            return span;
+        };
+        const Vec2f bare = text_span(0);
+        CHECK(bare.x > 55.0f && bare.x < 60.0f && bare.y > 330.0f && bare.y <= 336.0f);
+        CHECK(std::fabs(text_span(3).x - 11.0f) < 5.0f);  // the population number
         // The cursor plays no part: the same frame twice is identical.
         HudDrawList dl2;
         enc.build(dl2, cv, e, layout);
@@ -466,7 +489,7 @@ void test_panels() {
         plain.header = U"The Accuser";
         plain.icon = "i_button_vader.tga";
         plain.unit_class = U"Class: Fleet Commander";
-        plain.description = U"Imperial fleet commander. Commands enhanced Star Destroyer with improved weaponry.";
+        plain.description = U"Imperial fleet commander.\nCommands enhanced\nStar Destroyer.";  // short lines: the test font's boxes are wide
         EncyclopediaEntry full = plain;
         full.population = 4;
         full.abilities = {"i_button_vader.tga", "i_button_vader.tga"};
@@ -612,6 +635,40 @@ void test_panels() {
     CHECK(heroes.active_shell() == env.table.find("evil_hero_frame") && heroes.hit_boxes().size() == 1);  // only evil00 exists
     env.click(heroes, "hero_slot_evil00", acts, Button::Left, 20.0);
     env.click(heroes, "hero_slot_evil00", acts, Button::Left, 20.1);
+    // #2282: the frame's width follows the count, and the glow lies behind the portrait it belongs to.
+    CHECK(heroes.frame_alt() == 1);
+    {
+        const auto additive = [&] {
+            std::vector<std::pair<uint32_t, HudQuad>> out;
+            for (uint32_t layer = 0; layer < kHudLayers; ++layer)
+                for (const HudQuad& q : heroes.draw_list().items(layer, HudList::Additive)) out.emplace_back(layer, q);
+            return out;
+        };
+        HudQuad ring;
+        ring.min = {-30.0f, -30.0f};
+        ring.max = {30.0f, 30.0f};
+        hf.glow = {&ring, 1};
+        heroes.build(hf);
+        CHECK(additive().empty());
+        hs[0].glow = true;
+        heroes.build(hf);
+        const auto glow = additive();
+        const auto slot = static_cast<uint32_t>(env.table.find("hero_slot_evil00"));
+        const ComponentPlacement& p = heroes.layout().placement(slot);
+        CHECK(glow.size() == 1 && glow[0].first + 1 == layer_of(env.table[slot], p) && glow[0].second.min.x == p.center.x - 30.0f &&
+              glow[0].second.max.y == p.center.y + 30.0f);
+        hf.heroes = std::span(hs, 1);
+        heroes.build(hf);
+        CHECK(heroes.frame_alt() == 0);
+        const std::vector<HeroEntry> many(9);
+        hf.heroes = many;
+        heroes.build(hf);
+        CHECK(heroes.frame_alt() == 5);
+        hs[0].glow = false;
+        hf.heroes = hs;
+        hf.glow = {};
+        heroes.build(hf);
+    }
     CHECK(acts.empty() && heroes.hover_hero() == 0);  // Â§2.1: enemy slots have no callbacks
     hf.open = false;
     heroes.build(hf);
@@ -870,7 +927,12 @@ END
         CHECK(popup.gui.list_row_point(*dialog, list, 0, first) && popup.gui.list_row_point(*dialog, list, 3, last));
         CHECK(first.x < last.x && first.y > last.y);
         acts.clear();
-        prompt.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Cancel, dlg::kNeutralizeHero, "", 0)}, acts);
+        const std::vector<GuiEvent> escape{event(GuiEvent::Kind::Cancel, dlg::kNeutralizeHero, "", 0)};
+        FrontEnd front;  // the host shows it every event first (#2272)
+        front.init(popup.gui, {}, {});
+        std::vector<MenuAction> menu;
+        front.update(escape, InputFrame{}, menu);
+        prompt.update(escape, acts);
         const auto cancel = event(GuiEvent::Kind::Clicked, dlg::kNeutralizeHero, "IDC_NEUTRALIZE_HERO_CANCEL_BUTTON", 0);
         prompt.update(std::vector<GuiEvent>{cancel}, acts);
         CHECK(acts.empty() && prompt.neutralize_open());

@@ -12,6 +12,7 @@
 #ifdef ALAMO_SIM_HAVE_BATTLES
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
+#include "alamo/tactical/abilities/special_ability.hpp"
 #endif
 
 namespace alamo::render {
@@ -20,7 +21,7 @@ namespace {
 
 // SnapshotEffect::percent of a one-shot (the key is fx_seq; the percent only labels it) [port].
 constexpr uint8_t kEffectAbilityShot = 236;
-constexpr int32_t kForceLightningAnim = 0x28;  // #728 FL_Attack (ModelAnimType; ability_classes.cpp kAnimFlAttack)
+constexpr int32_t kForceLightningAnim = 0x28;  // #728 FL_Attack (ModelAnimType; abilities/src/classes/force_lightning.cpp)
 
 // A particle object type's model, else the name itself as a particle file (as the jammer / lob particles do).
 std::string particle_asset(const std::string& name, const SnapshotTypeTable* table) {
@@ -182,7 +183,7 @@ void AbilityFxTracker::apply(const AbilityFxInput& in, SimSnapshot& snap, const 
 
 std::vector<JamBlob> heal_range_blobs(const InterpolatedFrame& frame, std::span<const uint32_t> selected, int32_t local_player) {
     std::vector<JamBlob> out;
-    for (const SnapshotJammer& h : frame.jamming.heal_blobs) {
+    for (const SnapshotJammer& h : frame.current().jamming.heal_blobs) {
         if (h.owner != local_player || !(h.radius > 0.0f) || !std::isfinite(h.radius)) continue;
         if (!std::binary_search(selected.begin(), selected.end(), static_cast<uint32_t>(h.id))) continue;
         const auto it = std::lower_bound(frame.objects.begin(), frame.objects.end(), h.id,
@@ -230,11 +231,11 @@ void special_target_states(const tactical::abilities::SpecialAbilityDesc& d, obj
                            std::vector<AbilityFxInput::State>& out) {
     namespace ab_ns = tactical::abilities;
     if (target == objects::kNoObjectId) return;
-    if ((d.cls == ab_ns::SpecialClass::Earthquake || d.cls == ab_ns::SpecialClass::Telekinesis) && !d.target_particle_effect.empty())
-        out.push_back({target, kEffectTargetState, d.target_particle_effect, join_bones(d.target_particle_bones)});
+    if ((d.cls == ab_ns::SpecialClass::Earthquake || d.cls == ab_ns::SpecialClass::Telekinesis) && !d.look.target_particle_effect.empty())
+        out.push_back({target, kEffectTargetState, d.look.target_particle_effect, join_bones(d.look.target_particle_bones)});
     // ledger: consumes Leech_Shields_Ability.Leech_Effect
-    if (d.cls == ab_ns::SpecialClass::LeechShields && !d.leech_effect.empty())
-        out.push_back({target, kEffectLeech, d.leech_effect, std::string()});
+    if (d.cls == ab_ns::SpecialClass::LeechShields && !d.look.leech_effect.empty())
+        out.push_back({target, kEffectLeech, d.look.leech_effect, std::string()});
 }
 
 void special_owner_states(const tactical::abilities::SpecialAbilityDesc& d, objects::ObjectId owner, uint8_t phase,
@@ -242,7 +243,7 @@ void special_owner_states(const tactical::abilities::SpecialAbilityDesc& d, obje
     if (d.cls != tactical::abilities::SpecialClass::Blast) return;
     // ledger: consumes Blast_Ability.Charging_Effect
     // ledger: consumes Blast_Ability.Charged_Effect
-    const std::string& p = phase == 0 ? d.blast_charging_effect : d.blast_charged_effect;
+    const std::string& p = phase == 0 ? d.look.blast_charging_effect : d.look.blast_charged_effect;
     if (!p.empty()) out.push_back({owner, phase == 0 ? kEffectBlastCharging : kEffectBlastCharged, p, std::string()});
 }
 
@@ -256,19 +257,19 @@ void visual_particle(uint8_t kind, const tactical::abilities::SpecialAbilityDesc
     namespace ab_ns = tactical::abilities;
     switch (static_cast<ab_ns::AbilityVisualKind>(kind)) {
         case ab_ns::AbilityVisualKind::StunnedEffect:  // §4: the status bone list
-            particle = d.stunned_effect;
+            particle = d.look.stunned_effect;
             bones = std::string(status_bones);
             return;
         case ab_ns::AbilityVisualKind::Bribed:  // #1294 0x5b07c0: attached to the bribed unit
             // ledger: consumes Tactical_Bribe_Ability.Bribed_Effect_Small
-            particle = d.bribed_effect_small;
+            particle = d.look.bribed_effect_small;
             bones.clear();
             return;
         case ab_ns::AbilityVisualKind::TargetParticle:  // §2: the first Target_Particle_Bone_Name the model has
             break;
     }
-    particle = d.target_particle_effect;
-    bones = join_bones(d.target_particle_bones);
+    particle = d.look.target_particle_effect;
+    bones = join_bones(d.look.target_particle_bones);
 }
 
 void apply_battle_target_poses(const sim::BattleReadView& battle, const TargetPoseConstants& c, SimSnapshot& snap) {
@@ -313,8 +314,8 @@ void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker
     // [port] the victim keeps no infector type: Infection_Particle of the first special that names one (vanilla: IG-88 only).
     std::string infection;
     for (uint32_t i = 0; const ab_ns::SpecialAbilityDesc* d = battle.special_desc(i); ++i)
-        if (!d->infection_particle.empty()) {
-            infection = d->infection_particle;
+        if (!d->look.infection_particle.empty()) {
+            infection = d->look.infection_particle;
             break;
         }
     std::vector<ab_ns::AppliedSpecialView> applied;
@@ -331,22 +332,22 @@ void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker
                 special_target_states(*d, a.target, in.states);
                 special_owner_states(*d, o.id, a.phase, in.states);  // #1294 Blast's charge effects on the caster
                 // vis1 t08 Force_Healing range blob (§8): listed while the special runs; drawn when selected (heal_range_blobs).
-                if (d->cls == ab_ns::SpecialClass::ForceHealing && !d->blob_material.empty() && d->heal_range > 0.0f) {
+                if (d->cls == ab_ns::SpecialClass::ForceHealing && !d->look.blob_material.empty() && d->look.blob_radius > 0.0f) {
                     SnapshotJammer h;
                     h.id = o.id;
                     h.owner = o.owner;
-                    h.radius = d->heal_range;
-                    h.blob_material = d->blob_material;
-                    for (size_t k = 0; k < 4; ++k) h.blob_color[k] = d->blob_color[k];
+                    h.radius = d->look.blob_radius;
+                    h.blob_material = d->look.blob_material;
+                    for (size_t k = 0; k < 4; ++k) h.blob_color[k] = d->look.blob_color[k];
                     snap.jamming.heal_blobs.push_back(std::move(h));
                 }
                 // vis1 t08 Drain_Life (§5): one lightning per victim while the drain runs. #728 Force_Lightning (0x6fdc40 [M]):
                 // one per victim from the caster's source bone while the FL_Attack cast plays (0x6fd880 ends it with the
                 // clip). #1294: from the clip frame Start_Lightning_Frame_Number on (0x6fd880).
-                const bool drain = d->cls == ab_ns::SpecialClass::DrainLife && !d->drain_effect.empty();
-                const bool lightning = d->cls == ab_ns::SpecialClass::ForceLightning && !d->lightning_effect.empty() &&
+                const bool drain = d->cls == ab_ns::SpecialClass::DrainLife && !d->look.drain_effect.empty();
+                const bool lightning = d->cls == ab_ns::SpecialClass::ForceLightning && !d->look.lightning_effect.empty() &&
                                        force_lightning_shows(look.animation,
-                                                             look.clip_frame, d->start_lightning_frame);
+                                                             look.clip_frame, d->look.start_lightning_frame);
                 if (drain || lightning) {
                     for (const ab_ns::ObjectId v : a.victims) {
                         const SnapshotObject* vo = snap.find(static_cast<objects::ObjectId>(v));
@@ -360,16 +361,16 @@ void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker
                         const float z = types && vo->type < types->size() ? types->get_float(vo->type, "Ranged_Target_Z_Adjust") : 0.0f;
                         b.end_z_adjust = std::isfinite(z) ? z : 0.0f;
                         b.style.texture.clear();  // lightning only
-                        b.style.lightning = drain ? d->drain_effect : d->lightning_effect;
-                        b.style.start_bone = drain ? d->drain_source_bone : d->lightning_source_bone;
-                        b.style.end_bone = drain ? d->drain_target_bone : d->lightning_target_bone;
+                        b.style.lightning = drain ? d->look.drain_effect : d->look.lightning_effect;
+                        b.style.start_bone = drain ? d->look.drain_source_bone : d->look.lightning_source_bone;
+                        b.style.end_bone = drain ? d->look.drain_target_bone : d->look.lightning_target_bone;
                         snap.beams.push_back(std::move(b));
                     }
                 }
                 // #1241 Hack / Repair (0x7013d0 / 0x70c580 [H]): one Lightning_Effect_Name bolt from the acting member
                 // (Team_Member_With_Ability) to the target while the special runs (applied until the clip ends).
                 const bool hack = d->cls == ab_ns::SpecialClass::Hack, repair = d->cls == ab_ns::SpecialClass::Repair;
-                if ((hack || repair) && !d->lightning_effect.empty()) {
+                if ((hack || repair) && !d->look.lightning_effect.empty()) {
                     const SnapshotObject* vo = snap.find(static_cast<objects::ObjectId>(a.target));
                     const ab_ns::ObjectId actor = battle.special_actor(o.id, a.special);
                     if (vo && (vo->flags & kSnapCorpse) == 0 && actor != ab_ns::kNoObject) {
@@ -381,9 +382,9 @@ void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker
                         const float z = types && vo->type < types->size() ? types->get_float(vo->type, "Ranged_Target_Z_Adjust") : 0.0f;
                         b.end_z_adjust = std::isfinite(z) ? z : 0.0f;
                         b.style.texture.clear();  // lightning only
-                        b.style.lightning = d->lightning_effect;
-                        b.style.start_bone = d->lightning_source_bone;
-                        b.style.end_bone = d->lightning_target_bone;
+                        b.style.lightning = d->look.lightning_effect;
+                        b.style.start_bone = d->look.lightning_source_bone;
+                        b.style.end_bone = d->look.lightning_target_bone;
                         snap.beams.push_back(std::move(b));
                     }
                 }

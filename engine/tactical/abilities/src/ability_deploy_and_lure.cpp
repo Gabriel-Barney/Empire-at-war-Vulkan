@@ -3,9 +3,11 @@
 
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/tactical/abilities/x86_int.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/tactical/category_reduce.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::tactical::abilities {
 
@@ -133,7 +135,7 @@ void AbilitySystem::release_troopers(Obj& o, uint32_t frame) {
         Obj* t = obj(id);
         if (!t || (t->rope_state != 1 && t->rope_state != 3) || t->rope_owner != o.id) continue;
         const Vec3 p = position(*t);
-        float ground = host_.ground_height ? host_.ground_height(p.x, p.y) : t->rope_z;
+        float ground = world_->ground_height(p.x, p.y);
         if (!(ground > -1.0e37f)) ground = t->rope_z;  // no terrain (the host's -3e38): no slide [port]
         const float drop = t->rope_z - ground;
         const uint32_t services = drop > 0.0f ? static_cast<uint32_t>(std::min(drop / kRopeDrop, kMaxServices)) + 1u : 1u;
@@ -366,8 +368,8 @@ void AbilitySystem::h_behavior(Obj& o, uint32_t t, bool on, uint32_t frame) {
             }
         }
         // [port] DEPLOY_TROOPERS' stop + lock (0x58f6a0) and its release (0x58f600) fall in this same call: no net lock.
-        // with clip data (AbilityHost::anim_clip set) the timed state machine runs instead (troopers_service).
-        if (t == kDeployTroopers && r && host_.anim_clip) {
+        // with clip data (WorldQueries::has_clips) the timed state machine runs instead (troopers_service).
+        if (t == kDeployTroopers && r && world_->has_clips()) {
             stop_order(o.id, frame, kStopHold);
             lock_pair(o, kLockTroops, true, frame);
             o.troop_state = 1;

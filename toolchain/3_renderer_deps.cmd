@@ -22,6 +22,7 @@ set VMA_SHA=90CE12FC4A2466235A09AE02905DD0C13AEE80C1BBF11B331AB61230C2CEB112
     venv\Scripts\python.exe -I -m zipfile -e "%VKH_ZIP%" "downloads\vkh_tmp" 2>&1 || goto :fail
     move "downloads\vkh_tmp\Vulkan-Headers-vulkan-sdk-1.3.296.0" vulkan-headers 2>&1
     rmdir /s /q downloads\vkh_tmp
+    if exist vulkan-headers\registry rmdir /s /q vulkan-headers\registry
   )
   if exist dxc\bin\x64\dxc.exe (
     echo dxc present
@@ -29,6 +30,8 @@ set VMA_SHA=90CE12FC4A2466235A09AE02905DD0C13AEE80C1BBF11B331AB61230C2CEB112
     if not exist %DXC_ZIP% curl.exe -fsSL -o %DXC_ZIP% %DXC_URL% 2>&1
     call :verify %DXC_ZIP% %DXC_SHA% || goto :fail
     venv\Scripts\python.exe -I -m zipfile -e "%DXC_ZIP%" "dxc" 2>&1 || goto :fail
+    if exist dxc\bin\arm64 rmdir /s /q dxc\bin\arm64
+    if exist dxc\bin\x86 rmdir /s /q dxc\bin\x86
   )
   if exist vma\include\vk_mem_alloc.h (
     echo vma present

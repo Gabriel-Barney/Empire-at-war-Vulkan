@@ -30,6 +30,8 @@
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/profile.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/conflicts.hpp"
 #include "alamo/game/battle_audio_batch.hpp"
 #include "alamo/game/battle_notice_batch.hpp"
 #include "alamo/game/battle_transition.hpp"
@@ -41,22 +43,26 @@
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/live_session_host.hpp"
 #include "alamo/game/recovery_save.hpp"
+#include "alamo/game/story_capture.hpp"
 #include "alamo/game/story_feedback.hpp"
 #include "alamo/game/story_present.hpp"
 #include "alamo/game/story_script.hpp"
-#ifdef ALAMO_UI_HAVE_LUA
+#ifdef ALAMO_GAME_HAVE_UI
 #include "alamo/ui/gui_script_lua.hpp"
 #endif
 #include "alamo/game/save_checkpoint.hpp"
 #include "alamo/game/save_games.hpp"
 #include "alamo/jobs/job_system.hpp"
 #include "alamo/lua/lua_vm.hpp"
+#include "alamo/lua/presentation.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/render/galactic/galactic_panel_snapshot.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/sim/story_session.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/test/galactic_dummies.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -604,8 +610,6 @@ void test_single_owner_full_campaign_cycle_1937(const CampaignFixture& f) {
         CHECK(ground_companies(*panels, me) == troops && find_planet(*panels, "P_Home")->surface.size() == troops.size());
         CHECK(find_player_fleet_at(*panels, me, find_planet(*panels, "P_Home")->row) != nullptr);
         p_home = find_planet(*panels, "P_Home");
-        p_auto = find_planet(*panels, "P_Auto");
-        p_fight = find_planet(*panels, "P_Fight");
     }
 
     // Launch all ground companies at P_Home into our fleet so the fleet can invade P_Auto and P_Fight.
@@ -786,8 +790,9 @@ void test_single_owner_full_campaign_cycle_1937(const CampaignFixture& f) {
         CHECK(space_enter->planet != kInvalidPlanet && !space_enter->map.empty());
         CHECK(!space_enter->linked && !space_enter->presentation_a && !space_enter->presentation_b);
         CHECK(space_enter->battle_frame < 4);
-        CHECK(space_enter->autosave_written);
-        CHECK(!space_enter->autosave_path.empty() && fs::exists(space_enter->autosave_path));
+        CHECK(space_enter->autosave && !host.autosave_written() && !host.battle_enter()->autosave);
+        if (space_enter->autosave) CHECK(host.write_battle_autosave(*space_enter->autosave, {}));
+        CHECK(host.autosave_written() && fs::exists(host.autosave_path()));
         CHECK(space_battle_mode > galaxy_mode_before_space);
     }
 
@@ -915,7 +920,9 @@ void test_single_owner_full_campaign_cycle_1937(const CampaignFixture& f) {
     if (land_enter) {
         land_battle_mode = land_enter->mode_instance;
         CHECK(!land_enter->space);
-        CHECK(land_enter->autosave_written && fs::exists(land_enter->autosave_path));
+        CHECK(land_enter->autosave && !host.autosave_written());
+        if (land_enter->autosave) CHECK(host.write_battle_autosave(*land_enter->autosave, {}));
+        CHECK(host.autosave_written() && fs::exists(host.autosave_path()));
         CHECK(land_battle_mode > galaxy_mode_before_land);
     }
 
@@ -1895,7 +1902,7 @@ void test_dedicated_campaign_story_gui_and_feedback_roundtrip(const CampaignFixt
     bool saw_screen_text = false;
     std::vector<std::string> dialog_loads;
     std::vector<game::CopiedStoryDialogEntry> dialog_entries;
-#ifdef ALAMO_UI_HAVE_LUA
+#ifdef ALAMO_GAME_HAVE_UI
     std::vector<ui::GuiScriptCall> gui_calls;
 #endif
     for (const auto& b : batches) {
@@ -1903,7 +1910,6 @@ void test_dedicated_campaign_story_gui_and_feedback_roundtrip(const CampaignFixt
             if (r.reward_type == "SCREEN_TEXT" && !r.params.empty() && r.params[0] == "TEXT_GC_WELCOME")
                 saw_screen_text = true;
         }
-#ifdef ALAMO_SIM_HAVE_STORY
         for (const auto& e : b.lua_events) {
             if (e.op == lua::PresentationOp::GuiComponentVisibility && !e.args.empty() &&
                 e.args[0].text == "gc_btn_start")
@@ -1918,27 +1924,24 @@ void test_dedicated_campaign_story_gui_and_feedback_roundtrip(const CampaignFixt
                 e.args[0].text == "gc_btn_start")
                 saw_icon = true;
         }
-#ifdef ALAMO_UI_HAVE_LUA
+#ifdef ALAMO_GAME_HAVE_UI
         (void)ui::gui_script_calls(b.lua_events, gui_calls);
 #endif
         for (const auto& name : b.dialog_loads) dialog_loads.push_back(name);
         for (const auto& entry : b.dialog_entries) dialog_entries.push_back(entry);
-#endif
     }
     CHECK(saw_vis);
     CHECK(saw_en);
     CHECK(saw_txt);
     CHECK(saw_icon);
     CHECK(saw_screen_text);
-#ifdef ALAMO_SIM_HAVE_STORY
     // #2036: the owner's StorySession::lua_messages() reach the App through LiveStoryBatch, once each.
     size_t probe_msgs = 0;
     for (const auto& b : batches)
         for (const std::string& m : b.lua_messages)
             if (m.find("Story_Lua_Probe_2036") != std::string::npos) ++probe_msgs;
     CHECK(probe_msgs == 1);
-#endif
-#ifdef ALAMO_UI_HAVE_LUA
+#ifdef ALAMO_GAME_HAVE_UI
     CHECK(gui_calls.size() >= 4);
 #endif
     CHECK(!dialog_loads.empty());
@@ -1992,14 +1995,12 @@ void test_dedicated_campaign_story_gui_and_feedback_roundtrip(const CampaignFixt
     for (int i = 0; i < 12; ++i) {
         drain_some(1);
         for (const auto& b : batches) {
-#ifdef ALAMO_SIM_HAVE_STORY
             for (const auto& e : b.lua_events) {
                 if (e.op == lua::PresentationOp::GuiComponentText && e.args.size() >= 2 &&
                     e.args[0].text == "gc_status" && e.args[1].text == "TEXT_GC_CLICKED") {
                     saw_clicked_status = true;
                 }
             }
-#endif
         }
         if (saw_clicked_status && host.campaign_end().has_value()) break;
     }
@@ -2280,7 +2281,272 @@ void test_dedicated_recovery_save(const CampaignFixture& f) {
     std::printf("[ok] test_dedicated_recovery_save\n");
 }
 
-int main() {
+// #2292: a game loaded from a save, its story display changed, then a battle: the dedicated [AutoSave] holds the display as
+// it is now, byte for byte what the inline one holds at the same tick, and nothing of the save the game came from.
+void test_dedicated_autosave_holds_the_current_display_2292(const CampaignFixture& f) {
+    constexpr double kNow = 50.0;
+    const fs::path dir = f.saves_dir / "t_display";
+    std::error_code ec;
+    for (const char* sub : {"inline", "dedicated"}) fs::create_directories(dir / sub, ec);
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    const auto show = [](game::StoryPresenter& p, const char* line, const char* locked) {
+        p.remove_all_text();
+        p.on_reward("SCREEN_TEXT", {line, "-1", "", "", "", "", "HINT"}, kNow, 0);
+        p.on_reward("LOCK_CONTROLS", {locked}, kNow, 0);
+        p.on_reward("ENABLE_OBJECTIVE_DISPLAY", {locked}, kNow, 0);
+    };
+    const auto bytes_of = [](const game::StoryPresenter& p) {
+        ByteWriter w;
+        p.write(w, kNow);
+        return w.bytes();
+    };
+    const auto read = [](const std::optional<std::vector<uint8_t>>& bytes) {
+        game::StoryPresenter p;
+        CHECK(bytes.has_value());
+        if (bytes) {
+            ByteReader r(*bytes);
+            CHECK(p.read(r, kNow));
+        }
+        return p;
+    };
+    const auto shows = [](const game::StoryPresenter& p, std::string_view id) {
+        return std::any_of(p.lines().begin(), p.lines().end(), [id](const game::StoryTextLine& l) { return l.id == id; });
+    };
+    const std::vector<uint8_t> old_overlay{1, 2, 3}, new_overlay{4, 5, 6, 7};
+    const auto give = [&](game::GameSession& s, const std::vector<uint8_t>& display, const std::vector<uint8_t>& overlay, bool space_tab) {
+        s.set_presentation_writer([display](ByteWriter& w) { w.raw(display); });
+        s.set_overlay_writer([overlay](ByteWriter& w) { w.raw(overlay); });
+        s.set_build_tab_source([space_tab] { return space_tab; });
+    };
+
+    // the earlier save, at the battle's prompt
+    std::string err, earlier;
+    {
+        game::GameSession s(f.data, js, f.make_campaign_spec(2292));
+        CHECK(s.start());
+        if (!s.galaxy()) return;
+        const galactic::GalacticSim& g = *s.galaxy();
+        const auto id = [&g](objects::ObjectHandle h) { return static_cast<uint32_t>(g.store().id(h)); };
+        PlanetIndex target = 0;
+        while (target < g.planets().size() && g.map().planets.name[target] != "P_Auto") ++target;
+        CHECK(s.submit(commands::ev::move_object_to_object(id(g.fleets().front().object), id(g.planets()[target].object))).ok());
+        for (int i = 0; i < 2000 && !s.battle_choice_pending(); ++i) CHECK(s.tick());
+        CHECK(s.battle_choice_pending());
+        game::StoryPresenter old;
+        show(old, "OLD_LINE", "0");
+        give(s, bytes_of(old), old_overlay, false);
+        CHECK(game::save_game(s, path_to_utf8(dir), "earlier", "", 0, &earlier, &err));
+    }
+
+    std::string inline_path, dedicated_path;
+    {
+        const auto s = game::load_game(f.data, js, earlier, &err);
+        CHECK(s != nullptr);
+        if (!s) return;
+        game::StoryPresenter p = read(s->take_loaded_presentation());
+        CHECK(shows(p, "OLD_LINE"));
+        show(p, "NEW_LINE", "1");
+        give(*s, bytes_of(p), new_overlay, true);
+        CHECK(s->choose_battle(galactic::BattleChoice::Fight));
+        for (int i = 0; i < 60 && !s->in_battle(); ++i) CHECK(s->tick());
+        CHECK(s->in_battle());
+        CHECK(game::save_game(*s, path_to_utf8(dir / "inline"), game::kAutoSaveName, "", 0, &inline_path, &err));
+    }
+    {
+        game::CommandAdmissionQueue q;
+        game::LiveSessionConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &js;
+        cfg.from_save = true;
+        cfg.save_path = earlier;
+        cfg.saves_dir = path_to_utf8(dir / "dedicated");
+        cfg.start_paused = false;
+        cfg.realtime_pacing = false;
+        cfg.enable_campaign_poll = true;
+        cfg.hold_on_battle_enter = true;
+        cfg.admission_queue = &q;
+        game::LiveSessionHost host;
+        CHECK(host.start(std::move(cfg), &err));
+        game::StoryPresenter p = read(host.take_loaded_presentation());
+        show(p, "NEW_LINE", "1");
+        const auto panels = host.latest_galactic_panels();
+        CHECK(panels != nullptr);
+        if (!panels) return;
+        auto req = game::build_galactic_special_request(*panels, game::GalacticSpecialAction::choose_battle(galactic::BattleChoice::Fight),
+                                                        host.session_generation(), host.mode_instance());
+        CHECK(req && q.enqueue(std::move(*req)).accepted() && host.wake_controls());
+        CHECK(wait_replies(q, 1).size() == 1);
+        uint64_t fid = 0;
+        uint32_t clock_ms = 1000;
+        std::optional<game::LiveBattleEnterSnapshot> enter;
+        for (int i = 0; i < 60 && !enter; ++i) {
+            (void)step_galactic_poll(host, fid, clock_ms);
+            enter = host.take_battle_enter();
+        }
+        CHECK(enter.has_value());
+        if (!enter) return;
+        game::GamePresentationSaveData now;
+        now.presentation = bytes_of(p);
+        now.overlay = new_overlay;
+        now.has_presentation = now.has_overlay = true;
+        now.build_tab_space = true;
+        CHECK(enter->autosave && host.write_battle_autosave(*enter->autosave, now));
+        dedicated_path = host.autosave_path();
+    }
+
+    const auto a = game::load_game(f.data, js, inline_path, &err), b = game::load_game(f.data, js, dedicated_path, &err);
+    CHECK(a && b);
+    if (!a || !b) return;
+    CHECK(a->host().frame() == b->host().frame() && a->in_battle() && b->in_battle());
+    const auto want = a->take_loaded_presentation(), got = b->take_loaded_presentation();
+    const game::StoryPresenter shown = read(got);
+    CHECK(shows(shown, "NEW_LINE") && !shows(shown, "OLD_LINE"));
+    CHECK(shown.controls_locked() && shown.objectives_shown());
+    CHECK(got == want);
+    CHECK(b->take_loaded_overlay() == new_overlay && a->take_loaded_overlay() == new_overlay);
+    CHECK(b->loaded_build_tab_space() && a->loaded_build_tab_space());
+    std::printf("[ok] test_dedicated_autosave_holds_the_current_display_2292\n");
+}
+
+// #2401: end-to-end StoryCapture continuity across PresentationLog::prune() eviction and save/load.
+void test_story_capture_prune_and_save_load_2401(const CampaignFixture& f) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::SessionSpec spec = f.make_campaign_spec(2401);
+    spec.campaign = "GC_MENU_STORY";
+
+    game::GameSession s(f.data, js, spec);
+    std::vector<std::string> diag;
+    CHECK(s.start(&diag));
+    CHECK(s.story_running() && s.host().story() && s.host().story()->presentation() && s.galaxy());
+    if (!s.host().story() || !s.host().story()->presentation() || !s.galaxy()) return;
+    for (int i = 0; i < 2; ++i) CHECK(s.tick());
+
+    game::StoryCapture cap;
+    game::LiveStoryState st;
+    const game::StoryTextLookup lookup;
+    (void)cap.capture(s, lookup, st);  // drain startup Lua GUI events
+
+    lua::PresentationLog* log = s.host().story()->presentation();
+    std::vector<uint32_t> emitted_events, delivered_events;
+    std::vector<uint32_t> emitted_particles, delivered_particles;
+    bool saw_event_prune = false;
+    bool saw_particle_prune = false;
+
+    // 1) Emit 3000 events and 600 particles across 120 galactic ticks so StorySession::tick()
+    //    runs PresentationLog::prune() on both events_ (>2048) and aged particle_effects_.
+    for (int t = 0; t < 120; ++t) {
+        const uint32_t host_frame = static_cast<uint32_t>(s.host().frame());
+        const uint32_t gal_frame = static_cast<uint32_t>(s.galaxy()->frame());
+        for (int k = 0; k < 25; ++k) {
+            if (k % 5 == 0) {
+                const lua::PresentationEvent& e = log->record(host_frame, lua::PresentationOp::ObjectAttachParticleEffect);
+                emitted_events.push_back(e.seq);
+                lua::ParticleEffectRequest r;
+                r.frame = gal_frame;
+                r.seq = e.seq;
+                r.object = 42;
+                r.type = -1;
+                r.type_name = "SYN_FX_2401";
+                log->record_particle_effect(std::move(r));
+                emitted_particles.push_back(e.seq);
+            } else {
+                const lua::PresentationEvent& e = log->record(host_frame, lua::PresentationOp::GameMessage);
+                emitted_events.push_back(e.seq);
+            }
+        }
+        const size_t ev_before = log->events().size();
+        const size_t fx_before = log->particle_effects().size();
+        CHECK(s.tick());
+        if (log->events().size() < ev_before) saw_event_prune = true;
+        if (log->particle_effects().size() < fx_before) saw_particle_prune = true;
+
+        const game::LiveStoryBatch batch = cap.capture(s, lookup, st);
+        for (const lua::PresentationEvent& e : batch.lua_events) delivered_events.push_back(e.seq);
+        for (const lua::ParticleEffectRequest& r : batch.particle_effects) delivered_particles.push_back(r.seq);
+    }
+
+    CHECK(saw_event_prune && saw_particle_prune);
+    CHECK(log->events().size() <= 2048);
+    CHECK(log->particle_effects().size() < emitted_particles.size());
+    CHECK(delivered_events == emitted_events);
+    CHECK(delivered_particles == emitted_particles);
+
+    // 2) Save and load the campaign: verify PresentationLog::next_seq() and retained windows survive,
+    //    and StoryCapture continues cleanly without replaying pre-save events or skipping new ones.
+    const uint32_t pre_save_next_seq = log->next_seq();
+    const size_t pre_save_events = log->events().size();
+    const size_t pre_save_particles = log->particle_effects().size();
+    std::string save_path, err;
+    CHECK(game::save_game(s, path_to_utf8(f.saves_dir), "t_story_capture_2401", "StoryCapture 2401", 2401, &save_path, &err));
+    const auto loaded = game::load_game(f.data, js, save_path, &err);
+    CHECK(loaded && loaded->host().story() && loaded->host().story()->presentation() && loaded->galaxy());
+    if (!loaded || !loaded->host().story() || !loaded->host().story()->presentation() || !loaded->galaxy()) return;
+
+    lua::PresentationLog* loaded_log = loaded->host().story()->presentation();
+    CHECK(loaded_log->next_seq() == pre_save_next_seq);
+    CHECK(loaded_log->events().size() == pre_save_events);
+    CHECK(loaded_log->particle_effects().size() == pre_save_particles);
+
+    // Continuing StoryCapture immediately after load: zero pre-save events or particles replayed.
+    const game::LiveStoryBatch noop = cap.capture(*loaded, lookup, st, true);
+    CHECK(noop.lua_events.empty() && noop.particle_effects.empty());
+
+    // Fresh StoryCapture on load (as App::session_started / LiveSessionHost creates): initial capture
+    // drains the retained saved window, and a second capture before new events replays nothing.
+    game::StoryCapture cap_fresh;
+    const game::LiveStoryBatch initial = cap_fresh.capture(*loaded, lookup, st, true);
+    CHECK(initial.lua_events.size() == pre_save_events);
+    CHECK(initial.particle_effects.size() == pre_save_particles);
+    const game::LiveStoryBatch fresh_noop = cap_fresh.capture(*loaded, lookup, st);
+    CHECK(fresh_noop.lua_events.empty() && fresh_noop.particle_effects.empty());
+
+    // 3) Emit another 2500 events and 500 particles post-load across another prune() eviction boundary.
+    std::vector<uint32_t> post_emitted_events, post_delivered_events, fresh_delivered_events;
+    std::vector<uint32_t> post_emitted_particles, post_delivered_particles, fresh_delivered_particles;
+    bool saw_post_prune = false;
+    for (int t = 0; t < 100; ++t) {
+        const uint32_t host_frame = static_cast<uint32_t>(loaded->host().frame());
+        const uint32_t gal_frame = static_cast<uint32_t>(loaded->galaxy()->frame());
+        for (int k = 0; k < 25; ++k) {
+            if (k % 5 == 0) {
+                const lua::PresentationEvent& e = loaded_log->record(host_frame, lua::PresentationOp::ObjectAttachParticleEffect);
+                post_emitted_events.push_back(e.seq);
+                lua::ParticleEffectRequest r;
+                r.frame = gal_frame;
+                r.seq = e.seq;
+                r.object = 42;
+                r.type = -1;
+                r.type_name = "SYN_FX_2401_POST";
+                loaded_log->record_particle_effect(std::move(r));
+                post_emitted_particles.push_back(e.seq);
+            } else {
+                const lua::PresentationEvent& e = loaded_log->record(host_frame, lua::PresentationOp::GameMessage);
+                post_emitted_events.push_back(e.seq);
+            }
+        }
+        const size_t ev_before = loaded_log->events().size();
+        CHECK(loaded->tick());
+        if (loaded_log->events().size() < ev_before) saw_post_prune = true;
+
+        const game::LiveStoryBatch b1 = cap.capture(*loaded, lookup, st);
+        for (const lua::PresentationEvent& e : b1.lua_events) post_delivered_events.push_back(e.seq);
+        for (const lua::ParticleEffectRequest& r : b1.particle_effects) post_delivered_particles.push_back(r.seq);
+
+        const game::LiveStoryBatch b2 = cap_fresh.capture(*loaded, lookup, st);
+        for (const lua::PresentationEvent& e : b2.lua_events) fresh_delivered_events.push_back(e.seq);
+        for (const lua::ParticleEffectRequest& r : b2.particle_effects) fresh_delivered_particles.push_back(r.seq);
+    }
+
+    CHECK(saw_post_prune && loaded_log->events().size() <= 2048);
+    CHECK(!post_emitted_events.empty() && post_emitted_events.front() == pre_save_next_seq);
+    CHECK(post_delivered_events == post_emitted_events);
+    CHECK(post_delivered_particles == post_emitted_particles);
+    CHECK(fresh_delivered_events == post_emitted_events);
+    CHECK(fresh_delivered_particles == post_emitted_particles);
+    std::printf("[ok] test_story_capture_prune_and_save_load_2401\n");
+}
+
+ALAMO_TEST_MAIN("alamo_game_campaign_lifecycle_tests") {
     test_pending_live_controls_2061();
     CampaignFixture f;
     CHECK(f.ok);
@@ -2295,5 +2561,7 @@ int main() {
     test_dedicated_app_entry_points_2046(f);
     test_dedicated_campaign_keeps_ticking_under_profiler(f);
     test_dedicated_recovery_save(f);
+    test_dedicated_autosave_holds_the_current_display_2292(f);
+    test_story_capture_prune_and_save_load_2401(f);
     return ::alamo::test::report("alamo_game_campaign_lifecycle_tests");
 }

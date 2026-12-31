@@ -1,4 +1,4 @@
-// the engagement questions movement and combat ask about each other - hostility, attack ranges, the movement's
+// the engagement questions movement and combat ask about each other, on top of WorldQueries - attack ranges, the movement's
 // fire test, the turret aim point, the movement lock, combat's scan-range query and the land shield-sides test - as one
 // interface the battle host (TacticalBattle) implements once and hands to both systems (MovementSystem::set_engagement,
 // CombatSystem::set_engagement). It replaces the per-rule std::function hooks and their translating lambdas.
@@ -11,16 +11,12 @@
 #include <cstdint>
 
 #include "alamo/tactical/geometry.hpp"
+#include "alamo/tactical/world_queries.hpp"
 
 namespace alamo::tactical {
 
-class EngagementQueries {
+class EngagementQueries : public WorldQueries {
 public:
-    virtual ~EngagementQueries() = default;
-
-    // Combat relation of two owners (the player relation table); default: two different owners, both >= 0.
-    virtual bool hostile(int32_t a, int32_t b) const { return a >= 0 && b >= 0 && a != b; }
-
     // ---- movement asks ----
     // Get attack range (0x3749d0) / Targeting_Min_Attack_Distance of mover `id` (a squad container through its lead); 0 none.
     virtual float attack_range(int32_t /*id*/) const { return 0.0f; }
@@ -34,6 +30,8 @@ public:
     }
     // A Deploys unit's turret aim point (its live combat target's position); false: none.
     virtual bool turret_aim(int32_t /*id*/, Vec3& /*at*/) const { return false; }
+    // Whether asteroid fields hurt ship `id` (behaviour ASTEROID_FIELD_DAMAGE): its paths avoid them (0x5cfba0).
+    virtual bool takes_asteroid_damage(int32_t /*id*/) const { return true; }
     // The movement lock of formation key `key` (a hyperspace arrival in progress).
     virtual bool movement_locked(int32_t /*key*/) const { return false; }
 

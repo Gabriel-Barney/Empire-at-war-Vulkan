@@ -26,6 +26,8 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
+#include "alamo/test/fake_world.hpp"
+#include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -386,10 +388,10 @@ void test_manual_deployers() {
     f = settle_deployed(sys, rng, 3, f, 120);
     CHECK(sys.move_skips(1) && !sys.move_skips(2) && !sys.move_skips(3));
     // #57 t01 (MOVEMENT §3.2, Deploy(false)'s pad blocker 0x42e3b0 / 0x42e3d0): a deployed unit whose build pad is
-    // occupied (the host's undeploy_block hook, TacticalBattle::pad_occupied) ignores Deploy(false) and stays deployed
-    sys.set_undeploy_block_fn([](ObjectId id) { return id == 1; });
+    // occupied (WorldQueries::pad_occupied) ignores Deploy(false) and stays deployed
+    ::alamo::test::fake_world(sys).pad_occupied_fn = [](ObjectId id) { return id == 1; };
     CHECK(sys.deploy(1, false, f) == MovementSystem::DeployResult::Ignored && sys.deploy_state(1) == LocoState::WalkDeployed);
-    sys.set_undeploy_block_fn({});
+    ::alamo::test::fake_world(sys).pad_occupied_fn = nullptr;
 
     // all deployed manual: no move at all (no goal, not failed)
     order(sys, rng, {1}, a + V2{200.0f, 0.0f}, f);
@@ -2218,8 +2220,6 @@ void test_bkm2_goal_behind() {
     }
 }
 
-}  // namespace
-
 // bkm3 t03 (b0052 item 1, MOVEMENT §3.2.1 item 3 "0x1A entered from a walk", §3.5.1 step 4): a droid walking deployed
 // is ordered far behind it (>= M): Deploy(false), 0x1A freezes it with its walking speed kept. At the undeploy's end
 // state 0 -> 0x16; the next frame starts the path, start test A -> 0xf (CE 30, the path is behind) with the stale v,
@@ -2342,7 +2342,9 @@ void test_bkm3_unstarted_walk_states() {
     CHECK(c.started && c.state == LocoState::WalkMoving && rc.moved && c.pos.x > 0.0f);
 }
 
-int main() {
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_tactical_movement_t26_tests") {
     test_droid();
     test_pose_after_turn();
     test_freeze_and_save();

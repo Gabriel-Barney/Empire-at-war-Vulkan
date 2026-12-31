@@ -454,6 +454,7 @@ static void test_database_synthetic() {
     CHECK(db.load(dp, {}, &diag));
     CHECK(db.constants().max_fleet_move_distance == 120.5f);
     CHECK(db.constants().get("foo") == std::string_view("2"));  // last occurrence
+    CHECK((db.constants().get_all("foo") == std::vector<std::string_view>{"1", "2"}) && db.constants().get_all("bar").empty());
     CHECK(db.constants().get_int("FOO", 0) == 2);
     CHECK(!db.constants().get("bar"));
 
@@ -930,37 +931,41 @@ static void test_constants_defaults() {
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // keep output if a check aborts the process
     log::set_min_level(log::Level::Error);  // loaders warn a lot by design; tests read diagnostics
-    test_xml_basic();
-    test_constants_defaults();
-    test_xml_recovery();
-    test_xml_robustness();
-    test_values();
-    test_xml_values();
-    test_database_synthetic();
-    test_planet_variants();
-    test_database_install_layout();
-    test_listed_xml();
+    if (::alamo::test::run_synthetic_part()) {
+        test_xml_basic();
+        test_constants_defaults();
+        test_xml_recovery();
+        test_xml_robustness();
+        test_values();
+        test_xml_values();
+        test_database_synthetic();
+        test_planet_variants();
+        test_database_install_layout();
+        test_listed_xml();
+    }
 
-    const std::string foc = env_or("ALAMO_FOC_DATA", "/home/claude/data/foc");
-    const std::string eaw = env_or("ALAMO_EAW_DATA", "/home/claude/data/eaw");
-    // A root counts only if its XML can be read (loose Data\XML, or through the VFS); anything
-    // else is skipped with the reason printed, never run against empty tables.
-    auto open = [](const std::string& root, const char* label, bool is_foc, DataSource& src) {
-        std::error_code ec;
-        if (!fs::is_directory(path_from_utf8(root) / "Data", ec)) {
-            std::printf("%s data not found at %s: integration test skipped\n", label, root.c_str());
+    if (::alamo::test::run_retail_part()) {
+        const std::string foc = env_or("ALAMO_FOC_DATA", "/home/claude/data/foc");
+        const std::string eaw = env_or("ALAMO_EAW_DATA", "/home/claude/data/eaw");
+        // A root counts only if its XML can be read (loose Data\XML, or through the VFS); anything
+        // else is skipped with the reason printed, never run against empty tables.
+        auto open = [](const std::string& root, const char* label, bool is_foc, DataSource& src) {
+            std::error_code ec;
+            if (!fs::is_directory(path_from_utf8(root) / "Data", ec)) {
+                std::printf("%s data not found at %s: integration test skipped\n", label, root.c_str());
+                return false;
+            }
+            if (open_source(root, is_foc, src)) return true;
+            std::printf("%s data at %s has no readable game XML: integration test skipped\n", label, root.c_str());
             return false;
-        }
-        if (open_source(root, is_foc, src)) return true;
-        std::printf("%s data at %s has no readable game XML: integration test skipped\n", label, root.c_str());
-        return false;
-    };
-    DataSource foc_src, eaw_src;
-    const bool have_foc = open(foc, "FoC", true, foc_src);
-    const bool have_eaw = open(eaw, "EaW", false, eaw_src);
-    if (have_foc) integration(foc, foc_src, "FoC", true);
-    if (have_eaw) integration(eaw, eaw_src, "EaW", false);
-    if (have_foc && have_eaw) integration_merge(foc_src, eaw_src);
+        };
+        DataSource foc_src, eaw_src;
+        const bool have_foc = open(foc, "FoC", true, foc_src);
+        const bool have_eaw = open(eaw, "EaW", false, eaw_src);
+        if (have_foc) integration(foc, foc_src, "FoC", true);
+        if (have_eaw) integration(eaw, eaw_src, "EaW", false);
+        if (have_foc && have_eaw) integration_merge(foc_src, eaw_src);
+    }
 
     std::printf(g_fail ? "alamo_data_tests: %d failure(s)\n" : "alamo_data_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;
