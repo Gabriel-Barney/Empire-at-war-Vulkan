@@ -30,21 +30,9 @@
 #include <vector>
 
 #include "alamo/render/png.hpp"
+#include "com.hpp"
 
 namespace {
-
-template <class T>
-struct Com {
-    T* p = nullptr;
-    Com() = default;
-    Com(const Com&) = delete;
-    Com& operator=(const Com&) = delete;
-    ~Com() {
-        if (p) p->Release();
-    }
-    T** put() { return &p; }
-    T* operator->() const { return p; }
-};
 
 std::string utf8(const std::wstring& w) {
     if (w.empty()) return {};

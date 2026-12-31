@@ -1,5 +1,6 @@
 #include "ab_capture.hpp"
 #include "ab_diff.hpp"
+#include "com.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -12,7 +13,6 @@
 #include <dwmapi.h>
 #include <dxgi1_2.h>
 #include <tlhelp32.h>
-#include <wrl/client.h>
 
 #include <algorithm>
 #include <charconv>
@@ -38,7 +38,6 @@
 
 namespace {
 
-using Microsoft::WRL::ComPtr;
 using Clock = std::chrono::steady_clock;
 
 struct Options {
@@ -207,18 +206,18 @@ void convert(const void* bgra, size_t pitch, AbImage& image) {
 // Duplication is per output. Keep both the session and the cropped staging texture for the burst.
 // Rotated and spanning rectangles use Windows' physical-pixel GDI coordinates instead.
 class Duplication {
-    ComPtr<IDXGIOutputDuplication> stream_;
-    ComPtr<ID3D11DeviceContext> context_;
-    ComPtr<ID3D11Texture2D> staging_;
+    Com<IDXGIOutputDuplication> stream_;
+    Com<ID3D11DeviceContext> context_;
+    Com<ID3D11Texture2D> staging_;
     D3D11_BOX box_{};
     bool populated_ = false;
 
     void open(IDXGIAdapter1* adapter, IDXGIOutput* output, const RECT& monitor, const RECT& bounds) {
-        ComPtr<IDXGIOutput1> output1;
-        ComPtr<ID3D11Device> device;
-        if (FAILED(output->QueryInterface(IID_PPV_ARGS(&output1))) ||
+        Com<IDXGIOutput1> output1;
+        Com<ID3D11Device> device;
+        if (FAILED(output->QueryInterface(IID_PPV_ARGS(output1.put()))) ||
             FAILED(D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION,
-                                     &device, nullptr, &context_)))
+                                     device.put(), nullptr, context_.put())))
             return;
         box_ = {static_cast<UINT>(bounds.left - monitor.left), static_cast<UINT>(bounds.top - monitor.top), 0,
                 static_cast<UINT>(bounds.right - monitor.left), static_cast<UINT>(bounds.bottom - monitor.top), 1};
@@ -229,24 +228,24 @@ class Duplication {
         texture.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
         texture.Usage = D3D11_USAGE_STAGING;
         texture.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        if (SUCCEEDED(device->CreateTexture2D(&texture, nullptr, &staging_)))
-            output1->DuplicateOutput(device.Get(), &stream_);
+        if (SUCCEEDED(device->CreateTexture2D(&texture, nullptr, staging_.put())))
+            output1->DuplicateOutput(device.p, stream_.put());
     }
 
 public:
     explicit Duplication(const RECT& bounds) {
-        ComPtr<IDXGIFactory1> factory;
-        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return;
-        ComPtr<IDXGIAdapter1> adapter;
-        for (UINT i = 0; SUCCEEDED(factory->EnumAdapters1(i, &adapter)); ++i) {
-            ComPtr<IDXGIOutput> output;
-            for (UINT j = 0; SUCCEEDED(adapter->EnumOutputs(j, &output)); ++j) {
+        Com<IDXGIFactory1> factory;
+        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory.put())))) return;
+        Com<IDXGIAdapter1> adapter;
+        for (UINT i = 0; SUCCEEDED(factory->EnumAdapters1(i, adapter.put())); ++i) {
+            Com<IDXGIOutput> output;
+            for (UINT j = 0; SUCCEEDED(adapter->EnumOutputs(j, output.put())); ++j) {
                 DXGI_OUTPUT_DESC desc{};
                 RECT overlap{};
                 if (SUCCEEDED(output->GetDesc(&desc)) && desc.AttachedToDesktop &&
                     desc.Rotation == DXGI_MODE_ROTATION_IDENTITY &&
                     IntersectRect(&overlap, &bounds, &desc.DesktopCoordinates) && EqualRect(&overlap, &bounds)) {
-                    open(adapter.Get(), output.Get(), desc.DesktopCoordinates, bounds);
+                    open(adapter.p, output.p, desc.DesktopCoordinates, bounds);
                     return;
                 }
             }
@@ -256,36 +255,36 @@ public:
     bool read(AbImage& image, int64_t& timestamp) {
         if (!stream_) return false;
         DXGI_OUTDUPL_FRAME_INFO info{};
-        ComPtr<IDXGIResource> frame;
-        const HRESULT hr = stream_->AcquireNextFrame(populated_ ? 0u : 32u, &info, &frame);
+        Com<IDXGIResource> frame;
+        const HRESULT hr = stream_->AcquireNextFrame(populated_ ? 0u : 32u, &info, frame.put());
         timestamp = epoch_ms();
         if (SUCCEEDED(hr)) {
             // A pointer-only update can be the first notification. Its surface may be entirely black.
             const bool has_image = info.LastPresentTime.QuadPart != 0;
-            ComPtr<ID3D11Texture2D> src;
-            if (has_image && SUCCEEDED(frame.As(&src))) {
-                context_->CopySubresourceRegion(staging_.Get(), 0, 0, 0, 0, src.Get(), 0, &box_);
+            Com<ID3D11Texture2D> src;
+            if (has_image && SUCCEEDED(frame->QueryInterface(IID_PPV_ARGS(src.put())))) {
+                context_->CopySubresourceRegion(staging_.p, 0, 0, 0, 0, src.p, 0, &box_);
             }
             const HRESULT released = stream_->ReleaseFrame();
             if ((has_image && !src) || FAILED(released)) {
-                stream_.Reset();
+                stream_.reset();
                 return false;
             }
             if (!has_image && !populated_) return false;
         } else if (hr == DXGI_ERROR_WAIT_TIMEOUT) {
             if (!populated_) return false;
         } else {
-            stream_.Reset();
+            stream_.reset();
             return false;
         }
         // No update on a static desktop: staging still holds the latest desktop pixels.
         D3D11_MAPPED_SUBRESOURCE map{};
-        if (FAILED(context_->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &map))) {
-            stream_.Reset();
+        if (FAILED(context_->Map(staging_.p, 0, D3D11_MAP_READ, 0, &map))) {
+            stream_.reset();
             return false;
         }
         convert(map.pData, map.RowPitch, image);
-        context_->Unmap(staging_.Get(), 0);
+        context_->Unmap(staging_.p, 0);
         if (!populated_) {
             for (size_t i = 0; i < image.rgba.size(); i += 4) {
                 if (image.rgba[i] || image.rgba[i + 1] || image.rgba[i + 2]) {
