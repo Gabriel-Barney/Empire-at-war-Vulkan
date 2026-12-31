@@ -15,9 +15,11 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
+#include "alamo/ai/perception_equations.hpp"
 #include "alamo/ai/story_perception.hpp"
 #include "alamo/ai/tactical/constants.hpp"
 #include "alamo/ai/tactical/hint_zones.hpp"
@@ -211,9 +213,14 @@ struct PerceptionWorld {
     // Hard points of an object (S9 hookup). Absent => PerceptionObject::hard_points.
     std::function<void(int32_t object_id, std::vector<PerceptionHardPoint>& out)> hard_points;
 
-    // Builds the id lookup (call after filling `objects`).
+    // Builds the lookups: the ids of `objects` (call after filling them) and, when `types` was filled since, its names.
     void index();
     const PerceptionObject* object(int32_t id) const;
+    // The first type with that name (ASCII case-insensitive), -1 none.
+    int32_t find_type(std::string_view name) const;
+    // find_type() of type t's own name, -1 for an index outside `types`: two types have the same name exactly when
+    // these are equal.
+    int32_t type_name_id(int32_t t) const;
     uint32_t player_count() const { return static_cast<uint32_t>(players.size()); }
     bool is_player(int32_t p) const { return p >= 0 && static_cast<uint32_t>(p) < players.size(); }
     // relation(a -> b); 0 for a == b; with an empty table every other pair is 1.
@@ -236,6 +243,8 @@ struct PerceptionWorld {
 private:
     std::vector<std::pair<int32_t, uint32_t>> id_index_;  // sorted (id, index); lookup only
     std::vector<int32_t> id_row_;  // by id in [0, size): id_index_'s first index for it (-1 none); built with it
+    std::unordered_map<std::string, int32_t, AsciiIHash, AsciiIEqual> type_by_name_;  // name -> first type
+    std::vector<int32_t> type_name_id_;  // by type; its size differs from `types` until index() has seen them
 };
 
 // ASCII case-insensitive equality (names, factions): alamo::ascii_iequals.

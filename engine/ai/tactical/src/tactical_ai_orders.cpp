@@ -1243,9 +1243,7 @@ int32_t TacticalAiWorld::Impl::tf_build_all(int32_t tf) {
 int32_t TacticalAiWorld::Impl::tf_build(int32_t tf, std::string_view type_name_in, const lua::AiArg& pad) {
     TfRec* t = tf_rec(tf);
     if (!t) return -1;
-    int32_t type = -1;
-    for (size_t k = 0; k < w.types.size() && type < 0; ++k)
-        if (ai_iequal(w.types[k].name, type_name_in)) type = static_cast<int32_t>(k);
+    const int32_t type = w.find_type(type_name_in);
     if (type < 0) return -1;
     int32_t pad_id = pad.object ? id_of(pad.object) : -1;
     if (pad_id < 0 && t->reservations.empty()) claim_pads(*t);

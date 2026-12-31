@@ -17,7 +17,6 @@
 #include <functional>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 
 #include "alamo/ai/ai_plans.hpp"
@@ -165,9 +164,10 @@ bool solve_tactical_pp(const TacticalPpInput& input, TacticalPpResult& out);
 
 // Team spec lhs (0x66fcc0, AI_GALACTIC_2 §1.3) over PerceptionWorld types: a category mask when every name is a
 // GameObjectCategoryType name (types in type order with mask overlap and the TF unit filter, flags +0x67/+0x29/+0x21
-// clear), else the '|' list of type names; -Name excluded.
+// clear), else the '|' list of type names; -Name excluded. `names`: the world `types` belongs to, whose find_type() then
+// answers for the names; null = compared one by one.
 std::vector<int32_t> pp_team_types(const TaskForceDef& tf, const TeamDef& team, const std::vector<PerceptionType>& types,
                                    const std::function<uint64_t(std::string_view)>& category_mask,
-                                   const std::unordered_map<std::string, int32_t>* type_by_name = nullptr);
+                                   const PerceptionWorld* names = nullptr);
 
 }  // namespace alamo::ai::tactical

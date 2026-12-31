@@ -69,8 +69,6 @@
     DERIVED(pp_slice, "current potential plan slice") \
     DERIVED(find_eval_memo, "per-frame evaluation cache") \
     DERIVED(find_eval_memo_frame, "per-frame evaluation cache") \
-    DERIVED(type_by_name, "type lookup cache") \
-    DERIVED(type_by_name_size, "type lookup cache") \
     DERIVED(team_types, "type lookup cache") \
     DERIVED(etl_eqs, "evaluation text cache") \
     DERIVED(etl_index, "evaluation text cache")

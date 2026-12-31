@@ -648,18 +648,6 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
     }
 
     // ---- plans ----
-    std::unordered_map<std::string, int32_t> type_by_name;
-    size_t type_by_name_size = 0;
-    const std::unordered_map<std::string, int32_t>& ensure_type_by_name() {
-        if (type_by_name_size != w.types.size()) {
-            type_by_name.clear();
-            type_by_name.reserve(w.types.size());
-            for (size_t ty = 0; ty < w.types.size(); ++ty)
-                type_by_name.try_emplace(ai_upper_copy(w.types[ty].name), static_cast<int32_t>(ty));
-            type_by_name_size = w.types.size();
-        }
-        return type_by_name;
-    }
     std::map<std::tuple<uint32_t, uint32_t, uint32_t>, std::vector<int32_t>> team_types;
     const std::vector<int32_t>& team_type_list(uint32_t plan, uint32_t tf, uint32_t team,
                                                const std::function<uint64_t(std::string_view)>& cat_mask) {
@@ -667,7 +655,7 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
         const auto it = team_types.find(key);
         if (it != team_types.end()) return it->second;
         const TaskForceDef& d = library.plans[plan].task_forces[tf];
-        return team_types.emplace(key, pp_team_types(d, d.teams[team], w.types, cat_mask, &ensure_type_by_name())).first->second;
+        return team_types.emplace(key, pp_team_types(d, d.teams[team], w.types, cat_mask, &w)).first->second;
     }
     int32_t instantiate(PlayerAi& p, Goal& g);
     void end_plan(int32_t id, bool by_goal_system);

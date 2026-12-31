@@ -654,7 +654,7 @@ private:
 
 std::vector<int32_t> pp_team_types(const TaskForceDef& d, const TeamDef& t, const std::vector<PerceptionType>& types,
                                    const std::function<uint64_t(std::string_view)>& category_mask,
-                                   const std::unordered_map<std::string, int32_t>* type_by_name) {
+                                   const PerceptionWorld* names) {
     std::vector<int32_t> out;
     uint64_t mask = 0;
     bool is_mask = !t.names.empty();
@@ -667,10 +667,7 @@ std::vector<int32_t> pp_team_types(const TaskForceDef& d, const TeamDef& t, cons
     for (const std::string& n : d.masks) filter |= category_mask ? category_mask(n) : 0;
     auto find_by_name = [&](std::string_view raw) -> int32_t {
         const std::string_view trimmed = ai_trim(raw);
-        if (type_by_name) {
-            const auto it = type_by_name->find(ai_upper_copy(trimmed));
-            return it != type_by_name->end() ? it->second : -1;
-        }
+        if (names) return names->find_type(trimmed);
         for (size_t ty = 0; ty < types.size(); ++ty)
             if (iequal(types[ty].name, trimmed)) return static_cast<int32_t>(ty);
         return -1;

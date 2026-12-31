@@ -817,6 +817,78 @@ static void test_open_pad_types() {
     CHECK(calls.size() == 2 && calls[0].pad == kTurret && calls[0].type == kPad && calls[1].type == kHero);
 }
 
+// HasUnit answers as a plain comparison of names does (ASCII case-insensitive, over the objects, the community property of
+// allies, the reinforcements and the production queue), whatever the lists hold: names no type has, a name twice, two
+// types of one name, type indices outside the table. With and without the name lookup index() builds.
+static void test_has_unit_by_name() {
+    const auto reference = [](const PerceptionWorld& w, int32_t P, const std::vector<std::string>& names, double want, bool builds) {
+        const auto name_of = [&w](int32_t t) {
+            return t >= 0 && static_cast<size_t>(t) < w.types.size() ? std::string_view(w.types[static_cast<size_t>(t)].name) : std::string_view();
+        };
+        const auto listed = [&names](std::string_view n) {
+            return std::any_of(names.begin(), names.end(), [n](const std::string& x) { return ascii_iequals(x, n); });
+        };
+        double count = 0.0;
+        for (const PerceptionObject& o : w.objects) {
+            if (o.owner != P || !o.alive || name_of(o.type).empty()) continue;
+            if (listed(name_of(o.type)) || (builds && listed(name_of(w.types[static_cast<size_t>(o.type)].builds_into)))) count += 1.0;
+        }
+        for (const std::string& n : names)
+            for (size_t t = 0; t < w.types.size(); ++t) {
+                if (!ascii_iequals(w.types[t].name, n)) continue;
+                for (const PerceptionObject& o : w.objects)
+                    if (w.types[t].community_property && o.alive && o.type == static_cast<int32_t>(t) && o.owner != P && w.is_player(o.owner) &&
+                        w.rel(P, o.owner) == 0)
+                        count += 1.0;
+                break;  // the first type of that name
+            }
+        for (const int32_t t : w.players[static_cast<size_t>(P)].reinforcements) count += listed(name_of(t)) ? 1.0 : 0.0;
+        if (builds)
+            for (const int32_t t : w.players[static_cast<size_t>(P)].production_queue) count += listed(name_of(t)) ? 1.0 : 0.0;
+        return count >= want ? 1.0 : 0.0;
+    };
+    SimRng rng;
+    rng.seed(2619);
+    int yes = 0, no = 0;
+    for (int round = 0; round < 40; ++round) {
+        Fixture f;
+        PerceptionWorld& w = f.w;
+        PerceptionType twin = w.types[kTank];
+        twin.name = "EMPIRE_tank";
+        w.types.push_back(twin);
+        const auto type_count = static_cast<int32_t>(w.types.size());
+        for (PerceptionType& t : w.types) {
+            t.builds_into = rng.range_int(-1, type_count);  // type_count: outside the table
+            t.community_property = rng.range_int(0, 1) != 0;
+        }
+        w.objects.clear();
+        for (int32_t i = rng.range_int(0, 6); i > 0; --i) {
+            w.objects.push_back(make_obj(100 + i, rng.range_int(-1, 3), rng.range_int(-1, type_count), 0.0f, 0.0f, 1.0f, 1.0f));
+            w.objects.back().alive = rng.range_int(0, 4) != 0;
+        }
+        w.players[0].reinforcements.assign(static_cast<size_t>(rng.range_int(0, 2)), rng.range_int(-1, type_count));
+        w.players[0].production_queue.assign(static_cast<size_t>(rng.range_int(0, 2)), rng.range_int(-1, type_count));
+        if (round % 2 == 0) w.index();
+        for (int query = 0; query < 25; ++query) {
+            std::vector<std::string> names;
+            std::string text = "Variable_Self.HasUnit {";
+            for (int32_t i = rng.range_int(1, 4); i > 0; --i) {
+                const int32_t t = rng.range_int(0, type_count);
+                names.push_back(t == type_count ? "No_Such_Type" : ascii_upper(w.types[static_cast<size_t>(t)].name));
+                text += "Parameter_Type = \"" + names.back() + "\", ";
+            }
+            const int32_t want = rng.range_int(1, 4);
+            const bool builds = rng.range_int(0, 1) != 0;
+            text += "Parameter_Count = " + std::to_string(want) + ", Parameter_Only_Consider_Complete = " + (builds ? "0" : "1") + "}";
+            f.p.cache().clear();
+            const double got = f.val(text);
+            CHECK(got == reference(w, 0, names, want, builds));
+            ++(got == 1.0 ? yes : no);
+        }
+    }
+    CHECK(yes > 100 && no > 100);  // both answers are covered
+}
+
 static void test_script_hook() {
     Fixture f;
     double v = 0;
@@ -1566,6 +1638,7 @@ ALAMO_TEST_MAIN_ARGS("alamo_ai_tactical_perception_tests") {
         test_tokens();
         test_duplicate_zone_names();
         test_open_pad_types();
+        test_has_unit_by_name();
         test_script_hook();
         test_zone_threat();
         test_lua_functions();
