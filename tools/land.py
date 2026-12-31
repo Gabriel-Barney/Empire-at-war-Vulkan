@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Land one pull request: dev.cmd land (docs/DEVELOPMENT.md "Automatic landing").
 
-  land.py [PR] [--no-build] [--fix-main]
-                      wait for the pull request's landing run, squash-merge the head that run checked, then run
-                      dev.cmd sync in the checkout of main. PR defaults to the current branch's pull request.
-                      --no-build  sync without rebuilding build\\bin\\
+  land.py [PR] [--no-build | --build] [--fix-main]
+                      wait for the pull request's landing run, squash-merge the checked head, fast-forward main,
+                      and optionally rebuild build\\bin\\ after releasing the landing turn. PR defaults to the current
+                      branch's pull request.
+                      --no-build  sync without rebuilding build\\bin\\ (also default when ALAMO_LAND_NO_BUILD=1)
+                      --build     rebuild build\\bin\\ after syncing (overrides ALAMO_LAND_NO_BUILD=1)
                       --fix-main  merge although main's last landing run failed: this pull request repairs it
   land.py selftest    this script's own unit tests (CTest alamo_land_selftest)
 
@@ -34,7 +36,8 @@ from landing_gate import landing_passed  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 CREATION_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-POLL_S = 20
+POLL_S = 10
+MERGEABLE_POLL_S = 5  # GitHub resolves mergeable=UNKNOWN within seconds once queried
 NO_RUN_S = 5 * 60  # GitHub normally registers a run within seconds of a push
 WAIT_S = 3 * 60 * 60  # the engine job's own limit
 # GitHub builds the tree a run tests a moment before the run exists, so a merge in between is missing from it.
@@ -135,7 +138,8 @@ def wait_for_landing(pr: dict, *, view=view, api=api, sleep=time.sleep, clock=ti
         if state != said:
             print(f"waiting for {state}", flush=True)
             said = state
-        sleep(POLL_S)
+        delay = MERGEABLE_POLL_S if (runs and runs[0]["status"] == "completed") else POLL_S
+        sleep(delay)
         pr = view(str(pr["number"]))
 
 
@@ -230,6 +234,16 @@ def fetch(pr: dict) -> None:
         raise LandError(f"the local branch {pr['headRefName']} has {count} commit(s) the pull request lacks: push first")
 
 
+def should_build_on_land(args: argparse.Namespace, env: dict[str, str] | None = None) -> bool:
+    """Whether dev.cmd land should rebuild build\\bin\\ after fast-forwarding main."""
+    if getattr(args, "no_build", False):
+        return False
+    if getattr(args, "build", False):
+        return True
+    source = os.environ if env is None else env
+    return source.get("ALAMO_LAND_NO_BUILD", "").strip().lower() not in ("1", "true", "yes")
+
+
 def land(a: argparse.Namespace) -> None:
     import test_slots  # Windows only, and the self-test also runs on Linux
 
@@ -244,6 +258,9 @@ def land(a: argparse.Namespace) -> None:
         merge_and_sync(a, pr, run, os.path.join(turns, "landed.jsonl"))
     finally:
         turn.release()
+    # Rebuild outside the global landing turn so other ready PRs can merge immediately while main compiles.
+    if should_build_on_land(a):
+        sync(True)
 
 
 def merge_and_sync(a: argparse.Namespace, pr: dict, run: dict, landed_log: str) -> None:
@@ -260,7 +277,7 @@ def merge_and_sync(a: argparse.Namespace, pr: dict, run: dict, landed_log: str) 
     if landed:
         print(f"main moved by {len(landed)} commit(s) since that run, so main checks this tree in full. Confirm it "
               f"before the task ends: gh run list --workflow landing.yml --event push --commit {sha}", flush=True)
-    sync(not a.no_build)
+    sync(False)
 
 
 def main(argv: list[str]) -> int:
@@ -268,7 +285,11 @@ def main(argv: list[str]) -> int:
         return selftest()
     p = argparse.ArgumentParser(prog="dev.cmd land", description="Land one pull request.")
     p.add_argument("pr", nargs="?", default="", help="number or URL (default: the current branch's)")
-    p.add_argument("--no-build", action="store_true", help="sync main without rebuilding build\\bin\\")
+    build_group = p.add_mutually_exclusive_group()
+    build_group.add_argument("--no-build", action="store_true",
+                             help="sync main without rebuilding build\\bin\\ (default when ALAMO_LAND_NO_BUILD=1)")
+    build_group.add_argument("--build", action="store_true",
+                             help="rebuild build\\bin\\ after syncing (overrides ALAMO_LAND_NO_BUILD=1)")
     p.add_argument("--fix-main", action="store_true", help="merge although main's last landing run failed")
     try:
         land(p.parse_args(argv))
@@ -297,8 +318,8 @@ class _Tests(unittest.TestCase):
 
     def wait(self, polls, landing="success"):
         """polls: (run status or None, pull request changes) for each poll; the last one repeats."""
-        now = [0]
-        at = lambda: polls[min(now[0] // POLL_S, len(polls) - 1)]
+        now, idx = [0], [0]
+        at = lambda: polls[min(idx[0], len(polls) - 1)]
 
         def api(path):
             if "/jobs" in path:
@@ -308,6 +329,7 @@ class _Tests(unittest.TestCase):
 
         def sleep(seconds):
             now[0] += seconds
+            idx[0] += 1
 
         with contextlib.redirect_stdout(io.StringIO()):
             return wait_for_landing(_pr(**polls[0][1]), view=lambda n: _pr(**at()[1]), api=api, sleep=sleep,
@@ -414,6 +436,13 @@ class _Tests(unittest.TestCase):
         listing = "worktree E:/a\nHEAD 1\nbranch refs/heads/topic\n\nworktree E:/b c\nHEAD 2\nbranch refs/heads/main\n"
         self.assertEqual(main_checkout(lambda *a: listing), "E:/b c")
         self.assertIsNone(main_checkout(lambda *a: "worktree E:/a\nHEAD 1\ndetached\n"))
+
+    def test_should_build_on_land_respects_flags_and_env(self):
+        ns = lambda **kw: argparse.Namespace(**{"no_build": False, "build": False, **kw})
+        self.assertTrue(should_build_on_land(ns(), {}))
+        self.assertFalse(should_build_on_land(ns(no_build=True), {}))
+        self.assertFalse(should_build_on_land(ns(), {"ALAMO_LAND_NO_BUILD": "1"}))
+        self.assertTrue(should_build_on_land(ns(build=True), {"ALAMO_LAND_NO_BUILD": "1"}))
 
 
 def selftest() -> int:

@@ -96,6 +96,14 @@ closure across 2–8 runners (1 primary + 1–7 helpers; 6 shards on global rebu
 binary-dep exclusion, helper restore of `main`'s compact `ccache` cache (~4 s) to share identical `.pch` hashes, a
 180 s bounded wait, `--skip-configure` reuse in `dev.cmd check`, and a fast Defender registry check.
 
+Amended 2026-12-30 (Gabriel, local workflow optimization): Local builds automatically enable pinned `ccache` 4.14.4
+(`toolchain\15_ccache.cmd`, opt-out `ALAMO_NO_CCACHE=1`) across worktrees with `ALAMO_PCH=OFF`, `CCACHE_BASEDIR=<root>`,
+and canonical `realpath` MSVC paths (`tools/dev.py`), because `ccache` disables `base_dir` rewriting when `clang-cl`
+uses a PCH; hosted CI checks out to one fixed path and keeps `ALAMO_PCH=ON`. `engine/pch/pch.hpp` adds the remaining
+most-included pure-standard headers (`<atomic>`, `<bit>`, `<chrono>`, `<deque>`, `<fstream>`, `<limits>`, `<mutex>`,
+`<set>`, `<thread>`, `<tuple>`, `<unordered_map>`). `dev.cmd build` and `dev.cmd check` skip redundant `cmake --preset`
+reconfigures when `build.ninja` and `CMakeCache.txt` already match (`--reconfigure` forces it).
+
 Amended 2026-12-12 for free hosted CI improvements. Allow targeted include changes beyond the bo3 split
 when Ninja dependency counts show fewer objects depend on a frequently edited header. Keep the interface,
 simulation behaviour and full synthetic coverage unchanged. Broader header refactoring stays out of scope.

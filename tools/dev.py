@@ -4,10 +4,11 @@
   dev.cmd doctor [--engine-only] [--slim] toolchain, SDK, dependencies and game data, with remediation;
                                           warns when the shell is elevated (suppressed with --slim)
   dev.cmd configure [--preset P]          configure the preset's build tree (CMakePresets.json; default: fast)
-  dev.cmd build [TARGET] [--preset P]     configure, check TARGET exists, build it (default: everything)
+  dev.cmd build [TARGET] [--preset P] [--reconfigure]
+                                          build TARGET (default: everything), configuring only when needed
   dev.cmd build-objects primary|helper [--shard N] [--shards K] [--scope all|affected] [--base REF]
                                           compile one shard of the fast build's objects for CI
-  dev.cmd check [--preset P] [--target T] [--quick] [--no-source-lints] [--skip-configure] [--test-shard i/T]
+  dev.cmd check [--preset P] [--target T] [--quick] [--no-source-lints] [--skip-configure] [--reconfigure] [--test-shard i/T]
                                           build, then run the preset's tests:
                                             fast  build\\       suite synthetic (--quick: without slow tests;
                                                                --target T: only T and the tests named T*)
@@ -43,7 +44,7 @@
                                           (builds missing game/launcher binaries first, or always with --build)
   dev.cmd sync [--no-build] [--preset P]  fast-forward local main to origin/main and rebuild build\\bin\\
                                           (alamo_game, alamo_mod_check, Play.exe and command-center.exe)
-  dev.cmd land [PR] [--no-build] [--fix-main]
+  dev.cmd land [PR] [--no-build | --build] [--fix-main]
                                           wait for the pull request's landing run, squash-merge the checked head and
                                           sync main; refuses when main has since changed the same code files
                                           (tools\\land.py)
@@ -96,6 +97,7 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import unittest
 import zipfile
@@ -195,27 +197,173 @@ def _find_key(env: dict, name: str) -> str:
     return next((k for k in env if k.upper() == name.upper()), name)
 
 
+def _env_get(env: dict[str, str], name: str, default: str = "") -> str:
+    return env.get(_find_key(env, name), default)
+
+
+def _env_set(env: dict[str, str], name: str, value: str) -> None:
+    env[_find_key(env, name)] = value
+
+
+def _env_setdefault(env: dict[str, str], name: str, value: str) -> None:
+    key = _find_key(env, name)
+    if not env.get(key):
+        env[key] = value
+
+
+def _is_ci(env: dict[str, str] | None = None) -> bool:
+    source = os.environ if env is None else env
+    return _env_get(source, "GITHUB_ACTIONS").lower() == "true" or _env_get(source, "CI").lower() == "true"
+
+
+def ensure_worktree_toolchain(root: str = ROOT) -> None:
+    """In a linked worktree, auto-junction any missing toolchain folders and extracted\\ from the main checkout."""
+    if not os.path.isfile(os.path.join(root, ".git")):
+        return
+    tc = os.path.join(root, "toolchain")
+    if not os.path.isdir(tc):
+        return
+    main_root = os.environ.get("ALAMO_MAIN_ROOT", "").strip()
+    if not main_root:
+        p = run_captured(["git", "-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir"], text=True)
+        if p.returncode != 0 or not p.stdout.strip():
+            return
+        main_root = os.path.dirname(os.path.normpath(p.stdout.strip()))
+    main_tc = os.path.join(main_root, "toolchain")
+    if os.path.normcase(main_root) == os.path.normcase(root) or not os.path.isdir(main_tc):
+        return
+    try:
+        import _winapi
+    except ImportError:
+        return
+    for entry in os.scandir(main_tc):
+        if entry.is_dir():
+            dest = os.path.join(tc, entry.name)
+            if not os.path.lexists(dest):
+                with contextlib.suppress(OSError):
+                    _winapi.CreateJunction(entry.path, dest)
+    main_ext = os.path.join(main_root, "extracted")
+    dest_ext = os.path.join(root, "extracted")
+    if os.path.isdir(main_ext) and not os.path.lexists(dest_ext):
+        with contextlib.suppress(OSError):
+            _winapi.CreateJunction(main_ext, dest_ext)
+
+
+def toolchain_scripts_hash(toolchain_dir: str = TOOLCHAIN) -> str:
+    """Stable short hash of pinned toolchain setup scripts for CCACHE_COMPILERCHECK."""
+    h = hashlib.sha256()
+    paths: list[str] = []
+    for ext in ("*.cmd", "*.sh", "*.py"):
+        paths.extend(glob.glob(os.path.join(glob.escape(toolchain_dir), ext)))
+    for path in sorted(paths):
+        h.update(os.path.basename(path).lower().encode("utf-8"))
+        h.update(b"\0")
+        with contextlib.suppress(OSError), open(path, "rb") as f:
+            h.update(f.read())
+        h.update(b"\0")
+    return h.hexdigest()[:16]
+
+
+def use_local_ccache(preset: str, env: dict[str, str] | None = None, toolchain_dir: str = TOOLCHAIN) -> bool:
+    """Whether to enable local cross-worktree ccache automatically (never alters hosted CI or analyze/package/profile)."""
+    source = os.environ if env is None else env
+    if _is_ci(source):
+        return False
+    if _env_get(source, "ALAMO_NO_CCACHE").strip().lower() in ("1", "true", "yes"):
+        return False
+    if preset in ("analyze", "package", "profile"):
+        return False
+    return os.path.isfile(os.path.join(toolchain_dir, f"ccache-{CCACHE_VERSION}", "bin", "ccache.exe"))
+
+
+def apply_local_ccache(env: dict[str, str], preset: str, *, root: str = ROOT, toolchain_dir: str = TOOLCHAIN) -> dict[str, str]:
+    """Configures local cross-worktree ccache environment variables on top of `env` when enabled."""
+    if not use_local_ccache(preset, env, toolchain_dir):
+        return env
+    out = dict(env)
+    _env_setdefault(out, "CMAKE_C_COMPILER_LAUNCHER", "ccache")
+    _env_setdefault(out, "CMAKE_CXX_COMPILER_LAUNCHER", "ccache")
+    if not _env_get(out, "CCACHE_DIR"):
+        base = _env_get(out, "ProgramData") or _env_get(out, "LOCALAPPDATA") or tempfile.gettempdir()
+        _env_set(out, "CCACHE_DIR", os.path.join(base, "alamo-dev", "ccache"))
+    _env_set(out, "CCACHE_BASEDIR", root)
+    _env_setdefault(out, "CCACHE_NOHASHDIR", "1")
+    _env_setdefault(out, "CCACHE_DEPEND", "1")
+    _env_setdefault(out, "CCACHE_MAXSIZE", "20G")
+    _env_setdefault(out, "CCACHE_SLOPPINESS", "include_file_mtime,include_file_ctime,time_macros,pch_defines")
+    _env_setdefault(out, "CCACHE_COMPILERCHECK", f"string:{toolchain_scripts_hash(toolchain_dir)}")
+    return out
+
+
+def _msvc_env_cache_path() -> str:
+    return os.path.join(ROOT, "build", ".msvc_env_cache.json")
+
+
+def _atomic_write_json(path: str, payload: dict) -> None:
+    tmp = f"{path}.{os.getpid()}"
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f)
+        os.replace(tmp, path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+
+
 def msvc_env() -> dict[str, str]:
     """The current environment plus toolchain\\msvc\\setup_x64.bat, the local CMake / Ninja and the venv."""
-    bat = os.path.join(TOOLCHAIN, "msvc", "setup_x64.bat")
-    if not os.path.isfile(bat):
-        raise SystemExit(f"dev.cmd: {bat} not found. Run toolchain\\2_setup.cmd (dev.cmd doctor lists what is missing).")
-    p = run_captured(f'"{bat}" >nul && set', shell=True)
-    if p.returncode != 0:
-        raise SystemExit(f"dev.cmd: {bat} failed:\n{p.stdout.decode('oem', 'replace')}{p.stderr.decode('oem', 'replace')}")
-    env: dict[str, str] = {}
-    for line in p.stdout.decode("oem", "replace").splitlines():
-        k, sep, v = line.partition("=")
-        if sep and k:
-            env[k] = v
+    raw_bat = os.path.join(TOOLCHAIN, "msvc", "setup_x64.bat")
+    if not os.path.isfile(raw_bat):
+        raise SystemExit(f"dev.cmd: {raw_bat} not found. Run toolchain\\2_setup.cmd (dev.cmd doctor lists what is missing).")
+    # Resolve junctions so every worktree gets identical VCToolsInstallDir / INCLUDE / LIB paths for ccache.
+    bat = os.path.realpath(raw_bat)
+    st = os.stat(bat)
+    cache_path = _msvc_env_cache_path()
+    added: dict[str, str] | None = None
+    path_prefix: list[str] | None = None
+    with contextlib.suppress(OSError, ValueError, KeyError):
+        with open(cache_path, encoding="utf-8") as f:
+            cached = json.load(f)
+        if (cached.get("bat") == bat and cached.get("mtime_ns") == st.st_mtime_ns
+                and cached.get("size") == st.st_size
+                and isinstance(cached.get("added"), dict) and isinstance(cached.get("path_prefix"), list)):
+            added, path_prefix = cached["added"], cached["path_prefix"]
+    if added is None or path_prefix is None:
+        # Capture setup_x64.bat against a clean minimal baseline so pre-set INCLUDE/LIB in a VS shell never corrupt the cache.
+        sys_root = os.environ.get("SystemRoot", r"C:\Windows")
+        clean_path = os.pathsep.join([os.path.join(sys_root, "System32"), sys_root])
+        clean_base = {
+            "SystemRoot": sys_root,
+            "COMSPEC": os.environ.get("COMSPEC", os.path.join(sys_root, "System32", "cmd.exe")),
+            "PATH": clean_path,
+        }
+        p = run_captured(f'"{bat}" >nul && set', shell=True, env=clean_base)
+        if p.returncode != 0:
+            raise SystemExit(f"dev.cmd: {bat} failed:\n{p.stdout.decode('oem', 'replace')}{p.stderr.decode('oem', 'replace')}")
+        captured: dict[str, str] = {}
+        for line in p.stdout.decode("oem", "replace").splitlines():
+            k, sep, v = line.partition("=")
+            if sep and k:
+                captured[k] = v
+        clean_upper = {k.upper(): v for k, v in clean_base.items()}
+        new_path = _env_get(captured, "PATH")
+        added = {k: v for k, v in captured.items() if k.upper() != "PATH" and clean_upper.get(k.upper()) != v}
+        clean_parts = {os.path.normcase(d) for d in clean_path.split(os.pathsep) if d}
+        path_prefix = [d for d in new_path.split(os.pathsep) if d and os.path.normcase(d) not in clean_parts]
+        _atomic_write_json(cache_path, {"bat": bat, "mtime_ns": st.st_mtime_ns, "size": st.st_size,
+                                        "added": added, "path_prefix": path_prefix})
+    env = dict(os.environ)
+    for k, v in added.items():
+        _env_set(env, k, v)
     path_key = _find_key(env, "PATH")
     extra = [
         os.path.join(TOOLCHAIN, "cmake", "bin"),
         os.path.join(TOOLCHAIN, "venv", "Scripts"),
         os.path.join(TOOLCHAIN, f"ccache-{CCACHE_VERSION}", "bin"),
     ]
-    env[path_key] = os.pathsep.join([d for d in extra if os.path.isdir(d)] + [env.get(path_key, "")])
-    env["VSLANG"] = "1033"  # English compiler messages, so diagnostics match the patterns above
+    env[path_key] = os.pathsep.join([d for d in extra if os.path.isdir(d)] + [*path_prefix, env.get(path_key, "")])
+    _env_set(env, "VSLANG", "1033")  # English compiler messages, so diagnostics match the patterns above
     return env
 
 
@@ -237,6 +385,35 @@ def test_env(env: dict[str, str], run_id: str) -> dict[str, str]:
     return env
 
 
+def _cached_tool_version(key: str, exe: str, cmd: list[str], env: dict[str, str]) -> str:
+    """Caches --version output by (resolved exe path, mtime_ns, size) in build\\.tool_versions.json."""
+    resolved = resolve([exe], env)[0]
+    sig = None
+    with contextlib.suppress(OSError):
+        real = os.path.realpath(resolved)
+        st = os.stat(real)
+        sig = [real, st.st_mtime_ns, st.st_size]
+    cache_path = os.path.join(ROOT, "build", ".tool_versions.json")
+    data: dict = {}
+    if sig is not None:
+        with contextlib.suppress(OSError, ValueError), open(cache_path, encoding="utf-8") as f:
+            loaded = json.load(f)
+            if isinstance(loaded, dict):
+                data = loaded
+        entry = data.get(key)
+        if isinstance(entry, dict) and entry.get("sig") == sig and isinstance(entry.get("value"), str):
+            return entry["value"]
+    try:
+        p = run_captured(resolve(cmd, env), text=True, env=env, cwd=ROOT)
+        value = (p.stdout or p.stderr).strip().splitlines()[0]
+    except (OSError, IndexError):
+        return "unavailable"
+    if sig is not None:
+        data[key] = {"sig": sig, "value": value}
+        _atomic_write_json(cache_path, data)
+    return value
+
+
 def tool_identity(env: dict[str, str]) -> dict[str, str]:
     def first_line(cmd: list[str]) -> str:
         try:
@@ -247,12 +424,15 @@ def tool_identity(env: dict[str, str]) -> dict[str, str]:
 
     sha = first_line(["git", "rev-parse", "--short=12", "HEAD"])
     dirty = run_captured(["git", "status", "--porcelain"], text=True, cwd=ROOT).stdout.strip()
-    clang = re.search(r"clang version (\S+)", first_line([os.path.join(LLVM, "bin", "clang-cl.exe"), "--version"]))
+    clang_exe = os.path.join(LLVM, "bin", "clang-cl.exe")
+    clang_line = _cached_tool_version("clang", clang_exe, [clang_exe, "--version"], env)
+    cmake_line = _cached_tool_version("cmake", "cmake", ["cmake", "--version"], env)
+    clang = re.search(r"clang version (\S+)", clang_line)
     return {
         "llvm": clang.group(1) if clang else "unavailable",
         "msvc": env.get(_find_key(env, "VCToolsVersion"), "unknown"),
         "windows_sdk": env.get(_find_key(env, "WindowsSDKVersion"), "unknown").rstrip("\\"),
-        "cmake": first_line(["cmake", "--version"]).replace("cmake version ", ""),
+        "cmake": cmake_line.replace("cmake version ", ""),
         "source": sha + (" (uncommitted changes)" if dirty else ""),
     }
 
@@ -340,10 +520,59 @@ def require_built(bdir: str) -> None:
         raise SystemExit(f"dev.cmd: {bdir} was built with another compiler. Run dev.cmd build first.")
 
 
+def _read_cmake_cache(bdir: str) -> dict[str, str]:
+    """Parses CMakeCache.txt into {VAR: value}, or {} if absent."""
+    path = os.path.join(bdir, "CMakeCache.txt")
+    if not os.path.isfile(path):
+        return {}
+    out: dict[str, str] = {}
+    with contextlib.suppress(OSError), open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if not line or line[0] in ("#", "/") or "=" not in line:
+                continue
+            key, val = line.rstrip("\r\n").split("=", 1)
+            name = key.split(":", 1)[0]
+            out[name] = val
+    return out
+
+
+def needs_configure(bdir: str, preset: str, env: dict[str, str] | None = None) -> bool:
+    """True when the build tree must run cmake --preset before Ninja can build it."""
+    if not os.path.isfile(os.path.join(bdir, "build.ninja")) or other_compiler(bdir):
+        return True
+    cache = _read_cmake_cache(bdir)
+    if not cache:
+        return True
+    source = env if env is not None else {}
+    want_launcher = _env_get(source, "CMAKE_CXX_COMPILER_LAUNCHER")
+    have_launcher = cache.get("CMAKE_CXX_COMPILER_LAUNCHER", "")
+    if want_launcher != have_launcher:
+        return True
+    if use_local_ccache(preset, source) and cache.get("ALAMO_PCH", "").upper() == "ON":
+        return True
+    return False
+
+
 def configure(r: Runner, preset: str, fresh: bool = False) -> str:
     bdir = build_dir(preset)
     fresh = fresh or other_compiler(bdir)
-    r.run(f"configure ({preset})", ["cmake", "--preset", preset, *(["--fresh"] if fresh else [])], r.env)
+    extra: list[str] = []
+    # ccache 4.x disables base_dir path rewriting whenever clang-cl uses a PCH, preventing cross-worktree hits.
+    # Hosted CI checks out to one fixed path and keeps ALAMO_PCH=ON; local cross-worktree ccache builds with OFF.
+    env = r.env or {}
+    if use_local_ccache(preset, env):
+        c_launcher = _env_get(env, "CMAKE_C_COMPILER_LAUNCHER", "ccache")
+        cxx_launcher = _env_get(env, "CMAKE_CXX_COMPILER_LAUNCHER", "ccache")
+        extra.extend([
+            f"-DCMAKE_C_COMPILER_LAUNCHER={c_launcher}",
+            f"-DCMAKE_CXX_COMPILER_LAUNCHER={cxx_launcher}",
+            "-DALAMO_PCH=OFF",
+        ])
+    elif not _is_ci(env) and preset not in ("analyze", "package", "profile"):
+        cache = _read_cmake_cache(bdir)
+        if cache.get("CMAKE_CXX_COMPILER_LAUNCHER") == "ccache" and not _env_get(env, "CMAKE_CXX_COMPILER_LAUNCHER"):
+            extra.extend(["-DCMAKE_C_COMPILER_LAUNCHER=", "-DCMAKE_CXX_COMPILER_LAUNCHER=", "-DALAMO_PCH=ON"])
+    r.run(f"configure ({preset})", ["cmake", "--preset", preset, *(["--fresh"] if fresh else []), *extra], r.env)
     return bdir
 
 
@@ -353,13 +582,19 @@ def ninja_targets(r: Runner, bdir: str) -> set[str]:
     return {line.split(":", 1)[0].strip() for line in p.stdout.splitlines() if ":" in line}
 
 
-def pending_steps(r: Runner, bdir: str, target: str | None) -> int | None:
+def _target_list(target: str | list[str] | tuple[str, ...] | None) -> list[str]:
+    if not target:
+        return []
+    return [target] if isinstance(target, str) else list(target)
+
+
+def pending_steps(r: Runner, bdir: str, target: str | list[str] | tuple[str, ...] | None) -> int | None:
     """How many steps a build would run at most (Ninja's dry run), or None when it cannot tell. A dry run of
     build.ninja itself ends at the CMake rerun that its globbed directories always ask for, so this one reads a manifest
     that includes it."""
     with open(os.path.join(bdir, "pending_steps.ninja"), "w", encoding="utf-8", newline="\n") as f:
         f.write("include build.ninja\n")
-    cmd = ["ninja", "-C", bdir, "-f", "pending_steps.ninja", "-n", *([target] if target else [])]
+    cmd = ["ninja", "-C", bdir, "-f", "pending_steps.ninja", "-n", *_target_list(target)]
     p = run_captured(resolve(cmd, r.env), text=True, errors="replace", env=r.env, cwd=ROOT)
     if p.returncode:
         return None
@@ -368,7 +603,7 @@ def pending_steps(r: Runner, bdir: str, target: str | None) -> int | None:
 
 
 @contextlib.contextmanager
-def build_slot(r: Runner, bdir: str, target: str | None, clean: bool = False):
+def build_slot(r: Runner, bdir: str, target: str | list[str] | tuple[str, ...] | None, clean: bool = False):
     """Holds one of the machine's build slots while Ninja compiles (docs/DEVELOPMENT.md "Test slots"). When none is free,
     a build of at most SMALL_BUILD_STEPS steps goes ahead without one. Never call it around a wait for a test slot."""
     name = f"dev.cmd {subprocess.list2cmdline([r.command, *r.argv])}"
@@ -387,16 +622,24 @@ def build_slot(r: Runner, bdir: str, target: str | None, clean: bool = False):
             slot.release()
 
 
-def build(r: Runner, bdir: str, target: str | None, clean: bool = False) -> None:
-    if target:
-        known = ninja_targets(r, bdir)
-        if known and target not in known:
-            near = difflib.get_close_matches(target, sorted(known), n=5)
-            raise StepFailed("check target", 2, [f"error: no build target '{target}'"
-                                                 + (f"; close matches: {', '.join(near)}" if near else "")])
-    cmd = ["cmake", "--build", bdir, *(["--clean-first"] if clean else []), *(["--target", target] if target else [])]
-    with build_slot(r, bdir, target, clean):
-        r.run(f"build {target or 'all'}", cmd, r.env)
+def build(r: Runner, bdir: str, target: str | list[str] | tuple[str, ...] | None, clean: bool = False) -> None:
+    targets = _target_list(target)
+    label = " ".join(targets) if targets else "all"
+    cmd = ["cmake", "--build", bdir, *(["--clean-first"] if clean else []),
+           *(["--target", *targets] if targets else [])]
+    with build_slot(r, bdir, targets or None, clean):
+        try:
+            r.run(f"build {label}", cmd, r.env)
+        except StepFailed as e:
+            if targets and any("unknown target" in line.lower() for line in e.lines):
+                known = ninja_targets(r, bdir)
+                missing = [t for t in targets if known and t not in known]
+                if missing:
+                    bad = missing[0]
+                    near = difflib.get_close_matches(bad, sorted(known), n=5)
+                    raise StepFailed("check target", 2, [f"error: no build target '{bad}'"
+                                                         + (f"; close matches: {', '.join(near)}" if near else "")]) from None
+            raise
 
 
 def run_results_dir(bdir: str, run_id: str) -> str:
@@ -490,9 +733,27 @@ def cmd_doctor(r: Runner, args: list[str]) -> None:
     except StepFailed as e:
         e.remediation = "run toolchain\\2_setup.cmd" + (" " + " ".join(flags) if flags else "")
         raise
-    r.env = msvc_env()
+    r.env = apply_local_ccache(msvc_env(), DEFAULT_PRESET)
     for k, v in tool_identity(r.env).items():
         print(f"{k}: {v}")
+    if use_local_ccache(DEFAULT_PRESET, r.env):
+        cc_dir = _env_get(r.env, "CCACHE_DIR")
+        stats_note = ""
+        cc_exe = shutil.which("ccache", path=_env_get(r.env, "PATH"))
+        if cc_exe:
+            with contextlib.suppress(OSError):
+                p_cc = run_captured([cc_exe, "-s"], text=True, env=r.env, cwd=ROOT)
+                if p_cc.returncode == 0:
+                    picked = [l.strip() for l in p_cc.stdout.splitlines() if l.strip().startswith(("Hits:", "Cache size"))]
+                    if picked:
+                        stats_note = "; " + ", ".join(picked[:2])
+        print(f"ccache: {CCACHE_VERSION} (active locally, dir: {cc_dir}{stats_note})")
+    elif _env_get(r.env, "ALAMO_NO_CCACHE").strip().lower() in ("1", "true", "yes"):
+        print("ccache: disabled via ALAMO_NO_CCACHE=1")
+    elif _is_ci(r.env):
+        print("ccache: managed by CI")
+    else:
+        print("ccache: not installed (run toolchain\\15_ccache.cmd to enable local cross-worktree caching)")
     for var, what in (("ALAMO_FOC_DATA", "retail suite (Forces of Corruption)"), ("ALAMO_EAW_DATA", "retail suite (base game)"),
                       ("ALAMO_Q2_TRACES", "traces suite")):
         v = os.environ.get(var, "")
@@ -508,19 +769,31 @@ def cmd_configure(r: Runner, args: list[str]) -> None:
     preset, rest = take_preset(args)
     if rest:
         raise SystemExit(f"dev.cmd configure: unexpected arguments {rest}")
-    r.env = msvc_env()
+    r.env = apply_local_ccache(msvc_env(), preset)
     configure(r, preset)
 
 
 def cmd_build(r: Runner, args: list[str]) -> None:
     preset, rest = take_preset(args)
-    if rest and rest[0] == "--preset":
+    reconfigure = False
+    filtered: list[str] = []
+    for a in rest:
+        if a == "--reconfigure":
+            reconfigure = True
+        elif a == "--skip-configure":
+            continue
+        else:
+            filtered.append(a)
+    if filtered and filtered[0] == "--preset":
         raise SystemExit("dev.cmd build: put --preset before the target")
-    target = rest[0] if rest else None
-    if len(rest) > 1:
-        raise SystemExit(f"dev.cmd build: one target at most, got {rest}")
-    r.env = msvc_env()
-    build(r, configure(r, preset), target)
+    target = filtered[0] if filtered else None
+    if len(filtered) > 1:
+        raise SystemExit(f"dev.cmd build: one target at most, got {filtered}")
+    r.env = apply_local_ccache(msvc_env(), preset)
+    bdir = build_dir(preset)
+    if reconfigure or needs_configure(bdir, preset, r.env):
+        bdir = configure(r, preset)
+    build(r, bdir, target)
 
 
 def _split_ninja_paths(text: str) -> list[str]:
@@ -1180,8 +1453,8 @@ def cmd_build_objects(r: Runner, args: list[str]) -> None:
     r.run(f"compile {len(group)} objects ({label})", [*ninja, "-f", "objects.ninja", "ci_objects"], r.env)
 
 
-def parse_check_args(args: list[str]) -> tuple[str, str | None, bool, bool, bool, tuple[int, int] | None]:
-    preset, target, quick, no_source_lints, skip_configure = DEFAULT_PRESET, None, False, False, False
+def parse_check_args(args: list[str]) -> tuple[str, str | None, bool, bool, bool, bool, tuple[int, int] | None]:
+    preset, target, quick, no_source_lints, skip_configure, reconfigure = DEFAULT_PRESET, None, False, False, False, False
     test_shard: tuple[int, int] | None = None
     it = iter(args)
     for a in it:
@@ -1195,6 +1468,8 @@ def parse_check_args(args: list[str]) -> tuple[str, str | None, bool, bool, bool
             no_source_lints = True
         elif a == "--skip-configure":
             skip_configure = True
+        elif a == "--reconfigure":
+            reconfigure = True
         elif a == "--test-shard" or a.startswith("--test-shard="):
             raw = a.split("=", 1)[1] if "=" in a else next(it, "")
             try:
@@ -1203,7 +1478,7 @@ def parse_check_args(args: list[str]) -> tuple[str, str | None, bool, bool, bool
                 raise SystemExit(f"dev.cmd check: {e}") from None
         else:
             raise SystemExit(f"dev.cmd check: unknown argument '{a}'")
-    return preset, target, quick, no_source_lints, skip_configure, test_shard
+    return preset, target, quick, no_source_lints, skip_configure, reconfigure, test_shard
 
 
 def write_shard_targets_ninja(bdir: str, targets: list[str]) -> str:
@@ -1246,13 +1521,17 @@ def build_shard_targets(r: Runner, bdir: str, targets: list[str], label: str) ->
 
 
 def cmd_check(r: Runner, args: list[str]) -> None:
-    preset, target, quick, no_source_lints, skip_configure, test_shard = parse_check_args(args)
+    preset, target, quick, no_source_lints, skip_configure, reconfigure, test_shard = parse_check_args(args)
     plan = check_plan(preset, target, quick, no_source_lints=no_source_lints, test_shard=test_shard)
-    r.env = msvc_env()
+    r.env = apply_local_ccache(msvc_env(), preset)
     bdir = build_dir(preset)
-    if not (skip_configure and not plan["fresh"]
-            and os.path.isfile(os.path.join(bdir, "build.ninja"))
-            and not other_compiler(bdir)):
+    must_configure = plan["fresh"] or reconfigure
+    if not must_configure:
+        if skip_configure:
+            must_configure = not (os.path.isfile(os.path.join(bdir, "build.ninja")) and not other_compiler(bdir))
+        else:
+            must_configure = needs_configure(bdir, preset, r.env)
+    if must_configure:
         bdir = configure(r, preset, fresh=plan["fresh"])
     if test_shard is not None and test_shard[0] > 0 and test_shard[1] > 1:
         assert plan["suite"] is not None
@@ -1359,11 +1638,13 @@ def cmd_test(r: Runner, args: list[str]) -> None:
     bdir = build_dir(preset)
     require_built(bdir)
     r.env = msvc_env()
+    env = test_env(r.env, r.run_id)
+    _env_setdefault(env, "CTEST_PARALLEL_LEVEL", str(max(4, min(12, os.cpu_count() or 8))))
     with test_slot(r, bdir, rest) as small:
         parallel = ["-j", "1"] if small else []
         r.run("ctest", ["ctest", "--test-dir", bdir, "--output-on-failure", "--no-tests=error",
                         *game_resources(rest), *parallel, *rest],
-              test_env(r.env, r.run_id))
+              env)
 
 
 def cmd_suite(r: Runner, args: list[str]) -> None:
@@ -1484,10 +1765,10 @@ def cmd_play(r: Runner, args: list[str]) -> None:
 
     if (force_build or not os.path.isfile(game_exe) or not os.path.isfile(mod_check_exe)
             or other_compiler(bdir)):
-        r.env = msvc_env()
-        configure(r, preset)
-        for target in PLAY_TARGETS:
-            build(r, bdir, target)
+        r.env = apply_local_ccache(msvc_env(), preset)
+        if needs_configure(bdir, preset, r.env):
+            configure(r, preset)
+        build(r, bdir, PLAY_TARGETS)
 
     if force_build or not os.path.isfile(src_cc):
         cmd_launcher(r, [], "build", stage=False)
@@ -1501,6 +1782,28 @@ def cmd_play(r: Runner, args: list[str]) -> None:
     line = f"dev.cmd: launched {os.path.relpath(staged_cc, ROOT)} (game: {os.path.relpath(game_exe, ROOT)})"
     print(line, flush=True)
     r.log.write(line + "\n")
+
+
+def sync_rebuild_needs(bdir: str, last_built: str, after: str, changed: list[str] | None, *, root: str = ROOT) -> tuple[bool, bool]:
+    """Returns (need_cpp, need_launcher) for dev.cmd sync given build outputs, last built SHA, and changed files."""
+    bin_dir = os.path.join(bdir, "bin")
+    need_cpp = any(not os.path.isfile(os.path.join(bin_dir, exe))
+                   for exe in ("alamo_game.exe", "alamo_mod_check.exe", "Play.exe"))
+    need_launcher = not os.path.isfile(os.path.join(root, COMMAND_CENTER_EXE.replace("/", os.sep)))
+    if not last_built:
+        return True, True
+    if last_built == after:
+        return need_cpp, need_launcher
+    if changed is None:
+        return True, True
+    if changed:
+        import landing_gate
+        try:
+            need_cpp = need_cpp or landing_gate.needs_code(changed)
+            need_launcher = need_launcher or landing_gate.needs_launcher(changed)
+        except landing_gate.GateError:
+            return True, True
+    return need_cpp, need_launcher
 
 
 def cmd_sync(r: Runner, args: list[str]) -> None:
@@ -1523,12 +1826,40 @@ def cmd_sync(r: Runner, args: list[str]) -> None:
     print(note, flush=True)
     r.log.write(note + "\n")
     if do_build:
-        r.env = msvc_env()
-        bdir = configure(r, preset)
-        for target in PLAY_TARGETS:
-            build(r, bdir, target)
-        cmd_launcher(r, [], "build", stage=False)
+        bdir = build_dir(preset)
+        bin_dir = os.path.join(bdir, "bin")
+        synced_sha_path = os.path.join(bdir, ".synced_sha")
+        last_built = ""
+        with contextlib.suppress(OSError):
+            with open(synced_sha_path, encoding="utf-8") as f:
+                last_built = f.read().strip()
+        changed: list[str] | None = []
+        if last_built and last_built != after:
+            p_diff = run_captured(["git", "diff", "--name-only", "--no-renames", f"{last_built}..{after}"],
+                                  text=True, cwd=ROOT)
+            changed = [line for line in p_diff.stdout.splitlines() if line] if p_diff.returncode == 0 else None
+        need_cpp, need_launcher = sync_rebuild_needs(bdir, last_built, after, changed)
+        if not need_cpp and not need_launcher and os.path.isfile(os.path.join(bin_dir, "command-center.exe")):
+            stage_command_center(bdir)
+            with contextlib.suppress(OSError):
+                with open(synced_sha_path, "w", encoding="utf-8") as f:
+                    f.write(after + "\n")
+            ready = f"dev.cmd: {os.path.relpath(os.path.join(bin_dir, 'command-center.exe'), ROOT)} is already up to date"
+            print(ready, flush=True)
+            r.log.write(ready + "\n")
+            return
+        if need_cpp:
+            r.env = apply_local_ccache(msvc_env(), preset)
+            if needs_configure(bdir, preset, r.env):
+                configure(r, preset)
+            build(r, bdir, PLAY_TARGETS)
+        if need_launcher:
+            cmd_launcher(r, [], "build", stage=False)
         staged = stage_command_center(bdir)
+        with contextlib.suppress(OSError):
+            os.makedirs(bdir, exist_ok=True)
+            with open(synced_sha_path, "w", encoding="utf-8") as f:
+                f.write(after + "\n")
         ready = f"dev.cmd: {os.path.relpath(staged, ROOT)} is up to date (run dev.cmd play or double-click it)"
         print(ready, flush=True)
         r.log.write(ready + "\n")
@@ -1911,8 +2242,7 @@ def cmd_package(r: Runner, args: list[str]) -> None:
     bdir = configure(r, PACKAGE_PRESET)
     bin_dir = os.path.join(bdir, "bin")
     remove_build_outputs(bin_dir)
-    for target in PACKAGE_TARGETS:
-        build(r, bdir, target)
+    build(r, bdir, PACKAGE_TARGETS)
     with contextlib.suppress(FileNotFoundError):  # cargo relinks a missing exe: nothing left over can ship
         os.remove(os.path.join(ROOT, COMMAND_CENTER_EXE.replace("/", os.sep)))
     cmd_launcher(r, [], "build", stage=False)
@@ -1989,6 +2319,8 @@ def main(argv: list[str]) -> int:
     if command not in COMMANDS:
         print(f"dev.cmd: unknown command '{command}' ({', '.join([*COMMANDS, 'selftest'])})")
         return 2
+    if command not in ("worktree",):
+        ensure_worktree_toolchain()
     r = Runner(command, args)
     try:
         COMMANDS[command](r, args)
@@ -2374,15 +2706,17 @@ class _Tests(unittest.TestCase):
                          ["synthetic", "--", "-LE", "^(no_asan|source_lint)$"])
         self.assertEqual(check_plan("full", None, False, no_source_lints=True)["suite"], ["all"])
         self.assertEqual(parse_check_args(["--preset", "fast", "--no-source-lints"]),
-                         ("fast", None, False, True, False, None))
+                         ("fast", None, False, True, False, False, None))
         self.assertEqual(parse_check_args(["--preset", "fast", "--no-source-lints", "--skip-configure"]),
-                         ("fast", None, False, True, True, None))
+                         ("fast", None, False, True, True, False, None))
+        self.assertEqual(parse_check_args(["--preset", "fast", "--reconfigure"]),
+                         ("fast", None, False, False, False, True, None))
         self.assertEqual(parse_check_args(["--target", "alamo_x_tests", "--quick"]),
-                         ("fast", "alamo_x_tests", True, False, False, None))
+                         ("fast", "alamo_x_tests", True, False, False, False, None))
         self.assertEqual(parse_check_args(["--preset", "fast", "--test-shard", "1/3", "--no-source-lints"]),
-                         ("fast", None, False, True, False, (1, 3)))
+                         ("fast", None, False, True, False, False, (1, 3)))
         self.assertEqual(parse_check_args(["--test-shard=0/3"]),
-                         ("fast", None, False, False, False, (0, 3)))
+                         ("fast", None, False, False, False, False, (0, 3)))
         self.assertEqual(check_plan("fast", None, False, no_source_lints=True, test_shard=(2, 3))["suite"],
                          ["synthetic", "--shard", "2/3", "--", "-LE", "^source_lint$"])
         for bad_args in (["--bogus"], ["--test-shard", "3/3"], ["--test-shard", "abc"], ["--test-shard"]):
@@ -2452,17 +2786,26 @@ class _Tests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as d:
             ninja_path = os.path.join(d, "build.ninja")
+            cache_path = os.path.join(d, "CMakeCache.txt")
 
-            def run_case(args: list[str], *, has_ninja: bool, wrong_compiler: bool = False) -> list[tuple[str, bool]]:
+            def run_case(args: list[str], *, has_ninja: bool, wrong_compiler: bool = False,
+                         cache_text: str = "CMAKE_CXX_COMPILER_LAUNCHER:STRING=\nALAMO_PCH:BOOL=ON\n",
+                         env: dict[str, str] | None = None) -> list[tuple[str, bool]]:
                 if has_ninja:
                     with open(ninja_path, "w", encoding="utf-8") as f:
                         f.write("# generated\n")
                 elif os.path.exists(ninja_path):
                     os.remove(ninja_path)
+                if cache_text is not None:
+                    with open(cache_path, "w", encoding="utf-8") as f:
+                        f.write(cache_text)
+                elif os.path.exists(cache_path):
+                    os.remove(cache_path)
                 configured: list[tuple[str, bool]] = []
                 built: list[tuple[str, str | None, bool]] = []
                 tested: list[tuple[str, list[str]]] = []
-                with mock.patch.object(sys.modules[__name__], "msvc_env", return_value={}), \
+                with mock.patch.object(sys.modules[__name__], "msvc_env", return_value=dict(env or {})), \
+                     mock.patch.object(sys.modules[__name__], "use_local_ccache", return_value=False), \
                      mock.patch.object(sys.modules[__name__], "build_dir", return_value=d), \
                      mock.patch.object(sys.modules[__name__], "other_compiler", return_value=wrong_compiler), \
                      mock.patch.object(sys.modules[__name__], "configure",
@@ -2487,8 +2830,39 @@ class _Tests(unittest.TestCase):
             # Falls back to configure when another compiler built the tree.
             self.assertEqual(run_case(["--preset", "fast", "--skip-configure"], has_ninja=True, wrong_compiler=True),
                              [("fast", False)])
-            # Without --skip-configure, always configures.
-            self.assertEqual(run_case(["--preset", "fast"], has_ninja=True), [("fast", False)])
+            # Default skips configure when build.ninja + matching CMakeCache.txt exist.
+            self.assertEqual(run_case(["--preset", "fast"], has_ninja=True), [])
+            # Reconfigures when --reconfigure is passed or CMakeCache.txt launcher disagrees.
+            self.assertEqual(run_case(["--preset", "fast", "--reconfigure"], has_ninja=True), [("fast", False)])
+            self.assertEqual(run_case(["--preset", "fast"], has_ninja=True,
+                                      env={"CMAKE_CXX_COMPILER_LAUNCHER": "ccache"}), [("fast", False)])
+
+    def test_local_ccache_enablement_and_env(self):
+        with tempfile.TemporaryDirectory() as d:
+            tc = os.path.join(d, "toolchain")
+            cc_exe = os.path.join(tc, f"ccache-{CCACHE_VERSION}", "bin", "ccache.exe")
+            self.assertFalse(use_local_ccache("fast", {}, tc))
+            os.makedirs(os.path.dirname(cc_exe), exist_ok=True)
+            with open(cc_exe, "wb") as f:
+                f.write(b"x")
+            self.assertTrue(use_local_ccache("fast", {}, tc))
+            self.assertTrue(use_local_ccache("debug", {}, tc))
+            self.assertFalse(use_local_ccache("analyze", {}, tc))
+            self.assertFalse(use_local_ccache("package", {}, tc))
+            self.assertFalse(use_local_ccache("profile", {}, tc))
+            self.assertFalse(use_local_ccache("fast", {"ALAMO_NO_CCACHE": "1"}, tc))
+            self.assertFalse(use_local_ccache("fast", {"GITHUB_ACTIONS": "true"}, tc))
+            applied = apply_local_ccache({"CCACHE_DIR": "E:\\cache"}, "fast", root="C:\\wt", toolchain_dir=tc)
+            self.assertEqual(applied["CMAKE_CXX_COMPILER_LAUNCHER"], "ccache")
+            self.assertEqual(applied["CCACHE_BASEDIR"], "C:\\wt")
+            self.assertEqual(applied["CCACHE_DIR"], "E:\\cache")
+            self.assertEqual(applied["CCACHE_DEPEND"], "1")
+            self.assertEqual(applied["CCACHE_NOHASHDIR"], "1")
+            self.assertTrue(applied["CCACHE_COMPILERCHECK"].startswith("string:"))
+            # Case-insensitive PROGRAMDATA fallback (Windows os.environ uppercases keys).
+            upper = apply_local_ccache({"PROGRAMDATA": "C:\\ProgramData", "LOCALAPPDATA": "C:\\Local"},
+                                       "fast", root="C:\\wt", toolchain_dir=tc)
+            self.assertEqual(_env_get(upper, "CCACHE_DIR"), os.path.join("C:\\ProgramData", "alamo-dev", "ccache"))
 
     def test_analyze_preset_has_its_own_build_folder(self):
         presets = load_presets()
@@ -2855,6 +3229,30 @@ class _Tests(unittest.TestCase):
         self.assertIn("uncommitted", sync_refusal("main", " M tools/dev.py"))
         self.assertIsNone(sync_refusal("main", '?? notes.txt\n?? "more notes.txt"'))
         self.assertIn("uncommitted", sync_refusal("main", "?? notes.txt\n M tools/dev.py"))
+
+    def test_sync_rebuild_needs_uses_synced_sha_and_landing_gate(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            bdir = os.path.join(d, "build")
+            bin_dir = os.path.join(bdir, "bin")
+            os.makedirs(bin_dir)
+            for exe in ("alamo_game.exe", "alamo_mod_check.exe", "Play.exe"):
+                open(os.path.join(bin_dir, exe), "wb").close()
+            cc = os.path.join(d, COMMAND_CENTER_EXE.replace("/", os.sep))
+            os.makedirs(os.path.dirname(cc), exist_ok=True)
+            open(cc, "wb").close()
+            # No recorded SHA yet -> rebuild both.
+            self.assertEqual(sync_rebuild_needs(bdir, "", "bbb", [], root=d), (True, True))
+            # Already built at HEAD -> rebuild neither.
+            self.assertEqual(sync_rebuild_needs(bdir, "bbb", "bbb", [], root=d), (False, False))
+            # Docs-only change since last_built -> rebuild neither.
+            self.assertEqual(sync_rebuild_needs(bdir, "aaa", "bbb", ["docs/DEVELOPMENT.md"], root=d), (False, False))
+            # Engine change only -> C++ only, skip launcher.
+            self.assertEqual(sync_rebuild_needs(bdir, "aaa", "bbb", ["engine/core/src/log.cpp"], root=d), (True, False))
+            # Launcher change only -> launcher only, skip C++.
+            self.assertEqual(sync_rebuild_needs(bdir, "aaa", "bbb", ["launcher/src/main.rs"], root=d), (False, True))
+            # Failed git diff (changed=None) -> conservative rebuild of both.
+            self.assertEqual(sync_rebuild_needs(bdir, "aaa", "bbb", None, root=d), (True, True))
 
     def test_launcher_cargo_args_uses_no_thinlto_profile_for_tests(self):
         self.assertEqual(launcher_cargo_args("build", []), ["build", "--release", "--locked"])
