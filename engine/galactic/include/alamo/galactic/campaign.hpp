@@ -175,7 +175,7 @@ public:
     // #1031 (0x3e8a80 [H]), display only: planet_income_net_preview = planet_income(P, false) read-only, the siphon
     // included (*siphoned = the share it would take; 0 when it has ended or the planet is halted). player_income_preview =
     // Player_Income(player, consume = 0) 0x4b16f0 read-only: what the next fiscal cycle would pay (Text_Day_Credits).
-    float planet_income_net_preview(PlanetIndex planet, float* siphoned = nullptr) const;
+    float planet_income_net_preview(PlanetIndex planet, float* siphoned = nullptr, std::vector<IncomeLine>* lines = nullptr) const;
     float player_income_preview(int32_t player) const;
     // mcx4 t09 (MCX4_T09_RE_ANSWERS Q1, getter 0x3716b0): the Corruption_N_Success_Credit_Bonus of the planet type's first
     // choice slot whose type is `type` (0 when none or `type` is none). first_corruption_player (0x2948d0): the first
@@ -645,7 +645,7 @@ private:
     float credit_multiplier(int32_t player) const;
     int32_t planet_base(const PlanetState& p) const;
     // planet_income_preview's sum before the clamp; false for a non-planet, an unknown type or a halt.
-    bool planet_income_preview_sum(PlanetIndex planet, float* sum) const;
+    bool planet_income_preview_sum(PlanetIndex planet, float* sum, std::vector<IncomeLine>* lines = nullptr) const;
     void set_income_entry(PlanetState& p, uint8_t kind, float value);
     void remove_income_entry(PlanetState& p, uint8_t kind);
 

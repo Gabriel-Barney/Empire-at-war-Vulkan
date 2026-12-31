@@ -237,6 +237,16 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
             type = static_cast<objects::TypeIndex>(s->type_index);
             price = s->cost;
         }
+    // FoC 0x2e1cf5, HUD enum 4 is Text_Planetary_Income. It refers to the selected planet.
+    constexpr uint32_t kEncyIncomeKey = 0x90000000u;
+    if (component < 0 && screen() == Screen::Galactic && gview_.attached() && !session_ui_.transition.choosing() &&
+        !ui_.gui.hit(mx, my) && session_ui_.selected_planet != 0 &&
+        controls_.routed.hover_component >= 0 &&
+        controls_.routed.hover_component == ui_.components.find("Text_Planetary_Income")) {
+        component = controls_.routed.hover_component;
+        object = kEncyIncomeKey | session_ui_.selected_planet;
+        type = objects::kNone;
+    }
     const auto subject = popup().hover(component, {object, type, price}, now_s_);
     const uint32_t shown = subject.id;
     if (shown == 0) return;
@@ -244,6 +254,14 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     {  // #727 (0x9db00 [H]): the Droid Log and tech tree dialogs move the pop-up by Droid_Encyclopedia_Offset.
         const std::string page = info_ui_.dialogs.info_dialog();
         popup().panel.set_holocron_open(page == ui::dlg::kDroidLog || page.starts_with("IDD_TECH_TREE"));
+    }
+    if (screen() == Screen::Galactic && (shown & 0xF0000000u) == kEncyIncomeKey) {
+        const auto gp = galactic_panels();
+        const auto* pe = gp ? gp->planets.find_planet(shown & 0x0FFFFFFFu) : nullptr;
+        if (pe && pe->id == session_ui_.selected_planet &&
+            encyclopedia().build(dl, canvas, game::planet_credit_entry(*pe, ui_.text), layout, ui_.faction_alt()).x > 0.0f)
+            ++info_ui_.encyclopedia_shown;
+        return;
     }
     const bool weather = screen() == Screen::Galactic && (shown & 0xF0000000u) == kEncyWeatherKey;
     if (screen() == Screen::Galactic && (shown & 0xF0000000u) == kEncyCorruptIconKey) {
@@ -291,6 +309,7 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
             if (const auto* pe = gp->planets.find_planet(shown)) {
                 if (!pe->revealed_raw) return;
                 planet_popup_state(*gp, pe->row, e);
+                game::add_control_pips(e, *pe, gp->diplomacy, data_.rules.constants.max_political_control);
             }
     // HUD_GAPS §2.2: anchored at the hint bone of the HUD on screen (not the cursor).
     if (encyclopedia().build(dl, canvas, e, layout, ui_.faction_alt()).x > 0.0f) ++info_ui_.encyclopedia_shown;

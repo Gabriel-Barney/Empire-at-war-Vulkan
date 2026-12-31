@@ -116,10 +116,11 @@ float GalacticSim::planet_income_preview(PlanetIndex planet) const {
     return econ::income_finish(sum, p.min_income_set, p.min_income, p.max_income_set, p.max_income, false, 0.0f, &siphoned);
 }
 
-float GalacticSim::planet_income_net_preview(PlanetIndex planet, float* siphoned) const {
+float GalacticSim::planet_income_net_preview(PlanetIndex planet, float* siphoned, std::vector<IncomeLine>* lines) const {
     if (siphoned) *siphoned = 0.0f;
+    if (lines) lines->clear();
     float sum = 0.0f;
-    if (!planet_income_preview_sum(planet, &sum)) return 0.0f;
+    if (!planet_income_preview_sum(planet, &sum, lines)) return 0.0f;
     const PlanetState& p = planets_[planet];
     // planet_income's step 6: the siphon runs unless it has ended (0x3ff1f0's test) [H].
     const bool siphon = p.siphon_player != kNoPlayer && !(p.corruption == kCorruptionNone && p.siphon_until < frame_);
@@ -157,7 +158,7 @@ float GalacticSim::player_income_preview(int32_t player) const {
     return s;
 }
 
-bool GalacticSim::planet_income_preview_sum(PlanetIndex planet, float* out) const {
+bool GalacticSim::planet_income_preview_sum(PlanetIndex planet, float* out, std::vector<IncomeLine>* lines) const {
     // The summation order is part of the AI token values (and so of the AI / campaign CRCs): keep it.
     if (planet >= planets_.size()) return false;
     const PlanetState& p = planets_[planet];
@@ -166,9 +167,13 @@ bool GalacticSim::planet_income_preview_sum(PlanetIndex planet, float* out) cons
     const EconomyConstants& c = rules_->constants;
     const int32_t b = p.destroyed ? rules_->types[p.type].destroyed_credit_value : p.base_value;
     float sum = 0.0f;
+    const auto add = [&](uint8_t kind, float value, uint32_t tag = 0) {
+        sum += value;
+        if (lines && (kind == kIncomeBase || value != 0.0f)) lines->push_back({kind, value, tag});
+    };
     for (const IncomeEntry& e : p.income)
-        if (e.kind == kIncomeAbility && e.expiry >= frame_) sum += e.value;
-    sum += econ::income_base(b, p.black_market);
+        if (e.kind == kIncomeAbility && e.expiry >= frame_) add(e.kind, e.value, e.tag);
+    add(kIncomeBase, econ::income_base(b, p.black_market));
     bool keep = false;
     const ForceSide owner_side =
         valid_player(p.owner) && players_[static_cast<size_t>(p.owner)].faction < rules_->factions.size()
@@ -176,8 +181,8 @@ bool GalacticSim::planet_income_preview_sum(PlanetIndex planet, float* out) cons
             : ForceSide::Neutral;
     const float force = econ::income_force(b, owner_side, rules_->types[p.type].the_force, rules_->types[p.type].force_strength,
                                            c.credit_alignment_bonus, c.credit_alignment_penalty, &keep);
-    if (keep) sum += force;
-    if (p.owner != neutral_player_) sum += econ::income_political(b, p.control, c.political_income_curve);
+    if (keep) add(kIncomeForce, force);
+    if (p.owner != neutral_player_) add(kIncomePolitical, econ::income_political(b, p.control, c.political_income_curve));
     float gain = 0.0f;
     for (const uint32_t rt : p.links) {
         const PlanetIndex nb = map_.routes.point_a[rt] == planet ? map_.routes.point_b[rt] : map_.routes.point_a[rt];
@@ -185,7 +190,7 @@ bool GalacticSim::planet_income_preview_sum(PlanetIndex planet, float* out) cons
         if (nb < planets_.size() && planets_[nb].is_planet && valid_player(p.owner) && planets_[nb].owner == p.owner && factor > 0.0f)
             gain += factor;
     }
-    sum += econ::income_trade(b, gain);
+    add(kIncomeTrade, econ::income_trade(b, gain));
     *out = sum;
     return true;
 }

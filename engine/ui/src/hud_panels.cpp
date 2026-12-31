@@ -238,8 +238,9 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
     const float cost_w = e.cost.empty() ? 0.0f : measure_text_block(fonts, cv, e.cost, 0.0f, ks).width;
     const float cost_right = std::min(cfg_.enc_cost_x + (cst ? cst->text_offset.x : 0.0f), width - pad.x);
     // 0x2eb890 [H]: without a population number the icon and the name take its place at the left.
-    const float no_population = ie && e.population <= 0 && e.representative_icon.empty() ? cfg_.enc_population_x : 0.0f;
-    const float name_x = cfg_.enc_name_x - no_population;
+    const bool shift = ie && e.population <= 0 && e.representative_icon.empty();
+    const float no_population = shift ? cfg_.enc_population_x : 0.0f;
+    const float name_x = e.header_left(cfg_, shift);
     const float name_wrap = std::max((cost_w > 0.0f ? cost_right - cost_w - kColumnGap : width - pad.x) - name_x, 1.0f);
     const TextBlock nb = measure_text_block(fonts, cv, e.header, name_wrap, hs);
     const float band_h = std::max(kEncBandH, nb.height + 2.0f);  // [port] a long name wraps and the band grows (QA U4)
@@ -305,6 +306,10 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
         Vec2f sz{};
         if (const AtlasEntry* pe = pr.total > 0 ? atlas_->find(pr.icon) : nullptr)
             sz = {static_cast<float>(pe->width) * kEncPipScale, static_cast<float>(pe->height) * kEncPipScale};
+        if (pr.fit_width && sz.x > 0.0f) {
+            const float scale = std::min(1.0f, wrap / (sz.x * static_cast<float>(pr.total)));
+            sz = {sz.x * scale, sz.y * scale};
+        }
         pips_h += sz.y;
         pip_size.push_back(sz);
     }
@@ -467,8 +472,6 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
         add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, "e_line2.tga",
                        {tl.x + kEncLineX + 0.5f * kEncLineW, y + kEncLine2Up - 0.5f * kEncLine2H}, {kEncLineW, kEncLine2H}, 1.0f, Rgba8{});
         y -= kEncLine2H;
-        const Rgba8 dim{static_cast<uint8_t>(e.pip_color.r >> 1), static_cast<uint8_t>(e.pip_color.g >> 1),
-                        static_cast<uint8_t>(e.pip_color.b >> 1), 255};
         for (size_t ri = 0; ri < e.pip_rows.size(); ++ri) {
             const EncyclopediaEntry::PipRow& pr = e.pip_rows[ri];
             const Vec2f sz = pip_size[ri];
@@ -476,7 +479,7 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
             for (int32_t k = 0; k < pr.total; ++k)
                 add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, pr.icon,
                                {tl.x + pad.x + (static_cast<float>(k) + 0.5f) * sz.x, y - 0.5f * sz.y}, sz, 1.0f,
-                               k < pr.filled ? e.pip_color : dim);
+                               pr.tint(e.pip_color, k));
             y -= sz.y;
         }
     }

@@ -160,6 +160,8 @@ public:
     // The table's text for `key`; nullptr when the file has no such key. [port] Runtime additions (below) are not returned,
     // so a caller's own fallback for a missing key stays as it was.
     const std::u16string* find(std::string_view key) const;
+    // Income modifiers store only the CRC of their localized source tag. Ambiguous tags have no label.
+    const std::u16string* find_by_crc(uint32_t crc) const;
     // 0x1fa460 (TITLE, TEXT, goal list labels, most UI): the text, else the key itself widened, which is remembered as the
     // key's text (the runtime-addition map, searched before the table on later lookups) - so an unknown id shows verbatim.
     // "[MISSING]" for a null key or a table that was never loaded.

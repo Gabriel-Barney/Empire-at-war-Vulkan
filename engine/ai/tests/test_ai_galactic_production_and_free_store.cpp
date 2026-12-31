@@ -553,6 +553,41 @@ void test_fleet_distance_tokens() {
     std::printf("fleet distance tokens: IsConnectedTo follows MaximumFleetMovementDistance (P1 72.1, P2 120)\n");
 }
 
+void test_has_tech_to_produce() {
+    EquationSet eqs;
+    eqs.add("CanBuild", "Variable_Self.HasTechToProduce {Parameter_Type = \"Frigate\"}");
+    eqs.link();
+    const auto check = [&](int32_t need, bool locked, bool affiliated) {
+        ParityWorld pw(false, {}, [](gal::GalacticSetup& setup) { setup.players[0].tech_level = 1; },
+                       [&](gal::GalacticRules& rules) {
+                           auto& type = rules.types[tFrigate];
+                           type.tech_level = need;
+                           type.build_initially_locked = locked;
+                           type.affiliation = {affiliated ? 0u : 1u};
+                       });
+        GalacticSimTokenResolver resolver(*pw.sim, pw.tinfo, {});
+        const auto query = [&](int32_t frame) {
+            resolver.refresh(frame);
+            EvalContext ctx;
+            ctx.self = 0;
+            const auto r = evaluate(eqs, eqs.find("CanBuild"), ctx, resolver);
+            CHECK(r.ok);
+            return r.value;
+        };
+        const double before = !locked && need <= 1 && affiliated ? 1.0 : 0.0;
+        CHECK(query(1) == before);
+        pw.sim->unlock_type(0, tFrigate);
+        CHECK(query(1 + 8 * kAiFps) == before);
+        const double after = (locked || need <= 1) && affiliated ? 1.0 : 0.0;
+        CHECK(query(2 + 8 * kAiFps) == after);
+    };
+    for (const auto need : {1, 2}) {
+        check(need, true, true);
+        check(need, false, true);
+        check(need, true, false);
+    }
+}
+
 void test_distance_to_nearest_friendly() {
     EquationSet eqs;
     eqs.add("Distance", "Variable_Target.DistanceToNearestFriendly");

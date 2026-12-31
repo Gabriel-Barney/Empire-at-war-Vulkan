@@ -432,6 +432,12 @@ void TextDatabase::add(std::string key, std::u16string value) {
     loaded_ = true;
 }
 
+const std::u16string* TextDatabase::find_by_crc(uint32_t crc) const {
+    const auto [first, last] = std::equal_range(crcs_.begin(), crcs_.end(), crc);
+    if (last - first != 1) return nullptr;
+    return &values_[static_cast<size_t>(first - crcs_.begin())];
+}
+
 const std::u16string* TextDatabase::find(std::string_view key) const {
     const uint32_t c = crc32(key.data(), key.size());
     auto it = std::lower_bound(crcs_.begin(), crcs_.end(), c);

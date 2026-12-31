@@ -314,48 +314,40 @@ ui::DataChartInfo Holocron::chart(const render::GalacticPanelSnapshot& snap, con
     return c;
 }
 
-ui::TechTreeInfo Holocron::tech_tree(const galactic::GalacticSim& g, const GameData& d, std::span<const ui::HudTypeInfo> hud_types,
-                                     int32_t player, bool space) const {
+static ui::TechTreeInfo tech_tree_for(const GameData& data, std::span<const ui::HudTypeInfo> hud_types, bool space,
+                                      uint32_t faction, int32_t level, std::span<const uint32_t> unlocked) {
     ui::TechTreeInfo t;
-    const uint32_t f = g.players()[static_cast<size_t>(player)].faction;
-    // the faction's own Tech_Tree_Dialog_Name (FoC IDD_TECH_TREE_REBEL / _EMPIRE / _BLACKMARKET), not its name.
-    t.dialog = f < d.rules.factions.size() ? d.rules.factions[f].tech_tree_dialog : std::string();
+    if (faction < data.rules.factions.size()) t.dialog = data.rules.factions[faction].tech_tree_dialog;
     t.space = space;
-    const int32_t level = g.players()[static_cast<size_t>(player)].tech_level;
-    const GameData* dp = &d;
-    std::vector<std::string> icons(hud_types.size());
-    for (size_t i = 0; i < hud_types.size(); ++i) icons[i] = hud_types[i].icon_name;
-    t.item = [dp, level, icons](std::string_view type, ui::TechTreeItem& out) {
-        const uint32_t ti = dp->rules.find_type(type);
+    // Keep each deferred lookup independent of the sim and of the panel snapshot's lifetime.
+    std::vector<std::string> icons;
+    icons.reserve(hud_types.size());
+    for (const auto& hud : hud_types) icons.push_back(hud.icon_name);
+    t.item = [rules = &data.rules, icons = std::move(icons), level,
+              unlocks = std::vector<uint32_t>(unlocked.begin(), unlocked.end())](std::string_view name, ui::TechTreeItem& out) {
+        const auto ti = rules->find_type(name);
         if (ti == galactic::kNoIndex) return false;
         out.icon = ti < icons.size() ? icons[ti] : std::string();
-        const int32_t need = dp->rules.types[ti].tech_level;
-        out.state = need <= level ? ui::TechState::Researched : need == level + 1 ? ui::TechState::Available : ui::TechState::Locked;
+        const auto& type = rules->types[ti];
+        // FoC 0x11f256: an unlocked item still needs its tech level in the tree.
+        const bool accessible = !type.build_initially_locked || std::find(unlocks.begin(), unlocks.end(), ti) != unlocks.end();
+        out.state = type.tech_level <= level && accessible ? ui::TechState::Researched : ui::TechState::Locked;
         return true;
     };
     return t;
 }
 
+ui::TechTreeInfo Holocron::tech_tree(const galactic::GalacticSim& g, const GameData& d, std::span<const ui::HudTypeInfo> hud_types,
+                                     int32_t player, bool space) const {
+    const auto& p = g.players()[static_cast<size_t>(player)];
+    return tech_tree_for(d, hud_types, space, p.faction, p.tech_level, p.unlocked_types);
+}
+
 ui::TechTreeInfo Holocron::tech_tree(const render::GalacticPanelSnapshot& snap, const GameData& d,
                                      std::span<const ui::HudTypeInfo> hud_types, int32_t player, bool space) const {
-    ui::TechTreeInfo t;
-    const auto* pe = snap.diplomacy.find_player(player);
-    const uint32_t f = pe ? pe->faction : galactic::kNoIndex;
-    t.dialog = f < d.rules.factions.size() ? d.rules.factions[f].tech_tree_dialog : std::string();
-    t.space = space;
-    const int32_t level = pe ? pe->tech_level : 0;
-    const GameData* dp = &d;
-    std::vector<std::string> icons(hud_types.size());
-    for (size_t i = 0; i < hud_types.size(); ++i) icons[i] = hud_types[i].icon_name;
-    t.item = [dp, level, icons](std::string_view type, ui::TechTreeItem& out) {
-        const uint32_t ti = dp->rules.find_type(type);
-        if (ti == galactic::kNoIndex) return false;
-        out.icon = ti < icons.size() ? icons[ti] : std::string();
-        const int32_t need = dp->rules.types[ti].tech_level;
-        out.state = need <= level ? ui::TechState::Researched : need == level + 1 ? ui::TechState::Available : ui::TechState::Locked;
-        return true;
-    };
-    return t;
+    const auto* p = snap.diplomacy.find_player(player);
+    if (!p) return tech_tree_for(d, hud_types, space, galactic::kNoIndex, 0, {});
+    return tech_tree_for(d, hud_types, space, p->faction, p->tech_level, p->unlocked_types);
 }
 
 ui::SummaryInfo Holocron::summary(const galactic::GalacticSim& g, const GameData& d, const ui::TextDatabase& text,

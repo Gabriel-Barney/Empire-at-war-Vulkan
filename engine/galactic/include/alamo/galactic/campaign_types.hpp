@@ -116,6 +116,13 @@ GalacticSetup build_campaign_setup(const data::GameDatabase& db, const GalacticR
                                    const CampaignOptions& options = {}, std::vector<std::string>* diagnostics = nullptr);
 
 // ---- state ------------------------------------------------------------------------------------------------
+// Read-only contribution to the current credit preview. No expiry, script or owner state.
+struct IncomeLine {
+    uint8_t kind;
+    float value;
+    uint32_t tag = 0;
+};
+
 struct IncomeEntry {
     uint8_t kind = kIncomeBase;
     float value = 0.0f;
