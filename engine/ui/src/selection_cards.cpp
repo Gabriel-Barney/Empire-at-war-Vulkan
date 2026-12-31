@@ -96,8 +96,7 @@ int ability_state(const HudAbility* a) {
 void add_small_abilities(Entry& e) {
     for (size_t k = 0; k < 2; ++k) {
         const HudAbility* a = find_ability(e.abilities, e.ability[k]);
-        const int state = ability_state(a);
-        if (state == 2 || state == 3 || (a && a->autofire)) e.group.small_abilities[k] = {a->icon, a->recharge, a->autofire};
+        if (a && (a->active || a->recharge < 1.0f || a->autofire)) e.group.small_abilities[k] = {a->icon, a->recharge, a->autofire};
     }
 }
 }  // namespace

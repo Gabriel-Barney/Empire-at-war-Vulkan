@@ -85,7 +85,7 @@ ALAMO_TEST_MAIN("alamo_game_ab_script_tests") {
             {"action":"log_battle"},
             {"action":"galactic_attack","unit":"Scout","planet":"Arena"},
             {"action":"galactic_attack"},
-            {"action":"begin_battle"},
+            {"action":"fight_battle"},
             {"action":"shot","label":"tooltip"}
         ]})", error);
     CHECK(error.empty());

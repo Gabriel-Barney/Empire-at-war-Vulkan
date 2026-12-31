@@ -153,15 +153,26 @@ ScriptStep camera(Fields& f) {
     });
 }
 
+// The object a step names, by `id` or `type`.
+struct Target {
+    int64_t id = 0;
+    std::string type;
+    std::string label() const { return id ? std::to_string(id) : type; }
+    bool matches(const AppProbe& a, const auto& object) const {
+        return id ? id == object.id : ascii_iequals(type, a.data().types.name(object.type));
+    }
+};
+Target target(Fields& f) {
+    Target t{f.integer("id", 1, INT32_MAX, 0), f.text("type", true)};
+    if ((t.id == 0) == t.type.empty()) f.reject("choose exactly one of id and type");
+    return t;
+}
+
 ScriptStep focus(Fields& f, bool planet) {
-    const auto id = f.integer("id", 1, INT32_MAX, 0);
-    const auto type = f.text("type", true);
-    if ((id == 0) == type.empty()) f.reject("choose exactly one of id and type");
+    const Target wanted = target(f);
     const std::optional<float> distance = !planet && f.take("distance") ? std::optional(f.number("distance", 0.01)) : std::nullopt;
-    return step_wait(id ? std::to_string(id) : type, [id, type, planet, distance](AppProbe& a) {
-        auto matches = [&](const auto& object) {
-            return id ? id == object.id : ascii_iequals(type, a.data().types.name(object.type));
-        };
+    return step_wait(wanted.label(), [wanted, planet, distance](AppProbe& a) {
+        auto matches = [&](const auto& object) { return wanted.matches(a, object); };
         if (planet && a.screen() == Screen::Galactic) {
             for (const auto& p : a.drawn_planets())
                 if (matches(p)) {
@@ -182,17 +193,13 @@ ScriptStep focus(Fields& f, bool planet) {
 
 // A left click on the drawn centre of a unit on the screen (focus_unit brings it there).
 ScriptStep click_unit(Fields& f) {
-    const auto id = f.integer("id", 1, INT32_MAX, 0);
-    const auto type = f.text("type", true);
-    if ((id == 0) == type.empty()) f.reject("choose exactly one of id and type");
-    return {id ? std::to_string(id) : type, [id, type, click = ClickState{}, x = 0, y = 0](AppProbe& a, ui::InputFrame& frame) mutable {
+    const Target wanted = target(f);
+    return {wanted.label(), [wanted, click = ClickState{}, x = 0, y = 0](AppProbe& a, ui::InputFrame& frame) mutable {
         if (click.phase == 0) {
             if (a.screen() != Screen::Battle || !a.battle_active()) return false;
             const ui::View view = ui::make_view(a.battle_params(), a.width(), a.height());
             const auto drawn = a.drawn_units();
-            const auto unit = std::find_if(drawn.begin(), drawn.end(), [&](const DrawnUnit& u) {
-                return !u.dying && (id ? id == u.id : ascii_iequals(type, a.data().types.name(u.type)));
-            });
+            const auto unit = std::find_if(drawn.begin(), drawn.end(), [&](const DrawnUnit& u) { return !u.dying && wanted.matches(a, u); });
             float sx = 0, sy = 0;
             if (unit == drawn.end() || !ui::project(view, {unit->position.x, unit->position.y, unit->position.z}, sx, sy)) return false;
             if (sx < 0 || sy < 0 || sx >= static_cast<float>(a.width()) || sy >= static_cast<float>(a.height())) return false;
@@ -289,6 +296,7 @@ ScriptStep build_step(Fields& f, const std::string& action, std::set<std::string
             const auto* open = a.ui().gui.find(dialog);
             const auto at = open ? open->find(control) : -1;
             if (at < 0 || (*open)[static_cast<size_t>(at)].type != ui::GuiGadgetType::ComboBox) return run(a, frame);
+            if (open != a.ui().gui.top()) return false;
             const auto rows = static_cast<int32_t>((*open)[static_cast<size_t>(at)].items.size());
             if (row >= rows || !a.set_selected_row(dialog, control, row)) {
                 log::errorf("script", "%s/%s has %d rows", dialog.c_str(), control.c_str(), rows);
@@ -313,7 +321,7 @@ ScriptStep build_step(Fields& f, const std::string& action, std::set<std::string
         const auto unit = f.text("unit", true);
         return answer_ai_attacks(step_galactic_attack(unit, f.text("planet", true)));
     }
-    if (action == "begin_battle")
+    if (action == "fight_battle")
         return answer_ai_attacks(step_wait("battle prompt", [asked = false](AppProbe& a) mutable {
             if (a.choice_open()) {
                 asked = true;

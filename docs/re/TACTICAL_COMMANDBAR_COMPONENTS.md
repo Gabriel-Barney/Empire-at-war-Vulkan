@@ -412,6 +412,8 @@ In space the squadron's icon carries the group's digit as the grab bar's text (`
 
 [port] A named ship does not stack with others of its type (#157). Ctrl on a card selects its first unit. The fleet-group panel
 (`fleet_selection_cards`) keeps one entry per type and group, without the small icons.
+A squadron's ability is on or on autofire when any member's is, and its dial shows the readiest member. Retail wants every member
+on, reads the first member's dial and the team's own autofire. An ability that is on keeps its icon while it cannot be used.
 
 ### Selecting in a pause (#2284) [H]
 

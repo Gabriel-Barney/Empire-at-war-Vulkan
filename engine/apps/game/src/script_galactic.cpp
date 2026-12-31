@@ -377,7 +377,7 @@ ScriptStep step_galactic_attack(std::string unit, std::string planet) {
                     uint32_t best_hops = 0xFFFFFFFFu;
                     for (const galactic::FleetState& fl : g->fleets()) {
                         if (!fl.alive || fl.owner != me || fl.moving || fl.planet == kInvalidPlanet) continue;
-                        bool combat = false, wanted = unit.empty();
+                        bool combat = !unit.empty(), wanted = unit.empty();
                         for (const objects::ObjectHandle m : fl.contents) {
                             if (!store.alive(m)) continue;
                             const galactic::TypeInfo& type = g->rules().types[store.type(m)];
@@ -416,7 +416,7 @@ ScriptStep step_galactic_attack(std::string unit, std::string planet) {
                         for (const size_t at : g->fleets_at(st->fleet_at, me))
                             st->fleets.push_back(static_cast<uint32_t>(store.id(g->fleets()[at].object)));
                     }
-                    std::printf("script: fleet %u of %zu at %s attacks %s (%u hops)\n", st->fleets.front(), st->fleets.size(), g->map().planets.name[st->fleet_at].c_str(),
+                    std::printf("script: %zu fleet(s) at %s attack %s (%u hops)\n", st->fleets.size(), g->map().planets.name[st->fleet_at].c_str(),
                                 g->map().planets.name[st->target].c_str(), best_hops);
                     const Vec3 c = g->planets()[st->fleet_at].position;
                     a.galactic_camera().set_look_at({c.x, c.y, 0.0f});
@@ -433,7 +433,7 @@ ScriptStep step_galactic_attack(std::string unit, std::string planet) {
                     return false;
                 }
                 if (st->phase == 2) {  // select the fleet: an orbiting fleet is picked through its HUD planet fleet button
-                    ui::HudAction act(ui::hud_act::GalacticSelect{st->fleets});  // (GalacticSelect {fleet}); the map picks transit fleets only
+                    ui::HudAction act(ui::hud_act::GalacticSelect{st->fleets});  // the map picks transit fleets only
                     a.hud_actions({act});
                     st->phase = 3;
                     return false;

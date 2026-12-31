@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -89,6 +90,43 @@ void TacticalHud::draw_slot_icon(int32_t component, const SlotRect& at, const st
         add_atlas_quad(dl_, at.layer, HudList::Alpha, *atlas_, {}, at.center, {}, 1.0f, Rgba8{90, 110, 140, 255},
                        {at.size.x - 10.0f, at.size.y - 10.0f});
     }
+}
+
+// 0x3108b0 [H]: retail sets the scale of the icon and of its dial to 0.75; the autofire box keeps the component's.
+void TacticalHud::draw_small_abilities(int32_t component, const SlotRect& at, const SelectedGroup& card) {
+    constexpr float kScale = 0.75f;
+    const CommandBarComponent& c = (*table_)[static_cast<size_t>(component)];
+    const Vec2f icon_offset[2] = {c.icon_offset, c.upper_effect_offset};
+    const Vec2f dial_offset[2] = {c.build_dial_offset, c.build_dial2_offset};
+    const Vec2f box_offset[2] = {c.overlay_offset, c.overlay2_offset};
+    const std::vector<std::string>* box[2] = {&c.overlay_texture, &c.overlay2_texture};
+    const auto draw = [&](HudList list, const std::string& texture, Vec2f offset, float scale, float fill = 100.0f) {
+        add_atlas_quad(dl_, at.layer, list, *atlas_, texture, {at.center.x + offset.x, at.center.y + offset.y}, {}, scale, Rgba8{}, {}, fill);
+    };
+    for (size_t k = 0; k < 2; ++k) {
+        const SmallAbility& a = card.small_abilities[k];
+        if (a.icon.empty()) continue;
+        draw(HudList::Alpha, a.icon, icon_offset[k], kScale);
+        if (a.recharge < 1.0f && !c.build_texture.empty())
+            draw(HudList::Additive, c.build_texture.front(), dial_offset[k], kScale, 100.0f - std::floor(std::max(a.recharge, 0.0f) * 100.0f));
+        if (a.autofire && !box[k]->empty()) draw(HudList::Alpha, box[k]->front(), box_offset[k], c.scale);
+    }
+}
+
+// A selected unit's card, or the one card of a stack with its count.
+void TacticalHud::draw_card(int32_t component, const SlotRect& at, const SelectedGroup& card, const std::string& icon) {
+    draw_slot_icon(component, at, icon, Rgba8{});
+    draw_small_abilities(component, at, card);
+    if (card.cards <= 1) return;
+    const CommandBarComponent& c = (*table_)[static_cast<size_t>(component)];
+    HudTextStyle st;
+    st.font = fonts_->component_font(c.font_name, c.font_point_size, FontUse::Text, canvas_.font_height());
+    st.color = c.has_text_color ? c.text_color : Rgba8{};
+    st.outline = c.text_outline;
+    st.align = TextAlign::Center;
+    char buf[16];
+    std::snprintf(buf, sizeof buf, "x%u", card.cards);
+    add_text(dl_, at.layer, HudList::Text, *fonts_, canvas_, ascii32(buf), at.center, st);
 }
 
 void TacticalHud::clear_options() {

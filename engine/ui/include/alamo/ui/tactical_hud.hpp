@@ -579,8 +579,9 @@ private:
     void build_panel(std::span<const HudTypeInfo> types);
     SlotRect slot_rect(int32_t component) const;
     void draw_slot_pad(int32_t component, const SlotRect& at, Rgba8 tint);
-    void draw_small_abilities(int32_t component, const SlotRect& at, const SelectedGroup& card);
     void draw_slot_icon(int32_t component, const SlotRect& at, const std::string& icon, Rgba8 tint);
+    void draw_small_abilities(int32_t component, const SlotRect& at, const SelectedGroup& card);
+    void draw_card(int32_t component, const SlotRect& at, const SelectedGroup& card, const std::string& icon);
     void build_abilities(const TacticalHudFrame& f);
     void build_queue(const TacticalHudFrame& f);
     void build_reinforcements(const TacticalHudFrame& f);
