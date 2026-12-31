@@ -916,6 +916,11 @@ cmd::RejectReason SimHost::apply(uint8_t player, const cmd::Command& command) {
         }
         return n;
     };
+    // A script's order goes to the running battle on every host, before the game's hook for player orders (#2611).
+    if (tm && tactical_cmd_.script_orders && command.header.source == cmd::CommandSource::Script) {
+        const R r = tactical_cmd_.script_orders(*this, player, ev);
+        if (r != R::Unhandled) return r;
+    }
     // --- P host (owner: game host agent): human unit orders into the running battle (set_order_hook) ---
     if (tm && order_hook_) {
         const T t = ev.type();
@@ -1014,11 +1019,8 @@ cmd::RejectReason SimHost::apply(uint8_t player, const cmd::Command& command) {
             for (ObjectHandle h : units) tm->clear_order(store.id(h));
             return units.empty() ? R::InvalidUnit : R::None;
         }
-        case T::PortExtension:
-            // The game host already had first refusal. Only scripts can issue Lua object orders here.
-            if (command.header.source != cmd::CommandSource::Script) return R::Unhandled;
-            [[fallthrough]];
-        default: return (tm && tactical_cmd_) ? tactical_cmd_(*this, player, ev) : R::Unhandled;  // S10-int
+        case T::PortExtension: return R::Unhandled;  // the hooks above had first refusal
+        default: return (tm && tactical_cmd_.commands) ? tactical_cmd_.commands(*this, player, ev) : R::Unhandled;  // S10-int
     }
 }
 

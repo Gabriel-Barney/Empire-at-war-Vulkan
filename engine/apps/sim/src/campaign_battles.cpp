@@ -209,15 +209,19 @@ bool CampaignBattles::attach(std::vector<std::string>* diag) {
     });
     register_crcs(host_->crc_registry());  // the CRC chunks, in registration order
     // S10-int: ability commands (40 / 43 / 57 / 58) of the running battle at the command phase.
-    host_->set_tactical_command_hook([this](SimHost& h, uint8_t player, const commands::EventData& ev) {
+    const auto commands = [this](SimHost& h, uint8_t player, const commands::EventData& ev) {
         TacticalMode* tm = h.tactical();
         if (!battle_ || !tm || pending_) return commands::RejectReason::Unhandled;
-        // Object scripts can order either side, including human units. With an AI host,
-        // keep its object-goal follows in sync (including the #1605 attract controller).
-        if (ev.type() == commands::EventType::PortExtension)
-            return ai_ ? ai_->script_order(player, ev) : battle_->script_order(*tm, player, ev, h.random().synced());
         return battle_->handle_command(*tm, player, ev, h.random().synced());
-    });
+    };
+    // Object scripts can order either side, including human units. With an AI host,
+    // keep its object-goal follows in sync (including the #1605 attract controller).
+    const auto script_orders = [this](SimHost& h, uint8_t player, const commands::EventData& ev) {
+        TacticalMode* tm = h.tactical();
+        if (!battle_ || !tm || pending_) return commands::RejectReason::Unhandled;
+        return ai_ ? ai_->script_order(player, ev) : battle_->script_order(*tm, player, ev, h.random().synced());
+    };
+    host_->set_tactical_command_hook(commands, script_orders);
     // q6 (COMMANDS §2.4.1): Select All in the running battle: TEAM members, garrisoned units and a retreating side are
     // skipped (TacticalBattle::select_all_entry), a container brings its members; only objects whose selection flag is
     // set (Set_Selectable, the tactical bridge's script state: unset = selectable) enter.

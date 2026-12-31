@@ -14,10 +14,14 @@
     // (garrisons, sell, build, abilities, special weapons, setup phase); Unhandled only when no battle system takes it.
     commands::RejectReason apply_order(TacticalMode& mode, uint8_t player, const commands::EventData& ev,
                                        std::span<const objects::ObjectId> selection, SimRng& rng, AiOrderIssuer* ai = nullptr);
-    // Single-object Lua Attack_Move and Stop. The optional issuer tracks follows, even for human-owned units.
+    // An object script's order: Lua Attack_Move and Stop by the Lua order rules; Facing, MoveToObject and Attack through
+    // apply_order. A TEAM container stands for its live members. The optional issuer tracks follows, even for human-owned
+    // units. Other events: Unhandled.
     commands::RejectReason script_order(TacticalMode& mode, uint8_t player, const commands::EventData& ev, SimRng& rng,
                                         AiOrderIssuer* ai = nullptr);
 private:
+    commands::RejectReason script_unit_order(TacticalMode& mode, uint8_t player, const commands::EventData& ev, const char* units,
+                                             SimRng& rng, AiOrderIssuer* ai);
     commands::RejectReason lua_order(TacticalMode& mode, uint8_t player, const commands::EventData& ev,
                                      const std::vector<objects::ObjectId>& ids, SimRng& rng, AiOrderIssuer* ai);
 public:

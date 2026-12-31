@@ -329,7 +329,11 @@ public:
     // Tactical commands this host does not handle itself (ability commands 40 / 43 / 57 / 58 -> the running
     // battle): called from apply() at the command phase while a tactical mode is on top. Unset: Unhandled.
     using TacticalCommandHook = std::function<commands::RejectReason(SimHost& host, uint8_t player, const commands::EventData& ev)>;
-    void set_tactical_command_hook(TacticalCommandHook hook) { tactical_cmd_ = std::move(hook); }
+    // `script_orders` (#2611): called for the commands of Lua scripts (CommandSource::Script) before the order hook below and
+    // the stub orders. Unhandled (no running battle, or not a unit order) falls through to them.
+    void set_tactical_command_hook(TacticalCommandHook commands, TacticalCommandHook script_orders = {}) {
+        tactical_cmd_ = {std::move(commands), std::move(script_orders)};
+    }
     // Int-final: galactic commands GalacticSim::handle_command leaves Unhandled (SpecialAbility 13, e.g. the FoC
     // corruption choice -> CampaignMissions::start_corruption), called at the command phase while the galaxy is on top.
     void set_galactic_command_hook(TacticalCommandHook hook) { galactic_cmd_ = std::move(hook); }
@@ -469,7 +473,9 @@ private:
     ModeUpdateHook after_mode_update_;  // S10
     ModeUpdateHook before_commands_;    // sp3 t04
     ModeUpdateHook object_anim_;        // S10-int
-    TacticalCommandHook tactical_cmd_;  // S10-int
+    struct {
+        TacticalCommandHook commands, script_orders;
+    } tactical_cmd_;  // S10-int, #2611
     TacticalCommandHook galactic_cmd_;  // Int-final
     OrderHook order_hook_;              // P host
     SelectAllHook select_all_hook_;     // q6

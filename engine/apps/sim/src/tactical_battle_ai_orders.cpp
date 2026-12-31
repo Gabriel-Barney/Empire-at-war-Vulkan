@@ -216,7 +216,13 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
 cmd::RejectReason TacticalBattle::script_order(TacticalMode& mode, uint8_t player, const cmd::EventData& ev,
                                                SimRng& rng, AiOrderIssuer* ai) {
     using R = cmd::RejectReason;
-    if (ev.type() != cmd::EventType::PortExtension) return R::Unhandled;
+    switch (ev.type()) {
+        case cmd::EventType::Facing: return script_unit_order(mode, player, ev, "units", rng, ai);
+        case cmd::EventType::MoveToObject: return script_unit_order(mode, player, ev, "movers", rng, ai);
+        case cmd::EventType::Attack: return script_unit_order(mode, player, ev, "attackers", rng, ai);
+        case cmd::EventType::PortExtension: break;
+        default: return R::Unhandled;
+    }
     const uint32_t sub = ev.u("subtype");
     const bool stop = sub == lua::kLuaOrderSubtype + static_cast<uint32_t>(lua::LuaOrder::Stop);
     if (!stop && sub != lua::kLuaOrderSubtype + static_cast<uint32_t>(lua::LuaOrder::AttackMove)) return R::Unhandled;
@@ -237,6 +243,25 @@ cmd::RejectReason TacticalBattle::script_order(TacticalMode& mode, uint8_t playe
     }
     const auto result = lua_order(mode, player, ev, ids, rng, ai);
     if (result == R::None) raise_order_replaced(ids);
+    return result;
+}
+
+// Lua Turn_To_Face, Move_To(object) and Attack_Target. `units` names the event's unit list. apply_order's rules know units
+// only, so a TEAM container is replaced by its members first (Move_Internal 0x57da90 does the same).
+cmd::RejectReason TacticalBattle::script_unit_order(TacticalMode& mode, uint8_t player, const cmd::EventData& ev, const char* units,
+                                                    SimRng& rng, AiOrderIssuer* ai) {
+    std::vector<objects::ObjectId> ids;
+    std::vector<uint32_t> wire;
+    for (const uint32_t w : ev.ids(units))
+        for (const objects::ObjectId id : team_units(mode, player, w))
+            if (std::ranges::find(ids, id) == ids.end()) {
+                ids.push_back(id);
+                wire.push_back(static_cast<uint32_t>(id));
+            }
+    cmd::EventData order = ev;
+    order.set_ids(units, std::move(wire));
+    const auto result = apply_order(mode, player, order, {}, rng);
+    if (ai && result == cmd::RejectReason::None) ai->follow_drop(ids);
     return result;
 }
 
