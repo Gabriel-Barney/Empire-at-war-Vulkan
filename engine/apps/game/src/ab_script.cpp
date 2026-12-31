@@ -178,11 +178,42 @@ ScriptStep focus(Fields& f, bool planet) {
     });
 }
 
+ScriptStep return_to_menu() {
+    return {"return_to_menu", [quit_sent = false, esc_wait = 0](AppProbe& a, ui::InputFrame& frame) mutable {
+        const auto* top = a.ui().gui.top();
+        if (a.screen() == Screen::Menu && !a.session() && !a.dedicated_live() && top &&
+            ascii_iequals(top->name(), "IDD_MAIN_MENU_DIALOG"))
+            return a.frames() > 2;
+        if (a.battle_end_open() && a.ui().gui.find(ui::dlg::kBattleEnd)) {
+            if (esc_wait == 0) {
+                frame.keys_down.set(ui::vk::kEscape);
+                frame.keys_pressed.set(ui::vk::kEscape);
+                esc_wait = 4;
+            } else {
+                --esc_wait;
+            }
+            return false;
+        }
+        esc_wait = 0;
+        if (a.screen() == Screen::Battle) {
+            if (quit_sent) return false;
+            quit_sent = true;
+        } else {
+            quit_sent = false;
+        }
+        ui::MenuAction act;
+        act.kind = ui::MenuAction::Kind::QuitToMainMenu;
+        a.menu_action(act);
+        return false;
+    }};
+}
+
 ScriptStep build_step(Fields& f, const std::string& action, std::set<std::string>& labels) {
     if (action == "menu_wait")
         return step_wait("menu", [](AppProbe& a) {
             return a.screen() == Screen::Menu && a.ui().gui.top() && a.frames() > 2;
         });
+    if (action == "return_to_menu") return return_to_menu();
     if (action == "start_skirmish") return skirmish(f);
     if (action == "start_campaign") return campaign(f);
     if (action == "load_save") {

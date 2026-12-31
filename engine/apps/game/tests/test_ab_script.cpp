@@ -33,6 +33,7 @@ ALAMO_TEST_MAIN("alamo_game_ab_script_tests") {
     };
     bad_step(R"({"action":"typo"})", "step 1 (typo)");
     bad_step(R"({"action":"menu_wait","typo":1})", "typo");
+    bad_step(R"({"action":"return_to_menu","typo":1})", "typo");
     bad_step(R"({"action":"menu_wait","timeout_seconds":0})", "timeout_seconds");
     bad_step(R"({"action":"shot","label":"../outside"})", "label");
     bad_step(R"({"action":"shot","label":"a"})", "duplicate");
@@ -74,10 +75,11 @@ ALAMO_TEST_MAIN("alamo_game_ab_script_tests") {
             {"action":"focus_planet","id":12},
             {"action":"focus_unit","type":"Scout"},
             {"action":"hover_hud","component":"command"},
+            {"action":"return_to_menu"},
             {"action":"shot","label":"tooltip"}
         ]})", error);
     CHECK(error.empty());
-    CHECK(input.size() == 10);
+    CHECK(input.size() == 11);
     // step_shot bounds settle waiting with a wall clock rather than a raw frame count.
     CHECK(script::step_shot("settled.png").timeout_frames == UINT32_MAX);
     return ::alamo::test::report("alamo_game_ab_script_tests");
