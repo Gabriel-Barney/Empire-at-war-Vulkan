@@ -447,8 +447,9 @@ struct Battle {
         mis.damage_type = missile;
         mis.blast_area_damage = 20.0f;
         mis.blast_area_range = 120.0f;
-        mis.blast_dropoff = true;
-        mis.blast_dropoff_tiers = 2;
+        mis.blast.max_delay_secs = 0.5f;
+        mis.blast.dropoff = true;
+        mis.blast.dropoff_tiers = 2;
         mis.blast_max_victims = 3;
         mis.damages_random_hardpoints = true;
         mis.homing = true;
@@ -558,7 +559,6 @@ struct Battle {
 
         CombatConfig cfg;
         cfg.grain = 2;  // small ranges so 4/N threads really split the work
-        cfg.max_secs_for_ae_delayed_damage = 0.5f;
         cfg.low_health_threshold = 0.25f;
         w.make(cfg);
         w.sys->reserve(64, 4096, 64, 1024);
@@ -668,7 +668,7 @@ void test_rocket_replan();
 struct RocketWorld {
     World w;
     explicit RocketWorld(GameMode mode, bool on_terrain = false, bool emitter = false, Vec3 emitter_pos = {-300, -40, 0},
-                         bool explode = false) {
+                         bool explode = false, float turn_multiplier = 1.0f) {
         ProjectileDesc rk;
         rk.name = "Rocket";
         rk.max_speed = 12.0f;
@@ -697,6 +697,8 @@ struct RocketWorld {
         CombatConfig cfg;
         cfg.mode = mode;
         cfg.inaccuracy_enabled = false;
+        cfg.turn_multiplier_land = turn_multiplier;
+        cfg.turn_multiplier_space = turn_multiplier;
         w.make(cfg);
         RocketTerrain tr;
         tr.height = [](float x, float) { return 0.02f * x; };
@@ -1242,6 +1244,7 @@ void test_clash_move_action();
 void test_clash_special_ability_action();
 void test_clash_action_end_and_save();
 void test_area_immune_faction();  // tru1 t04 (test_combat_tru1.cpp)
+void test_area_damage_timing();
 void test_fires_forward();           // mcx4 t03 (test_combat_mcx4.cpp)
 void test_mode_weapon_delay();        // mcx4 t10 (test_combat_mcx4.cpp)
 void test_deployed_attack_distance();
@@ -1254,6 +1257,7 @@ void test_crouch_move_fire_cone();       // mcx4 (lane mcx4-tac2)
 void test_hit_event_travel();            // #367
 void test_clip_holds_fire();             // #263
 void test_lost_target_no_rescan();   // mcx4 t03
+void test_projectile_turn_multiplier();
 void test_blast_dropoff();           // mcx4 t03
 void test_bomb_fall();               // mcx4 t18
 void test_base_shield_state();    // tru1 t02

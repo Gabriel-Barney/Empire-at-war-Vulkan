@@ -319,6 +319,7 @@ tc::ProjectileDesc BattleCatalog::projectile_desc(uint32_t t, bool full) const {
     const int32_t cat = ty.get(t, objects::tags::Projectile_Category);
     p.homing = cat == 1;
     p.max_rate_of_turn = ty.get(t, objects::tags::Max_Rate_Of_Turn);  // missile-shield / homing turn limit
+    p.generic_projectile = ty.has_behavior(t, objects::BehaviorSet::Generic, objects::beh::Projectile);
     p.causes_infection = ty.get(t, objects::tags::Causes_Infection);    // INFECTION behaviour on hit
     p.lobbed = cat == 3;
     // --- S8 t04 (legacy docs/re/LOB_SOLVER.md §1.1): grenade gravity / lob mod - an XML value (0 included) replaces the constructor
@@ -337,8 +338,9 @@ tc::ProjectileDesc BattleCatalog::projectile_desc(uint32_t t, bool full) const {
     p.max_lifetime = ty.get(t, objects::tags::Projectile_Max_Lifetime);
     p.blast_area_damage = ty.get(t, objects::tags::Projectile_Blast_Area_Damage);
     p.blast_area_range = ty.get(t, objects::tags::Projectile_Blast_Area_Range);
-    p.blast_dropoff = ty.get(t, objects::tags::Projectile_Blast_Area_Dropoff);  // mcx4 t03 (TACTICAL_COMBAT §3.5)
-    p.blast_dropoff_tiers = ty.get(t, objects::tags::Projectile_Blast_Area_Dropoff_Tiers);
+    p.blast.max_delay_secs = ty.get(t, objects::tags::Max_Secs_For_AE_Delayed_Damage);
+    p.blast.dropoff = ty.get(t, objects::tags::Projectile_Blast_Area_Dropoff);  // mcx4 t03 (TACTICAL_COMBAT §3.5)
+    p.blast.dropoff_tiers = ty.get(t, objects::tags::Projectile_Blast_Area_Dropoff_Tiers);
     p.bomb_fall_accel = ty.get(t, objects::tags::Projectile_Bomb_Fall_Accel_Rate);  // mcx4 t18 (MCX4_RE_ANSWERS_TACTICAL §12)
     // ref5 t01 (TACTICAL_COMBAT §3.5 area damage step 8): the blast stops at this many victims, for every projectile
     // (unit weapons, hard points, death projectiles, land strikes); 0 = no cap. Converter 0x6 (int): "1.0" reads 1.
@@ -477,6 +479,7 @@ int32_t BattleCatalog::hardpoint(std::string_view name, BuildState& s) const {
         h.turret_rest.pitch = rest[1];
         h.turret_rest.yaw = rest[2];
     }
+    h.projectile_damage = num("PROJECTILE_DAMAGE", 0.0f);  // 0x382dd7 selects a positive override before ability scaling.
     const std::string_view proj = tag("FIRE_PROJECTILE_TYPE");
     if (!proj.empty()) {
         const objects::TypeIndex pt = types_->resolve_name(proj);

@@ -133,6 +133,7 @@ int main(int argc, char** argv) {
         test_clash_special_ability_action();
         test_clash_action_end_and_save();
         test_area_immune_faction();  // tru1 t04
+        test_area_damage_timing();
         test_fires_forward();         // mcx4 t03
         test_mode_weapon_delay();     // mcx4 t10
         test_deployed_attack_distance();
@@ -145,6 +146,7 @@ int main(int argc, char** argv) {
         test_hit_event_travel();         // #367
         test_clip_holds_fire();          // #263
         test_lost_target_no_rescan(); // mcx4 t03
+        test_projectile_turn_multiplier();
         test_blast_dropoff();         // mcx4 t03
         test_bomb_fall();             // mcx4 t18
         test_base_shield_state();    // tru1 t02

@@ -991,10 +991,10 @@ void test_incognito_targeting() {
         bomb.name = "Bomb";
         bomb.blast_area_damage = 10.0f;
         bomb.blast_area_range = 100.0f;
+        bomb.blast.max_delay_secs = 0.5f;
         a.w.data.projectiles.push_back(bomb);
         const uint32_t bi = static_cast<uint32_t>(a.w.data.projectiles.size() - 1);
         CombatConfig cfg;
-        cfg.max_secs_for_ae_delayed_damage = 0.5f;
         a.w.make(cfg);
         a.w.add(1, a.capital, 0, Vec3{0, -900, 0});
         a.w.add(2, a.capital, 1, Vec3{80, 0, 0});

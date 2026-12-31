@@ -90,7 +90,6 @@ void apply_game_constants(CombatConfig& c, const data::GameConstants& gc) {
     c.energy_recharge_interval_secs = gc.get_float("EnergyRechargeIntervalInSecs", c.energy_recharge_interval_secs);
     c.energy_to_shield_exchange_rate = gc.get_float("EnergyToShieldExchangeRate", c.energy_to_shield_exchange_rate);
     c.sensor_jamming_time = gc.get_float("Sensor_Jamming_Time", c.sensor_jamming_time);
-    c.max_secs_for_ae_delayed_damage = gc.get_float("Max_Secs_For_AE_Delayed_Damage", c.max_secs_for_ae_delayed_damage);
     c.crouch_move_fire_angle_cutoff = gc.get_float("Crouch_Move_Fire_Angle_Cutoff", c.crouch_move_fire_angle_cutoff);  // mcx4
     if (const auto v = gc.get("Diminishing_Firepower")) {
         std::vector<float> nums;
