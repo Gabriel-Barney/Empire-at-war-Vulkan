@@ -47,6 +47,9 @@
                                           wait for the pull request's landing run, squash-merge the checked head and
                                           sync main; refuses when main has since changed the same code files
                                           (tools\\land.py)
+  dev.cmd worktree take BRANCH [--for TASK] | release [N] | status | audit
+                                          a few permanent worktrees that keep their build trees between tasks
+                                          (tools\\worktree_pool.py; docs/DEVELOPMENT.md "Worktree pool")
   dev.cmd selftest                        this script's own unit tests
 
 check, test and suite run their tests inside one of the machine's test slots, and every build of more than a few steps
@@ -1473,6 +1476,10 @@ def cmd_land(r: Runner, args: list[str]) -> None:
     r.run("land", [sys.executable, "-I", os.path.join(ROOT, "tools", "land.py"), *args])
 
 
+def cmd_worktree(r: Runner, args: list[str]) -> None:
+    r.run("worktree", [sys.executable, "-I", os.path.join(ROOT, "tools", "worktree_pool.py"), *args])
+
+
 def cargo_metadata(r: Runner) -> dict:
     """`cargo metadata` of launcher/ for Windows x64, offline: the crates the launcher build just fetched."""
     step = "cargo metadata"
@@ -1912,6 +1919,7 @@ COMMANDS = {
     "launcher-test": lambda r, a: cmd_launcher(r, a, "test"),
     "sync": cmd_sync,
     "land": cmd_land,
+    "worktree": cmd_worktree,
 }
 
 

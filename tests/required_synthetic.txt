@@ -331,6 +331,7 @@ alamo_vfs_registry_tests
 alamo_vfs_steam_tests
 alamo_vfs_tests
 alamo_video_tests
+alamo_worktree_pool_selftest
 meg_selftest
 parity_autoresolve_selftest
 parity_harness_selftest

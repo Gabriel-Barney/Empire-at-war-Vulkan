@@ -14,8 +14,8 @@ Open PowerShell in the project root.
   compiler, Windows SDK, CMake, Ninja, Rust and engine dependencies into `toolchain\`, and prompts for the Microsoft
   license when installing MSVC.
 - **After a toolchain change.** `.\dev.cmd doctor` names what a checkout lacks. Run `.\toolchain\2_setup.cmd` again: it
-  installs only what is missing. A linked worktree has no toolchain of its own. Run the setup in the main checkout, then
-  link each missing folder:
+  installs only what is missing. A linked worktree has no toolchain of its own. `dev.cmd worktree take` links it
+  ("Worktree pool"). For a worktree made another way, run the setup in the main checkout, then link each missing folder:
   `New-Item -ItemType Junction -Path toolchain\llvm-22.1.8 -Target <main checkout>\toolchain\llvm-22.1.8`.
 - **One command.** `dev.cmd` is the one development command; `.\dev.cmd help` lists everything. It is a thin shim over
   `tools\dev.py`, which passes your arguments to CMake, CTest and the suite runner unchanged.
@@ -51,6 +51,7 @@ Open PowerShell in the project root.
 | `.\dev.cmd launcher-test` | Run the launcher tests |
 | `.\dev.cmd play` | Launch `build\bin\command-center.exe` against `build\bin\alamo_game.exe` (builds missing binaries first; `--build` forces a rebuild; extra args go to Command Center) |
 | `.\dev.cmd sync` | Fast-forward local `main` to `origin/main` and rebuild `build\bin\` (`alamo_game`, `alamo_mod_check`, `Play.exe`, `command-center.exe`; `--no-build` skips the rebuild) |
+| `.\dev.cmd worktree take <branch>` | Switch a pool worktree that is already built to a branch and print its path ("Worktree pool"; also `release`, `status` and `audit`) |
 | `.\dev.cmd land [PR]` | Wait for a pull request's `landing` run, squash-merge the head it checked and sync local `main` ("Automatic landing"; `--no-build` skips the rebuild) |
 
 A failed step prints the first meaningful diagnostic, the toolchain and commit, a command that reproduces it, the elapsed time and the log path. Every run's log is in `build\logs\`, and `build\logs\dev-last.json` holds the last result.
@@ -707,6 +708,25 @@ A command gives its build slot back before it asks for a test slot, and nothing 
 Each finished wait for a slot, or for a turn to land, is one line of `waits.jsonl` in the slot folder: how long, which command and folder, and which jobs it waited for. A job stopped while it waits leaves no line.
 
 Each run also gets its own temporary folder, `build\tmp\<run>\`, and a copy of its report and JUnit files in `build\test-results\runs\<run>\`. `build\test-results\` itself keeps the latest run's files, and the 20 newest run folders of each kind are kept.
+
+## Worktree pool
+
+A new worktree starts with a full build. The pool is up to six permanent worktrees, `.claude\worktrees\pool-1` to `pool-6` in the main checkout, that keep their build trees between tasks. Moving a built worktree across ten merges (241 files) and building took 126 s; a new worktree at the same commit took 183 to 207 s (#2462). The fewer files differ, the more it saves.
+
+1. **Take.** `.\dev.cmd worktree take <branch> --for "#2462"`, from any checkout, prints the worktree to work in: the free one nearest to the branch, or a new one while there are fewer than six. A new branch starts at `origin/main`. It links the toolchain and `extracted\` and copies the main checkout's `dev.local.cmd`. Taking the same branch again returns the same worktree.
+2. **Release.** After the merge, run `.\dev.cmd worktree release` there. When all six are held, `take` reuses one whose pull request has merged, so finish follow-up work on a merged branch under a new branch.
+
+Neither command switches a worktree that has uncommitted changes, or commits that are neither pushed nor merged. `.\dev.cmd worktree status` lists the holders.
+
+| Tool | How a task gets its pool worktree |
+| --- | --- |
+| Claude Code | Run `take`, then enter the printed path with the `EnterWorktree` tool's `path`, instead of starting the session or an agent in a new worktree |
+| Codex | Start the thread in the local checkout, run `take`, then use the printed path as the working directory |
+| Antigravity | Run `take`, then open the printed path as the workspace, or give it to a subagent as its working directory |
+
+`.\dev.cmd worktree audit` deletes nothing. It lists the other worktrees whose exact commit has merged and that have no uncommitted changes. Check that no session still uses one, then unlink the junctions it names with `[IO.Directory]::Delete("<junction>", $false)` before deleting the folder: a recursive delete can follow them into the main checkout's toolchain. Ignored files, such as logs and captures in `build\`, go with the folder.
+
+Local builds use no compiler cache. Between two worktrees `ccache` had 0 hits in 1,163 compiles, because it does not rewrite absolute paths when clang-cl uses a precompiled header, and it made a first build slower (224 s).
 
 ## Working with Claude Code or Codex
 
