@@ -1666,9 +1666,9 @@ void GalacticHud::build(const GalacticHudFrame& f) {
             ++stats_.drag_texts;
         }
     }
-    // #71 t06 (legacy docs/re/HUD_GAPS.md §2.1 [H]): no component tooltip while a HUD modal is up (HUD +0x26a0 > 0: the
-    // battle-pending shells).
-    if (f.battle.active || f.dialog_has_focus) {
+    // #71 (legacy docs/re/HUD_GAPS.md §2.1): battle-pending shells suppress component tooltips (HUD +0x26a0).
+    // The selected planet's income has its own encyclopedia entry.
+    if (f.battle.active || f.dialog_has_focus || (income_ >= 0 && buttons_.hover() == income_)) {
         tooltip_.clear();
     } else {
         stats_.tooltip = draw_tooltip(f.time, f.cursor_px, f.faction_alt);

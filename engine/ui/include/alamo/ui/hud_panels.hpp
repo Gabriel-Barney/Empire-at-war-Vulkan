@@ -105,8 +105,20 @@ struct EncyclopediaEntry {
     struct PipRow {
         std::string icon;
         int32_t filled = 0, total = 0;
+        bool fit_width = false;
+        Rgba8 tint(Rgba8 color, int32_t index) const {
+            if (index < filled) return color;
+            return {static_cast<uint8_t>(color.r >> 1), static_cast<uint8_t>(color.g >> 1),
+                    static_cast<uint8_t>(color.b >> 1), 255};
+        }
     };
     std::vector<PipRow> pip_rows;
+    bool credit_breakdown = false;
+    float header_left(const TooltipConfig& config, bool shift_for_icon) const {
+        // 0x2f2ca8 / 0x2f2e91: a credit heading starts at the population column.
+        if (credit_breakdown) return config.enc_population_x;
+        return config.enc_name_x - (shift_for_icon ? config.enc_population_x : 0.0f);
+    }
     Rgba8 pip_color{};
     // #724 (0x2ed780 [H content, M layout]): the corruption requirements list of an uncorrupted planet's g_corruption_icon
     // pop-up, drawn under the head: the `req_header` texture, `req_title` in `req_title_color`, then one row per choice on

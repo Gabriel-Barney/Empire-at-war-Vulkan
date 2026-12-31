@@ -106,6 +106,7 @@ void capture_diplomacy(const galactic::GalacticSim& sim, const GalacticPanelCapt
         pe.player = static_cast<int32_t>(p);
         pe.faction = ps.faction;
         pe.tech_level = ps.tech_level;
+        pe.unlocked_types = ps.unlocked_types;
         pe.human = ps.human;
         pe.sabotage_tutorial = ps.sabotage_tutorial;
         if (ps.faction < sim.rules().factions.size()) {
@@ -229,6 +230,7 @@ void capture_planets(const galactic::GalacticSim& sim, const GalacticPanelCaptur
         for (const auto info : kAllInfo)
             if (sim.can_see_planet_info_masked(me, row, info, vm)) mask |= planet_info_bit(info);
         pe.info_mask = mask;
+        if (pe.can_see(galactic::PlanetInfo::PoliticalControl)) pe.control = ps.control;
         pe.starbase_level = ps.starbase_level;
         pe.ground_base_level = sim.ground_base_level(row);
         if (ps.type < sim.rules().types.size()) {
@@ -243,7 +245,11 @@ void capture_planets(const galactic::GalacticSim& sim, const GalacticPanelCaptur
         pe.siphon_until = ps.siphon_until;
 
         pe.income.base_value = ps.base_value;
-        pe.income.net_preview = static_cast<int64_t>(std::lround(sim.planet_income_net_preview(row)));
+        float siphoned = 0.0f;
+        const bool detail = pe.can_see(galactic::PlanetInfo::CreditIncomeBreakdown);
+        const float net = sim.planet_income_net_preview(row, &siphoned, detail ? &pe.income.lines : nullptr);
+        pe.income.net_preview = std::lround(net);
+        if (detail) pe.income.siphoned = std::lround(siphoned);
         for (const galactic::IncomeEntry& ie : ps.income) {
             if (ie.kind == galactic::kIncomeTrade) pe.income.trade += ie.value;
             else pe.income.other += ie.value;
@@ -889,6 +895,8 @@ uint64_t GalacticPanelSnapshot::digest() const {
         hash_string(h, p.faction_text_id);
         h.i32(p.faction_icon);
         h.i32(p.tech_level);
+        h.u32(static_cast<uint32_t>(p.unlocked_types.size()));
+        for (const uint32_t type : p.unlocked_types) h.u32(type);
         h.u8(static_cast<uint8_t>((p.human ? 1u : 0u) | (p.neutral ? 2u : 0u) | (p.playable ? 4u : 0u) |
                                   (p.benefits_from_corruption ? 8u : 0u) | (p.sabotage_tutorial ? 16u : 0u) |
                                   (p.has_map_color ? 32u : 0u) | (p.has_text_color ? 64u : 0u)));
@@ -931,6 +939,7 @@ uint64_t GalacticPanelSnapshot::digest() const {
                                   (p.no_abilities_gate ? 64u : 0u)));
         h.i32(p.owner);
         h.i32(p.map_owner);
+        h.f32(p.control);
         h.i32(p.orbit_controller);
         h.u32(p.info_mask);
         h.i32(p.starbase_level);
@@ -944,6 +953,13 @@ uint64_t GalacticPanelSnapshot::digest() const {
         h.i32(p.income.base_value);
         h.i32(p.income.destroyed_credit_value);
         h.i64(p.income.net_preview);
+        h.i64(p.income.siphoned);
+        h.u32(static_cast<uint32_t>(p.income.lines.size()));
+        for (const auto& line : p.income.lines) {
+            h.u32(line.kind);
+            h.f32(line.value);
+            h.u32(line.tag);
+        }
         h.f32(static_cast<float>(p.income.trade));
         h.f32(static_cast<float>(p.income.mining));
         h.f32(static_cast<float>(p.income.other));

@@ -322,10 +322,11 @@ bool GalacticSimTokenResolver::Impl::resolve_player(int32_t pl, std::string_view
                     bool any = false;
                     for (const uint32_t t : pr.type_ids_sorted) {
                         const gal::TypeInfo& ti = rules.types[t];
-                        if (ti.tech_level > ps.tech_level) continue;
                         const bool aff = ti.affiliation.empty() ||
                                          std::find(ti.affiliation.begin(), ti.affiliation.end(), ps.faction) != ti.affiliation.end();
-                        if (aff) {
+                        if (!aff) continue;
+                        // FoC 0x668c02: an initial lock substitutes the explicit unlock for the level test.
+                        if (ti.build_initially_locked ? sim.type_unlocked(pl, t) : ti.tech_level <= ps.tech_level) {
                             any = true;
                             break;
                         }

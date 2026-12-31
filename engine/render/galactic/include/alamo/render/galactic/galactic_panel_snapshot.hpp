@@ -14,6 +14,7 @@
 
 #include "alamo/commands/events.hpp"
 #include "alamo/core/galaxy.hpp"
+#include "alamo/galactic/campaign_types.hpp"
 #include "alamo/galactic/conflict_types.hpp"
 #include "alamo/galactic/fleet_path.hpp"
 #include "alamo/galactic/galactic_ids.hpp"
@@ -51,6 +52,7 @@ struct GalacticDiplomacySnap {
         std::string faction_text_id;
         int32_t faction_icon = -1;  // 0..4 (galactic_faction_emblem)
         int32_t tech_level = 0;
+        std::vector<uint32_t> unlocked_types;
         bool human = false;
         bool neutral = false;
         bool playable = false;
@@ -165,6 +167,8 @@ struct GalacticPlanetPanelSnap {
         std::vector<CorruptionChoiceSnap> choices;
     };
     struct PlanetIncomeSnap {
+        std::vector<galactic::IncomeLine> lines;
+        int64_t siphoned = 0;
         int32_t base_value = 0;
         int32_t destroyed_credit_value = 0;
         int64_t net_preview = 0;
@@ -189,6 +193,7 @@ struct GalacticPlanetPanelSnap {
         bool no_abilities_gate = false;
         int32_t owner = -1;
         int32_t map_owner = -1;
+        float control = 0.0f;
         int32_t orbit_controller = -1;
         uint32_t info_mask = 0;
         int32_t starbase_level = 0;
