@@ -1037,6 +1037,8 @@ def selftest_corpus() -> None:
                           {"key": "3", "name": "Three", "why": "RuntimeError: alamo_mod_check wrote no report"}])
     assert [(g["subject"], g["setups"], g["weight"]) for g in doc["signatures"]] == [
         ("C.Shared", ["1", "2"], 3), ("C.Heavy", ["1"], 5)], doc["signatures"]
+    import track_shared
+    track_shared.selftest()
     md = corpus_markdown(doc)
     assert "2 setups audited, 1 failed" in md and "- Three (`3`): RuntimeError: alamo_mod_check wrote no report" in md, md
     assert md.index("C.Shared") < md.index("C.Heavy") and "| One \\| HD (`1`) | 2 |" in md, md

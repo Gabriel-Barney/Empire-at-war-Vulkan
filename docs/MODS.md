@@ -1014,6 +1014,54 @@ Without an inventory, or with no coverage document (a setup swept without the `r
 is "not measured", never a figure of zero. The fixture's coverage comes from the canned
 `tools/modaudit/testdata/fixture.coverage.json` (the fixture has no skirmish map or AI, so no run reaches anything).
 
+### Shared audit tracking
+
+[Tracker #2509](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/issues/2509) follows the
+[1,052 shared signatures](../tools/modaudit/shared.csv) from 2026-12-31 at 1200c3bd1.
+The baseline used five runs per setup (space and land with 0 and 4 workers, one campaign) and seven sweeps
+(space, land, both scripted modes, story, galactic and perception). The content hashes were
+`7353becbae5f26dc` (TR 1125571106), `3dd8a5a779511798` (FotR 1976399102) and
+`89657d38d49ff920` (AoL 1463042552). The population is the intersection of the three ranked signature sets.
+Its IDs are permanent. Keep new findings separate. A single defect can explain many rows.
+
+Run from the checkout root. The first command prints Markdown offline. The second adds live GitHub states
+and flags issue closures with work outstanding. Neither command posts to GitHub.
+
+```powershell
+python -I tools/modaudit/track_shared.py
+python -I tools/modaudit/track_shared.py --github
+python -I tools/modaudit/track_shared.py --corpus build/modaudit/corpus.json > build/shared-observations.csv
+```
+
+The last command takes the version 1 corpus from an audit with `--all`. It reports each ID separately for
+each mod. `present` means ranked, `unseen` means absent from a measured family and `unmeasured` includes
+missing or failed setups. A verified fix that appears again gets `recheck`. Inspect scope, stale inputs and
+the individual audit diffs before acting. A narrower sweep, a changed mod or a settled verdict can hide a
+finding. The command never closes rows. Reopen a confirmed regression under its original ID.
+
+**Record a decision** in a reviewed change to the CSV. Preserve the ID, family, kind and normalized subject.
+`issue` names the GitHub issue responsible for the next action. On handoff, move it to the defect and
+retain the investigation in `related`. That column also holds previous work worth checking. A closed issue,
+a name match or an identical count alone cannot establish a verdict.
+
+- `open` needs investigation. `confirmed` needs evidence of the defect. `merged` needs the PR (e.g. `PR #123` or a pull request URL in `evidence`) and stays
+  outstanding until verification.
+- `verified` requires the fix PR in evidence, a post-merge reference in `run` and `pass` in each
+  mod column. Record the tested scenario and build with the run. Keep a partial result open.
+- `matches_retail`, `mod_side` and `expected` require the reason and results for all three mods.
+  These decisions apply to this baseline. They do not suppress future findings in the general audit.
+  Use the settled ledger above only for verdicts that satisfy its wider evidence rules.
+
+**Initial reconciliation.** Two Lua return defects remain on #1881. Eight `port_reads_unread`
+claims are contradicted by the retail readers and corresponding port uses cited in the register. Those
+decisions cover the existence of a reader only. #2023 concerned eleven different fields. Earlier
+implementations with outstanding questions about other consumers or unusual inputs remain open.
+The twenty `invariant_skip` decisions were checked against the class rules in “Directed sweep” in all
+three setups. For example, skipping destruction of an untargetable type says nothing about its firing
+test. The ten non-English speech packs were base-layer warnings in all 15 ordinary runs. Only English
+speech was installed in both base data folders. This exception covers those files on that installation
+and leaves missing active-language assets visible.
+
 ### Run coverage
 
 `alamo_headless --audit-out FILE` (with `--skirmish-ai`, `--economy --galactic-ai` or `--sweep`) writes what the run
