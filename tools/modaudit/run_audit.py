@@ -525,6 +525,7 @@ def build_audit(report: dict, name: str, ctx: Context | None = None, setup: str 
             "settled_count": sum(len(f["settled"]) for f in families),
             "correlated_leads": comparison.leads(report, families, ctx.coverage.docs),
             "sweep_scope": comparison.sweep_scope(ctx.sweeps.docs),
+            "sweep_state": comparison.sweep_state(ctx.sweeps.docs),
             "measurements": comparison.measurements(ctx.sweeps.docs),
             "stale_verdicts": stale,
             "stale_inputs": stale_inputs(report, ctx),
@@ -551,6 +552,17 @@ def markdown(audit: dict) -> str:
         lines += ["", "## Stale inputs", "", "These runs were included but differ from the load report.", ""]
         for warning in audit["stale_inputs"]:
             lines.append(f'- {warning["family"]} `{warning["run"]}` differs in {", ".join(warning["mismatches"])}')
+    restarts: dict = {}
+    for ctx, state in audit["sweep_state"].items():
+        for swept, why in state["restarted"].items():
+            restarts.setdefault((ctx, *why), []).append(swept)
+    if restarts:
+        lines += ["", "## Restarted sweeps", "", "These results did not come from the battle a continuous sweep has. A difference from "
+                  "another audit is no regression or fix (docs/MODS.md \"Restarted sweeps\").", ""]
+        for (ctx, reason, first, after), names in restarts.items():
+            lines.append(f"- `{ctx}`: {sweep.RESTART_REASONS[reason]}" + (f" (`{after}`)" if after else "") + (f", from `{first}`" if first else "")
+                         + f": {len(names)} result(s): {', '.join(names[:SHOWN_SUBJECTS])}"
+                         + (f" and {len(names) - SHOWN_SUBJECTS} more" if len(names) > SHOWN_SUBJECTS else ""))
     for f in audit["families"]:
         if not f["findings"]:
             continue
@@ -773,6 +785,7 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
     selftest_settled()
     selftest_corpus()
     selftest_comparison()
+    selftest_restarts()
     unmeasured = build_audit({"audit": {"ran": False}}, "base", no_tables)["families"]
     assert not any(f["measured"] for f in unmeasured) and "not measured" in markdown(build_audit({}, "base", no_tables))
     assert "lists no tags" in family_of(audit, "reader_sites")["summary"] and not family_of(audit, "reader_sites")["measured"]
@@ -1031,6 +1044,81 @@ def selftest_comparison() -> None:
             assert delta["newly_stale"][0]["subject"] == "B"
             with open(os.path.join(folder, "diff.md"), encoding="utf-8") as f:
                 assert "speed" in f.read()
+
+
+def selftest_restarts() -> None:
+    """#2560: a result from a restarted battle never reads as a regression or a fix, in an audit's diff or a corpus's."""
+    def result(name, failed="", speed=3, lua=()):
+        return {"type": name, "speed": {"measured": speed, "expected": 3}, "failed": [failed] if failed else [], "error": "", "lua_texts": list(lua)}
+
+    def audit(types, reached=("Before", "Gun", "After"), **fields):
+        doc = dict({"kind": "space", "map": "M", "batch": 25, "restarts": [], "types": types}, **fields)
+        cov = {"objects_created": [{"type": t} for t in reached], "binding_rejections": [dict(name=f"Call_{len(reached)}", reason="refused", count=1)]}
+        report = {"audit": {"ran": True, "run_inventory": {"ran": True, "types": [
+            dict(kind="unit", name=t, element="Ship", file="A.xml", line=1, refs=1) for t in ("Before", "Gun", "After")]}}}
+        return build_audit(report, "demo", Context(consumers={}, sweeps=sweep.Sweeps([doc]), coverage=run_coverage.Coverage([cov]), settled=[]), "s")
+
+    def compare(before, after):
+        out = []
+        for previous, current in ((before, after), [corpus_summary([dict(key="s", name="demo", audit=x)]) for x in (before, after)]):
+            with tempfile.TemporaryDirectory() as folder:
+                comparison.write_diff(previous, current, folder, finding_subject)
+                with open(os.path.join(folder, "diff.json"), encoding="utf-8") as f:
+                    delta = json.load(f)
+                with open(os.path.join(folder, "diff.md"), encoding="utf-8") as f:
+                    delta["md"] = f.read()
+                delta["new"], delta["resolved"] = ([(x["family"], x["subject"]) for x in delta[k]] for k in ("new", "resolved"))
+                delta["shifts"] = [x["subject"] for x in delta["shifts"]]
+                delta["not_comparable"] = sorted((x["change"], x.get("family", ""), x["subject"]) for x in delta["not_comparable"])
+                out.append(delta)
+        return out
+
+    error = "Boom.lua:3: a nil value"
+    lua = [f"Boom: load: {error}"]
+    full = audit([result("Before"), result("Gun"), result("After", "moved"), result("Next")])
+    crash = [{"reason": "crash", "first": "After", "after": "Gun", "affected": ["After"]}]
+    changed = [result("Before", speed=2), result("Gun", "crash"), result("After", "speed", 1, lua), result("Next", "damage")]
+    resumed = audit(changed, ("Before", "After"), restarts=crash)
+    shared = audit([result("Before", "lua", lua=lua)] + changed[1:], restarts=crash)
+    for delta in compare(full, resumed):
+        assert ("sweep", "Next") in delta["new"] and ("sweep", "Gun") in delta["new"], delta  # the crash itself is evidence
+        assert not any(s in ("After", error) for _, s in delta["new"] + delta["resolved"]), delta
+        assert not any(f in ("run_coverage", "runtime_telemetry") for f, _ in delta["new"] + delta["resolved"]), delta
+        assert {("new", "sweep", "After"), ("new", "sweep", error), ("resolved", "sweep", "After"),
+                ("shift", "", "space/M/After/speed")} <= set(delta["not_comparable"]), delta
+        assert any(x[:2] == ("new", "run_coverage") for x in delta["not_comparable"]), delta
+        assert any(x[1] == "runtime_telemetry" for x in delta["not_comparable"]), delta
+        assert delta["shifts"] == ["space/M/Before/speed"] and all(x["restarted"] for x in delta["coverage"]) and delta["coverage"], delta
+        assert "## Not comparable" in delta["md"] and "(restarted sweep)" in delta["md"], delta["md"]
+    assert all(("sweep", error) in d["new"] for d in compare(full, shared)), "a clean type raised it too"
+    # a group that ended the process lost its other findings and its coverage, not fixed them
+    last = audit([result("Before", "moved"), result("Gun")]), audit([result("Before", "crash"), result("Gun")], ("Gun",))
+    for delta in compare(*last):
+        assert delta["new"] == [("sweep", "Before")] and not delta["resolved"], delta
+    for delta in compare(*reversed(last)):
+        assert not delta["new"] and delta["resolved"] == [("sweep", "Before")], delta
+    assert all(("sweep", error) not in d["resolved"] for d in compare(resumed, full))
+    for delta in compare(resumed, audit(changed, ("Before", "After"), restarts=crash)):
+        assert not delta["new"] and not delta["not_comparable"], delta
+    # two sweeps that lost the same group met the same battles: what changed there is a change
+    assert all(("sweep", "After") in d["resolved"] for d in compare(
+        resumed, audit(changed[:2] + [result("After")] + changed[3:], restarts=crash)))
+    for reason in ("inputs", "unrecorded"):  # nothing says what state those had, on either side
+        mixed = [{"reason": reason, "first": "", "after": "", "affected": ["After"]}]
+        assert all(("sweep", "After") not in d["resolved"] for d in compare(audit(changed, restarts=mixed), audit(changed[:2], restarts=mixed)))
+    for delta in compare(full, audit(changed, batch=10)):  # another --sweep-batch: other battles for every type
+        assert delta["new"] == [("sweep", "Gun")] and not delta["resolved"] and not delta["shifts"], delta
+    md = markdown(resumed)
+    assert "## Restarted sweeps" in md and "after a group ended the process (`Gun`), from `After`: 1 result(s): After" in md, md
+    assert "Restarted sweeps" not in markdown(full)
+    # documents from before `restarts`: a crash still tells which results met another battle
+    old = {"kind": "space", "map": "M", "types": changed}
+    assert comparison.sweep_state([old]) == {"space/M/types": {"batch": None, "crashed": ["Gun"], "restarted": {
+        "After": ["unrecorded", "", ""], "Next": ["unrecorded", "", ""]}}}
+    events = [dict(campaign=c, event=e, failed=f) for c, e, f in (("A", "One", []), ("A", "Two", ["crash"]), ("B", "Three", []))]
+    assert set(comparison.sweep_state([{"kind": "story", "events": events}])["story/events"]["restarted"]) == {"One"}
+    before = {k: v for k, v in full.items() if k != "sweep_state"}  # an audit from before it is taken as continuous
+    assert all(("sweep", "Next") in d["new"] and ("sweep", "After") not in d["new"] for d in compare(before, resumed))
 
 
 def selftest_corpus() -> None:

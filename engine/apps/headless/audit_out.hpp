@@ -52,17 +52,29 @@ public:
     }
     void set_run_name(std::string run) { run_ = std::move(run); }
     ~AuditOut() {
-        if (!recording_ || audit_out_path().empty()) return;
+        // After a failed checkpoint the file keeps the groups the journal has: the one that failed runs again.
+        if (!recording_ || audit_out_path().empty() || failed_) return;
         if (checkpoint()) std::printf("wrote %s\n", audit_out_path().c_str());
     }
-    bool checkpoint() const {
+    bool checkpoint() {
         if (!recording_ || audit_out_path().empty()) return true;
-        const std::string doc = alamo::coverage::to_json(recording_->snapshot(), run_, audit_provenance());
+        const std::string doc = alamo::coverage::to_json(without(recording_->snapshot(), recorded_), run_, audit_provenance());
         const std::string& path = audit_out_path();
-        if (alamo::write_file_atomic(alamo::path_from_host_string(path), {reinterpret_cast<const uint8_t*>(doc.data()), doc.size()})
-            == alamo::AtomicWriteResult::Ok) return true;
-        std::fprintf(stderr, "--audit-out: cannot write %s\n", path.c_str());
+        // About 10 s: a reader that opened the file without FILE_SHARE_DELETE (Python's open) or a virus scanner blocks
+        // the replace for as long as it holds it, and a large mod's snapshot takes it a while (#2560).
+        const auto result = alamo::write_file_atomic(alamo::path_from_host_string(path),
+                                                     {reinterpret_cast<const uint8_t*>(doc.data()), doc.size()}, {48, 250});
+        if (result == alamo::AtomicWriteResult::Ok) return true;
+        failed_ = true;
+        std::fprintf(stderr, "--audit-out: cannot write %s: %s\n", path.c_str(),
+                     result == alamo::AtomicWriteResult::ReplaceFailed ? "another program holds the file open"
+                                                                       : "the new snapshot could not be written beside it");
         return false;
+    }
+    // Leaves what was counted so far out of the document: an earlier run's document has it (a resumed sweep's data load,
+    // and the groups it fielded again to restore a battle), and a reader adds the two up.
+    void exclude_recorded() {
+        if (recording_) recorded_ = recording_->snapshot();
     }
     std::string sweep_fields() const {
         std::string fields = audit_provenance().json_fields();
@@ -74,8 +86,31 @@ public:
     AuditOut& operator=(const AuditOut&) = delete;
 
 private:
+    // `now` less `earlier`, a snapshot of the same recording: counts are subtracted and lines it has are dropped.
+    static alamo::coverage::Tables without(alamo::coverage::Tables now, const alamo::coverage::Tables& earlier) {
+        for (const auto& [path, lines] : earlier.lines) {
+            const auto it = now.lines.find(path);
+            for (const uint32_t line : lines) it->second.erase(line);
+            if (it->second.empty()) now.lines.erase(it);
+        }
+        for (size_t t = 0; t < now.counts.size(); ++t)
+            for (const auto& [key, n] : earlier.counts[t]) {
+                const auto it = now.counts[t].find(key);
+                if ((it->second -= n) == 0) now.counts[t].erase(it);
+            }
+        alamo::IssueSink issues;
+        for (alamo::CompatIssue issue : now.issues.issues()) {
+            if (const auto* before = earlier.issues.find(issue.kind, issue.subject, issue.source)) issue.count -= before->count;
+            if (issue.count) issues.add(std::move(issue));
+        }
+        now.issues = std::move(issues);
+        return now;
+    }
+
     std::string run_;
     std::optional<alamo::coverage::Recording> recording_;
+    alamo::coverage::Tables recorded_;
+    bool failed_ = false;
 };
 
 }  // namespace alamo_headless

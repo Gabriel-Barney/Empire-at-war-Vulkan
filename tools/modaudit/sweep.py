@@ -6,7 +6,8 @@ of every scripted object type and of every story event found.
                                     [--types A,B*,*C,*D*] [--limit N] [--workers N] --out FILE <mod args>
       runs alamo_headless --sweep with --sweep-out FILE and, when the process ends early (a crash while a group was
       fielded, or no progress for --stall seconds: it is killed), again with --sweep-resume: that type is recorded as
-      failed "crash" and the sweep goes on after it. --scripts sweeps the scripted object types (--sweep-scripts)
+      failed "crash" and the sweep goes on after it, with the rest of its battle listed in the document's `restarts`
+      (#2560, docs/MODS.md "Restarted sweeps"). --scripts sweeps the scripted object types (--sweep-scripts)
   python -I tools/modaudit/sweep.py --kind story [--map CAMPAIGN] [--limit N] --out FILE <mod args>
       #1869: every story event of the campaigns fired once (alamo_headless --sweep story), resumed the same way after
       an early end: that event is recorded as failed "crash"
@@ -62,6 +63,9 @@ INVARIANTS = (("crash", "process ended", 5), ("exception", "exception", 5), ("cr
               ("start", "galaxy start failures", 4), ("no_eligible_planet", "types without a suitable planet", 3),
               ("missing_queue", "missing build entries", 4), ("spawn", "missing production objects", 4))
 WEIGHT = {k: w for k, _, w in INVARIANTS}
+# #2560: why a result did not come from the battle a continuous sweep has (the document's `restarts`).
+RESTART_REASONS = {"crash": "the sweep resumed after a group ended the process", "restart": "the sweep resumed in another battle",
+                   "inputs": "recorded with another build, content or option", "unrecorded": "the sweep did not record its battle"}
 ORDER = {k: i for i, (k, _, _) in enumerate(INVARIANTS)}
 # #1858: an object-script error as ObjectScriptHost::error_counts keys it, "<script>: <stage>: <text>". A script that does
 # not load or whose Base_Definitions fails runs without its behaviour (weight 4); a thread error or a SCRIPT ERROR message
@@ -697,6 +701,12 @@ def selftest(exe: str | None, out: str | None) -> int:
         assert st["template_events"] == 1 and "STORY_DIFFICULTY_LEVEL" in st["undriven_triggers"], st
         assert "STORY_UNIT_PROXIMITY" in st["undriven_triggers"], st
         assert "attempt to index local `t'" in got["findings"][1]["text"], got
+        # #2560: the events after the crash fired in a session without the ones before it
+        restart, = load_coverage(story_path)["restarts"]
+        assert (restart["reason"], restart["after"]) == ("crash", "SWP_Story_Credits"), restart
+        events = {e["event"] for e in load_coverage(story_path)["events"]}
+        assert "SWP_Story_Lua_Error" in restart["affected"] and restart["first"] in restart["affected"], restart
+        assert "SWP_Story_Credits" not in restart["affected"] and set(restart["affected"]) < events, restart
         fired = {(e["plot"], e["event"]) for e in load_coverage(coverage_path(story_path, 1))["story_events"]}
         assert ("SWP_Story.xml", "SWP_Story_Lua_Error") in fired and ("SWP_Story.xml", "SWP_Story_Credits") not in fired, fired
         assert ("SWP_Tactical.xml", "SWP_Tac_Victory") in fired and ("SWP_Tactical_Land.xml", "SWP_Tac_Land_Undriven") in fired, fired
@@ -732,6 +742,7 @@ def selftest(exe: str | None, out: str | None) -> int:
                 unknown = [x for x in findings if x["name"] == "SWP_Unknown"]
                 assert {x["context"] for x in unknown} == {"galactic", "space", "land"}
                 assert all("SWP_Missing" in x["text"] and x["file"].endswith("Sweep.xml") for x in unknown)
+        restart_selftest(exe, os.path.join(out, "restarts"))
     setup_selftest()
     print("sweep selftest: OK")
     return 0
@@ -740,6 +751,161 @@ def selftest(exe: str | None, out: str | None) -> int:
 def load_coverage(path: str) -> dict:
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+def coverage_total(paths: list[str]) -> dict:
+    """What a reader of run coverage documents adds up: counts summed, script lines united."""
+    total: dict = {}
+    for path in paths:
+        for table, rows in load_coverage(path).items():
+            if table == "scripts":
+                total.update({(table, row["path"], line): 1 for row in rows for line in row["lines"]})
+            elif isinstance(rows, list) and table != "mods":
+                for row in rows:
+                    key = (table, *(str(v) for k, v in row.items() if k != "count"))
+                    total[key] = total.get(key, 0) + row["count"]
+    return total
+
+
+def restart_selftest(exe: str, out: str) -> None:
+    """#2560: a sweep of five groups per battle, ended at different places and resumed."""
+    os.makedirs(out, exist_ok=True)
+
+    def run(name: str, attempt: int, *extra: str, batch: int = 5, workers: int = 4) -> int:
+        path = os.path.join(out, name + ".json")
+        return subprocess.run([os.path.abspath(exe), "--sweep", "synthetic", "--quiet", "--sweep-out", path, "--audit-out", coverage_path(path, attempt),
+                               "--sweep-batch", str(batch), "--workers", str(workers), *extra], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL).returncode
+
+    def document(name: str) -> dict:
+        return load_coverage(os.path.join(out, name + ".json"))
+
+    def journal(name: str) -> str:
+        return os.path.join(out, name + ".json.progress")
+
+    def rewrite(name: str, keep) -> None:
+        """Keeps the journal lines `keep` says."""
+        with open(journal(name), encoding="utf-8") as f:
+            lines = f.readlines()
+        with open(journal(name), "w", encoding="utf-8", newline="") as f:
+            f.writelines(line for i, line in enumerate(lines) if keep(line, i == len(lines) - 1))
+
+    def interrupt(name: str, at: str, **options) -> None:
+        """Ends the sweep between two groups, `at` the next one."""
+        assert run(name, 0, "--sweep-exit-at", at, **options) == 70
+        rewrite(name, lambda line, last: not last)
+
+    def restarts(name: str) -> list[tuple]:
+        return [(r["reason"], r["first"], r["after"], r["affected"]) for r in document(name)["restarts"]]
+
+    def rows(name: str) -> dict:
+        return {t["type"]: t for t in document(name)["types"]}
+
+    for stale in glob.glob(os.path.join(glob.escape(out), "*")):
+        os.remove(stale)
+    assert run("full", 0) == 0
+    full, full_rows = document("full"), rows("full")
+    names = list(full_rows)
+    assert full["batch"] == 5 and full["restarts"] == [] and len(names) == 22, full
+    totals = coverage_total([os.path.join(out, "full.coverage.json")])
+    # Ended before the 2nd and 3rd group of a battle, at a battle's start and twice in one battle; another worker count.
+    for name, stops in (("second", [6]), ("third", [7]), ("clean", [5]), ("twice", [7, 9])):
+        for attempt, i in enumerate(stops):
+            assert run(name, attempt, "--sweep-exit-at", names[i], *(["--sweep-resume"] if attempt else [])) == 70
+            rewrite(name, lambda line, last: not last)
+        assert run(name, len(stops), "--sweep-resume", workers=0) == 0
+        assert document(name) == full, f"{name}: the resumed document differs from the continuous one"
+        got = coverage_total([coverage_path(os.path.join(out, name + ".json"), n) for n in range(len(stops) + 1)])
+        assert got == totals, (name, [(k, got.get(k), totals.get(k)) for k in got.keys() | totals.keys() if got.get(k) != totals.get(k)][:5])
+    # A group that ends the process every time is recorded once and not fielded again. The rest of its battle is marked,
+    # also when that part is interrupted and restored, and the next battle starts where it always does.
+    after_crash = [("crash", names[7], names[6], names[7:10])]
+    for name, again in (("crash", None), ("crash_then_stop", names[8])):
+        assert run(name, 0, "--sweep-exit-at", names[6]) == 70
+        if again:
+            assert run(name, 1, "--sweep-resume", "--sweep-exit-at", again) == 70
+            rewrite(name, lambda line, last: not last)
+        assert run(name, 2, "--sweep-resume", "--sweep-exit-at", names[6]) == 0
+        assert restarts(name) == after_crash, restarts(name)
+        got = rows(name)
+        assert got[names[6]]["failed"] == ["crash"], got[names[6]]
+        assert all(got[n] == full_rows[n] for n in names[:6] + names[10:]), name
+    assert document("crash") == document("crash_then_stop")
+    # A process that ends while it restores a battle: the groups keep their results and the next resume does not try again.
+    interrupt("replay", names[7])
+    assert run("replay", 1, "--sweep-resume", "--sweep-exit-at", names[5]) == 70
+    assert run("replay", 2, "--sweep-resume", "--sweep-exit-at", names[5]) == 0
+    assert restarts("replay") == [("restart", names[7], "", names[7:10])], restarts("replay")
+    assert all(rows("replay")[n] == full_rows[n] for n in names[:7] + names[10:])
+    # A group that gives another result than the recorded one: the battle is not the recorded one, so it starts afresh.
+    interrupt("differs", names[7])
+    with open(journal("differs"), encoding="utf-8") as f:
+        text = f.read()
+    with open(journal("differs"), "w", encoding="utf-8", newline="") as f:
+        f.write(re.sub(rf'(done\t{names[5]}\t.*"damage": )', r"\g<1>1", text))
+    assert run("differs", 1, "--sweep-resume") == 0
+    assert restarts("differs") == [("restart", names[7], "", names[7:10])], restarts("differs")
+    # Another --sweep-batch: the groups whose battle started elsewhere are marked, the later battles are those of the new one.
+    assert run("four", 0, batch=4) == 0
+    interrupt("rebatch", names[7])
+    assert run("rebatch", 1, "--sweep-resume", batch=4) == 0
+    assert restarts("rebatch") == [("restart", names[0], "", [names[4]]), ("restart", names[5], "", names[5:8])], restarts("rebatch")
+    assert document("rebatch")["batch"] == 4 and all(rows("rebatch")[n] == rows("four")[n] for n in names[:4] + names[8:])
+    # Another type list: names[1] was not there when names[2] was recorded.
+    interrupt("types", names[3], batch=5)
+    rewrite("types", lambda line, last: line.split("\t")[1].strip() != names[1])
+    assert run("types", 1, "--sweep-resume") == 0
+    assert restarts("types") == [("restart", names[0], "", [names[2]]), ("restart", names[3], "", names[3:5])], restarts("types")
+    assert all(rows("types")[n] == full_rows[n] for n in names[:2] + names[5:])
+    # Other inputs, and a journal from before battles were recorded: nothing vouches for the recorded results.
+    for name, reason, extra in (("inputs", "inputs", ["--seed", "2"]), ("old", "unrecorded", [])):
+        interrupt(name, names[7])
+        if name == "old":
+            rewrite(name, lambda line, last: line.startswith(("begin\t", "done\t")))
+        assert run(name, 1, "--sweep-resume", *extra) == 0
+        assert restarts(name) == [(reason, "", "", names[:7]), ("restart", names[7], "", names[7:10])], restarts(name)
+    # A story sweep restores nothing: the events after a resume are marked, a second resume keeps the marks, and a journal
+    # from before says nothing about its events.
+    def story(name: str, attempt: int, *extra: str) -> int:
+        return run(name, attempt, "--sweep", "story-synthetic", *extra)
+
+    assert story("story", 0) == 0 and restarts("story") == []
+    for name, first in (("story_twice", "restart"), ("story_old", "unrecorded")):
+        assert story(name, 0, "--sweep-exit-at", "SWP_Story_Bad_Planet") == 70
+        rewrite(name, lambda line, last: not last and (first == "restart" or not line.startswith("done\tinputs\t")))
+        with open(journal(name), encoding="utf-8") as f:
+            recorded = [line.split("\t")[1].rsplit("|", 1)[1] for line in f if line.startswith("done\tevent|")]
+        assert recorded and story(name, 1, "--sweep-resume", "--sweep-exit-at", "SWP_Story_Unknown_Reward") == 70
+        assert story(name, 2, "--sweep-resume") == 0
+        got = {(r["reason"], r["first"], r["after"]): r["affected"] for r in document(name)["restarts"]}
+        assert got.pop(("unrecorded", "", ""), []) == ([] if first == "restart" else sorted(recorded)), (got, recorded)
+        assert "SWP_Story_Bad_Planet" in got["restart", "SWP_Story_Bad_Planet", ""], got
+        assert [after for reason, _, after in got if reason == "crash"] == ["SWP_Story_Unknown_Reward"], got
+        events = {e["event"] for e in document(name)["events"]}
+        assert events == {*recorded, "SWP_Story_Unknown_Reward", *(n for names_ in got.values() for n in names_)}, (events, got)
+    # The coverage file held open by a reader (Python's open shares no delete, so it cannot be replaced meanwhile): a
+    # short hold is waited out. A long one ends the sweep without blaming the group, and the resume completes it.
+    if os.name == "nt":
+        for name, long in (("held", False), ("held_long", True)):
+            path = coverage_path(os.path.join(out, name + ".json"), 0)
+            with open(path, "w", encoding="utf-8"):
+                pass
+            with open(path, encoding="utf-8") as held:
+                p = subprocess.Popen([os.path.abspath(exe), "--sweep", "synthetic", "--quiet", "--sweep-out", os.path.join(out, name + ".json"),
+                                      "--audit-out", path, "--sweep-batch", "5"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                      text=True, errors="replace")
+                while p.poll() is None and not (os.path.exists(journal(name)) and os.path.getsize(journal(name))):
+                    time.sleep(0.05)
+                if long:
+                    p.wait()
+                else:
+                    time.sleep(1)
+                assert not held.closed
+            error = p.communicate()[1]
+            if long:
+                assert p.returncode == 2 and "cannot write" in error and "another program holds the file open" in error, (p.returncode, error)
+                assert run(name, 1, "--sweep-resume") == 0
+            assert p.returncode == (2 if long else 0) and document(name) == full, (name, p.returncode, error)
 
 
 def setup_selftest() -> None:
