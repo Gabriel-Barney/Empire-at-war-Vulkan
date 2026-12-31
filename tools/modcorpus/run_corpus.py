@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -21,7 +22,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 from skirmish_result import prepare_result, read_result  # noqa: E402
 
 
-RUNNER_VERSION = 3  # invalidate cached skirmish runs that lack a typed result
+RUNNER_VERSION = 4  # invalidate cached skirmish runs that lack per-worker Lua message counts
 MD_BEGIN, MD_END = "<!-- modcorpus:begin -->", "<!-- modcorpus:end -->"
 COVERAGE_SUFFIX = ".coverage.json"  # a run's alamo.run_coverage document (alamo_headless --audit-out), beside its log
 
@@ -236,6 +237,7 @@ class Runner:
             if result:
                 for key in ("ticks", "orders", "rejected", "decisions", "lua_errors", "retail_lua_errors", "final_crc", "battle"):
                     one[key] = result[key]
+                one["lua_counts"] = Counter(result["lua_texts"])
             san = SANITIZER_RE.search(r["text"])
             if san:
                 one["sanitizer"] = (san.group(1) or san.group(2) or "").strip()
