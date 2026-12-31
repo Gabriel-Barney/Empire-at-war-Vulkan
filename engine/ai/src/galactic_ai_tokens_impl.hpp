@@ -871,6 +871,12 @@ struct GalacticSimTokenResolver::Impl {
     bool resolve_game(std::string_view k, std::span<const Param> params, double& out, uint32_t k_hash = 0) const {
         const uint32_t kh = k_hash != 0 ? k_hash : token_key_hash(k);
         switch (kh) {
+            case token_key_hash("ACTIVESTORYGOALCOUNT"):
+                if (k == "ACTIVESTORYGOALCOUNT") return out = r.hooks_.story.goal_count, true;
+                break;
+            case token_key_hash("TIMESINCESTORYPOPUP"):
+                if (k == "TIMESINCESTORYPOPUP") return out = r.hooks_.story.seconds_since_popup, true;
+                break;
             case token_key_hash("AGE"):
                 if (k == "AGE") return out = galactic_ai_game_age(static_cast<int32_t>(sim.frame())), true;  // 0x6e1f20, a2m t09 [H]
                 break;

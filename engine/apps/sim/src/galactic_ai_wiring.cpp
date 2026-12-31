@@ -1,5 +1,6 @@
 // #818: the galactic AI's wiring into a session (galactic_ai_wiring.hpp).
 #include "alamo/sim/galactic_ai_wiring.hpp"
+#include "story_perception.hpp"
 
 #include <span>
 
@@ -50,6 +51,7 @@ bool GalacticAiWiring::start(const GalacticAiStart& s, std::vector<std::string>*
     cfg.pf = cfg.path_pf = host.parallel_for();  // #635: batched goal values, the S2 perception, the path recomputes
     cfg.background = jobs::make_background_start(host.jobs());  // background path recomputes
     SimHost* hp = &host;
+    cfg.story_perception = [hp](uint32_t frame) { return story_perception(hp->story(), frame); };
     world_ = std::make_unique<ai::GalacticAiWorld>(
         *s.gs, host.galactic_mode()->primary(), s.types, s.files, host.random(), *s.defs, *s.equations, *s.type_info,
         [hp](uint8_t p, const commands::EventData& ev) { return hp->execute_direct(p, commands::CommandSource::AI, ev); },

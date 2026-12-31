@@ -1,4 +1,5 @@
 #include "battle_ai_impl.hpp"
+#include "story_perception.hpp"
 
 #include <algorithm>
 #include <map>
@@ -286,6 +287,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
     // (which, when 1, holds back the opening unit builds).
     w.land_control = b_->config().skirmish && b_->config().control_point_domination && !b_->is_space();
     w.interventions_enabled = b_->config().interventions_enabled;  // mcx8 t09 Game.InterventionsEnabled (game settings flags)
+    w.story = story_perception(host_->story(), static_cast<uint32_t>(host_->frame()));
     if (!w.parent_rep_type) {
         // The parent-mode (galactic) object by id (0x28aa50), not found -> -1; its type [M: 0x3973b0 on the galactic
         // object; the port's galactic units / companies are their own representative type, no TRANSPORT carried type].

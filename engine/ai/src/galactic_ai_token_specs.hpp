@@ -174,6 +174,7 @@ inline constexpr TokenSpec kTokenSpecs[] = {
     {TokenScope::Force, "SPACETOTALUNNORMALIZED", "PF:E.SPACE", "PF:F.SPACE", 15, 0x20, 2},
     {TokenScope::Force, "STARBASETOTALUNNORMALIZED", "", "", 0, 0x0, 0},
     // Game (resolve_game).
+    {TokenScope::Game, "ACTIVESTORYGOALCOUNT", "", "", 0, 0x0, 0},
     {TokenScope::Game, "AGE", "", "", 0, 0x0, 0},
     {TokenScope::Game, "ENEMYFORCE.GROUNDTOTALUNNORMALIZED", "G:E.GROUND", "", 30, 0x0, 0},
     {TokenScope::Game, "ENEMYFORCE.PERTARGETMAXGROUNDFORCE", "G:E.MAXGROUND", "", 30, 0x0, 0},
@@ -191,6 +192,7 @@ inline constexpr TokenSpec kTokenSpecs[] = {
     {TokenScope::Game, "PLANETSCORRUPTED", "G:PLANETSCORRUPTED", "", 7, 0x0, 0},
     {TokenScope::Game, "PLANETSCORRUPTEDUNNORMALIZED", "G:PLANETSCORRUPTEDUNNORMALIZED", "", 7, 0x0, 0},
     {TokenScope::Game, "TIMELINE", "", "", 0, 0x0, 0},
+    {TokenScope::Game, "TIMESINCESTORYPOPUP", "", "", 0, 0x0, 0},
 };
 // Sorted by (scope, path), so a runtime path is found by binary search; keys unique; every fogged row cached.
 constexpr bool token_specs_valid() {

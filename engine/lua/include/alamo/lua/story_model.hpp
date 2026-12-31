@@ -162,9 +162,8 @@ class StoryModel;
 // show up in it; lines() reads through that reference. REMOVE_STORY_GOAL removes and STORY_GOAL_COMPLETED completes the
 // first (newest) record with a tag.
 //
-// [port] Not part of the per-tick CRC: no sim rule reads the list (only the summary dialog does; the two rewards only write
-// it), and its contents are a pure function of the Fire order, which the CRC covers. Saved with the story session
-// (StorySession::write). The `read` flag is set by the summary dialog (mark_read), as in the original (0x1089e0).
+// StorySession saves the list and hashes the count and last addition frame used by AI. The `read` flag is set by
+// the summary dialog (mark_read), as in the original (0x1089e0), and stays outside the CRC.
 struct StoryHolocronEntry {
     uint64_t id = 0;  // [port] unique per add (1, 2, ...), lets the UI find a record after later inserts
     std::string dialog, var, tag;
@@ -186,6 +185,7 @@ class StoryHolocron {
 public:
     const std::vector<StoryHolocronEntry>& entries() const { return entries_; }
     size_t size() const { return entries_.size(); }
+    uint32_t last_add_frame() const { return last_add_frame_; }
     // 0x47dc70: inserts at index 0. Returns the new record's id.
     uint64_t add(StoryHolocronEntry e);
     // 0x47eea0 / 0x47f5b0: the first (newest) record whose tag equals `tag` (exact compare); false when none.
@@ -213,6 +213,7 @@ private:
     std::vector<StoryHolocronEntry> entries_;
     std::vector<StoryDialogEntry> log_;
     uint64_t next_id_ = 1;
+    uint32_t last_add_frame_ = 0;  // FoC 0xb311f0 survives removal of the newest entry
 };
 
 struct StoryEventState {

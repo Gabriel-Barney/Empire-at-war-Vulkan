@@ -39,6 +39,7 @@
 #include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "story_galaxy_fixture.hpp"
+#include "story_perception.hpp"
 #include "story_session_records.hpp"  // engine/apps/sim/src (#151)
 #include "shared_sim_data.hpp"
 
@@ -716,7 +717,8 @@ static void test_battle_plots_of_every_player() {
         plots("Tac_" + who, "<Active_Plot>Tac_" + who + ".xml</Active_Plot><Lua_Script>Shared</Lua_Script><Active_Plot>Shared.xml</Active_Plot>");
         plot("Tac_" + who, ev("Pay", "CREDITS", {pay}) +
                                " <Event Name=\"Friend\"><Event_Type>STORY_REINFORCE</Event_Type><Event_Param1>Any_Ship</Event_Param1></Event>\n"
-                               " <Event Name=\"Heard\"><Event_Type>STORY_SPEECH_DONE</Event_Type><Event_Param1>LINE</Event_Param1></Event>\n"
+                               " <Event Name=\"Heard\"><Event_Type>STORY_SPEECH_DONE</Event_Type><Event_Param1>LINE</Event_Param1>"
+                               "<Story_Dialog>Report</Story_Dialog></Event>\n"
                                " <Event Name=\"Near\"><Event_Type>STORY_UNIT_PROXIMITY</Event_Type><Event_Param1>Sim_Mothma</Event_Param1><Event_Param2>Sim_Dummy</Event_Param2><Event_Param3>100</Event_Param3></Event>\n");
     };
     own("E", "10");
@@ -789,6 +791,8 @@ static void test_battle_plots_of_every_player() {
         if (f.event_name == "Near") near.push_back(f.plot_name);
     }
     CHECK(heard == 2);
+    // Both tactical plots add to the same holocron. Their records outlive the battle and its scripts.
+    CHECK(story_perception(ss, static_cast<uint32_t>(host.frame())).goal_count == 2);
     CHECK(near == std::vector<std::string>{"Tac_E.xml"});  // the local player's plots only (0x3271d0)
     size_t shared_scripts = 0;
     for (const std::string& line : {ss->log_text()})
@@ -811,6 +815,7 @@ static void test_battle_plots_of_every_player() {
     CHECK(s2->read(pass1) && begin(host2, *s2, true) && s2->read(pass2));  // pass 1, the battle rebuilt, pass 2
     s2->hash(loaded);
     CHECK(running(*s2) == with_mission && saved.digest() == loaded.digest());
+    CHECK(story_perception(s2, static_cast<uint32_t>(host2.frame())).goal_count == 2);
     CHECK(pay(host, *ss) == std::pair(1110.0f, 20.0f) && pay(host2, *s2) == std::pair(1110.0f, 20.0f));
     std::error_code ec;
     remove_all_long(root, ec);
@@ -897,6 +902,61 @@ static void test_coverage() {
     std::printf("    STORY_GENERIC names (raised by lane C / the UI):");
     for (const std::string& g : generics) std::printf(" %s", g.c_str());
     std::printf("\n");
+}
+
+// #2521: the Game leaves read the global holocron, even for a chapter with no popup. Objectives are separate.
+static void test_story_goal_clock() {
+    std::unique_ptr<DirectoryProvider> files;
+    TypesWorld w;
+    const fs::path root = make_root("alamo_sim_story_goal_clock", files, w);
+    write_file(root / "Data/XML/Story_Sty1.xml", R"(<Story>
+        <Event Name="Add"><Event_Type>STORY_TRIGGER</Event_Type><Story_Dialog>Dialog</Story_Dialog>
+            <Story_Tag>Goal</Story_Tag><Story_Dialog_Popup>False</Story_Dialog_Popup></Event>
+        <Event Name="Done"><Event_Type>STORY_TRIGGER</Event_Type><Reward_Type>STORY_GOAL_COMPLETED</Reward_Type>
+            <Reward_Param1>Goal</Reward_Param1></Event>
+        <Event Name="Remove"><Event_Type>STORY_TRIGGER</Event_Type><Reward_Type>REMOVE_STORY_GOAL</Reward_Type>
+            <Reward_Param1>Goal</Reward_Param1></Event>
+        <Event Name="Popup"><Event_Type>STORY_TRIGGER</Event_Type><Story_Dialog>Dialog</Story_Dialog>
+            <Story_Dialog_Popup>True</Story_Dialog_Popup></Event>
+    </Story>)");
+    std::vector<uint8_t> first;
+    for (int32_t workers : {0, 4}) {
+        jobs::JobSystem js(jobs::JobSystemConfig{workers});
+        SimConfig cfg;
+        cfg.seed = 7;
+        SimHost host(w.types, js, cfg);
+        const GalacticRules rules_keep = rules();
+        CHECK(host.start_galactic(rules_keep, setup()));
+        StoryStart st;
+        st.files = files.get();
+        st.plot_sets = {{pEmpire, "Story_Plots_Sty1.xml"}};
+        host.tick_once();
+        CHECK(host.start_story(st, nullptr) && host.story());
+        if (!host.story()) return;
+        StorySession& story = *host.story();
+        auto& model = story.model(0);
+        const auto snapshot = [&host] { return story_perception(host.story(), static_cast<uint32_t>(host.frame())); };
+        CHECK(snapshot().goal_count == 0);
+        host.tick_once();
+        CHECK(model.trigger_event_by_name("Add") == 1);
+        CHECK(snapshot().goal_count == 1 && snapshot().seconds_since_popup == 0);
+        for (int i = 0; i < 90; ++i) host.tick_once();
+        model.add_objective("Battle info", true);
+        CHECK(model.trigger_event_by_name("Done") == 1);
+        CHECK(model.holocron().size() == 1 && model.holocron().entries().front().completed);
+        CHECK(snapshot().goal_count == 1 && snapshot().seconds_since_popup == 90.0f * (1.0f / 30.0f));
+        CHECK(model.trigger_event_by_name("Remove") == 1 && snapshot().goal_count == 0);
+        ByteWriter saved;
+        story.write(saved);
+        if (first.empty()) first = saved.bytes();
+        CHECK(first == saved.bytes());
+        CHECK(model.trigger_event_by_name("Popup") == 1 && snapshot().seconds_since_popup == 0);
+        ByteReader rd(saved.bytes());
+        CHECK(story.read(rd));
+        CHECK(snapshot().goal_count == 0 && snapshot().seconds_since_popup == 90.0f * (1.0f / 30.0f));
+    }
+    std::error_code ec;
+    remove_all_long(root, ec);
 }
 
 // the story ledger. Every name of retail's Reward_Type enum has a row; every row is a retail name or a Retail
@@ -1538,6 +1598,7 @@ ALAMO_TEST_MAIN("alamo_sim_story_rewards_tests") {
         story_test::test_sandbox_objective_2_1239();
         story_test::test_sandbox_objective_lines_1239();
         story_test::test_story_ledger();
+        story_test::test_story_goal_clock();
         story_test::test_story_records_151();
     }
     if (::alamo::test::run_retail_part()) {
