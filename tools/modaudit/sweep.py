@@ -212,7 +212,7 @@ def script_findings(docs: list[dict]) -> tuple[list[dict], dict, str]:
 # not drive are listed at weight 1: one finding per event that did not fire, and one per plot of the load report's
 # inventory that no started campaign's plot sets list (a tactical plot set: a battle loads it).
 STORY_LUA_RE = re.compile(r"(?:story: Story_Event_Trigger\([^)]*\)|[^:]+: thread \d+ \([^)]*\)): (?P<text>.*)", re.S)
-STORY_WEIGHT = {"crash": 5, "exception": 5, "story_start": 4, "story_lua": 3, "story_reward": 2, "undriven": 1}
+STORY_WEIGHT = {"crash": 5, "exception": 5, "story_start": 4, "story_lua": 3, "story_reward": 2, "undriven": 1, "undriven_trigger": 1}
 
 
 def plot_base(plot: str) -> str:
@@ -247,21 +247,34 @@ def story_findings(report: dict, docs: list[dict]) -> tuple[list[dict], dict, st
     inventory = ((report.get("audit") or {}).get("run_inventory") or {}).get("story_events", [])
     where = {(e["plot"].upper(), e["event"].upper()): (e.get("file", ""), e.get("line", 0)) for e in inventory}
     findings, groups, starts = [], {}, {}
-    swept, fired, effects = set(), 0, {}
+    swept, fired, triggered, tactical, tactical_fired, effects = set(), 0, 0, 0, 0, {}
+    templates: list[str] = []
+    undriven_events_by_type: dict[str, list[str]] = {}
+    doc_undriven_triggers = sorted({t for doc in docs for t in (doc.get("undriven_triggers") or [])})
     for doc, e in events:
         key = (plot_base(e["plot"]), e["event"].upper())
         swept.add(key)
-        fired += bool(e.get("fired"))
+        is_fired = bool(e.get("fired"))
+        fired += is_fired
+        triggered += bool(e.get("triggered"))
+        if e.get("tactical"):
+            tactical += 1
+            tactical_fired += is_fired
         effects[e.get("effect", "")] = effects.get(e.get("effect", ""), 0) + 1
         file, line = where.get(key, ("", 0))
         failed = e.get("failed") or []
+        if e.get("trigger_reason") == "undriven_trigger_type" and e.get("event_type"):
+            undriven_events_by_type.setdefault(e["event_type"], []).append(e["event"])
         for k in ("crash", "exception"):
             if k in failed:
                 findings.append({"weight": STORY_WEIGHT[k], "kind": k, "file": file, "line": line, "name": e["event"], "sweep": doc.get("kind", ""),
                                  "text": f'{e["event"]} ({e["plot"]}, campaign {e["campaign"]}): {k}' + (f' ({e["error"]})' if e.get("error") else "")})
-        if not e.get("fired") and not failed:
-            findings.append({"weight": 1, "kind": "undriven", "file": file, "line": line, "name": e["event"], "sweep": doc.get("kind", ""),
-                             "text": f'{e["event"]} ({e["plot"]}, campaign {e["campaign"]}) did not fire: {e.get("skipped", "")}'})
+        if not is_fired and not failed:
+            if e.get("trigger_reason") == "template_event":
+                templates.append(e["event"])
+            else:
+                findings.append({"weight": 1, "kind": "undriven", "file": file, "line": line, "name": e["event"], "sweep": doc.get("kind", ""),
+                                 "text": f'{e["event"]} ({e["plot"]}, campaign {e["campaign"]}) did not fire: {e.get("skipped", "")}'})
         for m in e.get("errors") or []:
             if not (error := story_error(m)):
                 continue
@@ -283,6 +296,23 @@ def story_findings(report: dict, docs: list[dict]) -> tuple[list[dict], dict, st
     for error, names in starts.items():
         findings.append({"weight": STORY_WEIGHT["story_start"], "kind": "story_start", "file": "", "line": 0, "name": names[0], "sweep": "story",
                          "error": error, "campaigns": names, "count": len(names), "text": f'{error} ({len(names)} campaign(s)): {", ".join(names[:8])}'})
+    if templates:
+        names = sorted(set(templates), key=str.upper)
+        shown = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
+        findings.append({"weight": 1, "kind": "undriven", "file": "", "line": 0, "name": "template_events", "sweep": "story",
+                         "events": names, "count": len(names),
+                         "text": f"{len(names)} template event(s) (empty reward parameters; filled by script): {shown}"})
+    undriven_triggers = sorted(set(doc_undriven_triggers) | set(undriven_events_by_type))
+    if undriven_triggers:
+        parts = []
+        for t in undriven_triggers:
+            evs = sorted(set(undriven_events_by_type.get(t, [])), key=str.upper)
+            parts.append(f"{t} ({len(evs)} event(s): {', '.join(evs[:4])}{'...' if len(evs) > 4 else ''})" if evs else t)
+        findings.append({"weight": STORY_WEIGHT["undriven_trigger"], "kind": "undriven_trigger", "file": "", "line": 0,
+                         "name": "undriven_triggers", "sweep": "story", "triggers": undriven_triggers,
+                         "events_by_trigger": {k: sorted(set(v), key=str.upper) for k, v in sorted(undriven_events_by_type.items())},
+                         "count": len(undriven_triggers),
+                         "text": f"{len(undriven_triggers)} trigger type(s) the sweep cannot drive: {', '.join(parts)}"})
     unloaded: dict[str, list[dict]] = {}
     for e in inventory:
         if (e["plot"].upper(), e["event"].upper()) not in swept:
@@ -294,12 +324,17 @@ def story_findings(report: dict, docs: list[dict]) -> tuple[list[dict], dict, st
     total = len(inventory) or len(swept)
     reached = len(swept & set(where)) if inventory else fired
     errors = sum(len(g["events"]) for g in groups.values())
-    figures = {"events": len(events), "fired": fired, "inventory": len(inventory), "reached": reached,
+    figures = {"events": len(events), "fired": fired, "triggered": triggered, "tactical": tactical,
+               "tactical_fired": tactical_fired, "template_events": len(templates),
+               "undriven_triggers": undriven_triggers, "inventory": len(inventory), "reached": reached,
                "campaigns": len(campaigns), "campaigns_failed": sum(len(v) for v in starts.values()),
                "distinct_errors": len(groups), "effects": dict(sorted(effects.items()))}
-    summary = (f"story: {fired} events fired in {len(campaigns)} campaign(s)" + (f", {reached} of {total} inventory events reached" if inventory else "")
+    summary = (f"story: {fired} events fired" + (f" ({triggered} via triggers)" if triggered else "")
+               + (f", {tactical_fired} tactical" if tactical else "")
+               + f" in {len(campaigns)} campaign(s)" + (f", {reached} of {total} inventory events reached" if inventory else "")
                + f", {len(groups)} distinct error(s) in {errors} fire(s)"
-               + (f", {figures['campaigns_failed']} campaign(s) whose story did not fully load" if starts else ""))
+               + (f", {figures['campaigns_failed']} campaign(s) whose story did not fully load" if starts else "")
+               + (f", {len(undriven_triggers)} undriven trigger type(s)" if undriven_triggers else ""))
     return findings, figures, summary
 
 
@@ -554,10 +589,31 @@ def selftest(exe: str | None, out: str | None) -> int:
                    ("story_reward", 2, 1, "Later"), ("undriven", 1, 2, "TACTICAL.XML"), ("undriven", 1, None, "Off")], got
     assert (fam["findings"][2]["file"], fam["findings"][2]["line"]) == ("Data\\Scripts\\Story\\Plot.lua", 12), fam["findings"][2]
     assert (fam["findings"][0]["file"], fam["findings"][0]["line"]) == ("Data\\XML\\Conquests\\Plot_A.xml", 7), fam["findings"][0]
-    assert fam["figures"]["story"] == {"events": 5, "fired": 3, "inventory": 7, "reached": 5, "campaigns": 3, "campaigns_failed": 2,
-                                       "distinct_errors": 2, "effects": {"": 1, "applied": 2, "none": 2}}, fam["figures"]
+    assert fam["figures"]["story"] == {"events": 5, "fired": 3, "triggered": 0, "tactical": 0, "tactical_fired": 0,
+                                       "template_events": 0, "undriven_triggers": [], "inventory": 7, "reached": 5,
+                                       "campaigns": 3, "campaigns_failed": 2, "distinct_errors": 2,
+                                       "effects": {"": 1, "applied": 2, "none": 2}}, fam["figures"]
     assert fam["summary"].endswith("story: 3 events fired in 3 campaign(s), 5 of 7 inventory events reached, 2 distinct error(s) in 3 fire(s), "
                                    "2 campaign(s) whose story did not fully load"), fam["summary"]
+    # #1886: triggered, tactical, template events and undriven trigger types
+    story_v4 = {"schema": SWEEP_SCHEMA, "kind": "story", "types": [], "scripts": [],
+                "undriven_triggers": ["STORY_CAPTURE_HERO", "STORY_DIFFICULTY_LEVEL"],
+                "campaigns": [{"campaign": "Main", "error": ""}], "events": [
+        {"campaign": "Main", "plot": "Plot_A.xml", "event": "Trig", "event_type": "STORY_FLAG", "fired": True, "triggered": True,
+         "trigger_via": "clock", "trigger_reason": "", "tactical": False, "effect": "applied", "errors": [], "failed": []},
+        {"campaign": "Main", "plot": "Tac.xml", "event": "TacWin", "event_type": "STORY_VICTORY", "fired": True, "triggered": True,
+         "trigger_via": "trigger:BattleEnded#1", "trigger_reason": "", "tactical": True, "effect": "applied", "errors": [], "failed": []},
+        {"campaign": "Main", "plot": "Plot_A.xml", "event": "Tmpl", "event_type": "STORY_AI_NOTIFICATION", "fired": False, "triggered": False,
+         "trigger_via": "", "trigger_reason": "template_event", "tactical": False, "effect": "applied", "errors": [], "failed": [],
+         "skipped": "template event (empty reward parameters; filled by script)"},
+        {"campaign": "Main", "plot": "Plot_A.xml", "event": "Diff", "event_type": "STORY_DIFFICULTY_LEVEL", "fired": True, "triggered": False,
+         "trigger_via": "", "trigger_reason": "undriven_trigger_type", "tactical": False, "effect": "applied", "errors": [], "failed": []}]}
+    fam_v4 = sweep_family({}, Sweeps([story_v4], "canned"))
+    assert fam_v4["figures"]["story"]["triggered"] == 2 and fam_v4["figures"]["story"]["tactical"] == 1, fam_v4["figures"]
+    assert fam_v4["figures"]["story"]["template_events"] == 1, fam_v4["figures"]
+    assert fam_v4["figures"]["story"]["undriven_triggers"] == ["STORY_CAPTURE_HERO", "STORY_DIFFICULTY_LEVEL"], fam_v4["figures"]
+    ut = next(x for x in fam_v4["findings"] if x["kind"] == "undriven_trigger")
+    assert "STORY_DIFFICULTY_LEVEL (1 event(s): Diff)" in ut["text"], ut
     if exe:
         assert out, "--selftest with --exe needs --out"
         os.makedirs(out, exist_ok=True)
@@ -626,19 +682,24 @@ def selftest(exe: str | None, out: str | None) -> int:
         lines: list[str] = []
         rc = sweep(exe, "synthetic", picked, ["--sweep-scripts", "--sweep-types", "SWP_Base*,*Boarding_Shuttle"], log=lines.append)
         assert rc == 2 and not os.path.exists(picked) and any("*Boarding_Shuttle names no scripted space type" in x for x in lines), (rc, lines)
-        # #1869: the synthetic story, its first run ended while SWP_Story_Credits fires: the resume records that event as
-        # a crash and fires the rest in a fresh session; the planted Lua error, failed and unknown rewards and the event an
-        # earlier reward disabled are the findings
+        # #1869 / #1886: the synthetic story, its first run ended while SWP_Story_Credits fires: the resume records that
+        # event as a crash and drives the rest through their triggers plus the tactical plot set in a battle
         story_path = os.path.join(out, "story.sweep.json")
         rc = sweep(exe, "story-synthetic", story_path, [], exit_at="SWP_Story_Credits", log=lambda s: None)
         assert rc == 0 and os.path.isfile(story_path), rc
         got = sweep_family({}, Sweeps.from_paths([story_path]))
         assert [(x["kind"], x["name"]) for x in got["findings"]] == [
             ("crash", "SWP_Story_Credits"), ("story_lua", "SWP_Story_Lua_Error"), ("story_reward", "SWP_Story_Bad_Planet"),
-            ("story_reward", "SWP_Story_Unknown_Reward"), ("undriven", "SWP_Story_Disabled")], got["findings"]
-        assert got["figures"]["story"]["fired"] == 4 and "attempt to index local `t'" in got["findings"][1]["text"], got
+            ("story_reward", "SWP_Story_Unknown_Reward"), ("undriven_trigger", "undriven_triggers"),
+            ("undriven", "template_events"), ("undriven", "SWP_Story_Disabled")], got["findings"]
+        st = got["figures"]["story"]
+        assert st["events"] == 16 and st["fired"] == 13 and st["triggered"] == 11 and st["tactical"] == 5 and st["tactical_fired"] == 5, st
+        assert st["template_events"] == 1 and "STORY_DIFFICULTY_LEVEL" in st["undriven_triggers"], st
+        assert "STORY_UNIT_PROXIMITY" in st["undriven_triggers"], st
+        assert "attempt to index local `t'" in got["findings"][1]["text"], got
         fired = {(e["plot"], e["event"]) for e in load_coverage(coverage_path(story_path, 1))["story_events"]}
         assert ("SWP_Story.xml", "SWP_Story_Lua_Error") in fired and ("SWP_Story.xml", "SWP_Story_Credits") not in fired, fired
+        assert ("SWP_Tactical.xml", "SWP_Tac_Victory") in fired and ("SWP_Tactical_Land.xml", "SWP_Tac_Land_Undriven") in fired, fired
         for mode in ("galactic", "perception"):
             output = os.path.join(out, mode + ".sweep.json")
             assert sweep(exe, mode + "-synthetic", output, [], log=lambda s: None) == 0
