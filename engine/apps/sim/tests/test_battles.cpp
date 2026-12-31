@@ -4120,7 +4120,15 @@ void test_catalog_weapon_damage() {
         patches.hardpoints = [&](std::string xml) {
             const std::string field = value.empty() ? "" : "<Projectile_Damage>" + value + "</Projectile_Damage>";
             xml.insert(xml.rfind("</HardPoints>"),
-                       "<HardPoint Name=\"HP_Test\"><Variant_Of_Existing_Type>HP_S10_Laser_A</Variant_Of_Existing_Type>" +
+                       "<HardPoint Name=\"HP_Test\"><Type>HARD_POINT_WEAPON_LASER</Type><Health>150</Health>"
+                       "<Is_Targetable>Yes</Is_Targetable><Is_Destroyable>Yes</Is_Destroyable>"
+                       "<Fire_SFXEvent>Laser_Fire</Fire_SFXEvent>"
+                       "<Fire_Projectile_Type>S10_Laser_Proj</Fire_Projectile_Type>"
+                       "<Fire_Min_Recharge_Seconds>2.0</Fire_Min_Recharge_Seconds>"
+                       "<Fire_Max_Recharge_Seconds>3.0</Fire_Max_Recharge_Seconds><Fire_Pulse_Count>2</Fire_Pulse_Count>"
+                       "<Fire_Pulse_Delay_Seconds>0.2</Fire_Pulse_Delay_Seconds><Fire_Range_Distance>1400</Fire_Range_Distance>"
+                       "<Fire_Cone_Width>360</Fire_Cone_Width><Fire_Cone_Height>180</Fire_Cone_Height>"
+                       "<Fire_Inaccuracy_Distance>Corvette, 5.0</Fire_Inaccuracy_Distance>" +
                            field + "<Damage_Type>Damage_Laser</Damage_Type></HardPoint>");
             return xml;
         };
@@ -4186,6 +4194,98 @@ void test_catalog_weapon_damage() {
     run("", 0.0f);
 }
 
+// #2407: retail HardPointDataClass::Parse_Database_Entry (0x5401d0 -> 0x518e80, table 0x140a3a2b0) does not support
+// Variant_Of_Existing_Type on <HardPoint>. Neither a forward reference (child before parent) nor a backward reference
+// (child after parent) inherits any tags from the named hardpoint, and BattleCatalog emits a diagnostic naming the XML
+// file and hardpoint; TBD is skipped without a diagnostic (kData / 0x5401d0).
+void test_hardpoint_variant_ignored() {
+    namespace tc = tactical::combat;
+    const fs::path root = fs::temp_directory_path() / "alamo_sim_battle_tests_hp_variant";
+    std::error_code ec;
+    remove_all_long(root, ec);
+    const fs::path x = root / "Data/XML";
+    write_file(x / "GameObjectFiles.xml", "<GameObjectFiles><File>Types.xml</File></GameObjectFiles>\n");
+    write_file(x / "Types.xml",
+               "<Types>\n"
+               " <Projectile Name=\"HP_Var_Proj\"><Max_Speed>40</Max_Speed><Projectile_Damage>120</Projectile_Damage>"
+               "<Damage_Type>Damage_Laser</Damage_Type></Projectile>\n"
+               " <SpaceUnit Name=\"HP_Var_Ship\"><Behavior>DUMMY_STARSHIP</Behavior>"
+               "<HardPoints>HP_Fwd_Child, HP_Parent, HP_Back_Child, HP_Tbd_Child</HardPoints></SpaceUnit>\n"
+               "</Types>\n");
+    write_file(x / "HardPointDataFiles.xml", "<Hard_Point_Files><File>VariantHardPoints.xml</File></Hard_Point_Files>\n");
+    write_file(x / "VariantHardPoints.xml",
+               "<HardPoints>\n"
+               " <HardPoint Name=\"HP_Fwd_Child\"><Variant_Of_Existing_Type>HP_Parent</Variant_Of_Existing_Type></HardPoint>\n"
+               " <HardPoint Name=\"HP_Parent\"><Type>HARD_POINT_WEAPON_LASER</Type><Health>150</Health>"
+               "<Is_Targetable>Yes</Is_Targetable><Is_Destroyable>Yes</Is_Destroyable>"
+               "<Fire_Projectile_Type>HP_Var_Proj</Fire_Projectile_Type><Projectile_Damage>77</Projectile_Damage>"
+               "<Damage_Type>Damage_Laser</Damage_Type><Fire_Min_Recharge_Seconds>2.0</Fire_Min_Recharge_Seconds>"
+               "<Fire_Max_Recharge_Seconds>3.0</Fire_Max_Recharge_Seconds><Fire_Range_Distance>1400</Fire_Range_Distance>"
+               "<Fire_Cone_Width>120</Fire_Cone_Width><Fire_Cone_Height>90</Fire_Cone_Height></HardPoint>\n"
+               " <HardPoint Name=\"HP_Back_Child\"><Variant_Of_Existing_Type>HP_Parent</Variant_Of_Existing_Type></HardPoint>\n"
+               " <HardPoint Name=\"HP_Tbd_Child\"><Variant_Of_Existing_Type>TBD</Variant_Of_Existing_Type></HardPoint>\n"
+               "</HardPoints>\n");
+    write_file(x / "FactionFiles.xml", "<FactionFiles></FactionFiles>\n");
+    write_file(x / "TradeRouteFiles.xml", "<TradeRouteFiles></TradeRouteFiles>\n");
+    write_file(x / "CampaignFiles.xml", "<CampaignFiles></CampaignFiles>\n");
+    write_file(x / "GameConstants.xml",
+               "<GameConstants><Damage_Types>Damage_Default, Damage_Laser</Damage_Types>"
+               "<Armor_Types>Armor_Default</Armor_Types></GameConstants>\n");
+    DirectoryProvider provider(path_to_utf8(root));
+    std::vector<std::string> diag;
+    data::GameDatabase db;
+    objects::ObjectTypeDatabase raw;
+    objects::GameObjectTypes types;
+    CHECK(db.load(provider, {}, &diag));
+    CHECK(raw.load(provider));
+    CHECK(types.build(raw, &provider, &diag));
+    diag.clear();
+    const BattleCatalog catalog(types, &provider, &db.constants(), &diag);
+    CHECK(catalog.hardpoint_records() == 4);
+    const objects::TypeIndex ship_type = types.resolve_name("HP_Var_Ship");
+    CHECK(ship_type != objects::kNone);
+    std::vector<uint32_t> idx;
+    const BattleTables bt = catalog.build_battle({static_cast<uint32_t>(ship_type)}, idx);
+    CHECK(idx.size() == 1);
+    if (idx.size() == 1) {
+        const auto& guns = bt.combat.units[idx[0]].hardpoints;
+        CHECK(guns.size() == 4);
+        if (guns.size() == 4) {
+            const auto& fwd = bt.combat.hardpoints[guns[0]];
+            const auto& parent = bt.combat.hardpoints[guns[1]];
+            const auto& back = bt.combat.hardpoints[guns[2]];
+            CHECK(parent.kind == tc::HardpointKind::WeaponLaser && parent.health == 150.0f && parent.projectile >= 0 &&
+                  parent.projectile_damage == 77.0f && parent.damage_type == bt.combat.damage.damage_index("Damage_Laser") &&
+                  parent.min_recharge == 2.0f && parent.max_recharge == 3.0f && parent.fire_range == 1400.0f &&
+                  parent.fire_cone_width == 120.0f && parent.fire_cone_height == 90.0f);
+            for (const tc::HardpointDesc* child : {&fwd, &back}) {
+                CHECK(child->kind == tc::HardpointKind::DummyArt);
+                CHECK(child->health == 0.0f);
+                CHECK(child->projectile == -1);
+                CHECK(child->projectile_damage == 0.0f);
+                CHECK(child->damage_type != parent.damage_type);
+                CHECK(child->min_recharge == 0.0f && child->max_recharge == 0.0f);
+                CHECK(child->fire_range == 0.0f);
+                CHECK(child->fire_cone_width == 0.0f && child->fire_cone_height == 0.0f);
+            }
+        }
+    }
+    const auto has_variant_diag = [&](std::string_view hp_name) {
+        const std::string needle = "HardPoint '" + std::string(hp_name) + "'";
+        for (const std::string& m : diag)
+            if (m.find("Data\\XML\\VariantHardPoints.xml") != std::string::npos &&
+                m.find(needle) != std::string::npos &&
+                m.find("Variant_Of_Existing_Type") != std::string::npos)
+                return true;
+        return false;
+    };
+    CHECK(has_variant_diag("HP_Fwd_Child"));
+    CHECK(has_variant_diag("HP_Back_Child"));
+    CHECK(!has_variant_diag("HP_Parent"));
+    CHECK(!has_variant_diag("HP_Tbd_Child"));
+    remove_all_long(root, ec);
+}
+
 // S8 t10 follow-up (LOB_SOLVER §3.5 "MARKER removal", ABILITIES_HARDPOINTS §2.9): command 57 (special ability with a
 // Dummy_Barrage_Target at a ground point) with PLACE_REMOTE_BOMB. The marker has no lifetime: it stays after the apply
 // consumed the pending ability, while the thrower waits for its toss (the [port] cleanup of other markers would drop it
@@ -4205,8 +4305,16 @@ void test_turret_bone_tables() {
     const auto hardpoints = [](std::string xml) {
         xml.insert(xml.find("<Is_Targetable>"), "<Fire_Bone_A>Hull_Muzzle</Fire_Bone_A>");
         xml.insert(xml.rfind("</HardPoints>"),
-                   "<HardPoint Name=\"HP_S10_Turret_Gun\"><Variant_Of_Existing_Type>HP_S10_Laser_A</Variant_Of_Existing_Type>"
-                   "<Fire_Bone_A>Turret_Muzzle</Fire_Bone_A></HardPoint>");
+                   "<HardPoint Name=\"HP_S10_Turret_Gun\"><Type>HARD_POINT_WEAPON_LASER</Type><Health>150</Health>"
+                   "<Fire_Bone_A>Turret_Muzzle</Fire_Bone_A>"
+                   "<Is_Targetable>Yes</Is_Targetable><Is_Destroyable>Yes</Is_Destroyable>"
+                   "<Fire_SFXEvent>Laser_Fire</Fire_SFXEvent>"
+                   "<Fire_Projectile_Type>S10_Laser_Proj</Fire_Projectile_Type>"
+                   "<Fire_Min_Recharge_Seconds>2.0</Fire_Min_Recharge_Seconds>"
+                   "<Fire_Max_Recharge_Seconds>3.0</Fire_Max_Recharge_Seconds><Fire_Pulse_Count>2</Fire_Pulse_Count>"
+                   "<Fire_Pulse_Delay_Seconds>0.2</Fire_Pulse_Delay_Seconds><Fire_Range_Distance>1400</Fire_Range_Distance>"
+                   "<Fire_Cone_Width>360</Fire_Cone_Width><Fire_Cone_Height>180</Fire_Cone_Height>"
+                   "<Fire_Inaccuracy_Distance>Corvette, 5.0</Fire_Inaccuracy_Distance></HardPoint>");
         return xml;
     };
     const auto model = [](const fs::path& root) {
@@ -5535,6 +5643,7 @@ ALAMO_TEST_MAIN_ARGS("alamo_sim_battle_tests") {
         test_runtime_obstacles(false);
         for (const bool teams : {false, true}) test_remote_bomb_marker(teams);  // S8 t10 follow-up, #2118
         test_catalog_weapon_damage();
+        test_hardpoint_variant_ignored();
         test_turret_bone_tables();
         test_battle_preload_gaps();
         test_runtime_obstacles(true);

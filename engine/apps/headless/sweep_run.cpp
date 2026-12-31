@@ -249,24 +249,53 @@ const char* kHardpoints = R"(<HardPoints>
   <Fire_Max_Recharge_Seconds>3.0</Fire_Max_Recharge_Seconds><Fire_Pulse_Count>2</Fire_Pulse_Count>
   <Fire_Pulse_Delay_Seconds>0.2</Fire_Pulse_Delay_Seconds><Fire_Range_Distance>1400</Fire_Range_Distance>
   <Fire_Cone_Width>360</Fire_Cone_Width><Fire_Cone_Height>180</Fire_Cone_Height></HardPoint>
- <HardPoint Name="HP_SWP_Laser_B"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type><Health>100</Health></HardPoint>
- <HardPoint Name="HP_SWP_Slow"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type>
-  <Fire_Projectile_Type>SWP_Pellet_Proj</Fire_Projectile_Type><Fire_Pulse_Count>2</Fire_Pulse_Count>
-  <Fire_Max_Recharge_Seconds>2.0</Fire_Max_Recharge_Seconds></HardPoint>
- <HardPoint Name="HP_SWP_Blast"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type>
-  <Type>HARD_POINT_WEAPON_SPECIAL</Type><Fire_Projectile_Type>SWP_Pellet_Proj</Fire_Projectile_Type>
+ <HardPoint Name="HP_SWP_Laser_B"><Type>HARD_POINT_WEAPON_LASER</Type><Health>100</Health>
+  <Is_Targetable>Yes</Is_Targetable><Is_Destroyable>Yes</Is_Destroyable>
+  <Fire_Projectile_Type>SWP_Laser_Proj</Fire_Projectile_Type><Fire_Min_Recharge_Seconds>2.0</Fire_Min_Recharge_Seconds>
+  <Fire_Max_Recharge_Seconds>3.0</Fire_Max_Recharge_Seconds><Fire_Pulse_Count>2</Fire_Pulse_Count>
+  <Fire_Pulse_Delay_Seconds>0.2</Fire_Pulse_Delay_Seconds><Fire_Range_Distance>1400</Fire_Range_Distance>
+  <Fire_Cone_Width>360</Fire_Cone_Width><Fire_Cone_Height>180</Fire_Cone_Height></HardPoint>
+ <HardPoint Name="HP_SWP_Slow"><Type>HARD_POINT_WEAPON_LASER</Type><Health>150</Health>
+  <Is_Targetable>Yes</Is_Targetable><Is_Destroyable>Yes</Is_Destroyable>
+  <Fire_Projectile_Type>SWP_Pellet_Proj</Fire_Projectile_Type><Fire_Min_Recharge_Seconds>2.0</Fire_Min_Recharge_Seconds>
+  <Fire_Max_Recharge_Seconds>2.0</Fire_Max_Recharge_Seconds><Fire_Pulse_Count>2</Fire_Pulse_Count>
+  <Fire_Pulse_Delay_Seconds>0.2</Fire_Pulse_Delay_Seconds><Fire_Range_Distance>1400</Fire_Range_Distance>
+  <Fire_Cone_Width>360</Fire_Cone_Width><Fire_Cone_Height>180</Fire_Cone_Height></HardPoint>
+ <HardPoint Name="HP_SWP_Blast"><Type>HARD_POINT_WEAPON_SPECIAL</Type><Health>150</Health>
+  <Is_Targetable>Yes</Is_Targetable><Is_Destroyable>Yes</Is_Destroyable>
+  <Fire_Projectile_Type>SWP_Pellet_Proj</Fire_Projectile_Type>
   <Blast_Ability_Fire_Projectile_Type>SWP_Laser_Proj</Blast_Ability_Fire_Projectile_Type>
-  <Fire_Max_Recharge_Seconds>0.1</Fire_Max_Recharge_Seconds><Fire_Min_Recharge_Seconds>0.1</Fire_Min_Recharge_Seconds>
-  <Fire_Pulse_Count>1</Fire_Pulse_Count></HardPoint>
- <HardPoint Name="HP_SWP_Dud"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type>
+  <Fire_Min_Recharge_Seconds>0.1</Fire_Min_Recharge_Seconds><Fire_Max_Recharge_Seconds>0.1</Fire_Max_Recharge_Seconds>
+  <Fire_Pulse_Count>1</Fire_Pulse_Count><Fire_Pulse_Delay_Seconds>0.2</Fire_Pulse_Delay_Seconds>
+  <Fire_Range_Distance>1400</Fire_Range_Distance><Fire_Cone_Width>360</Fire_Cone_Width><Fire_Cone_Height>180</Fire_Cone_Height></HardPoint>
+ <HardPoint Name="HP_SWP_Dud"><Type>HARD_POINT_WEAPON_LASER</Type><Health>150</Health>
+  <Is_Targetable>Yes</Is_Targetable><Is_Destroyable>Yes</Is_Destroyable>
+  <Fire_Projectile_Type>SWP_Laser_Proj</Fire_Projectile_Type><Fire_Min_Recharge_Seconds>2.0</Fire_Min_Recharge_Seconds>
+  <Fire_Max_Recharge_Seconds>3.0</Fire_Max_Recharge_Seconds><Fire_Pulse_Count>2</Fire_Pulse_Count>
+  <Fire_Pulse_Delay_Seconds>0.2</Fire_Pulse_Delay_Seconds><Fire_Range_Distance>1400</Fire_Range_Distance>
+  <Fire_Cone_Width>360</Fire_Cone_Width><Fire_Cone_Height>180</Fire_Cone_Height>
   <Fire_Category_Restrictions>Frigate | Corvette | Fighter | Bomber</Fire_Category_Restrictions></HardPoint>
- <HardPoint Name="HP_SWP_Artillery"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type>
+ <HardPoint Name="HP_SWP_Artillery"><Type>HARD_POINT_WEAPON_LASER</Type><Health>150</Health>
+  <Is_Targetable>Yes</Is_Targetable><Is_Destroyable>Yes</Is_Destroyable>
+  <Fire_Projectile_Type>SWP_Laser_Proj</Fire_Projectile_Type><Fire_Min_Recharge_Seconds>2.0</Fire_Min_Recharge_Seconds>
+  <Fire_Max_Recharge_Seconds>3.0</Fire_Max_Recharge_Seconds><Fire_Pulse_Count>2</Fire_Pulse_Count>
+  <Fire_Pulse_Delay_Seconds>0.2</Fire_Pulse_Delay_Seconds><Fire_Range_Distance>1400</Fire_Range_Distance>
   <Fire_Min_Range_Distance>1200</Fire_Min_Range_Distance>
+  <Fire_Cone_Width>360</Fire_Cone_Width><Fire_Cone_Height>180</Fire_Cone_Height>
   <Fire_Category_Restrictions>Frigate | Corvette | Fighter</Fire_Category_Restrictions></HardPoint>
- <HardPoint Name="HP_SWP_Choosy"><Variant_Of_Existing_Type>HP_SWP_Laser_B</Variant_Of_Existing_Type>
+ <HardPoint Name="HP_SWP_Choosy"><Type>HARD_POINT_WEAPON_LASER</Type><Health>100</Health>
+  <Is_Targetable>Yes</Is_Targetable><Is_Destroyable>Yes</Is_Destroyable>
+  <Fire_Projectile_Type>SWP_Laser_Proj</Fire_Projectile_Type><Fire_Min_Recharge_Seconds>2.0</Fire_Min_Recharge_Seconds>
+  <Fire_Max_Recharge_Seconds>3.0</Fire_Max_Recharge_Seconds><Fire_Pulse_Count>2</Fire_Pulse_Count>
+  <Fire_Pulse_Delay_Seconds>0.2</Fire_Pulse_Delay_Seconds><Fire_Range_Distance>1400</Fire_Range_Distance>
+  <Fire_Cone_Width>360</Fire_Cone_Width><Fire_Cone_Height>180</Fire_Cone_Height>
   <Fire_Category_Restrictions>Corvette</Fire_Category_Restrictions></HardPoint>
- <HardPoint Name="HP_SWP_Flak"><Variant_Of_Existing_Type>HP_SWP_Laser_B</Variant_Of_Existing_Type>
-  <Fire_Range_Distance>700</Fire_Range_Distance></HardPoint>
+ <HardPoint Name="HP_SWP_Flak"><Type>HARD_POINT_WEAPON_LASER</Type><Health>100</Health>
+  <Is_Targetable>Yes</Is_Targetable><Is_Destroyable>Yes</Is_Destroyable>
+  <Fire_Projectile_Type>SWP_Laser_Proj</Fire_Projectile_Type><Fire_Min_Recharge_Seconds>2.0</Fire_Min_Recharge_Seconds>
+  <Fire_Max_Recharge_Seconds>3.0</Fire_Max_Recharge_Seconds><Fire_Pulse_Count>2</Fire_Pulse_Count>
+  <Fire_Pulse_Delay_Seconds>0.2</Fire_Pulse_Delay_Seconds><Fire_Range_Distance>700</Fire_Range_Distance>
+  <Fire_Cone_Width>360</Fire_Cone_Width><Fire_Cone_Height>180</Fire_Cone_Height></HardPoint>
  <HardPoint Name="HP_SWP_Bay"><Type>HARD_POINT_FIGHTER_BAY</Type><Health>200</Health>
   <Fighter_Bay_Flyout_Distance>100</Fighter_Bay_Flyout_Distance></HardPoint>
 </HardPoints>

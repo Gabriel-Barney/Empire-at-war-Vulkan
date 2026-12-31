@@ -5,7 +5,7 @@
 //
 // Sources: GameConstants (Damage_To_Armor_Mod, health multipliers, ability / engine constants),
 // TargetingPrioritySetFiles.xml (priority sets), HardPointDataFiles.xml (<HardPoint> records; last definition
-// of a name wins, Variant_Of_Existing_Type copies the parent's tags first), projectile types and unit fields
+// of a name wins; retail does not support Variant_Of_Existing_Type on HardPoint), projectile types and unit fields
 // from the typed object view.
 // Integration (S10-int, 2026-10-27): build_battle() adds the S9 ability data (Unit_Abilities_Data /
 // Abilities sub-object lists through the type loader's variant rules, parsed by parse_unit_ability /
