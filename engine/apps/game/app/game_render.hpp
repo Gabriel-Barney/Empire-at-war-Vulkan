@@ -71,15 +71,18 @@ namespace alamo::game {
 
 inline constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
 
-// Per frame-in-flight colour (render::scene_color_format, world + HUD) and depth (HUD 3D shells) images; one readback buffer for PNGs.
+// Per frame-in-flight colour (render::scene_color_format, world + HUD) and depth (HUD 3D shells) images;
+// one readback buffer and lazily created 8-bit shot target reused across PNG captures.
 struct FrameTargets {
     struct Slot {
         rhi::Image color, depth;
     };
     std::vector<Slot> slots;
     rhi::Buffer readback;
+    rhi::RenderTarget shot;
     uint32_t width = 0, height = 0;
     bool create(rhi::Allocator& a, uint32_t slots, uint32_t w, uint32_t h);
+    bool ensure_shot(rhi::Allocator& a);
     void destroy(rhi::Allocator& a);
 };
 

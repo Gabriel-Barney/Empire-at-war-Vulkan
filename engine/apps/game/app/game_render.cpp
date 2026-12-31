@@ -76,7 +76,17 @@ bool FrameTargets::create(rhi::Allocator& a, uint32_t n, uint32_t w, uint32_t h)
     return a.create_buffer(static_cast<VkDeviceSize>(w) * h * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, rhi::MemoryUsage::Readback, readback);
 }
 
+bool FrameTargets::ensure_shot(rhi::Allocator& a) {
+    if (width == 0 || height == 0) return false;
+    if (shot.has_color() && shot.extent().width == width && shot.extent().height == height) return true;
+    rhi::RenderTargetDesc sd;
+    sd.color = rhi::Format::RGBA8;
+    sd.name = "game.shot";
+    return shot.init(a, sd, {width, height});
+}
+
 void FrameTargets::destroy(rhi::Allocator& a) {
+    shot.shutdown();
     for (Slot& s : slots) {
         if (s.color) a.destroy(s.color);
         if (s.depth) a.destroy(s.depth);
