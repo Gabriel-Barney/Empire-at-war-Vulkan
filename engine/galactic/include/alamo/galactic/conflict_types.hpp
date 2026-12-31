@@ -69,6 +69,8 @@ struct BattleRequest {
     // retail "story map" flag 0x140a61d3b): the battle-load screen is the Mission pair. Presentation only: not hashed; saved
     // with the battle in flight ("battles" chunk v5, #51 t04).
     bool story_map = false;
+    // #1886 (story sweep): explicit tactical plots file for start_map_battle; empty in live play and saves.
+    std::string plots_file;
 };
 struct BattleResult {
     int32_t winner = kNoPlayer;

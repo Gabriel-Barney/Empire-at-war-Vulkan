@@ -383,7 +383,7 @@ endif()
 add_subdirectory(game/open)  # open_game_data (alamo_game_open), linked by alamo_headless and alamo_game_core
 add_subdirectory(crash)  # [port] crash minidumps (alamo_crash), linked by alamo_headless and alamo_game
 add_subdirectory(cpu_check)  # alamo_use_cpu_check, for each shipped program
-add_executable(alamo_headless headless/main.cpp headless/sweep_run.cpp headless/sweep_strategy.cpp)  # sweep_run: #1668 --sweep
+add_executable(alamo_headless headless/main.cpp headless/sweep_run.cpp headless/sweep_strategy.cpp headless/sweep_story.cpp)  # sweep_run: #1668 --sweep
 alamo_use_cpu_check(alamo_headless)
 target_link_libraries(alamo_headless PRIVATE alamo_core alamo_vfs alamo_data alamo_jobs alamo_galactic alamo_commands
                                              alamo_ai alamo_objects)

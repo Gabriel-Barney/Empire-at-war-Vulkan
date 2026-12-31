@@ -979,6 +979,7 @@ void CampaignBattles::story_begin(SimHost& host, GameMode& mode) {
     story_fog_start(st);
     const CampaignMissions::CorruptionMission* corruption = missions_->running_corruption();
     if (corruption && !corruption->plots.empty()) st.plots_file = corruption->plots;  // S4 mission plots
+    else if (!pending_req_.plots_file.empty()) st.plots_file = pending_req_.plots_file;  // #1886 story sweep
     std::vector<std::string> diag;
     s->begin_battle(st, host.frame(), &diag);
     for (std::string& d : diag) log_.push_back(std::move(d));

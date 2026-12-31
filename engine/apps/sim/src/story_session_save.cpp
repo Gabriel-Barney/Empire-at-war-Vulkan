@@ -589,6 +589,7 @@ bool StorySession::read(ByteReader& r) {
     sync_gates();
     tactical_headers_ = std::move(tactical_headers);
     log_ = std::move(log);
+    lua_->log_dropped = 0;
     lines_ = std::move(lines);
     lua_messages_.dropped = lua_messages_dropped;
     lua_messages_.entries = std::move(lua_messages);

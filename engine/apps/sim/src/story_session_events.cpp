@@ -60,6 +60,64 @@ bool StorySession::sweep_fire(size_t set, uint32_t plot, uint32_t event) {
     return fired;
 }
 
+bool StorySession::sweep_fire_tactical(uint32_t plot, uint32_t event) {
+    if (!tactical_ || !tactical_->set) return false;
+    Set& s = *tactical_->set;
+    const bool fired = s.model.trigger_event(plot, event);
+    collect_set(s, s.number, "sweep");
+    return fired;
+}
+
+void StorySession::sweep_dispatch(const lua::StoryEvent& e, bool tactical, std::string_view via) {
+    if (tactical) {
+        if (!tactical_ || !tactical_->set) return;
+        Set& s = *tactical_->set;
+        if (!e.heard_by(s.player)) return;
+        s.model.dispatch(e);
+        collect_set(s, s.number, via);
+        return;
+    }
+    raise({e}, via);
+}
+
+void StorySession::sweep_advance_clock(double delta_seconds, size_t set, bool tactical) {
+    Set* s = nullptr;
+    uint32_t number = 0;
+    if (tactical) {
+        if (!tactical_ || !tactical_->set) return;
+        s = tactical_->set.get();
+        number = s->number;
+    } else {
+        if (set >= sets_.size()) return;
+        s = sets_[set].get();
+        number = static_cast<uint32_t>(set);
+    }
+    const double base = s->model.time();
+    const uint32_t f = static_cast<uint32_t>(frame_);
+    auto step = [&](double secs) {
+        s->model.set_clock(f, secs, false);
+        s->model.service_elapsed();
+        s->model.service_objective_timeouts();
+        collect_set(*s, number, "clock");
+    };
+    step(base);
+    step(base + std::max(0.0, delta_seconds));
+}
+
+void StorySession::sweep_story_event(std::string_view name, std::string_view object_type, bool has_object, bool tactical) {
+    if (tactical) {
+        if (!tactical_ || !tactical_->set) return;
+        Set& s = *tactical_->set;
+        s.model.story_event(name, object_type, has_object);
+        collect_set(s, s.number, "lua");
+        return;
+    }
+    lua_->table.story_event(name, object_type, has_object);
+    collect_all("lua");
+}
+
+uint32_t StorySession::tactical_set_number() const { return tactical_ && tactical_->set ? tactical_->set->number : UINT32_MAX; }
+
 uint32_t StorySession::handle_esc() {
     uint32_t calls = 0;
     auto offer = [&](Set& s) {

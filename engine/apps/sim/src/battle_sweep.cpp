@@ -1177,6 +1177,14 @@ bool sweep_prepare_battle(SimHost& host, CampaignBattles& battles, uint8_t playe
     return true;
 }
 
+bool sweep_end_battle(SimHost& host, CampaignBattles& battles, int32_t winner) {
+    TacticalBattle* b = battles.battle();
+    if (!b) return false;
+    if (!b->reward_victory(winner, true)) return false;
+    for (uint32_t f = 0; f < 60 && battles.battle(); ++f) host.tick_once();
+    return !battles.battle();
+}
+
 SweepResult sweep_group(SimHost& host, CampaignBattles& battles, uint32_t type, bool company, uint32_t target, bool target_company,
                         const SweepLimits& limits, uint8_t player, uint8_t enemy) {
     SweepResult r;

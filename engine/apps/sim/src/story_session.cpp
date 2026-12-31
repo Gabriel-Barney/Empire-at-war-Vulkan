@@ -290,9 +290,13 @@ void StorySession::push_line(std::string line) {
     lines_.push_back(std::move(line));
 }
 
+uint64_t StorySession::log_dropped() const { return lua_->log_dropped; }
+
 void StorySession::push_log(StoryLogEntry e) {
     if (log_.size() >= kMaxStoryLog) {
-        log_.erase(log_.begin(), log_.begin() + static_cast<std::ptrdiff_t>(kMaxStoryLog / 2));
+        constexpr size_t kDrop = kMaxStoryLog / 2;
+        log_.erase(log_.begin(), log_.begin() + static_cast<std::ptrdiff_t>(kDrop));
+        lua_->log_dropped += kDrop;
     }
     log_.push_back(std::move(e));
 }

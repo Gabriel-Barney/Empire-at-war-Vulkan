@@ -439,11 +439,13 @@ public:
     // run at that tick's T9, as in retail.
     bool esc_goes_to_story() const;
     uint32_t handle_esc();
-    // #1869 (the directed story sweep, alamo_headless --sweep story): fires event `event` of plot `plot` of plot set `set`
-    // as the host fire does (lua::StoryModel::trigger_event: whatever its armed / fired state; not when disabled or
-    // waiting out an Inactive_Delay), with its Story_Event_Trigger, reward and dependants, then logs what fired (via=sweep)
-    // and the fire's Lua errors at once. The game never calls it. False when the event did not fire.
+    // #1869 / #1886 (the directed story sweep, alamo_headless --sweep story): sweep-only helpers; live play never calls them.
     bool sweep_fire(size_t set, uint32_t plot, uint32_t event);
+    bool sweep_fire_tactical(uint32_t plot, uint32_t event);
+    void sweep_dispatch(const lua::StoryEvent& e, bool tactical = false, std::string_view via = "trigger:sweep");
+    void sweep_advance_clock(double delta_seconds, size_t set, bool tactical = false);
+    void sweep_story_event(std::string_view name, std::string_view object_type, bool has_object, bool tactical = false);
+    uint32_t tactical_set_number() const;
     // Tactical notification (battle host, sim thread): names / owners resolved now from the battle's store,
     // queued and routed at the next service. Ignored without an attached battle.
     void notify_tactical(const TacticalStoryNotification& n);
@@ -597,6 +599,7 @@ public:
     uint32_t triggers_dropped() const { return triggers_.dropped; }
     uint32_t trigger_total() const { return triggers_.total(); }
     const std::vector<StoryLogEntry>& log() const { return log_; }
+    uint64_t log_dropped() const;
     // Lua errors / messages (not part of the checksum or the golden log).
     const std::vector<std::string>& lua_messages() const { return lua_messages_.entries; }
     uint64_t lua_messages_dropped() const { return lua_messages_.dropped; }

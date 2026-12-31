@@ -519,7 +519,7 @@ C++ tools; each starts with `schema` and `version`, and the versioning rule abov
 | `alamo.mod_audit` | 1 | `tools/modaudit/run_audit.py` ("Audit") | a reader; `audit.md` beside it is its summary |
 | `alamo.run_coverage` | 1 | `alamo_headless --skirmish-ai ... --audit-out FILE`, `--economy --galactic-ai ... --audit-out FILE` or `--sweep ... --audit-out FILE` (`alamo/core/run_coverage.hpp`, its own writer; "Run coverage") | tools |
 | `alamo.skirmish` | 1 | `alamo_headless --skirmish-ai ... --skirmish-result FILE` writes counters, Lua diagnostics and fielded units. `battle` is null until settlement and `battle.winner` is null without a winner. `--expect-battle-end` adds `ended`. | `tools/skirmish_result.py` for outcome sweeps and the mod corpus |
-| `alamo.sweep` | 4 | `alamo_headless --sweep space\|land\|synthetic\|story\|story-synthetic\|galactic\|perception [--sweep-scripts] --sweep-out FILE` (`headless/sweep_run.cpp`, its own writer; "Directed sweep") | the audit's `sweep` family |
+| `alamo.sweep` | 4 | `alamo_headless --sweep space\|land\|synthetic\|story\|story-synthetic\|galactic\|perception [--sweep-scripts] --sweep-out FILE` (`headless/sweep_run.cpp`, `sweep_story.cpp`; "Directed sweep") | the audit's `sweep` family |
 
 ### The mod picker
 
@@ -1333,34 +1333,40 @@ sharing a script whose `Base_Definitions` fails, one whose `main` fails at its f
 object or a story its battle does not have fails here without a fault: on Thrawn's Revenge (2026-12-17) the main-menu
 battle controllers and the instant-action spawners do.
 
-**Story.** `--sweep story` (`sweep.py --kind story`, #1869) fires every story event of the mod's campaigns once. The
-campaign runs that the corpus makes play one campaign for a few thousand frames, so they fire few of a mod's events
-(Thrawn's Revenge: 47 of 2270); the story sweep fires each event directly, skipping its trigger (decision on #1869:
-fire through the story system; a pass that satisfies the triggers the port implements is a follow-up). For each
-campaign in data order (`--map CAMPAIGN` for one), unless every plots file it names was swept with an earlier one, it
-starts a session as `--galactic-ai --story` does: the campaign's galaxy, its plot sets, its AI players at Normal (the
-plot scripts read the AI's perception), the scoring script, every conflict auto-resolved. Then every event of every plot
-of its plot sets, in set, plot and event order, unless an earlier campaign swept an event of that name in a plot file of
-that name, is fired as the host fire does (`StorySession::sweep_fire`: whatever its armed or fired state; its
-`Story_Event_Trigger`, reward and dependants) and followed by 8 frames, so the plot's script is serviced and its state
-machine reacts. A reward that ends the campaign gives the next event a fresh session. `--sweep-limit N` stops after N
-events; `--sweep-exit-at EVENT` and `--sweep-resume` work per event. The document's `campaigns` lists [{`campaign`,
-`error`}] the campaigns started (`error`: why the session or its story did not start, or the plot sets a started story
-could not load) and `events` the events swept
-[{`campaign`, `plot`, `event`, `event_type`, `reward`, `effect` (`none`, `applied` by the story session or model, `ui`
-only, `other`, `ignored` as retail does, `missing` in the port, `unknown`: `alamo/sim/story_rewards.hpp`), `fired`,
-`skipped` (why it did not fire: disabled when its turn came, or an `Inactive_Delay`), `errors` (the story's messages
-from the fire to the end of its frames, frame stripped), `error`, `failed` (`crash`, `exception`)}], in campaign, plot
-and event name order; the unit sweeps' `campaigns` and `events` are empty. The audit makes one finding per distinct
-error text: a plot script's Lua error weighs 3 (its file and line), a failed reward 2 (an event fired out of turn can
-lack the parameters its script sets before firing it), a campaign whose story did not (fully) load 4, an event that crashed
-or threw 5; at weight 1 it lists each event that did not fire and each plot of the load report's inventory that no
-started campaign loads (a tactical plot set: a battle loads it). `--sweep story-synthetic` sweeps one synthetic plot
-with a script: a Lua error in `Story_Event_Trigger`, a reward that names no planet, a reward the port does not know,
-an event an earlier reward disables, and a clean one (`alamo_headless_sweep`, `alamo_modaudit_sweep_tests`). On
-Thrawn's Revenge (2026-12-17, 14 s) it started 23 campaigns and fired 1955 events (run coverage: 1956 of 2270 with the
-corpus runs, 47 without); the 298 events of the inventory it did not reach are its tactical plot sets and the Caamas
-Crisis plots, whose campaigns' story did not start before #1884.
+**Story.** `--sweep story` (`sweep.py --kind story`, #1869, #1886) exercises every story event of the mod's campaigns
+and their referenced tactical plot sets once (`headless/sweep_story.cpp`). For each campaign in data order
+(`--map CAMPAIGN` for one), unless every plots file it names was swept with an earlier one, it starts a session as
+`--galactic-ai --story` does (the campaign's galaxy, its plot sets, its AI players at Normal, the scoring script,
+conflicts auto-resolved, and tactical battles enabled with a box/flat fallback arena when a map is absent). Events in
+each plot run in topological prerequisite order (with `STORY_VICTORY` deferred to the end of tactical plot sets). For
+each active, armed, enabled non-template event whose trigger type the sweep drives, it raises the matching campaign or
+tactical notification (conquest, construction, destruction, fleet arrival/bounced/land/deploy, corruption, sabotage,
+battle win/loss/retreat, tech/era, credits, UI notifications, `LOAD_TACTICAL_MAP`, `SPACE_TACTICAL`/`LAND_TACTICAL`,
+O(1) clock advance for `ELAPSED`/`OBJECTIVE_TIMEOUT`, `FLAG`, prereq cascades for `TRIGGER`, tactical triggers
+including `VICTORY` via `end_battle`, and non-template `STORY_AI_NOTIFICATION`) and ticks 8 frames, recording the
+non-sweep firing cause from `StorySession::log()`. Script-filled template events (`STORY_AI_NOTIFICATION` with a
+parameterized reward whose `Reward_Param1` is blank, such as Thrawn's Revenge's `Template_*` events) are skipped cleanly
+as `template_event` unless a script already fired them, rather than failing empty. Non-template events whose trigger
+cannot fire (undriven trigger types, suspended plots, unmet prerequisites, missing targets) fall back to
+`StorySession::sweep_fire` / `sweep_fire_tactical` so reward and Lua coverage does not regress, while recording
+`triggered: false` and `trigger_reason`. Tactical plot sets referenced by `STORY_SPACE_TACTICAL`, `STORY_LAND_TACTICAL`
+and `LINK_TACTICAL` (static definitions and runtime records) are deduplicated globally by plots file (persisted as
+`tactical_file|<FILE>` in `.progress` for crash/resume) and swept inside a battle held open by `sweep_prepare_battle`.
+A reward that ends the campaign gives the next event a fresh session. `--sweep-limit N` stops after N events;
+`--sweep-exit-at EVENT` and `--sweep-resume` work per event. The `alamo.sweep` v4 document adds top-level
+`undriven_triggers` (the trigger types from `story_event_types()` that the sweep cannot drive) and per-event `triggered`,
+`trigger_via`, `trigger_reason` and `tactical` alongside `campaign`, `plot`, `event`, `event_type`, `reward`, `effect`
+(`none`, `applied` by the story session or model, `ui` only, `other`, `ignored` as retail does, `missing` in the port,
+`unknown`: `alamo/sim/story_rewards.hpp`), `fired`, `skipped`, `errors`, `error`, `failed` (`crash`, `exception`), in
+campaign, plot and event name order; the unit sweeps' `campaigns` and `events` are empty. The audit makes one finding
+per distinct error text: a plot script's Lua error weighs 3 (its file and line), a failed reward 2, a campaign whose
+story did not (fully) load 4, an event that crashed or threw 5; at weight 1 it lists the undriven trigger types
+(`undriven_trigger`), grouped template events, each other event that did not fire, and each inventory plot that no
+started campaign or tactical battle loaded. `--sweep story-synthetic` sweeps a synthetic galactic plot and a synthetic
+tactical plot set exercising flag, conquest, elapsed clock, prereq cascade, UI click, template skipping, undriven
+trigger (`STORY_DIFFICULTY_LEVEL`), `STORY_SPACE_TACTICAL` battle launch, tactical elapsed/destroy/victory, plus the
+planted Lua error, bad planet, unknown reward, disabled event and crash-resume cases (`alamo_headless_sweep`,
+`alamo_modaudit_sweep_tests`).
 
 ### Determinism with mods
 

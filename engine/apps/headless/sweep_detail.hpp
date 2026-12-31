@@ -1,5 +1,9 @@
 // Shared inputs and session for the directed sweeps (#1668, #2430).
 #pragma once
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -16,9 +20,16 @@
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"
 
+namespace alamo_headless {
+class AuditOut;
+}
+
 namespace alamo_headless::sweep {
 
 using namespace alamo;
+
+// The alamo.sweep document's version (docs/MODS.md "Every JSON document the tools write").
+inline constexpr const char* kSweepVersion = "4";
 
 struct Args {
     std::string kind, game_dir, map, factions, out, exit_at;
@@ -55,10 +66,25 @@ struct Session {
     bool start(Data& d, jobs::JobSystem& js, const Args& a, std::string& err);
 };
 
+// FILE.progress: "begin\tKEY" before an item, "done\tKEY\tJSON" after it.
+struct Progress {
+    std::map<std::string, std::string> done;
+    std::ofstream out;
+    std::function<std::string(const std::string&)> crash;
+
+    void read(const std::string& path);
+    void note(const std::string& line);
+};
+
+void box_map(terrain::MapData& map);
+void flat_land_map(terrain::MapData& map);
 bool unit_fits(const Data& d, uint32_t t);
 std::string json_string(std::string_view s);
 std::string json_strings(const std::vector<std::string>& v);
 std::string json_number(double v);
+
+void write_synthetic_story_files(const std::filesystem::path& root);
+int story_sweep(Data& d, const Args& a, alamo_headless::AuditOut& coverage, std::string& err);
 
 std::string production_probe(const Data& d, const Args& a, uint32_t type);
 bool perception_probes(Data& d, const Args& a, std::vector<std::string>& entries, std::string& err);

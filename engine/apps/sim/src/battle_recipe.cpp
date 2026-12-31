@@ -99,8 +99,11 @@ void sweep_battle(SessionOptions& session, const terrain::MapData& map) {
 }
 
 void story_sweep(SessionOptions& session) {
-    conflicts(session, {.tactical = false}, {});
-    session.map_loader = [](const std::string&, terrain::MapData&) { return false; };
+    conflicts(session, {.tactical = true}, {});
+    session.battle.conflict.human_choice = galactic::BattleChoice::AutoResolve;
+    auto& b = session.battle.battle;
+    b.order_interval = b.reinforce_interval = 0;
+    b.max_frames = 0;
 }
 
 void load_battle_data(CampaignBattleOptions& battle, const FileProvider& files, const galactic::GalacticRules& rules,

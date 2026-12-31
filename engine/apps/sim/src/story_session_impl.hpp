@@ -52,6 +52,8 @@ struct StorySession::Families {
     lua::StoryTable table;
     // #1930 / 09g: session-scoped GlobalValue fallback store forwarded to tactical plot VMs in load_tactical().
     lua::GlobalValueStore* fallback_values = nullptr;
+    // #1886: entries dropped when StorySession::log_ rolls over (observational; not saved or hashed).
+    uint64_t log_dropped = 0;
 };
 
 struct StorySession::Set {
