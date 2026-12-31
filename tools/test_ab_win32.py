@@ -30,3 +30,31 @@ class DesktopTests(unittest.TestCase):
 
     def test_process_arguments_match_the_interpreter(self):
         self.assertEqual(desktop.command_args(os.getpid())[1:], sys.orig_argv[1:])
+
+    def test_wait_exit_waits_for_real_process_and_checks_identity(self):
+        import subprocess
+        import time
+
+        proc = subprocess.Popen(
+            [sys.executable, "-I", "-c", "import sys; sys.stdin.read()"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        try:
+            ident = desktop.identity(proc.pid)
+            self.assertIsNotNone(ident)
+            self.assertFalse(desktop.wait_exit(proc.pid, ident, 0.02))
+            started = time.monotonic()
+            self.assertTrue(desktop.wait_exit(proc.pid, (ident[0], ident[1] + 1), 5))
+            self.assertLess(time.monotonic() - started, 1.0)
+            proc.stdin.close()
+            started = time.monotonic()
+            self.assertTrue(desktop.wait_exit(proc.pid, ident, 5))
+            self.assertLess(time.monotonic() - started, 2.0)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+            proc.wait(timeout=5)
+        self.assertTrue(desktop.wait_exit(proc.pid, ident, 5))

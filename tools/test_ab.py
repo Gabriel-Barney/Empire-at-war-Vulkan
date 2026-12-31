@@ -135,6 +135,145 @@ class Sessions(unittest.TestCase):
         self.assertEqual(sleep.call_count, 4)
         sleep.assert_called_with(0.25)
 
+    def test_stop_uses_wait_exit_without_sleep_and_falls_back_when_absent(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+
+        desktop = Mock()
+        desktop.windows.return_value = [SimpleNamespace(pid=10, owner=0, hwnd=99, rect=(0, 0, 10, 10))]
+        exe = "StarWarsG.exe"
+        session = dict(owned=True, pid=10, exe=exe, created=60, game="retail")
+        desktop.identity.return_value = (exe, 60)
+        desktop.wait_exit.return_value = True
+        with patch("time.sleep") as sleep:
+            ab.stop(desktop, session, False)
+        desktop.close.assert_called_once_with(99, 10)
+        desktop.wait_exit.assert_called_once_with(10, (exe, 60), 15)
+        sleep.assert_not_called()
+
+        desktop.wait_exit.reset_mock()
+        desktop.wait_exit.side_effect = [False, True]
+        with patch("time.sleep") as sleep:
+            ab.stop(desktop, session, True)
+        desktop.terminate.assert_called_once_with(10, (exe, 60))
+        self.assertEqual(desktop.wait_exit.call_count, 2)
+        sleep.assert_not_called()
+
+        # Fallback for a minimal desktop double without wait_exit.
+        class LegacyDesktop:
+            def __init__(self):
+                self.checks = [(exe, 60), (exe, 60), None]
+
+            def identity(self, pid):
+                return self.checks.pop(0)
+
+            def windows(self, include_minimized=False):
+                return [SimpleNamespace(pid=10, owner=0, hwnd=99, rect=(0, 0, 10, 10))]
+
+            def close(self, hwnd, pid):
+                pass
+
+        with patch("time.sleep") as sleep:
+            ab.stop(LegacyDesktop(), session, False)
+        sleep.assert_called_once_with(0.1)
+
+    def test_settle_tails_port_log_incrementally_and_delays_gdi_fallback(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+
+        desktop = Mock()
+        desktop.identity.return_value = ("port", 3)
+        desktop.windows.return_value = [SimpleNamespace(pid=9, owner=0, hwnd=7, rect=(0, 0, 10, 10))]
+        desktop.foreground.return_value = 7
+        desktop.place.return_value = False
+        session = dict(game="port", pid=9, exe="port", created=3)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "port.log"
+            log_path.write_bytes(b"boot\n" + b"x" * 2048)
+            opens = 0
+            real_open = Path.open
+
+            def counting_open(path_self, *args, **kwargs):
+                nonlocal opens
+                if path_self == log_path:
+                    opens += 1
+                return real_open(path_self, *args, **kwargs)
+
+            step = 0
+
+            def fake_sleep(_sec):
+                nonlocal step
+                step += 1
+                if step == 2:
+                    with real_open(log_path, "ab") as f:
+                        f.write(b"sav")
+                elif step == 3:
+                    with real_open(log_path, "ab") as f:
+                        f.write(b"es: ready\n")
+
+            with patch.object(Path, "open", counting_open), patch("time.sleep", side_effect=fake_sleep):
+                self.assertEqual(ab.settle(desktop, session, None, 30, 15, log=log_path), 7)
+            self.assertEqual(opens, 1)
+            desktop.capture.assert_not_called()
+
+            # When the log stays silent past the delay, settle falls back to GDI pixels.
+            silent_log = Path(tmp) / "silent.log"
+            silent_log.write_bytes(b"still starting\n")
+            now = [100.0]
+
+            def advance(_sec):
+                now[0] += 2.0
+
+            desktop.capture.return_value = b"\xff" * 400
+            with patch("time.monotonic", side_effect=lambda: now[0]), patch("time.sleep", side_effect=advance):
+                self.assertEqual(ab.settle(desktop, session, None, 30, 15, log=silent_log), 7)
+            desktop.capture.assert_called_once()
+
+    def test_video_tool_skips_dev_import_when_fresh_and_rebuilds_on_codec_edit(self):
+        import os
+        import sys
+        import time
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+
+        root = Path(__file__).resolve().parents[1]
+        png_cpp = (root / "engine/render/src/png.cpp").resolve()
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_build = Path(tmp)
+            exe = fake_build / "bin" / "ab_tool.exe"
+            exe.parent.mkdir(parents=True)
+            exe.write_bytes(b"stub")
+            future_ns = int((time.time() + 3600) * 1e9)
+            os.utime(exe, ns=(future_ns, future_ns))
+
+            env = {k: v for k, v in os.environ.items() if k != "ALAMO_AB_TOOL"}
+            clean_modules = {k: v for k, v in sys.modules.items() if k != "dev"}
+            with (patch.dict(os.environ, env, clear=True),
+                  patch.dict(sys.modules, clean_modules, clear=True),
+                  patch.object(ab, "build_dir", return_value=fake_build)):
+                result = ab.video_tool("ab_tool")
+                self.assertEqual(result, exe)
+                self.assertNotIn("dev", sys.modules)
+
+            # Making only engine/render/src/png.cpp newer than exe marks ab_tool stale.
+            real_stat = Path.stat
+
+            def fake_stat(path_self, *args, **kwargs):
+                st = real_stat(path_self, *args, **kwargs)
+                if path_self.resolve() == png_cpp:
+                    return SimpleNamespace(st_mtime_ns=future_ns + 1_000_000)
+                return st
+
+            fake_dev = MagicMock()
+            fake_dev.main.return_value = 0
+            with (patch.dict(os.environ, env, clear=True),
+                  patch.dict(sys.modules, {**clean_modules, "dev": fake_dev}, clear=True),
+                  patch.object(ab, "build_dir", return_value=fake_build),
+                  patch.object(Path, "stat", fake_stat)):
+                ab.video_tool("ab_tool")
+            fake_dev.main.assert_called_once_with(["build", "ab_tool"])
+
     def test_successful_dev_command_leaves_interactive_child_running(self):
         """Exercise the real venv redirector + dev_job boundary without touching the desktop."""
         import _winapi
