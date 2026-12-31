@@ -31,6 +31,8 @@
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/vfs/vfs.hpp"
 #endif
 

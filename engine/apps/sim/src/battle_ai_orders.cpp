@@ -6,6 +6,7 @@
 #include "alamo/lua/object_bridge.hpp"
 #include "alamo/sim/game_modes.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 

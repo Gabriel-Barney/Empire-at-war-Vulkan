@@ -1,6 +1,7 @@
 // Force_Lightning_Ability (TACTICAL_GAPS §2.3.6): one cast that deals each victim its current health.
 #include "force_lightning.hpp"
 
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "../class_parse.hpp"
 #include "class_tools.hpp"
 

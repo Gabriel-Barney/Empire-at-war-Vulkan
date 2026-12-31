@@ -1,6 +1,7 @@
 // Cluster_Bomb_Ability (TACTICAL_GAPS §2.3.12): Bomb_Type bombs around the user, armed with Detonation_Time_In_Secs.
 #include "cluster_bomb.hpp"
 
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "../class_parse.hpp"
 #include "class_tools.hpp"
 #include "creations.hpp"

@@ -1,6 +1,7 @@
 // tactical_battle: ref5 t08 - the one chase-input builder of 0x4160a0(F, u, c, &Rr) (FIGHTER_FLYING §4.10 A; on land
 // BKR1_RE_ANSWERS Q8 [H]: the same rules without the Space_Layer gate) for land formation records and fighter formations,
 // the per-type chase ranges, the fighter adapter and the fighter scan-range query.
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "tactical_battle_internal.hpp"
 
 namespace alamo::sim {

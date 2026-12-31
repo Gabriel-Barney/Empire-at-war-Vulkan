@@ -1,5 +1,7 @@
 #include <cassert>
 
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "tactical_battle_internal.hpp"
 
 namespace alamo::sim {

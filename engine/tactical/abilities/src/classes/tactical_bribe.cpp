@@ -1,4 +1,6 @@
 // Tactical_Bribe_Ability (TACTICAL_COMBAT §5.4.1): the player pays and the target changes sides at once.
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "../class_parse.hpp"
 #include "../class_rules.hpp"
 #include "class_tools.hpp"

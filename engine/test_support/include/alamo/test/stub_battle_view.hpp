@@ -13,6 +13,7 @@
 
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/reinforcement.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/terrain/ted.hpp"

@@ -34,10 +34,6 @@
 #include "alamo/ui/hud_abilities.hpp"
 #include "alamo/ui/targeting.hpp"
 #include "alamo/test/support.hpp"
-#ifdef ALAMO_UI_HAVE_ABILITIES
-#include "alamo/core/sim_rng.hpp"
-#include "alamo/tactical/abilities/ability_system.hpp"
-#endif
 #ifdef ALAMO_UI_HAVE_VFS
 #include "alamo/vfs/vfs.hpp"
 #endif

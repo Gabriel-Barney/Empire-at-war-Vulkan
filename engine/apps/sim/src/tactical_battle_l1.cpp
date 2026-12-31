@@ -14,8 +14,11 @@
 #include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/type_fields.hpp"
+#include "alamo/sim/battle_tables.hpp"
 #include "alamo/sim/l1_loaders.hpp"
 #include "tactical_battle_common.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"  // #128 Weapons stream
 #include "alamo/sim/sim_anim.hpp"
 

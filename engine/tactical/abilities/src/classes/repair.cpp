@@ -1,4 +1,5 @@
 // Repair_Ability (TACTICAL_GAPS §2.3.10): full health for a unit that is no enemy.
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "../class_rules.hpp"
 #include "class_tools.hpp"
 #include "team_action.hpp"

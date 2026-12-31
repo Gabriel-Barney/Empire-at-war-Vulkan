@@ -9,6 +9,8 @@
 
 #include "alamo/core/hash.hpp"
 #include "alamo/core/sim_rng.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/test/fake_world.hpp"
 #include "class_rules.hpp"
 

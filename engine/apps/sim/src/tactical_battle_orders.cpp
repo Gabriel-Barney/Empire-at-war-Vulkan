@@ -2,6 +2,8 @@
 #include "alamo/sim/reinforcement.hpp"
 #include "alamo/core/frames.hpp"
 #include "alamo/galactic/campaign.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 

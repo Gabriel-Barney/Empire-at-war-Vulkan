@@ -3,6 +3,7 @@
 #include "../class_parse.hpp"
 #include "../class_rules.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "class_tools.hpp"
 
 namespace alamo::tactical::abilities {

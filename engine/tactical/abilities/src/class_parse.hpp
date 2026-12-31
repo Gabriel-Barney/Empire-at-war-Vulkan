@@ -5,9 +5,13 @@
 #include <string_view>
 #include <vector>
 
-#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/objects/ability_element.hpp"
+#include "alamo/tactical/abilities/cubic_curve.hpp"
+#include "alamo/tactical/abilities/special_ability.hpp"
 
 namespace alamo::tactical::abilities {
+
+struct AbilityResolvers;  // ability_data.hpp
 
 struct ActivationChance {  // Activation_Chance: one value, or a flat (x, y) list (TACTICAL_GAPS §2.3.7, §3.3)
     float value = 1.0f;

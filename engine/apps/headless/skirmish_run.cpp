@@ -29,7 +29,6 @@
 #include "alamo/game/open_game_data.hpp"  // ref4 t05
 #include "alamo/data/values.hpp"
 #include "alamo/galactic/campaign.hpp"
-#include "alamo/galactic/conflicts.hpp"
 #include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/game/skirmish_rules.hpp"  // AI types, default forces, map planet type (shared with alamo_game)
 #include "alamo/jobs/crc_recorder.hpp"
@@ -43,6 +42,7 @@
 #include "alamo/sim/battle_recipe.hpp"
 #include "alamo/sim/sim_anim.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/vfs/mod_environment.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/ai/galactic_ai.hpp"         // make_galactic_ai_type_info

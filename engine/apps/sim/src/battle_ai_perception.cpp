@@ -10,6 +10,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/game_modes.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/movement/land_path.hpp"    // line_passable (attack position terrain check)
 
 namespace alamo::sim {
@@ -25,6 +26,30 @@ constexpr objects::BehaviorTypeId kTeam = 0x16, kHideWhenFogged = 0x19, kIndigen
 constexpr objects::BehaviorTypeId kTacticalSuperWeapon = 0x2C, kSpecialWeapon = 0x2F, kDummyGroundBase = 0x5B,
                                   kDummyStarBaseBeh = 0x5C, kDummyGroundStructureBeh = 0x5F, kDummyOrbitalStructure = 0x60;
 }  // namespace
+
+namespace battle_ai_detail {
+void combat_hard_points(const tc::CombatSystem& cs, int32_t id, float unit_power, std::vector<at::PerceptionHardPoint>& hps) {
+    hps.clear();
+    if (!cs.has_unit(id)) return;
+    const uint32_t n = cs.hardpoint_count(id);
+    const tc::UnitDesc& ud = cs.data().units[cs.desc_index(id)];
+    uint32_t weapons = 0;
+    for (uint32_t k = 0; k < n; ++k) weapons += tc::is_weapon(cs.hardpoint_kind(id, k)) ? 1u : 0u;
+    const float power = weapons > 0 ? unit_power / static_cast<float>(weapons) : 0.0f;
+    for (uint32_t k = 0; k < n; ++k) {
+        at::PerceptionHardPoint hp;
+        hp.type = static_cast<int32_t>(cs.hardpoint_kind(id, k));
+        const uint32_t hd = k < ud.hardpoints.size() ? ud.hardpoints[k] : 0xFFFFFFFFu;
+        hp.weapon_range = hd < cs.data().hardpoints.size() ? cs.data().hardpoints[hd].fire_range : 0.0f;
+        hp.power = power;
+        const float mx = cs.hardpoint_max(id, k);
+        hp.health = mx > 0.0f ? cs.hardpoint_health(id, k) / mx : 1.0f;
+        hp.destroyable = true;
+        hp.destroyed = cs.hardpoint_destroyed(id, k);
+        hps.push_back(hp);
+    }
+}
+}  // namespace battle_ai_detail
 
 // ---- perception snapshot ------------------------------------------------------------------------------------------
 

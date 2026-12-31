@@ -9,6 +9,7 @@
 #include "alamo/sim/game_modes.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/sim/tactical_battle.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 

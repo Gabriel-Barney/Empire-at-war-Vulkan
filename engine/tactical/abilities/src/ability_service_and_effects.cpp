@@ -3,9 +3,11 @@
 
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/tactical/abilities/x86_int.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/tactical/category_reduce.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "classes/stealth.hpp"
 
 namespace alamo::tactical::abilities {

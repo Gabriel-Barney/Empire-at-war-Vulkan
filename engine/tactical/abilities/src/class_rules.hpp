@@ -2,6 +2,7 @@
 // listed in special_classes.inc. The ability system keeps the order of the calls, the activation gates, saves and hashes.
 #pragma once
 #include "alamo/tactical/abilities/class_host.hpp"
+#include "alamo/tactical/combat/combat_events.hpp"
 
 namespace alamo::tactical::abilities {
 

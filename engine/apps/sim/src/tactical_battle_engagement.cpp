@@ -1,6 +1,7 @@
 // tactical_battle: ref6 t02 - the battle's one EngagementQueries (TacticalBattle::Engagement), the answers movement and
 // combat ask about each other and the WorldQueries the abilities, garrisons and capture points ask too: space
 // has no fire test, no Targeting_Min_Attack_Distance query and no shield-sides test.
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "tactical_battle_internal.hpp"
 
 namespace alamo::sim {

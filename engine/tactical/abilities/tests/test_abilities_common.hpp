@@ -81,6 +81,8 @@
 #include "classes/weapon_swap.hpp"
 #include "classes/weatherproof.hpp"
 #ifdef ALAMO_ABILITIES_TESTS_HAVE_VFS
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/vfs/vfs.hpp"
 #endif
 

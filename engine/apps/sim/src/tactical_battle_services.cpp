@@ -17,6 +17,9 @@
 
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/sim_crc.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
+#include "battle_hooks.hpp"
 #include "tactical_battle_internal.hpp"
 
 namespace alamo::sim {

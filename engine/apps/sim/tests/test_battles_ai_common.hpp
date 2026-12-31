@@ -8,6 +8,7 @@
 #include "tactical_battle_test_access.hpp"  // ref3 t06
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/sim_crc.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 #include <array>
 #include <iterator>

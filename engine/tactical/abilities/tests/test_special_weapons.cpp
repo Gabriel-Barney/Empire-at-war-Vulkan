@@ -9,8 +9,10 @@
 
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/sim_crc.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/tactical/abilities/space_fields.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/combat/weather.hpp"
 #include "alamo/tactical/abilities/special_weapons.hpp"
 #include "alamo/test/fake_world.hpp"

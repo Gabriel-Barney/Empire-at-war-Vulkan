@@ -77,6 +77,9 @@
 
 #include <bit>
 #include <sstream>
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/hangar/hangar_system.hpp"
 #include "alamo/test/runner.hpp"
 
 namespace {

@@ -2,6 +2,7 @@
 // branch and its path builder 0x58c7a0 for the death clones whose plan spins away (schedule_death_clone), and the movable
 // units' position snapshots the clone's V comes from (0x29f270).
 #include "tactical_battle_internal.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/movement/fighter.hpp"  // 0x20acd0 angles, wrap180
 
 namespace alamo::sim {

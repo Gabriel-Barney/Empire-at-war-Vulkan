@@ -6,6 +6,7 @@
 
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"  // #128
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/ascii.hpp"

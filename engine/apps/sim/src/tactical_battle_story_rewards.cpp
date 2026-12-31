@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include "alamo/objects/object_store.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "tactical_battle_internal.hpp"
 
 namespace alamo::sim {

@@ -41,6 +41,7 @@
 // between dropping the dead formation records and changing the live ones), the deploy state (oi_deploy_sync drains events),
 // the land teams' positions (combat_team_positions: set and cleared around the combat tick), and the base shields
 // (bt_shield_stamps: the combat shield state into the movement grid).
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "tactical_battle_internal.hpp"
 
 namespace alamo::sim {

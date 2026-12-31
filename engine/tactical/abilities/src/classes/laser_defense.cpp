@@ -1,6 +1,8 @@
 // Laser_Defense_Ability (3.10): shoots down enemy projectiles near the user, one at a time.
 #include "laser_defense.hpp"
 
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "../class_parse.hpp"
 #include "../class_rules.hpp"
 #include "class_tools.hpp"

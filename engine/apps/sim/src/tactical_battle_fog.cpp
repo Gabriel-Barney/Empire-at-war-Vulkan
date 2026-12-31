@@ -13,6 +13,8 @@
 #include "alamo/objects/game_object_types.hpp"
 
 #include "alamo/lua/fog_bridge.hpp"  // bind_script_fog
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 

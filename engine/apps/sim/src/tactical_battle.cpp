@@ -1,8 +1,13 @@
+#include "battle_hooks.hpp"
 #include "tactical_battle_internal.hpp"
 #include "alamo/core/frames.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/galactic/galactic_rules.hpp"
+#include "alamo/sim/battle_tables.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/hangar/hangar_system.hpp"
 
 namespace alamo::sim {
 
@@ -200,7 +205,7 @@ void TacticalBattle::collect_preload_types(size_t first_used, size_t first_proj,
             }
         }
         if (d < tables_state_.data->units.size()) {
-            const BattleTables::UnitVisuals& uv = tables_state_.data->units[d];
+            const UnitVisuals& uv = tables_state_.data->units[d];
             for (const int32_t x : uv.hit) add_i32(x);
             for (const int32_t x : uv.shield_hit) add_i32(x);
             for (const int32_t x : uv.death_explosions) add_i32(x);
@@ -214,7 +219,7 @@ void TacticalBattle::collect_preload_types(size_t first_used, size_t first_proj,
         }
     }
     for (size_t pi = first_proj; pi < tables_state_.data->projectiles.size(); ++pi) {
-        const BattleTables::ProjectileVisuals& pv = tables_state_.data->projectiles[pi];
+        const ProjectileVisuals& pv = tables_state_.data->projectiles[pi];
         add_i32(pv.detonation);
         add_i32(pv.armor_reduced);
         add_i32(pv.absorbed);
@@ -288,7 +293,7 @@ uint32_t TacticalBattle::desc_of(uint32_t type) const {
     return 0;
 }
 
-const BattleTables::UnitVisuals* TacticalBattle::visuals_of_type(uint32_t type) const {
+const UnitVisuals* TacticalBattle::visuals_of_type(uint32_t type) const {
     for (size_t i = 0; i < tables_state_.types_used.size(); ++i)
         if (tables_state_.types_used[i] == type) return tables_state_.descs[i] < tables_state_.data->units.size() ? &tables_state_.data->units[tables_state_.descs[i]] : nullptr;
     return nullptr;

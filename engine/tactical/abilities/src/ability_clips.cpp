@@ -1,5 +1,6 @@
 // The clips of the special abilities (legacy docs/re/ABILITIES_HARDPOINTS.md §4.14, §4.15): what follows a one-shot, and what
 // another clip of the object does to the one an ability started. ClassHost::play_anim starts them.
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "class_rules.hpp"
 

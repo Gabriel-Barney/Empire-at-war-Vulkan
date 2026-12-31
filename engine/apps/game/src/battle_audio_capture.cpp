@@ -7,7 +7,7 @@
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/battle_records.hpp"
-#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/abilities/ability_events.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/tactical/hangar/engine_loops.hpp"
 
