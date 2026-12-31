@@ -3,13 +3,11 @@
 # python -I tools/analyze.py write-baseline --build build-analyze
 bugprone-sizeof-container	engine/apps/sim/src/tactical_battle_save.cpp	sizeof() doesn't return the size of the container; did you mean .size()?
 bugprone-sizeof-expression	engine/apps/sim/src/tactical_battle_save.cpp	suspicious comparison of 'sizeof(expr)' to a constant
-bugprone-sizeof-expression	engine/apps/sim/src/tactical_battle_save.cpp	suspicious comparison of 'sizeof(expr)' to a constant
 bugprone-sizeof-expression	engine/apps/sim/src/tactical_battle_save.cpp	suspicious usage of 'sizeof()' on an expression of pointer type
 bugprone-suspicious-string-compare	engine/render/tests/test_render_gpu.cpp	function 'memcmp' is called without explicitly comparing result
 bugprone-suspicious-string-compare	engine/render/tests/test_render_gpu.cpp	function 'memcmp' is called without explicitly comparing result
 bugprone-too-small-loop-variable	engine/apps/game/app/app_benchmark.cpp	loop variable has narrower type 'profile::ZoneId' than iteration's upper bound 'const uint32_t'
 bugprone-too-small-loop-variable	engine/apps/game/app/app_benchmark.cpp	loop variable has narrower type 'profile::ZoneId' than iteration's upper bound 'const uint32_t'
-bugprone-too-small-loop-variable	engine/apps/game/app/app_hud.cpp	loop variable has narrower type 'uint8_t' than iteration's upper bound 'size_type'
 bugprone-use-after-move	engine/apps/sim/src/campaign_battles.cpp	'req' used after it was moved
 bugprone-use-after-move	engine/core/tests/test_core.cpp	'a' used after it was moved
 bugprone-use-after-move	engine/core/tests/test_core.cpp	'b' used after it was moved
@@ -19,12 +17,10 @@ bugprone-use-after-move	engine/rhi/tests/test_rhi.cpp	'a' used after it was move
 bugprone-use-after-move	engine/rhi/tests/test_rhi.cpp	'b' used after it was moved
 bugprone-use-after-move	engine/ui/src/menu_mods.cpp	'lines' used after it was moved
 clang-analyzer-core.BitwiseShift	engine/galactic/src/all_pairs.cpp	Left shift by '64' overflows the capacity of 'unsigned long long'
-clang-analyzer-core.CallAndMessage	engine/apps/game/app/app_story_present.cpp	Called C++ object pointer is null
 clang-analyzer-core.CallAndMessage	engine/render/tests/test_render_r5.cpp	Called C++ object pointer is null
 clang-analyzer-core.CallAndMessage	engine/render/tests/test_render_r5.cpp	Called C++ object pointer is null
 clang-analyzer-core.NonNullParamChecker	engine/tactical/movement/tests/test_movement.cpp	Forming reference to null pointer
 clang-analyzer-core.NonNullParamChecker	engine/vfs/src/vfs.cpp	Forming reference to null pointer
-clang-analyzer-core.NullDereference	engine/ai/tactical/src/tactical_ai_orders.cpp	Dereference of undefined pointer value
 clang-analyzer-core.NullDereference	engine/apps/crash/src/crash_handler.cpp	Dereference of null pointer (loaded from variable 'p')
 clang-analyzer-core.NullDereference	engine/lua/src/bind_ai_tactical.cpp	Dereference of null pointer
 clang-analyzer-core.NullDereference	engine/test_support/include/alamo/test/stub_battle_view.hpp	Dereference of null pointer
@@ -38,8 +34,6 @@ clang-analyzer-cplusplus.Move	engine/rhi/tests/test_rhi.cpp	Method called on mov
 clang-analyzer-cplusplus.PureVirtualCall	engine/apps/crash/src/crash_handler.cpp	Call to pure virtual method 'PureBase::f' during construction has undefined behavior
 clang-analyzer-deadcode.DeadStores	engine/apps/sim/tests/test_battles_ai_common.hpp	Value stored to 'stage' is never read
 clang-analyzer-deadcode.DeadStores	engine/apps/sim/tests/test_fleet_groups.cpp	Value stored to 'moving' is never read
-clang-analyzer-deadcode.DeadStores	engine/rhi/src/context.cpp	Value stored to 'tail' is never read
-clang-analyzer-deadcode.DeadStores	engine/rhi/src/context.cpp	Value stored to 'tail' is never read
 clang-analyzer-deadcode.DeadStores	engine/ui/src/hud_font.cpp	Value stored to 'h' during its initialization is never read
 clang-analyzer-deadcode.DeadStores	engine/ui/src/hud_font.cpp	Value stored to 'h' is never read
 clang-analyzer-unix.MismatchedDeallocator	engine/tactical/tests/test_tactical.cpp	Memory allocated by 'operator new' should be deallocated by 'delete', not 'free()'
