@@ -402,7 +402,7 @@ ScriptStep step_encyclopedia(std::string name) {
                 if (*aimed && a.screen() == Screen::Battle && a.hover_ship() == 0 && a.encyclopedia_shown() <= *shown0 && ++*since_aim >= 60) *aimed = false;
                 // #695 on the galactic map the cursor goes to the aimed planet's pixel: the look-at sits on the
                 // Galactic_Scroll_Plane, so under the pitched camera a planet off that plane is not at the screen's centre
-                // (EAW-Remake's Web Way planets). Still no planet under it 60 frames after an aim: the next planet.
+                // (EAW-Remake 4.0's Web Way planets). Still no planet under it 60 frames after an aim: the next planet.
                 // mouse_inside stays as the idle frame has it (false: no edge scrolling), and the pixel stays on screen.
                 if (*aimed && a.screen() == Screen::Galactic) {
                     const ui::View v = ui::make_view(a.galactic_params(), a.width(), a.height());
@@ -444,7 +444,7 @@ ScriptStep step_encyclopedia(std::string name) {
                         }
                     } else if (a.screen() == Screen::Galactic) {
                         // #700: only revealed planets: an unrevealed one shows no pop-up (#1030, 0x2e2910 [H]), and
-                        // EAW-Remake's Web Way opens with its first planets unrevealed.
+                        // EAW-Remake 4.0's Web Way opens with its first planets unrevealed.
                         const galactic::GalacticSim* g = a.session() ? a.session()->galaxy() : nullptr;
                         auto revealed = [g](uint32_t id) {
                             if (!g) return true;

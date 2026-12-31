@@ -127,7 +127,7 @@ Four large mods are the reference set the engine is graded against:
 | --- | --- | --- |
 | Thrawn's Revenge | [1125571106](https://steamcommunity.com/sharedfiles/filedetails/?id=1125571106) | G3. Checked against retail side by side; about 150 parity tickets are closed and seven are open |
 | Fall of the Republic | [1976399102](https://steamcommunity.com/sharedfiles/filedetails/?id=1976399102) | G3 on 7 December. A later run found a campaign that stalls at its first story battle and a space skirmish without combat |
-| EAW-Remake | [1770851727](https://steamcommunity.com/sharedfiles/filedetails/?id=1770851727) | G3 for version 4.0. [Version 5.0](https://steamcommunity.com/sharedfiles/filedetails/?id=3689306867) loads without errors and is not graded yet |
+| EAW-Remake 5.0 | [3689306867](https://steamcommunity.com/sharedfiles/filedetails/?id=3689306867) | Loads and runs a space skirmish; not graded yet. Version 4.0, the earlier reference, was G3 |
 | Age of Legends | [1463042552](https://steamcommunity.com/sharedfiles/filedetails/?id=1463042552) | G3 |
 
 G3 ("Plays") means the mod loads with no errors and its skirmish, campaign and smoke runs pass. G4 ("Matches") adds

@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "alamo/core/dmath.hpp"
 #include "alamo/lua/ai_bridge.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "vm_internal.hpp"
@@ -319,6 +320,18 @@ int m_target_distance(Call& c) {
     if (c.nargs != 1)
         return c.script_error_stop("AITargetLocationWrapper::Get_Distance -- invalid number of parameters. Expceted 1, got %d.", c.nargs);
     AiScriptHost* h = host_of(c);
+    if (const Ud* p = c.userdata(1, detail::cls_position())) {  // 0x60e3f0 takes any position argument
+        Vec3 from{};
+        if (!h || !h->target_valid(c.self->id)) return push_nil(c);
+        if (!h->target_position(c.self->id, from)) {  // a target that is only an object (a planet)
+            const objects::ObjectHandle o = h->target_object(c.self->id);
+            if (!o || !c.vm->host.store) return push_nil(c);
+            from = c.vm->host.store->position(o);
+        }
+        const Vec3 to = detail::position_of(*p);
+        const double dx = static_cast<double>(from.x) - to.x, dy = static_cast<double>(from.y) - to.y, dz = static_cast<double>(from.z) - to.z;
+        return push_num(c, dmath::sqrt(dx * dx + dy * dy + dz * dz));
+    }
     const AiArg other = arg(c, 1);
     if (!other.present) return c.script_error_stop("AITargetLocationWrapper::Get_Distance -- invalid parameter 1.");
     const double d = h ? h->target_distance(c.self->id, other) : -1.0;
