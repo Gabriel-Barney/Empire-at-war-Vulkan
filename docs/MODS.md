@@ -830,7 +830,7 @@ are compared. Old corpus files carry signatures only. The Markdown view shows up
 | Family | Source | Finding |
 |---|---|---|
 | `quirk_comments` | The load report's `audit.quirk_comments` (`mod_check_quirks.cpp`) | A comment in the mod's own XML or Lua (loose, or in a MEG the mod mounts; only the copy the game reads) that describes engine behaviour the mod relies on |
-| `value_census` | The load report's `audit.value_census` (`mod_check_values.cpp`) | A (class, tag) of retail's descriptor tables whose values in the mod's object types leave what the base game sets |
+| `value_census` | The load report's `audit.value_census` (`mod_check_values.cpp`) | A field in the mod's object types or other XML databases with values or tokens outside base-game usage |
 | `reader_sites` | The load report's `audit.tags_set`, `docs/re/field_reader_sites.tsv`, the port's consumer sites | A tag the mod sets whose retail readers and the port's disagree |
 | `call_shapes` | The load report's `audit.call_shapes` (`mod_check_call_shapes.cpp`) | A call of an engine binding in the mod's own Lua whose argument count, literal type, `.` / `:` or use of the value conflicts with the port or retail contract |
 | `run_coverage` | The load report's `audit.run_inventory` (`mod_check_inventory.cpp`), the `alamo.run_coverage` documents of the corpus runs and the directed sweeps | The mod's own content no run reached: a script never loaded, a function or a run of code lines never executed, a binding the scripts call never called, a unit type never fielded, a projectile never spawned, an ability never used (switched on, a targeted one issued or applied, or its effect on), a hardpoint never fired, a story event never fired |
@@ -894,17 +894,17 @@ it contains on word boundaries, so `hack` does not match `shack`. The table list
 audit ranks them in the same order: `engine` ("engine bug", "in the engine", "vanilla bug"), `workaround`,
 `hardcoded`, `failure` (crash, desync, "does not work", "buggy"), `constraint` ("must be", "do not change", "or the
 game ..."). Phrases that match most comments in real mods are left out ("bug", "the engine", "must have"). An XML comment whose text starts with `<` is
-commented-out markup and is skipped, and so is a comment the base game's copy of the same file already has (a mod
-that replaces a base file keeps the original's comments). `line` is the line of the matched phrase. API documentation
+commented-out markup and is skipped. A comment found anywhere in the base game's XML or Lua is skipped even if the
+mod renamed the file. `line` is the line of the phrase. `context` gives the enclosing XML tag, an adjacent engine
+binding or the enclosing Lua function when identifiable. Within a kind, comments with context rank first. API documentation
 is skipped: a Lua comment with an EmmyLua annotation (`@param`, `@return`, `@public`, `@class`, `@field`, `@type`, ...,
 and the `@since` of the base game's own doc comments) is a description of a function for an editor, doc text around the
 annotations included. So are definition stubs: a Lua file outside every script root (the game never loads it, like the
 `eaw-*-emmyluadoc.lua` files some mods ship in `Data\Scripts`), and one the mod adds whose code only declares empty
 functions (`function A.b(x) end`), empty tables (`A = {}`) and at most a final `return A` (a base script the mod empties
 this way is still the game's, and its notes are scanned). `run_audit.py` ranks a comment in a script nothing loads below
-every comment in a loaded file (`loaded: false`, a tenth of its kind's weight): a script of the load report's
-`lua.unused_scripts` (its main chunk fails on a `require` no layer has, and no data names it) that no run coverage
-document lists. An orphan script whose main chunk runs cleanly is not told apart yet.
+every comment in a loaded file (`loaded: false`, a tenth of its weight). This includes the load report's
+`lua.unused_scripts` and orphan scripts from the inventory graph, unless runtime coverage shows the script ran.
 
 **Value census.** Compare object types and all 17 other databases in `xml_databases()` with the same fields in a
 separate base-game mount. Even when a mod replaces a whole file, the comparison uses the original base copy.
@@ -987,7 +987,15 @@ retail returns and an indexed `extra_result`, then `rejected` with no retail cou
 retail count, then `rejected` that retail rejects too and a used `extra_result`, then a used `no_result` with no retail
 count (`use`: `dropped`, `used` or `indexed`) and `range_differs`.
 
-**Run coverage in the audit.** `audit.run_inventory` lists what a run of the mod can reach, from the mod's own files
+**Run coverage in the audit.** The inventory and quirk scans both skip editor stubs and Lua outside the script roots.
+Scripts named by XML, in enumerated AI, Evaluators and Interventions directories, or present in the base game are
+roots. A literal `require` follows the game's search order transitively. Both scans mark scripts outside this graph
+with `reachable: false`. The audit lists them in `orphan_scripts` and omits them from totals unless a run recorded
+them. Only statically reachable scripts contribute binding sites. Qualified methods match the same class, with a
+name-only method match for unresolved receivers. Unit classification uses the resolved galactic kind and behaviors.
+Ability coverage compares each type's `Unit_Abilities_Data` and `Abilities` entries with that type's recorded events.
+
+`audit.run_inventory` lists what a run of the mod can reach, from the mod's own files
 (loose, or in a MEG the mod mounts; only the copy the game reads): each Lua script with its functions (the line of the
 `function` keyword, the name the source gives it, the lines it has code on from the compiled chunk's line info: the
 lines a line hook reports), the engine bindings its scripts call (call sites, first file and line), its unit types

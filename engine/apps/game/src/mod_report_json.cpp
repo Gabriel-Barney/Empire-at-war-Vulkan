@@ -164,6 +164,8 @@ void write_run_inventory(Json& j, const RunInventory& inv) {
         j.open('{');
         j.key("file");
         j.str(s.file);
+        j.key("reachable");
+        j.boolean(s.reachable);
         j.key("functions");
         j.open('[');
         for (const InventoryFunction& f : s.functions) {
@@ -991,6 +993,10 @@ std::string format_mod_report_json(const ModCheckReport& r) {
         j.str(q.kind);
         j.key("phrase");
         j.str(q.phrase);
+        j.key("context");
+        j.str(q.context);
+        j.key("reachable");
+        j.boolean(q.reachable);
         j.key("text");
         j.str(q.text);
         j.close('}');

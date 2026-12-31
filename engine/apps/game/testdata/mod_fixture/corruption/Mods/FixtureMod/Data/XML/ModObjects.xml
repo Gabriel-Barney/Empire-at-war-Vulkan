@@ -6,12 +6,14 @@
     <!-- the fixture corvette, a plain comment -->
     <!-- Workaround: the engine ignores a health below 200 (audit fixture, quirk comment) -->
     <Tactical_Health>250</Tactical_Health>
+    <Behavior>DUMMY_STARSHIP</Behavior>
     <Build_Cost_Credits>400</Build_Cost_Credits>
     <Ignore_For_Reoptimization>Yes</Ignore_For_Reoptimization>
     <Walker_Acceleration_Magic_Number>1.5</Walker_Acceleration_Magic_Number>
     <Fires_Forward>No</Fires_Forward>
   </SpaceUnit>
   <SpaceUnit Name="Mod_Unfielded_Frigate">
+    <Behavior>DUMMY_STARSHIP</Behavior>
     <Affiliation>Mod_Alliance</Affiliation>
   </SpaceUnit>
 </ModObjects>

@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -458,7 +459,9 @@ void test_quirk_comments() {
         CHECK(q[3].file == "DATA\\XML\\NOTES.XML" && q[3].line == 5 && q[3].kind == "failure" && q[3].phrase == "crashes");
         CHECK(q[4].file == "DATA\\XML\\PACKED.XML" && q[4].line == 3 && q[4].phrase == "desync");
         CHECK(q[5].file == "DATA\\XML\\SHARED.XML" && q[5].line == 2 && q[5].text == "a hack the mod adds");
+        CHECK(q[0].reachable && !q[1].reachable && q[4].context == "P");
     }
+    CHECK(r.audit.inventory.scripts.size() == 2);  // neither editor file enters the inventory
     const size_t errors = r.error_count(), warnings = r.warning_count();
     const std::string js = alamo::game::format_mod_report_json(r);
     CHECK(js.find("\"audit\": {") != std::string::npos && js.find("\"phrase\": \"desync\"") != std::string::npos);
@@ -607,6 +610,54 @@ void test_call_shapes() {
     fs::remove_all(root, ec);
 }
 
+void test_run_inventory() {
+    const auto root = fs::temp_directory_path() / "alamo_game_mod_check_inventory";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const auto foc = root / "corruption", mod = root / "Mods/Inventory", xml = mod / "Data/XML", scripts = mod / "Data/Scripts";
+    write_base(foc);
+    write_file(foc / "Data/XML/Old.xml", "<Root><!-- engine hack from vanilla --></Root>");
+    write_file(foc / "Data/Scripts/Library/Old.lua", "-- vanilla workaround\nlocal v = 1");
+    write_file(xml / "GameObjectFiles.xml", "<Files><File>MCPlanets.xml</File><File>Fleet.xml</File></Files>");
+    write_file(xml / "Fleet.xml",
+               "<Units><!-- engine hack from vanilla --><!-- <Lua_Script>Backup</Lua_Script> -->"
+               "<ModHull Name='Ship'><Behavior>DUMMY_STARSHIP</Behavior><SpaceBehavior>WEAPON</SpaceBehavior>"
+               "<Lua_Script>ShipBrain</Lua_Script><!-- workaround to keep the shields -->"
+               "<Abilities SubObjectList='Yes'><Combat_Bonus_Ability/></Abilities>"
+               "<Unit_Abilities_Data SubObjectList='Yes'><Unit_Ability><Type>DEPLOY</Type></Unit_Ability></Unit_Abilities_Data></ModHull>"
+               "<SpaceUnit Name='Marker'><Behavior>MARKER</Behavior></SpaceUnit></Units>");
+    write_file(scripts / "GameObject/ShipBrain.lua", "require('FleetLib')\nfunction F() Object.Get_Name() end");
+    write_file(scripts / "Library/FleetLib.lua", "require('Shared')");
+    write_file(scripts / "Library/Shared.lua", "-- vanilla workaround\nfunction Owner()\n"
+               "  -- engine bug here\n  local p = Find_Player('Empire')\n  return p.Get_Name()\nend");
+    write_file(scripts / "Story/Backup.lua", "-- engine workaround in a backup\nFind_Object_Type('X')");
+    write_file(scripts / "AI/Plan.lua", "function Definitions()\n-- workaround in plan\nCategory = 'X'\nend");
+    write_file(scripts / "AI/Old/Backup.lua", "Find_Object_Type('X')");
+    write_file(scripts / "AI/SpaceMode/Current.lua", "Category = 'X'");
+    const auto r = alamo::game::check_mod_data(foc.string(), {"MODPATH=" + mod.string()});
+    const auto& inv = r.audit.inventory;
+    CHECK(r.loaded && inv.ran && inv.types.size() == 1 && inv.scripts.size() == 7);
+    if (inv.types.size() == 1) {
+        CHECK(inv.types[0].name == "Ship" && inv.types[0].kind == "unit");
+        CHECK((inv.types[0].abilities == std::vector<std::string>{"DEPLOY", "COMBAT_BONUS_ABILITY"}));
+    }
+    for (const auto& s : inv.scripts) CHECK(s.reachable == !s.file.ends_with("BACKUP.LUA"));
+    std::set<std::string> calls;
+    for (const auto& c : inv.calls) calls.insert(c.name);
+    CHECK((calls == std::set<std::string>{"Find_Player", "PlayerWrapper.Get_Name", "GameObjectWrapper.Get_Name"}));
+    const auto& q = r.audit.quirk_comments;
+    CHECK(q.size() == 4);
+    if (q.size() == 4) {
+        CHECK(q[0].reachable && q[0].context == "Definitions");
+        CHECK(q[1].reachable && q[1].context == "Find_Player");
+        CHECK(!q[2].reachable && q[2].file.ends_with("BACKUP.LUA"));
+        CHECK(q[3].context == "ModHull");
+    }
+    const auto js = alamo::game::format_mod_report_json(r);
+    CHECK(js.find("\"reachable\": false") != std::string::npos && js.find("\"context\": \"ModHull\"") != std::string::npos);
+    fs::remove_all(root, ec);
+}
+
 // #692: token coverage. AverageStarbase / AverageGroundbase / IsBuilding are evaluated (no token_missing), and
 // Location.Force, which retail's location evaluators do not register, is retail-equivalent rather than a port gap.
 void test_token_coverage_location_leaf() {
@@ -640,6 +691,7 @@ ALAMO_TEST_MAIN("alamo_game_mod_check_tests") {
         test_quirk_comments();
         test_value_census();
         test_call_shapes();
+        test_run_inventory();
     }
     if (alamo::test::run_retail_part()) {
         test_shipped_data();

@@ -272,6 +272,8 @@ struct QuirkComment {
     std::string kind;    // "workaround", "engine", "hardcoded", "failure" or "constraint"
     std::string phrase;  // the phrase that matched, lower case
     std::string text;    // the comment on one line, cut after 240 characters
+    std::string context; // containing XML element, nearby engine binding or enclosing Lua function
+    bool reachable = true;
 };
 // One finding per (class, tag, kind) outside base usage (docs/MODS.md "Audit", value census).
 struct ValueCensusFinding {
@@ -338,13 +340,14 @@ struct InventoryFunction {
 struct InventoryScript {
     std::string file;                          // game-relative, as the VFS lists it
     std::vector<InventoryFunction> functions;  // the main chunk first, then by line
+    bool reachable = false;                   // a script root or in its transitive require closure
 };
 struct InventoryCall {        // an engine binding the mod's scripts call
-    std::string name;         // the Lua name
-    bool method = false;      // called as obj:Name
+    std::string name;         // the Lua name, class-qualified when resolved
+    bool method = false;      // called as obj.Name or obj:Name
     uint32_t sites = 0;       // call sites in the mod's scripts
     std::string file;         // the first script calling it
-    uint32_t line = 0;        // its first call line there (0: not found as text)
+    uint32_t line = 0;        // its first call line there
 };
 struct InventoryType {
     std::string name, element;            // the type, its XML element
@@ -352,7 +355,7 @@ struct InventoryType {
     std::string file;                     // the defining file
     uint32_t line = 0;
     uint32_t refs = 0;                    // values of the mod's types naming it
-    std::vector<std::string> abilities;   // unit: its Unit_Abilities_Data types, upper case
+    std::vector<std::string> abilities;   // unit: Unit_Abilities_Data types and Abilities child tags, upper case
     std::vector<std::string> hardpoints;  // unit: its HardPoints
 };
 struct InventoryStoryEvent {

@@ -92,18 +92,23 @@ class Reached:
 
     def __init__(self, docs: list[dict]):
         self.lines: dict[str, set[int]] = {}
-        self.bindings: set[str] = set()  # the name, a method's without its class, upper case
+        self.bindings: set[str] = set()
+        self.methods: set[str] = set()  # fallback only when the inventory cannot infer the receiver
         self.created: set[str] = set()
-        self.activated: set[str] = set()
+        self.activated: set[tuple[str, str]] = set()
         self.hardpoints: set[str] = set()
         self.projectiles: set[str] = set()
         self.story: set[tuple[str, str]] = set()
         for d in docs:
             for s in d.get("scripts", []):
                 self.lines.setdefault(norm(s["path"]), set()).update(s["lines"])
-            self.bindings.update(b["name"].rsplit(".", 1)[-1].upper() for b in d.get("bindings", []))
+            for binding in d.get("bindings", []):
+                name = binding["name"].upper()
+                self.bindings.add(name)
+                if "." in name:
+                    self.methods.add(name.rsplit(".", 1)[1])
             self.created.update(o["type"].upper() for o in d.get("objects_created", []))
-            self.activated.update(a["ability"].upper() for a in d.get("ability_events", []) if a["event"] in USED)
+            self.activated.update((a["type"].upper(), a["ability"].upper()) for a in d.get("ability_events", []) if a["event"] in USED)
             self.hardpoints.update(w["weapon"].upper() for w in d.get("weapon_fires", []))
             self.projectiles.update(p["type"].upper() for p in d.get("projectiles", []))
             self.story.update((os.path.basename(norm(e["plot"])), e["event"].upper()) for e in d.get("story_events", []))
@@ -152,7 +157,11 @@ def coverage_family(report: dict, cov: Coverage) -> dict:
             return
         findings.append(dict({"weight": weight[kind], "kind": kind, "size": size, "file": file, "line": line, "text": text}, **extra))
 
+    orphans = []
     for s in inv.get("scripts", []):
+        if not s.get("reachable", True) and norm(s["file"]) not in got.lines:
+            orphans.append(s["file"])
+            continue
         ran = got.lines.get(norm(s["file"]), set())
         code = sorted({l for f in s["functions"] for l in f["lines"]})
         named = [f for f in s["functions"] if f["line"]]  # not the main chunk
@@ -178,7 +187,9 @@ def coverage_family(report: dict, cov: Coverage) -> dict:
                 findings.append({"weight": weight["lines"], "kind": "lines", "size": n, "file": s["file"], "line": first,
                                  "text": f'lines {first}-{last} of {f["name"]} never ran ({n} code lines)', "name": f["name"]})
     for c in inv.get("calls", []):
-        item("binding", c["name"].upper() in got.bindings, c["sites"], c["file"], c["line"],
+        name = c["name"].upper()
+        reached = name in got.methods if c["method"] and "." not in name else name in got.bindings
+        item("binding", reached, c["sites"], c["file"], c["line"],
              f'{"method " if c["method"] else ""}{c["name"]} never called ({c["sites"]} call sites)', name=c["name"])
     users: dict[str, list[str]] = {}  # ability / hardpoint (upper) -> the unit types that have it
     for t in inv.get("types", []):
@@ -186,14 +197,15 @@ def coverage_family(report: dict, cov: Coverage) -> dict:
             users.setdefault("A:" + a.upper(), []).append(t["name"])
         for h in t.get("hardpoints", []):
             users.setdefault("H:" + h.upper(), []).append(t["name"])
-    abilities: dict[str, dict] = {}
     for t in inv.get("types", []):
         name = t["name"].upper()
         if t["kind"] == "unit":
             item("unit_type", name in got.created, t["refs"] + 1, t["file"], t["line"],
                  f'{t["element"]} {t["name"]} never fielded ({t["refs"]} references in the mod)', name=t["name"])
             for a in t.get("abilities", []):
-                abilities.setdefault(a.upper(), t)
+                n = len(users["A:" + a.upper()])
+                item("ability", (name, a.upper()) in got.activated, n, t["file"], t["line"],
+                     f'{a} never used by {t["name"]} ({n} unit types have it)', name=a, type=t["name"])
         elif t["kind"] == "projectile":
             item("projectile", name in got.projectiles, t["refs"] + 1, t["file"], t["line"],
                  f'{t["name"]} never spawned ({t["refs"]} references in the mod)', name=t["name"])
@@ -201,10 +213,6 @@ def coverage_family(report: dict, cov: Coverage) -> dict:
             n = len(users.get("H:" + name, []))
             item("hardpoint", name in got.hardpoints, n, t["file"], t["line"],
                  f'{t["name"]} never fired ({n} unit types have it)', name=t["name"])
-    for a, t in sorted(abilities.items()):
-        n = len(users.get("A:" + a, []))
-        item("ability", a in got.activated, n, t["file"], t["line"],
-             f'{a} never used ({n} unit types have it, first {t["name"]})', name=a)
     for e in inv.get("story_events", []):
         item("story_event", (e["plot"].upper(), e["event"].upper()) in got.story, 1, e["file"], e["line"],
              f'{e["event"]} of {e["plot"]} never fired', name=e["event"])
@@ -213,4 +221,4 @@ def coverage_family(report: dict, cov: Coverage) -> dict:
     figures = {k: {"reached": r, "total": n} for k, (r, n) in totals.items()}
     summary = "; ".join(f"{title} {totals[k][0]} / {totals[k][1]}" for k, title, _ in KINDS)
     return dict(base, measured=True, summary=f"{len(docs)} run(s){(' from ' + source) if source else ''}: {summary}",
-                figures=figures, findings=findings)
+                figures=figures, findings=findings, orphan_scripts=orphans)

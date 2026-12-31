@@ -220,12 +220,7 @@ struct Value {
 
 template <class Fn>
 void for_each_value(const vfs::Vfs& tree, const objects::ObjectTypeDatabase& db, const CensusRows& schema, bool mod_only, Fn&& fn) {
-    const auto include = [&](const std::string& path) {
-        if (!mod_only) return true;
-        const auto res = tree.resolve(path);
-        const vfs::Layer* layer = res ? tree.layer_of(*res) : nullptr;
-        return layer && layer->from_mod();
-    };
+    const auto include = [&](const std::string& path) { return !mod_only || from_mod(tree, path); };
     std::vector<bool> files;
     for (const auto& file : db.files()) files.push_back(include(file.path));
     const objects::FieldColumns& f = db.fields();
@@ -380,7 +375,6 @@ std::vector<Base> base_summary(const vfs::Vfs& tree, const CensusRows& schema, c
 }  // namespace
 
 void check_value_census(const GameData& d, ModCheckReport& r, const std::string& cache_dir) {
-    if (!d.vfs || !vfs::has_mod_layer(*d.vfs)) return;
     std::unique_ptr<vfs::Vfs> base_tree = base_game_vfs(r);
     if (!base_tree) throw std::runtime_error("the base game did not mount");
     const CensusRows schema;

@@ -104,7 +104,9 @@ def quirk_family(report: dict, ctx: Context) -> dict:
     findings = []
     for q in audit.get("quirk_comments", []):
         loaded = run_coverage.norm(q["file"]) not in unloaded
-        findings.append({"weight": QUIRK_WEIGHT.get(q["kind"], 1) * (1 if loaded else UNLOADED_SCALE), "file": q["file"],
+        weight = QUIRK_WEIGHT.get(q["kind"], 1) + (0.5 if q.get("context") else 0)
+        findings.append({"weight": weight * (1 if loaded else UNLOADED_SCALE), "file": q["file"],
+                         "context": q.get("context", ""), "reachable": q.get("reachable", True),
                          "line": q["line"], "kind": q["kind"], "phrase": q["phrase"], "loaded": loaded,
                          "text": q["text"] if loaded else "(script nothing loads) " + q["text"]})
     findings.sort(key=lambda f: -f["weight"])  # stable: the report's file and line order within a weight
@@ -116,9 +118,10 @@ def quirk_family(report: dict, ctx: Context) -> dict:
 
 
 def unloaded_scripts(report: dict, ctx: Context) -> set[str]:
-    """The scripts (run_coverage.norm) nothing loads: the load report's lua.unused_scripts (the main chunk fails on a
-    require no layer has, and no data names the script) that no run loaded (the run coverage documents)."""
+    """Unreferenced scripts with missing dependencies and orphan scripts with comments, unless a run loaded them."""
     unused = {run_coverage.norm(e["path"]) for e in (report.get("lua") or {}).get("unused_scripts", [])}
+    unused.update(run_coverage.norm(q["file"]) for q in (report.get("audit") or {}).get("quirk_comments", [])
+                  if not q.get("reachable", True))
     return unused - run_coverage.Reached(ctx.coverage.docs).lines.keys()
 
 
@@ -432,6 +435,8 @@ def finding_subject(family: str, x: dict) -> str:
     if family == "runtime_telemetry":
         return x["name"] + (f' ({x["reason"]})' if x["kind"] == "command_rejection" else "")
     if family == "run_coverage":
+        if x["kind"] == "ability" and x.get("type"):
+            return f'{x["type"]}.{x["name"]}'
         return x.get("name") or x["file"]
     return x.get("lead_text", x["text"]).removeprefix("(script nothing loads) ")  # the comment, as the mod wrote it
 
@@ -547,6 +552,8 @@ def markdown(audit: dict) -> str:
         lines += ["", f'## {f["title"]}', ""]
         for x in f["findings"][:MD_FINDINGS]:
             where = f'{x["file"]}({x["line"]})' if x["line"] else x["file"]
+            if x.get("context"):
+                where += f' ({x["context"]})'
             lines.append(f'- **{x["kind"]}** `{where}`: {x["text"]}')
         if len(f["findings"]) > MD_FINDINGS:
             lines.append(f'- ... {len(f["findings"]) - MD_FINDINGS} more in audit.json')
@@ -1053,6 +1060,11 @@ def selftest_quirks(report: dict, ctx: Context) -> None:
     ran = Context(reader_table=ctx.reader_table_path, consumers={}, coverage=run_coverage.Coverage(
         [{"schema": run_coverage.COVERAGE_SCHEMA, "scripts": [{"path": "b.lua", "lines": [1]}]}]))
     assert quirk_family(unused, ran)["findings"][0]["file"] == "B.LUA"  # a run loaded it
+    comments = [dict(file="a.lua", line=1, kind="failure", phrase="bug", text="bug one"),
+                dict(file="b.lua", line=2, kind="failure", phrase="bug", text="bug two", reachable=False, context="Find_Player")]
+    backup = {"audit": {"ran": True, "quirk_comments": comments}}
+    assert not quirk_family(backup, ctx)["findings"][1]["loaded"]
+    assert quirk_family(backup, ran)["findings"][0]["context"] == "Find_Player"
 
 
 def selftest_telemetry() -> None:
@@ -1098,19 +1110,27 @@ def selftest_coverage() -> None:
                          {"plot": "STORY_A.XML", "event": "Never", "file": "S.XML", "line": 5}]}
     doc = {"schema": run_coverage.COVERAGE_SCHEMA, "scripts": [{"path": "Data\\Scripts\\a.lua", "lines": [1, 3, 4, 6, 8]}],
            "bindings": [{"name": "Find_First_Object", "count": 9}], "objects_created": [{"mode": "space", "type": "FIELDED", "count": 1}],
-           "ability_events": [{"type": "FIELDED", "ability": "SPOILER", "event": "Ready", "count": 1}],
+           "ability_events": [{"type": "FIELDED", "ability": "SPOILER", "event": "Activated", "count": 1}],
            "weapon_fires": [{"type": "FIELDED", "weapon": "HP_A", "count": 5}], "projectiles": [{"type": "Bolt", "count": 5}],
            "story_events": [{"plot": "Story_A.xml", "event": "Start", "event_type": "STORY_ELAPSED", "count": 1}]}
     report = {"audit": {"ran": True, "run_inventory": inv}}
     family = run_coverage.coverage_family(report, run_coverage.Coverage([doc], "canned"))
     figures = {k: (v["reached"], v["total"]) for k, v in family["figures"].items()}
     assert figures == {"script": (1, 2), "function": (2, 4), "lines": (5, 9), "binding": (1, 2), "unit_type": (1, 2),
-                       "projectile": (1, 1), "ability": (0, 1), "hardpoint": (1, 1), "story_event": (1, 2)}, figures
+                       "projectile": (1, 1), "ability": (1, 2), "hardpoint": (1, 1), "story_event": (1, 2)}, figures
     found = [(x["kind"], x.get("name")) for x in family["findings"]]
     assert found == [("script", None), ("unit_type", "Idle"), ("function", "OneLine"), ("ability", "SPOILER"),
                      ("binding", "Activate_Ability"), ("lines", "Partly"), ("story_event", "Never")], found
     assert family["findings"][5]["text"] == "lines 7-7 of Partly never ran (1 code lines)", family["findings"][5]
     assert "functions run 2 / 4" in family["summary"] and family["summary"].startswith("1 run(s) from canned: "), family
+    assert finding_subject("run_coverage", family["findings"][3]) == "Idle.SPOILER"
+    inv["scripts"].append(dict(file="Backup.lua", reachable=False, functions=[]))
+    inv["calls"] += [dict(name=f"{cls}.Get_Name", method=True, file="a.lua", line=1, sites=1)
+                     for cls in ("PlayerWrapper", "GameObjectWrapper")]
+    doc["bindings"].append({"name": "PlayerWrapper.Get_Name", "count": 1})
+    grouped = run_coverage.coverage_family(report, run_coverage.Coverage([doc]))
+    assert grouped["orphan_scripts"] == ["Backup.lua"] and grouped["figures"]["script"]["total"] == 2
+    assert [x["name"] for x in grouped["findings"] if x["kind"] == "binding"] == ["Activate_Ability", "GameObjectWrapper.Get_Name"]
     # not measured, never zero: no inventory, no documents, a sweep without the runs stage
     assert not run_coverage.coverage_family({"audit": {"ran": True}}, run_coverage.Coverage([doc]))["measured"]
     with tempfile.TemporaryDirectory() as d:

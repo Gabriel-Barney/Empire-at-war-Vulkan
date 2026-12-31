@@ -55,6 +55,12 @@ bool in_mod_layer(const vfs::Vfs& v, std::string_view path) {
     return res && res->layer == vfs::Vfs::Resolution::Mod;
 }
 
+bool from_mod(const vfs::Vfs& v, std::string_view path) {
+    const auto res = v.resolve(path);
+    const vfs::Layer* layer = res ? v.layer_of(*res) : nullptr;
+    return layer && layer->from_mod();
+}
+
 namespace {
 
 using MissingMap = std::map<std::string, MissingFile>;  // by path: sorted, deterministic
