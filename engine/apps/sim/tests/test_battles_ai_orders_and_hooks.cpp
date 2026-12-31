@@ -2960,8 +2960,16 @@ function Base_Definitions()
 // member's container is the walker, the walker's contents its occupants in entry order), battle_planet_corruption the
 // campaign battle's planet, ship_name the host's names - live with the lane off, from the capture on the AI lane (no live
 // battle read). Before #816 the AI VMs had none of the first three (the store's container links, no bribe planet).
+// #2378: the walker has 3 slots here and the squad 4 troopers without Garrison_Value: the squad takes one slot (retail's
+// contents list 0x3954b0 holds its TEAM container), so Can_Garrison still lets one more trooper in, as the battle does.
 void test_ai_garrison_hooks() {
-    auto d = make_data({.squad_garrison = true});
+    auto d = make_data({.squad_garrison = true}, {.types = [](std::string t) {
+        const std::string slots = "<Num_Garrison_Slots>8<";
+        const size_t p = t.find(slots);
+        CHECK(p != std::string::npos);
+        if (p != std::string::npos) t.replace(p, slots.size(), "<Num_Garrison_Slots>3<");
+        return t;
+    }});
     SquadGarrisonScene a(*d, true);
     CHECK(a.s.gs != nullptr);
     if (!a.s.gs || !a.start()) {
@@ -2981,6 +2989,21 @@ void test_ai_garrison_hooks() {
     const PlanetIndex planet = a.b->request().info.planet;
     CHECK(planet != kInvalidPlanet);
     const int32_t corrupted = a.s.gs->corrupted(planet) ? 1 : 0;
+    objects::ObjectId trooper = objects::kNoObjectId;  // an S10_Trooper outside, spawned below
+    const auto script_can_garrison = [&](lua::ObjectBridge& br, const objects::ObjectStore& st) {
+        lua::LuaHost lh;
+        lh.store = const_cast<objects::ObjectStore*>(&st);  // Can_Garrison only reads
+        lh.types = &d->types;
+        lua::LuaVm vm(lh);
+        lua::attach_object_bridge(vm, &br);
+        vm.set_object_global("Unit", st.find(trooper));
+        vm.set_object_global("Host", st.find(a.walker));
+        std::string err;
+        const bool can = vm.run("if not Unit.Can_Garrison(Host) then error('refused') end", "can_garrison", &err);
+        if (!can) std::printf("  Can_Garrison: %s\n", err.c_str());
+        lua::attach_object_bridge(vm, nullptr);
+        return can;
+    };
     {  // lane off: the battle's answers
         BattleAi ai(*a.b, *a.tm, *a.s.host, ts);
         lua::ObjectBridge& br = ai.world().object_bridge();
@@ -2993,6 +3016,16 @@ void test_ai_garrison_hooks() {
         CHECK(br.container_of(wh) == st.container(wh));  // not garrisoned: the store's link
         CHECK(br.script_hooks->battle_planet_corruption() == corrupted);
         if (br.ship_name) CHECK(br.ship_name(wh) == a.s.host->ship_name_of(st, wh));
+        objects::SpawnParams sp;
+        sp.type = d->types.resolve_name("S10_Trooper");
+        sp.owner = st.owner(wh);
+        sp.position = st.position(wh);
+        sp.facing = Vec3{1.0f, 0.0f, 0.0f};
+        const objects::ObjectHandle made = br.spawn(sp, lua::ScriptSpawn::Unit);
+        CHECK(st.alive(made) && a.b->garrison().free_slots(a.walker) == 2);
+        if (!st.alive(made)) return;
+        trooper = st.id(made);
+        CHECK(a.b->can_garrison(trooper, a.walker) && script_can_garrison(br, st));  // 3 - 1 - 1 > 0
     }
     {  // lane on: the same answers from the capture, without a live battle read
         TacticalAiSetup tl = ts;
@@ -3006,6 +3039,7 @@ void test_ai_garrison_hooks() {
             for (const objects::ObjectId m : a.members) CHECK(br.container_of(vs.find(m)) == vs.find(a.walker));
             CHECK(ids_of(vs, br.contents_of(vs.find(a.walker))) == occupants);
             CHECK(br.script_hooks->battle_planet_corruption() == corrupted);
+            CHECK(script_can_garrison(br, vs));
             ran = true;
         });
         CHECK(ran);

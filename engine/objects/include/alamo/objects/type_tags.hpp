@@ -246,7 +246,7 @@ struct SubObjectsTag {
     X(Float, Garrison_Enter_Dist, 0.0f)                                                                               \
     X(Float, Garrison_Exit_Dist, 0.0f)                                                                                \
     X(Float, Garrison_Radius, 0.0f)                                                                                   \
-    X(Int, Garrison_Value, 0)                                                                                         \
+    X(Int, Garrison_Value, 1)                                                                                         \
     X(Float, Capture_Point_Radius, 0.0f)                                                                              \
     X(Float, Capture_Point_Transition_Time_Seconds, 0.0f)                                                             \
     X(Bool, Ownership_Sticks, false)                                                                                  \
