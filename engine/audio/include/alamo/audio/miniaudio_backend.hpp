@@ -44,6 +44,8 @@ public:
     uint64_t read_mix(float* out, uint64_t frames);
     uint32_t sample_rate() const;
     size_t cached_samples() const;
+    // Most recent recorded error, initially empty. Async failures appear when advance(), load() or start() drains them.
+    std::string last_error() const;
 
     struct Impl;
 

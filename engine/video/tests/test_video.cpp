@@ -14,6 +14,16 @@
 #include <string_view>
 #include <vector>
 
+#include "../src/ffmpeg_libraries.hpp"
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/hash.hpp"
 #define ALAMO_TEST_NO_CHECK_MACRO
@@ -105,6 +115,17 @@ bool write_png(const std::string& path, const uint8_t* rgba, int w, int h) {
 }
 
 // ---- offline ---------------------------------------------------------------------------------------------
+void test_partial_ffmpeg_load() {
+    using namespace alamo::video::detail;
+    auto names = lib_names();
+    names[2].file = "missing-avformat.dll";
+    std::string err;
+    check(!open_libraries(exe_dir(), names, err) && err.ends_with(names[2].file),
+          "FFmpeg probe reaches the missing third DLL");
+    check(!GetModuleHandleA(names[0].file.c_str()), "failed probe released avutil");
+    check(!GetModuleHandleA(names[1].file.c_str()), "failed probe released avcodec");
+}
+
 void test_yuv() {
     // 2x2 image, one chroma sample.
     auto conv = [](uint8_t yv, uint8_t uv, uint8_t vv, bool full, const uint8_t* alpha) {
@@ -706,6 +727,7 @@ int main() {
     bool runtime_checked = false;
     bool runtime_ok = false;
     if (alamo::test::run_synthetic_part()) {
+        test_partial_ffmpeg_load();
         test_yuv();
         test_bink_header();
         test_captions();

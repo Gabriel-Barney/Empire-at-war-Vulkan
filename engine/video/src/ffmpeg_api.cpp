@@ -1,5 +1,6 @@
 // Runtime loading of the FFmpeg shared libraries (LGPL dynamic linking; see include/alamo/video/video.hpp).
 #include "ffmpeg_api.hpp"
+#include "ffmpeg_libraries.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -25,23 +26,31 @@
 
 namespace alamo::video {
 namespace detail {
-namespace {
 
 #define ALAMO_STR2(x) #x
 #define ALAMO_STR(x) ALAMO_STR2(x)
 
-struct LibName {
-    const char* key;
-    std::string file;
-};
-
-std::vector<LibName> lib_names() {
-    return {{"avutil", "avutil-" ALAMO_STR(LIBAVUTIL_VERSION_MAJOR) ".dll"},
-            {"avcodec", "avcodec-" ALAMO_STR(LIBAVCODEC_VERSION_MAJOR) ".dll"},
-            {"avformat", "avformat-" ALAMO_STR(LIBAVFORMAT_VERSION_MAJOR) ".dll"}};
+LibNames lib_names() {
+    return {{{"avutil", "avutil-" ALAMO_STR(LIBAVUTIL_VERSION_MAJOR) ".dll"},
+             {"avcodec", "avcodec-" ALAMO_STR(LIBAVCODEC_VERSION_MAJOR) ".dll"},
+             {"avformat", "avformat-" ALAMO_STR(LIBAVFORMAT_VERSION_MAJOR) ".dll"}}};
 }
 
-using Handle = void*;
+void UnloadLibrary::operator()(void* handle) const noexcept { FreeLibrary(static_cast<HMODULE>(handle)); }
+
+std::optional<Libraries> open_libraries(const std::filesystem::path& dir, const LibNames& names, std::string& err) {
+    Libraries handles{};
+    for (size_t i = 0; i < names.size(); ++i) {
+        const auto path = dir / names[i].file;
+        // Search the DLL's own directory for its dependencies (avcodec -> avutil).
+        handles[i].reset(LoadLibraryExW(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH));
+        if (!handles[i]) {
+            err = "cannot load " + alamo::path_to_utf8(path);
+            return std::nullopt;
+        }
+    }
+    return handles;
+}
 
 std::filesystem::path exe_dir() {
     std::wstring buf(1024, L'\0');
@@ -57,13 +66,10 @@ std::filesystem::path exe_dir() {
     return std::filesystem::path(buf).parent_path();
 }
 
-Handle open_lib(const std::filesystem::path& p) {
-    // Altered search path: the DLL's own folder is searched for its dependencies (avcodec -> avutil).
-    return reinterpret_cast<Handle>(LoadLibraryExW(p.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH));
-}
+namespace {
 
-void* find_sym(Handle h, const char* name) {
-    FARPROC p = GetProcAddress(reinterpret_cast<HMODULE>(h), name);
+void* find_sym(void* h, const char* name) {
+    FARPROC p = GetProcAddress(static_cast<HMODULE>(h), name);
     void* out = nullptr;
     static_assert(sizeof(p) == sizeof(out));
     std::memcpy(&out, &p, sizeof(out));
@@ -97,26 +103,14 @@ bool load(State& s) {
     const std::string fallback = ALAMO_VIDEO_FFMPEG_DEFAULT_DIR;
     if (!fallback.empty()) dirs.push_back(alamo::path_from_utf8(fallback));
 
-    Handle handles[3] = {nullptr, nullptr, nullptr};
-    std::filesystem::path chosen;
+    std::optional<Libraries> handles;
     for (const auto& d : dirs) {
         std::error_code ec;
         if (!std::filesystem::exists(d / names[0].file, ec)) continue;
-        bool all = true;
-        for (size_t i = 0; i < names.size(); ++i) {
-            handles[i] = open_lib(d / names[i].file);
-            if (!handles[i]) {
-                all = false;
-                s.err = "cannot load " + alamo::path_to_utf8(d / names[i].file);
-                break;
-            }
-        }
-        if (all) {
-            chosen = d;
-            break;
-        }
+        handles = open_libraries(d, names, s.err);
+        if (handles) break;
     }
-    if (chosen.empty()) {
+    if (!handles) {
         if (s.err.empty()) {
             s.err = "FFmpeg libraries (" + names[0].file + ", " + names[1].file + ", " + names[2].file +
                     ") not found next to the executable";
@@ -124,9 +118,9 @@ bool load(State& s) {
         }
         return false;
     }
-    auto handle_of = [&](const char* key) -> Handle {
+    auto handle_of = [&](const char* key) -> void* {
         for (size_t i = 0; i < names.size(); ++i)
-            if (std::strcmp(names[i].key, key) == 0) return handles[i];
+            if (std::strcmp(names[i].key, key) == 0) return (*handles)[i].get();
         return nullptr;
     };
 #define ALAMO_FF_LOAD(lib, name)                                                  \
@@ -148,7 +142,8 @@ bool load(State& s) {
         return false;
     }
     s.api.av_log_set_level(AV_LOG_ERROR);
-    // The libraries stay loaded for the life of the process (never unloaded).
+    // Only a validated API keeps its DLLs loaded for the life of the process.
+    for (auto& handle : *handles) handle.release();
     return true;
 }
 
