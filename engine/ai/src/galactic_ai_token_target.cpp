@@ -300,6 +300,27 @@ bool GalacticSimTokenResolver::Impl::resolve_target(size_t p, std::string_view k
                     return true;
                 }, out);
             break;
+        case token_key_hash("DISTANCETONEARESTFRIENDLY"):
+            if (k == "DISTANCETONEARESTFRIENDLY")
+                return cached(token_spec(TokenScope::Target, "DISTANCETONEARESTFRIENDLY"), true, ip, params, [&](double& v) {
+                    // FoC 0x65bd10 tests the candidate owner's relation to Self, including neutral planets and the target.
+                    const double radius = sim.map().max_fleet_move_distance;
+                    if (radius == 0.0 || !valid_player(ctx.self)) return false;
+                    double nearest = -1.0;
+                    for (const auto& candidate : planets) {
+                        if (!candidate.is_planet) continue;
+                        const int32_t owner = valid_player(candidate.owner) ? candidate.owner : sim.neutral_player();
+                        if (sim.is_hostile(owner, ctx.self)) continue;
+                        const float dx = candidate.position.x - ps.position.x;
+                        const float dy = candidate.position.y - ps.position.y;
+                        const float dz = candidate.position.z - ps.position.z;
+                        const double d = std::sqrt(dx * dx + dy * dy + dz * dz);
+                        if (nearest < 0.0 || d < nearest) nearest = d;
+                    }
+                    v = std::clamp(nearest / radius, 0.0, 1.0);
+                    return true;
+                }, out);
+            break;
         case token_key_hash("ISCONNECTEDTO"):
             if (k == "ISCONNECTEDTO")
                 return cached(token_spec(TokenScope::Target, "ISCONNECTEDTO"), true, ip, params, [&](double& v) {

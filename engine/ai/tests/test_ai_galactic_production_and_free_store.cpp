@@ -553,6 +553,107 @@ void test_fleet_distance_tokens() {
     std::printf("fleet distance tokens: IsConnectedTo follows MaximumFleetMovementDistance (P1 72.1, P2 120)\n");
 }
 
+void test_distance_to_nearest_friendly() {
+    EquationSet eqs;
+    eqs.add("Distance", "Variable_Target.DistanceToNearestFriendly");
+    eqs.link();
+    const auto check = [&](float radius, bool no_friendly) {
+        ParityWorld pw(false, {}, [&](gal::GalacticSetup& setup) {
+            setup.map.max_fleet_move_distance = radius;
+            auto& pos = setup.map.planets.position;
+            pos[7] = {0.0f, 0.0f, 0.0f};
+            pos[6] = {0.1f, 0.0f, 0.0f};  // closer, but hostile
+            pos[0] = {0.0f, 0.0f, 0.5f};
+            if (no_friendly) setup.forces = {{1, 7, tSB1}, {1, 7, tBarracks}};
+        });
+        GalacticSimTokenResolver resolver(*pw.sim, pw.tinfo, {});
+        resolver.refresh(1);
+        const auto query = [&](int32_t self, int32_t target) {
+            EvalContext c;
+            c.self = self;
+            c.target = target;
+            return evaluate(eqs, eqs.find("Distance"), c, resolver);
+        };
+        if (no_friendly) {
+            pw.sim->set_relation(2, 0, gal::Relation::Enemy);
+            for (const auto& planet : pw.sim->planets())
+                CHECK(planet.owner != 0);
+        }
+        const EvalResult first = query(0, 7);
+        if (radius == 0.0f) {
+            CHECK(!first.ok);
+            return;
+        }
+        CHECK(first.ok);
+        CHECK(first.value == (no_friendly ? 0.0 : std::min(1.0, 0.5 / radius)));
+        if (no_friendly) return;
+        const EvalResult own = query(0, 0);
+        CHECK(own.ok && own.value == 0.0);
+        CHECK(!query(-1, 7).ok);
+        CHECK(!query(0, -1).ok);
+        // The candidate owner's relation to us is directional. Cached values survive through 15 seconds.
+        pw.sim->set_relation(1, 0, gal::Relation::Neutral);
+        resolver.refresh(1 + 15 * kAiFps);
+        CHECK(query(0, 7).value == first.value);
+        resolver.refresh(2 + 15 * kAiFps);
+        const EvalResult changed = query(0, 7);
+        CHECK(changed.ok && changed.value == 0.0);
+    };
+    check(10.0f, false);
+    check(1.0f, false);
+    check(0.25f, false);
+    check(0.0f, false);
+    check(10.0f, true);
+}
+
+void test_explicit_base_teams() {
+    ParityWorld pw(false, {}, {}, [](gal::GalacticRules& rules) {
+        rules.types[tSB1].next_level_base = tSB2;
+        rules.constants.max_starbase_level = 2;
+        rules.constants.max_groundbase_level = 1;
+        const auto base = [&](const char* name, uint8_t behavior, int32_t level, uint32_t faction) {
+            gal::TypeInfo type;
+            type.name = name;
+            type.kind = gal::unit_kind_from_dummy(behavior);
+            type.dummy = behavior;
+            type.base_level = level;
+            type.affiliation = {faction};
+            rules.types.push_back(type);
+        };
+        base("StationB", gal::kDummyStarBase, 1, 1);
+        base("StationA2", gal::kDummyStarBase, 2, 0);
+        base("StationA0", gal::kDummyStarBase, 0, 0);
+        base("DuplicateA2", gal::kDummyStarBase, 2, 0);
+        base("StationA3", gal::kDummyStarBase, 3, 0);
+        base("StationNegative", gal::kDummyStarBase, -1, 0);
+        base("NoFaction", gal::kDummyStarBase, 1, 0);
+        rules.types.back().affiliation.clear();
+        base("GroundA", gal::kDummyGroundBase, 1, 0);
+        base("GroundB", gal::kDummyGroundBase, 1, 1);
+        base("GroundB2", gal::kDummyGroundBase, 2, 1);
+    });
+    pw.world.reset();
+    for (size_t i = 0; i < pw.tinfo.size(); ++i) {
+        const uint8_t dummy = pw.rules.types[i].dummy;
+        if (dummy == gal::kDummyGroundBase || dummy == gal::kDummyStarBase) pw.tinfo[i].dummy_base = dummy;
+    }
+    pw.tinfo[pw.rules.find_type("GroundB")].categories = {"CORVETTE"};
+    GalacticAiWorld::Impl ai(*pw.sim, *pw.store, &pw.types, &pw.files, *pw.rng, pw.defs, pw.eqs, pw.tinfo, {}, pw.cfg);
+    TaskForceDef& force = ai.library.plans.emplace_back().task_forces.emplace_back();
+    force.teams.emplace_back().names = {"StationB", "StationA0", "StationB"};
+    force.teams.emplace_back().names = {"GroundA"};
+    force.teams.emplace_back().names = {"StationB"};
+    force.teams.emplace_back().names = {"CORVETTE"};
+    force.excluded_types = {"GroundA"};
+    const std::vector<uint32_t> space = {pw.rules.find_type("StationA0"), pw.rules.find_type("StationA2"),
+                                         pw.rules.find_type("StationB")};
+    CHECK(ai.team_type_list(0, 0, 0) == space);
+    CHECK(ai.team_type_list(0, 0, 1) == std::vector<uint32_t>{pw.rules.find_type("GroundB")});
+    CHECK(ai.team_type_list(0, 0, 2) == space);
+    CHECK(ai.team_type_list(0, 0, 3) == std::vector<uint32_t>{tCorvette});
+    CHECK(ai.next_starbase_type(0) == tSB2);  // planet-specific substitution is independent of the team list
+}
+
 // #692 (Global.c [H]): AverageStarbase / AverageGroundbase, 0x666df0 through the thunks 0x667110 / 0x667100, are the mean
 // of the planet token StarbaseLevel / GroundbaseLevel over the planets whose TargetPlayerID is the root's id (0 when it
 // owns none). IsBuilding, 0x65d740, is 1 on a planet Self owns whose ground or space production queue holds an entry.
