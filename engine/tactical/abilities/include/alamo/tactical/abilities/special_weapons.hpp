@@ -34,8 +34,8 @@
 //
 // TACTICAL SUPERWEAPON (§1.2 state machine, vf6 0x42a7b0) [M names]
 //   0 idle -> find the DUMMY_TACTICAL_SUPER_WEAPON_TARGET (host) -> 2; 1 search (= 0); 2 target acquired -> 3;
-//   3 arming: approach the target [port: at Max_Speed per frame, straight line, until within
-//   TSW_Attack_Distance_From_Target; the 0x42b560 progress rule is not in the docs] -> 4 + TswReady;
+//   3 arming: add Max_Thrust up to Max_Speed and move toward the target. In range before the step
+//   (0x42b560) -> 4 + TswReady. Subsequent services brake until stopped or fired.
 //   4 ready (Fire_Tactical_Superweapon); fire (0x42a200: planet checks by the host, state 4 and a target) -> 5,
 //   countdown int(30 x TSW_Power_Up_Countdown_Seconds) -> 6 -> 7 attack animation (anim 5) + SFXEvent_Fire,
 //   countdown int(30 x TSW_Attack_Anim_Duration_Seconds) -> 9 planet destruction (TswPlanetDestroyed: the target
@@ -108,7 +108,8 @@ struct SpecialWeaponDesc {
     bool requires_base_power = false; // Requires_Base_Power (lobbing)
     int32_t target_action_index = -1; // Special_Weapon_Target_Action_Index (faction speech, presentation)
     // TSW
-    float max_speed = 0.0f;                    // Max_Speed (approach, per frame) [port]
+    float max_speed = 0.0f;                    // Max_Speed (approach, per frame)
+    float max_thrust = 0.015f;                 // Max_Thrust (speed change per frame)
     float tsw_start_distance = 0.0f;           // TSW_Start_Distance_From_Target
     float tsw_attack_distance = 0.0f;          // TSW_Attack_Distance_From_Target
     bool tsw_match_target_z = false;           // TSW_Start_Pos_Match_Targets_Z
@@ -229,7 +230,7 @@ public:
     ObjectId first_tsw() const;
     // mcx4 t13 (presentation read; MCX4_T13_RE_ANSWERS "Faction.SpeechEvent_Super_Weapon_Moving_Range_60_Seconds
     // family", 0x42b560): in state 3 (arming), the seconds until the TSW reaches its attack distance at `position`:
-    // remaining distance / Max_Speed / 30 - 2 (the port moves Max_Speed per frame); < -1e29 when not arming.
+    // remaining 3D distance / Max_Speed / 30 - 2. Below -1e29 outside the countdown window.
     float tsw_eta_seconds(ObjectId id, Vec3 position) const;
     // 0x42a200 without the planet test (`planet_ok` = battle planet in the parent store, not destroyed and its type
     // Planet_Is_Destroyable_By_TSW: the host's): state 4 and a target -> 5. True = fired.
@@ -282,6 +283,7 @@ private:
         uint8_t tsw_init = 0;  // 0 first service pending, 1 set up, 2 spent (after state 13)
         ObjectId tsw_target = kNoObject;
         Vec3 tsw_target_pos;
+        float tsw_speed = 0.0f;  // pack +0x24. State 3 accelerates, state 4 brakes.
         int32_t countdown = 0;
         int32_t debris_pick = -1;
         uint32_t debris_frame = 0;   // frame of the state-9 service (kept in the save layout; informational)

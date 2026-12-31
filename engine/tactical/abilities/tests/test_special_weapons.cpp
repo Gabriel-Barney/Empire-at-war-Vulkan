@@ -246,6 +246,7 @@ SpecialWeaponDesc death_star() {  // SpaceUnitsSupers.xml Death_Star
     SpecialWeaponDesc d;
     d.kinds = kSwTsw;
     d.max_speed = 100.0f;
+    d.max_thrust = 100.0f;  // accelerate in one step for the firing timeline
     d.tsw_start_distance = 8000.0f;
     d.tsw_attack_distance = 5800.0f;
     d.tsw_match_target_z = true;
@@ -302,11 +303,11 @@ void test_tsw_defender_path(StateHasher* out) {
     CHECK(!s.tsw_fire(4, true, 2));  // not ready
     s.tick(3, rng, w);
     CHECK_EQ(s.tsw_state(4), kTswArming);
-    // Approach (8000 - 5800) / 100 = 22 frames.
+    // sqrt(8000^2 + 1200^2) starts 2289.5 outside range. Step 23 enters it, step 24 reports it.
     uint32_t f = 4;
     for (; f < 200 && s.tsw_state(4) != kTswReady; ++f) s.tick(f, rng, w);
-    CHECK_EQ(f, 4 + 22);
-    CHECK_EQ(host.pos.x, -5800.0f);
+    CHECK_EQ(f, 4 + 24);
+    CHECK(host.pos.x > -5800.0f && host.pos.z < 1250.0f);
     CHECK_EQ(count(s.events(), SwEventKind::TswReady), 1);
     CHECK(!s.tsw_fire(4, false, f));  // planet test failed
     CHECK(s.tsw_fire(4, true, f));
@@ -725,6 +726,61 @@ void sw_script(SpecialWeaponSystem& s, uint32_t f, const SpecialWeaponWorld& w) 
     if (f == 1400) CHECK(s.restart(1, f, 2.0f));
 }
 
+// #2526: TR and FotR Dummy_Planet_Killer, starting at rest with the target at the same height.
+void test_tsw_thrust() {
+    auto d = death_star();
+    d.max_speed = 0.75f;
+    d.max_thrust = 0.02f;
+    d.tsw_z_adjust = 0.0f;
+    SpecialWeaponSystem s({d});
+    CHECK(s.add(4, 0, 1, 0));
+    TswHost host;
+    const auto w = host.world();
+    SimRng rng(10u);
+    s.tick(1, rng, w);  // placement
+    s.tick(2, rng, w);  // state 3, speed zero
+    CHECK_EQ(host.pos.x, -8000.0f);
+    CHECK(s.tsw_eta_seconds(4, host.pos) < -1.0e29f);
+    s.tick(3, rng, w);
+    CHECK_EQ(host.pos.x, -8000.0f + 0.02f);
+    // Save on the acceleration ramp. The first step after load must add a second 0.02.
+    const auto saved = bytes_of(s);
+    SpecialWeaponSystem copy;
+    ByteReader reader(saved);
+    CHECK(copy.read(reader));
+    TswHost other = host;
+    const auto wo = other.world();
+    SimRng rng2 = rng;
+    uint32_t ready = 0;
+    for (uint32_t step = 2; step <= 2992; ++step) {
+        const auto before = host.pos.x;
+        s.tick(step + 2, rng, w);
+        copy.tick(step + 2, rng2, wo);
+        CHECK(sw_digest(s, rng, host) == sw_digest(copy, rng2, other));
+        if (step == 2) CHECK_EQ(host.pos.x, before + 0.04f);
+        if (step == 38) {
+            CHECK_EQ(host.pos.x, before + 0.75f);
+            CHECK_EQ(s.tsw_eta_seconds(4, host.pos), (-host.pos.x - 5800.0f) / 0.75f / 30.0f - 1.0f - 1.0f);
+        }
+        if (step == 2952) CHECK(host.pos.x > -5800.0f && s.tsw_state(4) == kTswArming);
+        if (count(s.events(), SwEventKind::TswReady)) {
+            CHECK(!ready);
+            ready = step;
+            CHECK_EQ(host.pos.x, before + 0.75f);
+        }
+        if (step == 2954) CHECK_EQ(host.pos.x, before + 0.73f);
+        if (step == 2990) CHECK(host.pos.x > before);
+        if (step > 2990) CHECK_EQ(host.pos.x, before);
+    }
+    CHECK_EQ(ready, 2953u);
+    CHECK_EQ(s.tsw_state(4), kTswReady);
+    CHECK(s.tsw_fire(4, true, 2994));
+    for (uint32_t frame = 2995; frame < 3264; ++frame) s.tick(frame, rng, w);
+    CHECK_EQ(s.tsw_state(4), kTswPowerUp);
+    s.tick(3264, rng, w);
+    CHECK_EQ(s.tsw_state(4), kTswFire);
+}
+
 void test_special_weapon_save() {
     // ids: 1 / 5 ion cannons (owners 0 / 1), 2 / 6 capitals (owners 1 / 0), 4 the Death Star (owner 1), 9 lobbing (0).
     const std::vector<int32_t> owners = {-1, 0, 1, 1, 1, 1, 0, 0, 0, 0};
@@ -795,10 +851,10 @@ void test_special_weapon_save() {
     bad.push_back(0);
     CHECK(rejected(bad));
     bad = saved;
-    bad[0] = 0;
+    bad[0] = 2;  // the previous layout has no TSW speed or thrust
     CHECK(rejected(bad));
-    // version, descriptor count, 3 descriptors (63 bytes), pack count; packs (93 bytes) ascending id: 1, 4, 5, 9.
-    const size_t packs = 4 + 4 + 3 * 63 + 4;
+    // version, descriptor count, 3 descriptors (67 bytes), pack count; packs (97 bytes) ascending id: 1, 4, 5, 9.
+    const size_t packs = 4 + 4 + 3 * 67 + 4;
     bad = saved;
     bad[packs + 4] = 3;  // the first pack's descriptor index: past the table
     CHECK(rejected(bad));
@@ -806,12 +862,12 @@ void test_special_weapon_save() {
     for (size_t k = 0; k < 4; ++k) bad[packs + 22 + k] = 0;  // #487: the first pack's counter 0 (it starts at 1)
     CHECK(rejected(bad));
     bad = saved;
-    bad[packs + 93 + 59] = 11;  // the Death Star pack's TSW state: there is no state 11
+    bad[packs + 97 + 59] = 11;  // the Death Star pack's TSW state: there is no state 11
     CHECK(rejected(bad));
-    bad[packs + 93 + 59] = 14;  // past kTswRelease
+    bad[packs + 97 + 59] = 14;  // past kTswRelease
     CHECK(rejected(bad));
     bad = saved;
-    bad[packs + 93] = 0x7F;  // the second pack's id (127 > 5): ids out of order
+    bad[packs + 97] = 0x7F;  // the second pack's id (127 > 5): ids out of order
     CHECK(rejected(bad));
     CHECK(bytes_of(c) == before);
     ByteReader ok(saved);
@@ -867,6 +923,7 @@ ALAMO_TEST_MAIN("alamo_tactical_special_weapons_tests") {
     test_launch_projectile();
     test_weapon_special_fog_gate();
     test_opportunity_fog_scan();
+    test_tsw_thrust();
     test_special_weapon_save();  // N1 stage 2
     if (g_fail) {
         std::printf("alamo_tactical_special_weapons_tests: %d failure(s)\n", g_fail);

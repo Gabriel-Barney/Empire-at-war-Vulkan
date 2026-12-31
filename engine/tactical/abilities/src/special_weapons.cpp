@@ -233,11 +233,11 @@ float SpecialWeaponSystem::tsw_eta_seconds(ObjectId id, Vec3 position) const {
     const Pack* p = pack(id);
     if (!p || p->tsw != kTswArming || p->desc >= descs_.size()) return -1.0e30f;
     const SpecialWeaponDesc& d = descs_[p->desc];
-    Vec3 dv = position - p->tsw_target_pos;
-    dv.z = 0.0f;
-    const float remaining = std::max(0.0f, length(dv) - d.tsw_attack_distance);
-    if (!(d.max_speed > 0.0f)) return -2.0f;
-    return remaining / d.max_speed / 30.0f - 2.0f;
+    // 0x42b735: speech checks start on the step reaching top speed. Prime the previous
+    // sample for that step so a crossing on the first full-speed frame is heard.
+    if (!(d.max_speed > 0.0f) || p->tsw_speed + d.max_thrust < d.max_speed) return -1.0e30f;
+    const float remaining = std::max(0.0f, length(position - p->tsw_target_pos) - d.tsw_attack_distance);
+    return remaining / d.max_speed / 30.0f - 1.0f - 1.0f;
 }
 
 void SpecialWeaponSystem::set_tsw_state(Pack& p, int32_t s, uint32_t frame) {
@@ -306,22 +306,29 @@ void SpecialWeaponSystem::tsw_service(Pack& p, const SpecialWeaponDesc& d, uint3
             if (find_target()) set_tsw_state(p, kTswAcquired, frame);
             break;
         case kTswAcquired: set_tsw_state(p, kTswArming, frame); break;
-        case kTswArming: {
-            // [port] approach at Max_Speed per frame along the line to the target until within the attack distance.
+        case kTswArming:
+        case kTswReady: {
+            // FoC 0x42ab4a / 0x42abf4 set opposite signs for the two states. 0x42b560 tests
+            // the pre-step 3D distance after moving, so ready is not a snap to the ring.
+            const bool arming = p.tsw == kTswArming;
             const Vec3 cur = w.position ? w.position(p.id) : Vec3{};
-            Vec3 dv = cur - p.tsw_target_pos;
-            dv.z = 0.0f;
-            const float dist = length(dv);
-            if (!(d.max_speed > 0.0f) || dist - d.max_speed <= d.tsw_attack_distance) {
-                place_at(d.tsw_attack_distance);
+            const Vec3 to_target = p.tsw_target_pos - cur;
+            const float dist = length(to_target);
+            const float thrust = arming ? d.max_thrust : -d.max_thrust;
+            p.tsw_speed = std::clamp(p.tsw_speed + thrust, 0.0f, std::max(0.0f, d.max_speed));
+            if (p.tsw_speed > 0.0f && dist > 0.0f && w.place) {
+                const Vec3 dir = to_target * (1.0f / dist);
+                Vec3 facing{dir.x, dir.y, 0.0f};
+                const float planar = length(facing);
+                if (planar > 0.0f) facing = facing * (1.0f / planar);
+                w.place(p.id, cur + dir * p.tsw_speed, facing);
+            }
+            if (arming && dist <= d.tsw_attack_distance) {
                 set_tsw_state(p, kTswReady, frame);
                 event(SwEventKind::TswReady, p, frame, 0, p.tsw_target);
-            } else {
-                place_at(dist - d.max_speed);
             }
             break;
         }
-        case kTswReady: break;  // waits for tsw_fire
         case kTswPowerUp:
             if ((p.countdown = dec_wrap(p.countdown)) <= 0) set_tsw_state(p, kTswFire, frame);
             break;
@@ -448,6 +455,7 @@ void SpecialWeaponSystem::hash(StateHasher& h) const {
         h.f32(p.tsw_target_pos.x);
         h.f32(p.tsw_target_pos.y);
         h.f32(p.tsw_target_pos.z);
+        if (p.tsw >= 0) h.f32(p.tsw_speed);
         h.i32(p.countdown);
         h.i32(p.debris_pick);
         h.u32(p.debris_frame);

@@ -55,7 +55,7 @@ namespace {
 // slide's end); 10: #475 the bribed flag; 11: #910 the spawn request's cancelled flag (a LURE switched off before the host
 // bound its effect). Only the current version is read (cu6).
 constexpr uint32_t kAbilitySaveVersion = 11;
-constexpr uint32_t kSpecialWeaponSaveVersion = 2;  // 2: #487 the pack's duplicate counter and pulse gap
+constexpr uint32_t kSpecialWeaponSaveVersion = 3;  // 3: #2526 Max_Thrust and TSW speed
 constexpr uint32_t kSpaceFieldSaveVersion = 1;
 
 void put_ids(ByteWriter& w, const std::vector<ObjectId>& v) {
@@ -472,7 +472,7 @@ void SpecialWeaponSystem::write(ByteWriter& w) const {
         w.u64(d.valid_targets).boolean(d.requires_base_power).i32(d.target_action_index).f32(d.max_speed);
         w.f32(d.tsw_start_distance).f32(d.tsw_attack_distance).boolean(d.tsw_match_target_z).f32(d.tsw_z_adjust);
         w.f32(d.tsw_power_up_seconds).f32(d.tsw_attack_anim_seconds).i32(d.tsw_debris_delay_frames);
-        w.i32(d.tsw_post_destruction_frames);
+        w.i32(d.tsw_post_destruction_frames).f32(d.max_thrust);
     }
     w.u32(static_cast<uint32_t>(packs_.size()));
     for (const Pack& p : packs_) {
@@ -482,6 +482,7 @@ void SpecialWeaponSystem::write(ByteWriter& w) const {
         put_vec3(w, p.shot_point);
         w.u8(p.at_point).i32(p.tsw).u8(p.tsw_init).i32(p.tsw_target);
         put_vec3(w, p.tsw_target_pos);
+        w.f32(p.tsw_speed);
         w.i32(p.countdown).i32(p.debris_pick).u32(p.debris_frame).u8(p.debris_pending);
     }
     w.u32(static_cast<uint32_t>(shots_.size()));
@@ -500,7 +501,7 @@ void SpecialWeaponSystem::write(ByteWriter& w) const {
 bool SpecialWeaponSystem::read(ByteReader& r) {
     if (r.u32() != kSpecialWeaponSaveVersion || !r.ok()) return false;
     uint32_t n = 0;
-    if (!r.count(n, 63)) return false;
+    if (!r.count(n, 67)) return false;
     std::vector<SpecialWeaponDesc> descs(n);
     for (SpecialWeaponDesc& d : descs) {
         d.kinds = r.u8();
@@ -520,10 +521,11 @@ bool SpecialWeaponSystem::read(ByteReader& r) {
         d.tsw_attack_anim_seconds = r.f32();
         d.tsw_debris_delay_frames = r.i32();
         d.tsw_post_destruction_frames = r.i32();
+        d.max_thrust = r.f32();
         if (!r.ok()) return false;
     }
     const auto nd = static_cast<uint32_t>(descs.size());
-    if (!r.count(n, 93)) return false;
+    if (!r.count(n, 97)) return false;
     std::vector<Pack> packs(n);
     bool first = true;
     ObjectId prev = 0;
@@ -547,6 +549,7 @@ bool SpecialWeaponSystem::read(ByteReader& r) {
         p.tsw_init = r.u8();
         p.tsw_target = r.i32();
         p.tsw_target_pos = get_vec3<Vec3>(r);
+        p.tsw_speed = r.f32();
         p.countdown = r.i32();
         p.debris_pick = r.i32();
         p.debris_frame = r.u32();
