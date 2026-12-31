@@ -2,6 +2,8 @@
 // range (legacy docs/re/BKR1_RE_ANSWERS.md Q2 / Q8 [H], FIGHTER_FLYING §4.10 A / §4.11 B / E [H]).
 #include <optional>
 
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/movement/formation_stack.hpp"
 #include "tactical_battle_internal.hpp"
 

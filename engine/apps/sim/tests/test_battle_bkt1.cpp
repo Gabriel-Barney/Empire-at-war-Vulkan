@@ -26,6 +26,7 @@
 
 #include <cstring>
 #include <functional>
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/test/runner.hpp"
 
 namespace {

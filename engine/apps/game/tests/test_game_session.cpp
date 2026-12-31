@@ -52,6 +52,8 @@
 #include "alamo/game/game_controls.hpp"
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/game/setup_drag.hpp"
+#include "alamo/sim/battle_tables.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/fog/fog_grid.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
 #include "alamo/game/hud_actions.hpp"

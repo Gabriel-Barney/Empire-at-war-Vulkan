@@ -37,6 +37,7 @@
 #include "alamo/sim/campaign_missions.hpp"
 #include "alamo/sim/story_session.hpp"
 #include "alamo/sim/tactical_battle.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;

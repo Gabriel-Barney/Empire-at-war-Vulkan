@@ -1,4 +1,5 @@
 // Force_Telekinesis_Ability (TACTICAL_GAPS §2.3.4).
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "class_tools.hpp"
 #include "grip.hpp"
 

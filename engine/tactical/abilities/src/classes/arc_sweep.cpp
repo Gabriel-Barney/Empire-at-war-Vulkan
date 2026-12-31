@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "class_tools.hpp"
 
 namespace alamo::tactical::abilities {

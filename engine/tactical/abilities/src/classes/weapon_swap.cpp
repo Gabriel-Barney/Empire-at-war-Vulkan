@@ -1,6 +1,7 @@
 // Permanent_Weapon_Swap_Ability (TACTICAL_GAPS §2.3): obj +0x324 := Weapon_Index [port: team -> members].
 #include "weapon_swap.hpp"
 
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "../class_parse.hpp"
 #include "../class_rules.hpp"
 

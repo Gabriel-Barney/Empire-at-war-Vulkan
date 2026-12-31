@@ -11,6 +11,8 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/game_modes.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 

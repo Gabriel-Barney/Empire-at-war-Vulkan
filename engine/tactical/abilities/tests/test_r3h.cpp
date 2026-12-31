@@ -1,6 +1,7 @@
 // r3h (legacy docs/re/ABILITIES_HARDPOINTS.md §4.14 / §4.15): the clips the ability system hands its host (AbilityAnimPlay) per
 // frame, and the Berserker damage passes of the §4.13 probe case under the retail restart rule (update 0x712fd0).
 // Hand-computed frames on the OI sandbox (test_abilities_common.hpp).
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "test_abilities_common.hpp"
 
 namespace bo3split {

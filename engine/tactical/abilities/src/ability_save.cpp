@@ -33,9 +33,11 @@
 
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/type_remap.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/tactical/abilities/space_fields.hpp"
 #include "alamo/tactical/abilities/special_weapons.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/save_io.hpp"
 
 namespace alamo::tactical::abilities {

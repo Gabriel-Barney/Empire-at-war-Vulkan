@@ -186,6 +186,17 @@ def merge(pr: dict, *, gh=gh, view=view) -> str:
     return (after["mergeCommit"] or {}).get("oid", "an unreported commit")
 
 
+def record(pr: dict, sha: str, path: str) -> None:
+    """Notes a merge made through this command, so merges that skipped it can be counted. The pull request has merged by
+    now, so a record that cannot be written must not stop the sync."""
+    entry = {"at": datetime.now().astimezone().isoformat(timespec="seconds"), "pr": pr["number"], "sha": sha}
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
+    except OSError as e:
+        print(f"the merge was not recorded: {e}", flush=True)
+
+
 def main_checkout(git=git) -> str | None:
     path = None
     for line in git("worktree", "list", "--porcelain").splitlines():
@@ -230,12 +241,12 @@ def land(a: argparse.Namespace) -> None:
     os.makedirs(turns, exist_ok=True)
     turn = test_slots.acquire(f"dev.cmd land {pr['number']}", turns, 1, what="its turn to land", source="")
     try:
-        merge_and_sync(a, pr, run)
+        merge_and_sync(a, pr, run, os.path.join(turns, "landed.jsonl"))
     finally:
         turn.release()
 
 
-def merge_and_sync(a: argparse.Namespace, pr: dict, run: dict) -> None:
+def merge_and_sync(a: argparse.Namespace, pr: dict, run: dict, landed_log: str) -> None:
     if not a.fix_main and (failed := main_failure()):
         raise LandError(f"main's last landing run did not pass: {failed}. Rerun it if the runner was at fault, or land "
                         "the repair with --fix-main")
@@ -245,6 +256,7 @@ def merge_and_sync(a: argparse.Namespace, pr: dict, run: dict) -> None:
         raise LandError(f"main also changed {', '.join(files)} after this pull request's landing run. {UPDATE}")
     sha = merge(pr)
     print(f"merged as {sha}", flush=True)
+    record(pr, sha, landed_log)
     if landed:
         print(f"main moved by {len(landed)} commit(s) since that run, so main checks this tree in full. Confirm it "
               f"before the task ends: gh run list --workflow landing.yml --event push --commit {sha}", flush=True)
@@ -378,6 +390,18 @@ class _Tests(unittest.TestCase):
             merge(_pr(), gh=lambda *a: "", view=lambda n: _pr())
         with self.assertRaisesRegex(LandError, "result is unknown"):
             merge(_pr(), gh=lambda *a: "", view=lost)
+
+    def test_record(self):
+        import tempfile
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            path = os.path.join(folder, "landed.jsonl")
+            record(_pr(), "d" * 40, path)
+            record(_pr(number=8), "e" * 40, path)
+            entries = [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([(e["pr"], e["sha"]) for e in entries], [(7, "d" * 40), (8, "e" * 40)])
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                record(_pr(), "d" * 40, folder)
+            self.assertIn("not recorded", out.getvalue())
 
     def test_sync_output_is_shown(self):
         script = ("import sys; sys.path.insert(0, sys.argv[1]); import land; "

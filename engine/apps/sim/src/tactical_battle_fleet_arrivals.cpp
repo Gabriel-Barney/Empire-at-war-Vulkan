@@ -1,3 +1,4 @@
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "tactical_battle_host_internal.hpp"
 
 namespace alamo::sim {

@@ -8,11 +8,11 @@
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/battle_records.hpp"
-#include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
+#include "alamo/tactical/abilities/special_weapons.hpp"
 #include "alamo/data/values.hpp"
 #include "alamo/galactic/conflicts.hpp"
-#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/combat/combat_events.hpp"
 
 namespace alamo::game {
 namespace tcb = tactical::combat;
@@ -462,7 +462,7 @@ void BattleAudioCapture::base_shields(const Tick& tick) {
     // Base shields (MCX4_T13_RE_ANSWERS "Faction.SFXEvent_HUD_Base_Shield_Online family"; TRU1_A_RE_ANSWERS Set_State
     // 0x56b540 step 2): a generator's Set_State that changed its on / off state plays the local faction's line, 2D. The
     // previous state is the capture's (the first report is the 0 -> 1 / 0 -> 2 evaluation: silent).
-    for (const tcb::CombatSystem::BaseShieldSetState& e : rv.base_shield_set_states()) {
+    for (const tcb::BaseShieldSetState& e : rv.base_shield_set_states()) {
         const auto [prev, first] = seen_.base_shield_on.try_emplace(e.id, e.on);
         const bool changed = first || prev->second != e.on;
         prev->second = e.on;

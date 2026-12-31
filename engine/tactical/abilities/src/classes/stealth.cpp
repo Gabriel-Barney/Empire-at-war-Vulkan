@@ -1,7 +1,9 @@
 #include "stealth.hpp"
 
 #include "../class_rules.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/tactical/abilities/x86_int.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::tactical::abilities {
 namespace {

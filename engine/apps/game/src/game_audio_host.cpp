@@ -14,7 +14,6 @@
 #include "alamo/objects/type_fields.hpp"  // c_atof
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/battle_records.hpp"
-#include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/tactical/hangar/contents.hpp"
 #ifdef ALAMO_GAME_HAVE_AUDIO
 #include "alamo/audio/audio_db.hpp"

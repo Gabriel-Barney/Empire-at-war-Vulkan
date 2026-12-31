@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "class_rules.hpp"
 #include "classes/aimed_shot.hpp"
 #include "classes/blast.hpp"

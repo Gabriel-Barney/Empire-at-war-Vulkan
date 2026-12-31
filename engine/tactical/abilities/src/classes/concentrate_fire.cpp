@@ -1,4 +1,6 @@
 // Concentrate_Fire_Attack_Ability (3.5): every armed unit of the player near the user attacks the target, which is slowed.
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "../class_rules.hpp"
 #include "class_tools.hpp"
 #include "slowing_beam.hpp"

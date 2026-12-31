@@ -4,6 +4,7 @@
 
 #include "alamo/data/values.hpp"
 #include "alamo/data/xml_values.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
 
 namespace alamo::tactical::abilities {
 

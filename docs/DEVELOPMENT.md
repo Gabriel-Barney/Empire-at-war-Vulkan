@@ -404,6 +404,8 @@ let every PR's CI run at the same time.
 - **Push each PR when it is finished.** Its CI runs beside the others.
 - **Land in any order** with `dev.cmd land`. Several can wait for CI at once; they merge and sync one at a time, without
   waiting for `main`'s run. Use `--no-build` for all but the last, since a rebuild holds the next one's turn.
+  Each merge adds a line to `%ProgramData%\alamo-dev\test-slots\landing\landed.jsonl`, so a merged PR without a line
+  there skipped the command.
 - **Group small related work.** One PR with several small related tickets needs one engine run. Put a docs change in
   the code PR it belongs to. Keep risky or unrelated changes in their own PRs.
 - **When a branch must be updated**, merge `origin/main` into it; never rebase or force-push a pushed branch. Update only

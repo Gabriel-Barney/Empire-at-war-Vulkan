@@ -3,6 +3,8 @@
 // systems; tests that drive them (activate an ability, reveal the fog, crush a unit) or call the test hooks go through
 // this friend instead. Tests only: engine code never includes this header.
 #include "alamo/sim/tactical_battle.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 

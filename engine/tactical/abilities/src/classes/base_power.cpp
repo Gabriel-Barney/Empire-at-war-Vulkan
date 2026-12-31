@@ -1,4 +1,5 @@
 // Base_Power_Ability (TACTICAL_GAPS §7.3): base power for every player allied to the source, keyed by it.
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "aura.hpp"
 
 namespace alamo::tactical::abilities {

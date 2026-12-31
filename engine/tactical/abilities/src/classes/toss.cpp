@@ -1,5 +1,7 @@
 #include "toss.hpp"
 
+#include "alamo/tactical/combat/combat_system.hpp"
+
 namespace alamo::tactical::abilities {
 
 TossFields toss_fields(const ClassParse& p) {

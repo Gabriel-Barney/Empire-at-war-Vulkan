@@ -4,6 +4,7 @@
 // Apply_To_All_Allies every player allied with it.
 #include "battlefield_modifier.hpp"
 
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "../class_parse.hpp"
 #include "aura.hpp"
 

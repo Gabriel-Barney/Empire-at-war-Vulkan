@@ -12,6 +12,7 @@
 #include "tactical_battle_test_access.hpp"  // ref3 t06
 #include "alamo/jobs/crc_recorder.hpp"  // #115: check_worker_counts
 #include "alamo/tactical/abilities/ability_types.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/combat/rocket.hpp"  // #357: the wreck's spline (SplineClass)
 #include "alamo/test/runner.hpp"
 

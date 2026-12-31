@@ -17,6 +17,8 @@
 #include "alamo/render/reinforce_mask.hpp"
 #include "alamo/render/sim_snapshot.hpp"
 #include "alamo/render/snapshot_exchange.hpp"
+#include "alamo/tactical/abilities/special_ability.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/fog/fog_of_war.hpp"
 #include "alamo/tactical/tree_set.hpp"
 #include "alamo/test/memory_files.hpp"

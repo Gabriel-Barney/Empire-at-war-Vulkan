@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <vector>
 
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "class_tools.hpp"
 #include "creations.hpp"
 

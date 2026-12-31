@@ -1,6 +1,7 @@
 // Energy_Weapon_Attack_Ability (3.6): a beam that damages the target every frame.
 #include "energy_weapon.hpp"
 
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "../class_parse.hpp"
 #include "../class_rules.hpp"
 #include "class_tools.hpp"

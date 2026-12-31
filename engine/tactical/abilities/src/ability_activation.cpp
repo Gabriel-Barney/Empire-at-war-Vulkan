@@ -4,6 +4,8 @@
 #include <algorithm>
 
 #include "alamo/core/dmath.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "classes/sensor_jamming.hpp"
 #include "classes/stealth.hpp"
 

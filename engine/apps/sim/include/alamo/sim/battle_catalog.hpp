@@ -30,7 +30,6 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/parallel.hpp"
 #include "alamo/galactic/bounty.hpp"
-#include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/tactical/combat/combat_data.hpp"
 #include "alamo/tactical/fog/fog_of_war.hpp"  // fog of war constants (owner: fog agent)
 #include "alamo/tactical/movement/constants.hpp"  // mcx4 t11
@@ -44,39 +43,21 @@ class GameObjectTypes;
 namespace alamo::tactical::movement {
 struct AvoidModel;
 }
+namespace alamo::tactical::abilities {
+struct AbilityConfig;
+struct AbilityObjectDesc;
+}
 
 namespace alamo::sim {
 
 class TypeCrcIndex;
 
-// Per-battle tables (S10-int). Index spaces: units / abilities.objects = the build order of the unit types,
-// projectiles / hardpoints = CombatData's.
-struct BattleTables {
-    tactical::combat::CombatData combat;
-    tactical::abilities::AbilityData abilities;  // objects[i] describes the same type as combat.units[i]
-    struct UnitVisuals {
-        std::vector<int32_t> hit, shield_hit;  // Damage_Hit_Particles / Shield_Hit_Particles (TypeIndex, -1 unknown)
-        std::vector<int32_t> death_explosions; // Death_Explosions
-        std::string smoke;                     // Damaged_Smoke_Asset_Name (render attachment, not an object)
-        int32_t particle_lifetime = 0;         // not used for units
-    };
-    std::vector<UnitVisuals> units;
-    struct ProjectileVisuals {
-        int32_t detonation = -1, armor_reduced = -1, absorbed = -1, lifetime = -1;  // Projectile_*_Particle types
-        int32_t ground = -1;  // Projectile_Ground_Detonation_Particle (land ground / water hits)
-        float flinch_intensity = 1.0f;  // #362: Induced_Flinch_Intensity (+0x20e4), a direct hit's flinch weight
-    };
-    std::vector<ProjectileVisuals> projectiles;
-    struct HardpointEffects {
-        std::array<std::string, 2> fire_bones;
-        std::string fire_sfx;
-    };
-    std::vector<HardpointEffects> hardpoint_effects;  // same indices as combat.hardpoints
-    std::vector<std::string> diagnostics;                // ability XML parse notes
-    // mcx4 tac2 (MCX4_T10_RE_ANSWERS §15 [H]): per abilities.specials entry, Battlefield_Modifier
-    // Disable_Reinforcement_Vulnerability (+0x194, default false): while applied, the covered players' transport unload steps
-    // skip Elevated_Vulnerability (TacticalBattle::reinforcement_vulnerability_disabled).
-    std::vector<uint8_t> special_disable_reinforcement_vulnerability;
+struct BattleTables;  // battle_tables.hpp
+
+struct ProjectileVisuals {
+    int32_t detonation = -1, armor_reduced = -1, absorbed = -1, lifetime = -1;  // Projectile_*_Particle types
+    int32_t ground = -1;  // Projectile_Ground_Detonation_Particle (land ground / water hits)
+    float flinch_intensity = 1.0f;  // #362: Induced_Flinch_Intensity (+0x20e4), a direct hit's flinch weight
 };
 
 class BattleCatalog {
@@ -279,7 +260,7 @@ public:
     // projectiles, land strikes). `full`: the battle tables' fields (S9 category, rockets, detonation effects); false is
     // the plain build() view. Default desc for an out-of-range type.
     tactical::combat::ProjectileDesc projectile_desc(uint32_t t, bool full = true) const;
-    BattleTables::ProjectileVisuals projectile_visuals(uint32_t t) const;
+    ProjectileVisuals projectile_visuals(uint32_t t) const;
 
 private:
     using Tags = std::vector<std::pair<std::string, std::string>>;  // (upper-cased tag, trimmed text)

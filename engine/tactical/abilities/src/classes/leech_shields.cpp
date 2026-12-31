@@ -1,6 +1,7 @@
 // Leech_Shields_Ability (REMAINING_GAPS §5.6): drains the target's shield; the user deals more damage meanwhile.
 #include "leech_shields.hpp"
 
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "../class_parse.hpp"
 #include "../class_rules.hpp"
 #include "class_tools.hpp"

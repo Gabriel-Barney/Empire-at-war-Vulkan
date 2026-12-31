@@ -5,6 +5,7 @@
 #include "alamo/ai/tactical/tactical_ai.hpp"
 #include "alamo/lua/object_bridge.hpp"
 #include "battle_test_fixture.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/test/runner.hpp"
 
 namespace {

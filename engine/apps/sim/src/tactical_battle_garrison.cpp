@@ -36,6 +36,8 @@
 #include <charconv>
 #include "alamo/anim/anim_types.hpp"
 #include "alamo/sim/sim_anim.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 

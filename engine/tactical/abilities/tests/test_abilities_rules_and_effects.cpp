@@ -1,5 +1,7 @@
 #include "test_abilities_common.hpp"
 #include "alamo/core/run_coverage.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/test/fake_world.hpp"
 
 #include <tuple>

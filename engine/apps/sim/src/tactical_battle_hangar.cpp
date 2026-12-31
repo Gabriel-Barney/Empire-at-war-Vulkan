@@ -39,6 +39,10 @@
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "tactical_battle_common.hpp"
+#include "alamo/sim/battle_tables.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/hangar/hangar_system.hpp"
 #include "alamo/tactical/movement/special_locomotors.hpp"
 #include "alamo/tactical/movement/unit_params.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"  // counter-based streams

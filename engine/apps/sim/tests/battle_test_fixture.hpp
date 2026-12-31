@@ -35,6 +35,7 @@
 #include "alamo/objects/object_types.hpp"
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/sim/battle_read_view.hpp"
+#include "alamo/sim/battle_tables.hpp"
 #include "alamo/sim/campaign_battles.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"  // SPRINT
 #include "alamo/ai/ai_definitions.hpp"        // OI host: BattleAi order test
@@ -43,6 +44,7 @@
 #include "alamo/lua/object_bridge.hpp"
 #include "alamo/sim/map_spawn.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/movement/ted_grid.hpp"  // SPACE_OBSTACLE footprints
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/tactical/garrison/garrison_types.hpp"  // S4

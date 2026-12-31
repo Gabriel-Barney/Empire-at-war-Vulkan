@@ -1,6 +1,7 @@
 // Stun_Ability (TACTICAL_GAPS §2.3.7): the wave stuns its victims.
 #include "stun_wave.hpp"
 
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "class_tools.hpp"
 
 namespace alamo::tactical::abilities {

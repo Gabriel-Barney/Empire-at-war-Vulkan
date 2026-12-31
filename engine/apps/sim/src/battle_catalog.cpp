@@ -23,6 +23,8 @@
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/type_fields.hpp"
+#include "alamo/sim/battle_tables.hpp"
+#include "alamo/tactical/abilities/ability_config.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/tactical/movement/space_avoid.hpp"
 #include "alamo/tactical/movement/unit_params.hpp"
@@ -293,9 +295,9 @@ int32_t BattleCatalog::projectile(uint32_t t, BuildState& s) const {
 
 int32_t BattleCatalog::extend_projectile(BattleBuild& b, uint32_t t) const { return projectile(t, b.state); }
 
-BattleTables::ProjectileVisuals BattleCatalog::projectile_visuals(uint32_t t) const {
+ProjectileVisuals BattleCatalog::projectile_visuals(uint32_t t) const {
     const objects::GameObjectTypes& ty = *types_;
-    BattleTables::ProjectileVisuals v;
+    ProjectileVisuals v;
     if (t >= ty.size()) return v;
     v.detonation = type_or_none(ty.get(t, objects::tags::Projectile_Object_Detonation_Particle));
     v.armor_reduced = type_or_none(ty.get(t, objects::tags::Projectile_Object_Armor_Reduced_Detonation_Particle));
@@ -780,7 +782,7 @@ tc::UnitDesc BattleCatalog::unit_desc(uint32_t t, BuildState& s) const {
 void BattleCatalog::s9_unit_fields(uint32_t t, tc::UnitDesc& u, BuildState& s) const {
     // S10-int: S9 unit fields (ABILITIES_HARDPOINTS 1.3, 4.3, 4.7-4.10) + the visual object lists (R4).
     const objects::GameObjectTypes& ty = *types_;
-    BattleTables::UnitVisuals vis;
+    UnitVisuals vis;
     for (std::string_view n : ty.get(t, objects::tags::Damage_Hit_Particles)) vis.hit.push_back(type_or_none(n));
     for (std::string_view n : ty.get(t, objects::tags::Shield_Hit_Particles)) vis.shield_hit.push_back(type_or_none(n));
     for (std::string_view n : ty.get(t, objects::tags::Death_Explosions)) vis.death_explosions.push_back(type_or_none(n));
