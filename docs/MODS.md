@@ -814,6 +814,19 @@ reader, ranked; they are never errors or warnings and never part of a grade.
 `--name`, the setup's corpus name or the first mounted mod's. A family whose input is missing has `measured: false`,
 never an empty list that reads as "nothing found". `--report FILE` audits an existing load report.
 
+**Correlated leads.** The top of `audit.md` and `correlated_leads` in `audit.json` show subjects shared by
+at least two sources. Names and paths are case-insensitive. Sources include ranked findings, runtime telemetry when available, honour gaps,
+unconsumed bindings, missing rewards, partial events and missing AI tokens. The strongest finding per source
+contributes its weight. Live counts add one point per doubling, starting with the first hit. For a tag the
+count uses creations of its census example types as a proxy. Check file matches manually when a file defines several types.
+
+**Compare audits.** Add `--diff previous/audit.json` to an audit, or `--diff previous/corpus.json` to `--all`.
+For saved reports use `run_audit.py --report current/corpus.json --diff previous/corpus.json --out build/delta`
+(the same works for two audit files). `diff.json` (`alamo.mod_audit_diff` version 1) and `diff.md` list new and
+resolved family/kind/subject signatures, changes in reached and total counts per kind, measured sweep shifts
+including passing values, and newly stale ledger entries. Only paired successful setups and common measurements
+are compared. Old corpus files carry signatures only. The Markdown view shows up to 40 entries per section.
+
 | Family | Source | Finding |
 |---|---|---|
 | `quirk_comments` | The load report's `audit.quirk_comments` (`mod_check_quirks.cpp`) | A comment in the mod's own XML or Lua (loose, or in a MEG the mod mounts; only the copy the game reads) that describes engine behaviour the mod relies on |

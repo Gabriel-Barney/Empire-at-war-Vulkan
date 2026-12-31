@@ -16,6 +16,7 @@
       every installed setup (alamo_mod_check --list-mods, as the corpus runner finds them), each audited as --setup
       into build/modaudit/<name>/, then build/modaudit/corpus.md and corpus.json: per root-cause signature the setups
       that have it, leads several mods share first; a setup whose audit fails is listed with the reason
+  --diff FILE compares the new audit or corpus against a saved baseline, writing diff.json and diff.md
   python -I tools/modaudit/run_audit.py --selftest [--mod-check EXE --fixture DIR --out DIR]
       the ranking on a canned report; with the exe, also the synthetic mod fixture end to end
 
@@ -40,6 +41,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
+import comparison  # noqa: E402
 import run_coverage  # noqa: E402
 import sweep  # noqa: E402
 from sweep import norm_text  # noqa: E402
@@ -512,6 +514,8 @@ def build_audit(report: dict, name: str, ctx: Context | None = None, setup: str 
             "finding_count": sum(len(f["findings"]) for f in families),
             "subject_count": sum(f["subject_count"] for f in families),
             "settled_count": sum(len(f["settled"]) for f in families),
+            "correlated_leads": comparison.leads(report, families, ctx.coverage.docs),
+            "measurements": comparison.measurements(ctx.sweeps.docs),
             "stale_verdicts": stale,
             "stale_inputs": stale_inputs(report, ctx),
             "check_errors": (report.get("audit") or {}).get("check_errors", []),
@@ -521,7 +525,12 @@ def build_audit(report: dict, name: str, ctx: Context | None = None, setup: str 
 def markdown(audit: dict) -> str:
     lines = [f'# Mod audit: {audit["name"]}', "",
              "Leads where the port may differ from retail in meaning. They change no grade (docs/MODS.md \"Audit\").", "",
-             "| Family | Findings | Summary |", "|---|---|---|"]
+             "## Correlated leads", ""]
+    for lead in audit["correlated_leads"][:MD_FINDINGS]:
+        lines.append(f'- `{lead["subject"]}` — {", ".join(lead["signals"])} ({lead["hits"]} live hits)')
+    if not audit["correlated_leads"]:
+        lines.append("No overlapping signals.")
+    lines += ["", "| Family | Findings | Summary |", "|---|---|---|"]
     for f in audit["families"]:
         n = len(f["findings"])
         shown = (f"{n} ({f['subject_count']} before grouping)" if f["subject_count"] != n else str(n)) if f["measured"] else "not measured"
@@ -649,7 +658,7 @@ def corpus_summary(results: list[dict]) -> dict:
             setups.append(dict(entry, why=r["why"]))
             continue
         setups.append(dict(entry, finding_count=audit["finding_count"], settled_count=audit["settled_count"],
-                           stale=len(audit["stale_verdicts"])))
+                           stale=len(audit["stale_verdicts"]), **comparison.metrics(audit)))
         for f in audit["families"]:
             for x in f["findings"]:
                 key = (f["family"], x["kind"], norm_text(finding_subject(f["family"], x)))
@@ -691,7 +700,7 @@ def corpus_markdown(doc: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def run_all(exe: str, game: str, corpus_root: str, root: str) -> int:
+def run_all(exe: str, game: str, corpus_root: str, root: str, previous: dict | None = None) -> int:
     os.makedirs(root, exist_ok=True)
     try:  # a malformed ledger or no mod list stops the run: every setup would fail the same way
         settled = load_settled(SETTLED)
@@ -707,6 +716,8 @@ def run_all(exe: str, game: str, corpus_root: str, root: str) -> int:
         except Exception as e:  # noqa: BLE001 - one setup's failure (an odd report included) is listed; the rest go on
             results.append(dict(setup, why=f"{type(e).__name__}: {e}"))
     doc = corpus_summary(results)
+    if previous:
+        comparison.write_diff(previous, doc, root, finding_subject)
     with open(os.path.join(root, "corpus.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(doc, f, indent=2, ensure_ascii=False)
         f.write("\n")
@@ -766,6 +777,7 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
     selftest_story_groups()
     selftest_settled()
     selftest_corpus()
+    selftest_comparison()
     unmeasured = build_audit({"audit": {"ran": False}}, "base", no_tables)["families"]
     assert not any(f["measured"] for f in unmeasured) and "not measured" in markdown(build_audit({}, "base", no_tables))
     assert "lists no tags" in family_of(audit, "reader_sites")["summary"] and not family_of(audit, "reader_sites")["measured"]
@@ -964,6 +976,56 @@ def selftest_settled() -> None:
     assert load_settled(SETTLED), "the checked-in ledger has entries"
 
 
+def selftest_comparison() -> None:
+    report = {"audit": {"ran": True, "call_shapes": {"ran": True, "findings": [
+        dict(file="A.lua", line=1, kind="no_result", binding="Foo", args=0, retail="returns", use="used", text="bad")]},
+        "run_inventory": {"ran": True, "types": [dict(kind="unit", name="A", element="Ship", file="A.xml", line=1, refs=1)]}},
+        "bindings": {"unconsumed": [dict(name="Object.Foo", first_script="A.lua"), dict(name="Bar", first_script="B.lua")]}}
+    def example(name, speed, reached):
+        doc = {"kind": "space", "types": [{"type": "A", "speed": {"measured": speed, "expected": 3}, "failed": [name]}]}
+        cov = {"bindings": [{"name": "Object.Foo", "count": 1000}], "objects_created": [{"type": "A"}] if reached else []}
+        ctx = Context(consumers={}, sweeps=sweep.Sweeps([doc]), coverage=run_coverage.Coverage([cov]), settled=[])
+        return build_audit(report, "demo", ctx, "s")
+    old, new = example("speed", 7, True), example("moved", 2, False)
+    values = comparison.measurements([{"kind": "space", "map": m, "types": [{"type": "A", "speed": {"measured": i}}]}
+                                      for i, m in enumerate(("arena", "skirmish"))])
+    assert values == {"space/arena/A/speed": 0, "space/skirmish/A/speed": 1}
+    absent = build_audit(report, "demo", Context(consumers={}, settled=[]))
+    with tempfile.TemporaryDirectory() as folder:
+        comparison.write_diff(old, absent, folder, finding_subject)
+        with open(os.path.join(folder, "diff.json"), encoding="utf-8") as f:
+            assert not json.load(f)["resolved"]
+    assert new["correlated_leads"][0]["hits"] == 1000
+    assert not any(x["subject"] == "Foo" for x in new["correlated_leads"]), new["correlated_leads"]
+    shots = comparison.measurements([{"kind": "land", "types": [
+        {"type": "A", "speed": {"measured": 3, "least": 1}, "weapons": [
+            {"type": "A", "weapon": "W", "sustained_interval": {"measured": 13}}]}]}])
+    assert shots == {"land/A/speed": 3, "land/A/speed/least": 1, "land/A/A/W/sustained_interval": 13}, shots
+    assert any(x["subject"] == "A" for x in new["correlated_leads"])
+    assert "## Correlated leads" in markdown(new)
+    gap = {"class": "Unit", "tag": "Speed", "type": "A"}
+    sources = comparison.leads({"honour_gaps": [gap], "audit": {"value_census": [gap]}}, [
+        {"family": "reader_sites", "findings": [dict(tag="Unit.Speed", subjects=[], weight=2)]},
+        {"family": "runtime_telemetry", "findings": [dict(name="A", weight=4)]}],
+        [{"objects_created": [{"type": "a", "count": 3}]}])
+    assert {x["subject"]: x["hits"] for x in sources} == {"A": 3, "Unit.Speed": 3}
+    assert any("runtime_telemetry" in x["signals"] for x in sources)
+    new["stale_verdicts"].append(dict(family="sweep", subject="B"))
+    for previous, current in ((old, new), (corpus_summary([dict(key="s", name="demo", audit=old)]),
+                                          corpus_summary([dict(key="s", name="demo", audit=new)]))):
+        with tempfile.TemporaryDirectory() as folder:
+            comparison.write_diff(previous, current, folder, finding_subject)
+            with open(os.path.join(folder, "diff.json"), encoding="utf-8") as f:
+                delta = json.load(f)
+            assert any(x["kind"] == "moved" for x in delta["new"])
+            assert [x["kind"] for x in delta["resolved"]] == ["speed"]
+            assert delta["coverage"][0]["reached"] == -1, delta
+            assert delta["shifts"][0]["before"] == 7 and delta["shifts"][0]["after"] == 2
+            assert delta["newly_stale"][0]["subject"] == "B"
+            with open(os.path.join(folder, "diff.md"), encoding="utf-8") as f:
+                assert "speed" in f.read()
+
+
 def selftest_corpus() -> None:
     """#1870: a signature two setups share ranks above one setup's, and a failed setup is listed with its reason."""
     def audit(*findings):
@@ -1111,6 +1173,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--mod-check", help="alamo_mod_check executable (default: build/bin)")
     ap.add_argument("--game", default=os.environ.get("ALAMO_FOC_DATA", ""), help="the FoC folder (default: ALAMO_FOC_DATA)")
+    ap.add_argument("--diff", help="previous audit.json or (with --all) corpus.json")
     ap.add_argument("--setup", help="a corpus setup key (run_corpus.py --list): its stack, resolved")
     ap.add_argument("--all", action="store_true", help="every installed setup, and build/modaudit/corpus.md")
     ap.add_argument("--report", help="an existing alamo.mod_report JSON document")
@@ -1130,15 +1193,34 @@ def main() -> int:
     a = ap.parse_args()
     if a.selftest:
         return selftest(a.mod_check, a.fixture, a.out)
+    previous = None
+    if a.diff:
+        try:
+            with open(a.diff, encoding="utf-8") as f:
+                previous = json.load(f)
+        except (OSError, ValueError) as e:
+            ap.error(str(e))
+        allowed = {CORPUS_SCHEMA} if a.all else {SCHEMA}
+        if a.report:
+            allowed.add(CORPUS_SCHEMA)
+        if not isinstance(previous, dict) or previous.get("schema") not in allowed or previous.get("version") != 1:
+            ap.error("--diff requires version 1 of " + " or ".join(sorted(allowed)))
     if a.all:
         if not a.game:
             print("run_audit: --all needs --game (or ALAMO_FOC_DATA)", file=sys.stderr)
             return 2
         return run_all(a.mod_check or os.path.join(ROOT, "build", "bin", "alamo_mod_check.exe"), a.game, a.corpus_root,
-                       a.out or os.path.join(ROOT, "build", "modaudit"))
+                       a.out or os.path.join(ROOT, "build", "modaudit"), previous)
     if a.report:
         with open(a.report, encoding="utf-8") as f:
             report = json.load(f)
+        if previous and report.get("schema") in (SCHEMA, CORPUS_SCHEMA):
+            if report["schema"] != previous["schema"] or report.get("version") != 1:
+                ap.error("the two reports must use the same schema and version")
+            comparison.write_diff(previous, report, a.out or os.path.join(ROOT, "build", "modaudit"), finding_subject)
+            return 0
+        if previous and previous["schema"] != SCHEMA:
+            ap.error("a load report requires an audit.json baseline")
         name = a.name or default_name(report)
         out = a.out or os.path.join(ROOT, "build", "modaudit", name)
     else:
@@ -1182,6 +1264,8 @@ def main() -> int:
     except ValueError as e:  # a malformed ledger entry
         print(f"run_audit: {e}", file=sys.stderr)
         return 2
+    if previous:
+        comparison.write_diff(previous, audit, out, finding_subject)
     write_audit(audit, out)
     for f in audit["families"]:
         print(f'{f["title"]}: {f["summary"]}')
