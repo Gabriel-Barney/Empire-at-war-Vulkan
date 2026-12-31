@@ -63,8 +63,8 @@
 //     death clip ends);
 //   * locomotor: move-family priority Deployed_Walk > CROUCHMOVE > FIRE_MOVE > WALKMOVE > Move, phase kept across
 //     the whole family; turn clips only for stationary units with a yaw change > 0.01 deg, index 0, speed 1
-//     (Rotation_Animation_Speed unused: units not documented), move blend; Walk_ / Crouch_Animation_Speed unused
-//     (the doc's walk row names Movement_Animation_Speed only);
+//     (Rotation_Animation_Speed unused: units not documented), move blend. WALKMOVE uses effective speed divided
+//     by scaled Walk_Animation_Speed (FoC 0x374bd0). Crouch_Animation_Speed is unused.
 //   * spin-away decided at death with one synced float when 0 < chance < 1 (the original draw was
 //     not found, ABILITIES_HARDPOINTS §8 item 10), lasting Spin_Away_On_Death_Time, then removed (no fade).
 #pragma once
@@ -133,6 +133,7 @@ enum class IdleTarget : uint8_t { None = 0, NoTarget = 1, Target = 2 };
 
 struct LocomotorParams {
     float movement_anim_speed = 1.0f;       // Movement_Animation_Speed (+0x370)
+    float scaled_walk_speed = 0.25f;        // Scale_Factor x Walk_Animation_Speed (+0x658 x +0x374)
     float deployed_walk_anim_speed = 1.0f;  // Deployed_Walk_Anim_Speed
     // mcx4 t11 (MCX4_T11_T12_RE_ANSWERS §S): 0x140b16d04 = GameConstants WalkAnimationCutoff (GC +0x1504, FoC 0.6): WALKMOVE
     // while speed < this x max speed. The host passes the loaded value (BattleCatalog::walk_animation_cutoff).

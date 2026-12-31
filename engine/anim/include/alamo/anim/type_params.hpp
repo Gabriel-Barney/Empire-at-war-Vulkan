@@ -18,6 +18,7 @@ struct TypeAnimParams {
     bool loop_idle = false;     // Loop_Idle_Anim_00 (type +0x30)
     float idle_rate = 1.0f;     // Idle_Anim_00_Rate_Mod (type +0x1640)
     float movement_anim_speed = 1.0f;     // Movement_Animation_Speed (type +0x370)
+    float scaled_walk_speed = 0.25f;      // Scale_Factor x Walk_Animation_Speed (+0x658 x +0x374)
     bool attack_overlay = false;          // Attack_Animation_Is_Overlay (type +0x5c)
     int32_t death_type = kAnimDie;        // Specific_Death_Anim_Type (+0xd98), default 7 Die
     uint32_t death_index = 0xFFFF;        // Specific_Death_Anim_Index (+0xd9c), default 0xFFFF = random

@@ -108,6 +108,7 @@ struct SubObjectsTag {
     X(Float, Deployed_Walk_Speed, 0.0f)                                                                               \
     X(Bool, Walk_Transition, false)                                                                                   \
     X(Float, Movement_Animation_Speed, 0.25f)                                                                         \
+    X(Float, Walk_Animation_Speed, 0.25f)                                                                             \
     X(Float, Stopped_Rate_Of_Turn, 0.0f)                                                                              \
     X(Int, Movement_Directions_Count, 0)                                                                              \
     X(Float, Rotation_Animation_Speed, 0.0f)                                                                          \
