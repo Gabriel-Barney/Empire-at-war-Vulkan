@@ -71,8 +71,8 @@ public:
                 PlanLibrary& library, std::vector<std::string>* diag, const ParallelFor& pf = serial_for);
     // A VM of `plan` (pooled or fresh, Base_Definitions already run). nullptr on a script error.
     std::unique_ptr<lua::LuaVm> acquire(uint32_t plan, std::string* err = nullptr);
-    // Back to the pool (or destroyed when not poolable / the pool is full).
-    void release(uint32_t plan, std::unique_ptr<lua::LuaVm> vm);
+    // Back to the pool. Returns the VM when it is not poolable or the pool is full: the caller closes it.
+    std::unique_ptr<lua::LuaVm> release(uint32_t plan, std::unique_ptr<lua::LuaVm> vm);
     size_t pooled(uint32_t plan) const;
     size_t vms_created() const { return created_; }
 
@@ -101,6 +101,8 @@ public:
     // in parallel on `pf` when >= 2 fresh VMs are needed. Preserves exact vms_created(), pool contents, and Lua heaps.
     void prepare_fresh(std::span<const uint32_t> plans, const ParallelFor& pf);
     void clear_staged();
+    // LuaVm::claim_ownership for every pooled and staged VM: the calling thread runs the scripts from here on.
+    void claim_vms();
     // Replaces every pool (one vector per plan, plan order) and the created counter. A null entry stands for this
     // runtime's pristine(plan) VM, which is kept there (and stays pristine); every other VM of the old pools is destroyed.
     // `pristine_from` (indexed by plan, may be shorter): a non-null VM there (legacy_pristine) becomes the plan's

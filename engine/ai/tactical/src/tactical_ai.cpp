@@ -95,6 +95,7 @@ TacticalAiWorld::~TacticalAiWorld() {
         if (a) a->fs_vm.reset();
     impl_->scripts.clear();
     impl_->runtime.reset();
+    if (impl_->close_wait) impl_->close_wait();
 }
 
 void TacticalAiWorld::claim_scripts() {
@@ -105,10 +106,15 @@ void TacticalAiWorld::claim_scripts() {
         if (pi.vm) pi.vm->claim_ownership();
     for (const auto& [key, e] : w.scripts.loaded_vms())
         if (e.vm) e.vm->claim_ownership();
-    if (w.runtime)
-        for (uint32_t p = 0; p < w.runtime->plan_count(); ++p)
-            for (const std::unique_ptr<lua::LuaVm>& vm : w.runtime->pool(p))
-                if (vm) vm->claim_ownership();
+    if (w.runtime) w.runtime->claim_vms();
+}
+
+void TacticalAiWorld::Impl::close_vms() {
+    if (closing_vms.empty()) return;
+    if (close_wait) std::exchange(close_wait, nullptr)();  // the job of an earlier update
+    auto vms = std::make_shared<std::vector<std::unique_ptr<lua::LuaVm>>>(std::move(closing_vms));
+    closing_vms.clear();
+    if (cfg.background) close_wait = cfg.background([vms] { vms->clear(); });
 }
 
 std::function<void()> TacticalAiWorld::release_scripts() {
@@ -402,6 +408,7 @@ void run_update(TacticalAiWorld::Impl& w, bool lane) {
     // The pipeline posts a diagnostic CommandResult per direct order and nothing subscribes on this bus: drop them here
     // or the queue grows for the whole battle. Sim code never reads it (events.hpp), so no CRC or saved state depends on it.
     w.pipeline.events().deliver();
+    w.close_vms();
 }
 }  // namespace
 
@@ -422,6 +429,7 @@ void TacticalAiWorld::end_battle() {
             append_script_errors(*a->fs_vm, "free store " + std::to_string(a->player) + ": ", w.errors);  // S7 t27
             a->fs_vm.reset();
         }
+    w.close_vms();
 }
 
 void TacticalAiWorld::order_replaced(int32_t object_id) { impl_->order_signal(object_id); }

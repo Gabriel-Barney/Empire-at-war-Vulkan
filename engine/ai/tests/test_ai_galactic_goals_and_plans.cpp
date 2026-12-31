@@ -1,3 +1,4 @@
+#include <thread>
 #include <optional>
 
 #include <alamo/test/galaxy_setup_builder.hpp>
@@ -3397,6 +3398,14 @@ void test_plan_runtime_staged_cap() {
     }
     CHECK(runtime.vms_created() == created_before + 1u);
     CHECK(lua::live_lua_vm_count() - baseline_vms == 31u);
+
+    // A staged VM follows its runtime to another thread (the tactical AI's lane) as the pooled ones do.
+    std::thread([&runtime] {
+        runtime.claim_vms();
+        const std::unique_ptr<lua::LuaVm> vm = runtime.acquire(9u);
+        CHECK(vm != nullptr && vm->call("Base_Definitions"));
+    }).join();
+    runtime.claim_vms();
 
     runtime.clear_staged();
     CHECK(lua::live_lua_vm_count() == baseline_vms);

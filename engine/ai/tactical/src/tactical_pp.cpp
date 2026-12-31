@@ -7,7 +7,6 @@
 #include <cmath>
 #include <cstdio>
 #include <deque>
-#include <map>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
@@ -61,7 +60,7 @@ struct TacPp {
     const std::vector<PerceptionType>& types;
 
     std::vector<PpRec> recs;
-    std::map<int32_t, uint32_t> rec_of_type;
+    std::vector<uint32_t> rec_of_type;  // per type (last: a type outside the table): its index in `recs` + 1, 0 = none
     std::vector<PpSlot> slots;
     std::deque<std::vector<int32_t>> owned_slot_types;
     std::vector<const std::vector<int32_t>*> slot_types;  // per slot: the team's type list (cached or owned)
@@ -92,7 +91,7 @@ struct TacPp {
     size_t esc_base = 0;
     bool layer_active_space = false, layer_active_ground = false;
 
-    explicit TacPp(const TacticalPpInput& i) : in(i), def(*i.def), types(*i.types) {
+    explicit TacPp(const TacticalPpInput& i) : in(i), def(*i.def), types(*i.types), rec_of_type(i.types->size() + 1) {
         free_unit_types.reserve(in.free_units.size());
         // #1778: a reservation blocks selection of that unit, but the type remains
         // in the free store (0x4d3570). A separate reinforcement can still fill the slot.
@@ -135,7 +134,7 @@ struct TacPp {
     template <class F>
     void pp_team_candidates(size_t si, F&& add) {  // 0x729550 (no galactic upgrade variants)
         for (const int32_t t : *slot_types[si])
-            if (affiliated(t) || free_store_holds(t)) add(t);
+            if (rec_of_type[static_cast<size_t>(t)] != 0 || affiliated(t) || free_store_holds(t)) add(t);
     }
     int32_t pp_draw_start_team(int32_t teams) { return in.rng->range_int(0, teams - 1); }
     float pp_percent_money() const { return in.credits; }  // [M] tactical PP+0x3C: the player's credits (no budget category)
@@ -149,13 +148,13 @@ struct TacPp {
     bool pp_tech_veto(const PpRec&, int32_t) const { return false; }  // 0x729190: the veto is galactic only
 
     uint32_t ensure_rec(int32_t type) {
-        const auto it = rec_of_type.find(type);
-        if (it != rec_of_type.end()) return it->second;
+        uint32_t& known = rec_of_type[ti(type) ? static_cast<size_t>(type) : types.size()];
+        if (known != 0) return known - 1;
         const auto i = static_cast<uint32_t>(recs.size());
         PpRec r;
         r.type = type;
         recs.push_back(std::move(r));
-        rec_of_type.emplace(type, i);
+        known = i + 1;
         return i;
     }
     bool free_store_holds(int32_t t) const {

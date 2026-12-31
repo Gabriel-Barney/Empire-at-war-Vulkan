@@ -58,7 +58,7 @@ public:
         for (size_t si = 0; si < p_.slots.size(); ++si)
             p_.pp_team_candidates(si, [&](auto t) {
                 auto& r = p_.recs[p_.ensure_rec(t)];
-                if (std::find(r.teams.begin(), r.teams.end(), static_cast<int32_t>(si)) == r.teams.end()) r.teams.push_back(static_cast<int32_t>(si));
+                if (r.teams.empty() || r.teams.back() != static_cast<int32_t>(si)) r.teams.push_back(static_cast<int32_t>(si));
             });
     }
     void setup_c() override {  // one synced int per candidate with teams (rejection sampling)

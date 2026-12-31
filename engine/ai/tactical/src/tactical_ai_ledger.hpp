@@ -66,6 +66,8 @@
     DERIVED(saved_type_count, "read validation state consumed by relink") \
     DERIVED(saved_types_digest, "read validation state consumed by relink") \
     DERIVED(saved_types_remapped, "read validation state consumed by relink") \
+    DERIVED(closing_vms, "finalized Lua VMs waiting to be freed") \
+    DERIVED(close_wait, "wait for the background job that frees them") \
     DERIVED(pp_slice, "current potential plan slice") \
     DERIVED(find_eval_memo, "per-frame evaluation cache") \
     DERIVED(find_eval_memo_frame, "per-frame evaluation cache") \
