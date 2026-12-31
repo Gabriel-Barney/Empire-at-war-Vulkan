@@ -696,7 +696,15 @@ time to include the limits tests. Queue time and compilation are separate from t
 
 ## Test slots
 
-`dev.cmd check`, `dev.cmd test` and `dev.cmd suite` take one of this machine's test slots while their tests run (`tools\test_slots.py`). With the default single slot, a second job started meanwhile, from this checkout or another and by any user, waits instead of running beside the first and timing out. It prints which job holds the slot (process id, command and folder), repeats that every minute, and starts when that job exits, even if the job crashed: a slot is a Windows file lock, released by the system when its process ends. Set `ALAMO_TEST_SLOTS` (for example in `dev.local.cmd`) to let more test runs share the machine. The slots live in `%ProgramData%\alamo-dev\test-slots\` (`ALAMO_TEST_SLOT_DIR` overrides it). `python -I tools\test_slots.py status` lists the slots and their holders. Builds do not take a slot.
+`dev.cmd check`, `dev.cmd test` and `dev.cmd suite` take one of this machine's test slots while their tests run (`tools\test_slots.py`). With the default single slot, a second job started meanwhile, from this checkout or another and by any user, waits instead of running beside the first and timing out. It prints which job holds the slot (process id, command and folder), repeats that every minute, and starts when that job exits, even if the job crashed: a slot is a Windows file lock, released by the system when its process ends. Set `ALAMO_TEST_SLOTS` (for example in `dev.local.cmd`) to let more test runs share the machine. The slots live in `%ProgramData%\alamo-dev\test-slots\` (`ALAMO_TEST_SLOT_DIR` overrides it). `python -I tools\test_slots.py status` lists the test and build slots, their holders, and the waits of the last seven days.
+
+Builds queue the same way for a build slot (`ALAMO_BUILD_SLOTS`, default two), taken only while Ninja compiles, by every command that builds: `build`, `check`, `sync`, `play`, `package` and `train-profile`. The Rust launcher and hosted CI's object shards take none. When no slot is free, a build of at most 60 steps goes ahead without one.
+
+The limit does not make a batch of builds finish sooner, because one build already uses the whole processor. Three clean builds started together took 536 s without a limit and 534 s with two slots (#2461). What it changes is when each one finishes (on average after 412 s, not 531 s) and memory: three at once left none of the 32 GB free, two at least 4.6 GB.
+
+A command gives its build slot back before it asks for a test slot, and nothing that holds a build slot waits for a test slot or a turn to land. Keep it so when adding a command: a circle of waits would never end.
+
+Each finished wait for a slot, or for a turn to land, is one line of `waits.jsonl` in the slot folder: how long, which command and folder, and which jobs it waited for. A job stopped while it waits leaves no line.
 
 Each run also gets its own temporary folder, `build\tmp\<run>\`, and a copy of its report and JUnit files in `build\test-results\runs\<run>\`. `build\test-results\` itself keeps the latest run's files, and the 20 newest run folders of each kind are kept.
 
