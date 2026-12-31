@@ -60,7 +60,8 @@ bool GalacticAiWiring::start(const GalacticAiStart& s, std::vector<std::string>*
     // FreeStore scripts read and write it from their first line.
     world.set_global_values(host.global_values());
     // the plan scripts see the story (Get_Story_Plot, Check_Story_Flag); before load_plans builds their VMs.
-    if (host.story()) world.attach_story(host.story()->galactic_story_table(), host.story()->first_story_model());
+    if (StorySession* story = host.story())
+        world.attach_story(story->galactic_story_table(), story->first_story_model(), story->object_bridge());
     if (!world.load_plans(*s.plan_files, diagnostics) || !world.start(diagnostics)) return false;
     world.register_crc(host.crc_registry());
     if (host.story()) {

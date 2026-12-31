@@ -66,6 +66,7 @@ void test_produce_force_stage_launch() {
                 refused = true;
         CHECK(refused && !departed);
     }
+    lua::ObjectBridge bridge;
     ParityWorld pw(false, {"A2mStage"}, own_p2);  // P2 held: Conquer_Planet @P3 stages at P2, where an infantry waits
     lua::GlobalValueStore gv;
     pw.world->set_global_values(&gv);
@@ -118,6 +119,11 @@ void test_produce_force_stage_launch() {
     lua::AiGlobalValue go;
     go.kind = lua::AiGlobalValue::Number;
     go.number = 1.0;
+    // A hero in a task force is already off the free store. Prevent_AI_Usage cannot block
+    // the new admission when the plan releases its units (0x6c27d0).
+    pw.world->attach_story(nullptr, nullptr, &bridge);
+    CHECK(!pw.world->free_store_supply(0, pw.hero));
+    bridge.state(pw.store->id(hero)).prevent_ai_usage = true;
     gv.set("a2m_s_go", go);
     while (frame <= 30 * 800 && num("a2m_s_done") < 0.0) step();
     const uint32_t hf2 = pw.sim->fleet_containing(hero), if2 = pw.sim->fleet_containing(inf);
@@ -125,6 +131,7 @@ void test_produce_force_stage_launch() {
     std::printf("produce_force stage launch: Move_To done %.0f, hero at P%lld, infantry in its fleet %s\n", num("a2m_s_done"),
                 static_cast<long long>(hero_at), hf2 == if2 ? "yes" : "no");
     CHECK(num("a2m_s_done") == 1.0);
+    CHECK(pw.world->free_store_supply(0, pw.hero) == hero);
     CHECK(hf2 != gal::kNoFleet && hf2 == if2 && hero_at != stage);  // the Move_To took the launched infantry along
     pw.world->set_global_values(nullptr);
 }
@@ -2553,6 +2560,7 @@ end
         const auto [with_all, with_space, with_ground] = sample(true);
         CHECK(with_all == all + 1 && with_space == space + 1 && with_ground == ground);
     }
+    lua::ObjectBridge bridge;
     ParityWorld pw(false, {"MagicSpace"}, [](gal::GalacticSetup& s) { s.forces.push_back({2, 3, tFrigate}); });
     pw.run(2);  // first service: the AI path finder exists
     gal::GalacticSim& sim = *pw.sim;
@@ -2590,6 +2598,19 @@ end
         const gal::FleetState* f = fleet_of(frigate);
         CHECK(f && f->planet == 0);
     }
+    // Remake spawns orbital helpers with Prevent_AI_Usage(true) before their object scripts start.
+    // An AI free-store move in that interval would leave the script without a planet.
+    world.attach_story(nullptr, nullptr, &bridge);
+    lua::LuaVm story({pw.store.get(), &pw.types, pw.rng.get()});
+    lua::attach_object_bridge(story, &bridge);
+    story.set_object_global("unit", frigate);
+    CHECK(story.run("unit.Prevent_AI_Usage(true)", "protect"));
+    CHECK(!world.free_store_supply(0, tFrigate));
+    CHECK(!world.free_store_move(0, frigate, 1));
+    CHECK(world.free_store_supply(0, pw.hero) == hero);
+    CHECK(story.run("unit.Prevent_AI_Usage(false)", "release"));
+    CHECK(world.free_store_supply(0, tFrigate) == frigate);
+    world.attach_story(nullptr, nullptr);
     // Refusals and "already there".
     CHECK(!world.free_store_move(0, frigate, 99));
     CHECK(world.free_store_move(0, frigate, 0) && world.pending_free_store_moves() == 0);

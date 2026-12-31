@@ -279,8 +279,12 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
 
     // Lua
     lua::LuaPlayerWorld world;
-    lua::StoryTable* story_table = nullptr;    // attach_story
-    lua::StoryModel* story_model = nullptr;
+    struct StoryBindings {
+        lua::StoryTable* table = nullptr;
+        lua::StoryModel* model = nullptr;
+        lua::ObjectBridge* objects = nullptr;
+    };
+    StoryBindings story;  // attach_story
     lua::LuaPlayerWorld* story_world = nullptr;  // the story session's world, drained each frame (attach_story_world)
     PlanLibrary library;
     std::unique_ptr<PlanScriptRuntime> runtime;
@@ -561,7 +565,8 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     void ensure_unit_loc_memo() const;
     PlanetIndex planet_of_unit(ObjectHandle u) const;
     bool on_surface(ObjectHandle u) const { return fleet_of_unit(u) == gal::kNoFleet && planet_of_unit(u) != kInvalidPlanet; }
-    bool tf_owns(ObjectHandle u) const;
+    bool script_prevents_ai(ObjectHandle u) const;
+    bool is_free_unit(ObjectHandle u, int32_t player) const;
     std::vector<ObjectHandle> free_units(int32_t p) const;
     ObjectHandle free_store_supply(int32_t player, uint32_t type) const;  // 0x4d2bd0 (galactic_build.cpp)
     bool resolve_claim(BuildTask& b);  // free-store service 0x4d5a70 for a claiming build task (galactic_build.cpp)
@@ -780,10 +785,7 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
         return id;
     }
     int32_t free_store_count(int32_t script, int which) override;
-    bool free_store_has(int32_t script, ObjectHandle unit) override {
-        const int32_t p = script >= kFreeStoreScriptBase ? script - kFreeStoreScriptBase : -1;
-        return store.alive(unit) && (p < 0 || store.owner(unit) == p) && !tf_owns(unit);
-    }
+    bool free_store_has(int32_t script, ObjectHandle unit) override;
     bool unit_in_transit(ObjectHandle unit) override {  // 0x68efb0: also with a pending free-store move
         if (planet_of_unit(unit) == kInvalidPlanet) return true;
         for (const FreeStoreMove& m : fs_moves)

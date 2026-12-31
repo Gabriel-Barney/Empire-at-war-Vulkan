@@ -8,6 +8,7 @@
 #include "alamo/ai/pp_marshallers.hpp"  // ref5 t05
 #include "alamo/core/profile.hpp"
 #include "alamo/galactic/auto_resolve.hpp"
+#include "alamo/lua/object_bridge.hpp"
 
 namespace alamo::ai {
 
@@ -1237,10 +1238,10 @@ bool GalacticAiWorld::Impl::solve_potential_plan(PlayerAi& pa, uint32_t plan, ui
     return true;
 }
 
-// The galactic free store is derived: the player's live units no task force holds (free_units).
+// A free unit also needs to be in a fleet or on a planet before it can be reserved.
 bool GalacticAiWorld::Impl::on_free_store(int32_t player, objects::ObjectId id) const {
     const ObjectHandle u = store.find(id);
-    if (!store.alive(u) || store.owner(u) != player || tf_owns(u)) return false;
+    if (!is_free_unit(u, player)) return false;
     const uint32_t f = fleet_of_unit(u);
     if (f != gal::kNoFleet) return sim.fleets()[f].alive && sim.fleets()[f].owner == player;
     return planet_of_unit(u) != kInvalidPlanet;
@@ -1298,6 +1299,9 @@ bool GalacticAiWorld::Impl::pp_stolen(int32_t handle) const {
 // 0x6c27d0 (PP, unit) for a unit leaving a task force of plan `plan_id`: +0x30 = 0 if it is the plan's PP, and the unit
 // leaves PP+0x108 (later re-asserts skip it). The galactic free store takes it back by itself (derived).
 void GalacticAiWorld::Impl::pp_unit_left(int32_t plan_id, ObjectHandle u) {
+    // Release admits the unit afresh. A script cannot remove it while a task force holds it
+    // (0x57edbc removes only an existing free-store entry).
+    if (store.alive(u) && script_prevents_ai(u)) story.objects->state(store.id(u)).prevent_ai_usage = false;
     const auto pit = plans.find(plan_id);
     if (pit == plans.end() || pit->second.pp < 0) return;
     const auto it = pps.find(pit->second.pp);

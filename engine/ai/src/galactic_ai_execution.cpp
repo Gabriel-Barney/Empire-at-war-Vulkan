@@ -226,7 +226,7 @@ uint32_t GalacticAiWorld::Impl::movable_tf_fleet_at(const TaskForceRec& tf, Plan
 // every later admission, including a unit a task force gives back (0x6c27d0: Release_Unit, Release_Forces, plan end).
 void GalacticAiWorld::Impl::free_store_admitted(int32_t player, ObjectHandle u) {
     PlayerAi* pa = player_ai(player);
-    if (!pa || !pa->fs_vm || now <= 0 || !store.alive(u) || store.owner(u) != player || tf_owns(u)) return;
+    if (!pa || !pa->fs_vm || now <= 0 || !is_free_unit(u, player)) return;
     const gal::TypeInfo* ti = type_info(store.type(u));
     if (!ti || structure_kind(ti->kind)) return;
     lua::AiEventArg a;

@@ -10,7 +10,7 @@ bool GalacticAiWorld::Impl::free_store_move(int32_t script, ObjectHandle unit, c
     // Move_Object 0x68f5b0 (FIXPASS_GALACTIC §1.2) [H]. Refusals: paused / battle pending, not a free-store object, an
     // invalid destination, a unit not at a planet, in transit, or a landed transport at a blockaded planet.
     const int32_t player = script_player(script);
-    if (player < 0 || !store.alive(unit) || store.owner(unit) != player || tf_owns(unit)) return false;
+    if (player < 0 || !is_free_unit(unit, player)) return false;
     if (sim.paused()) return false;
     const PlanetIndex dest = planet_arg(destination);
     if (!valid_planet(dest)) return false;
@@ -49,7 +49,7 @@ bool GalacticAiWorld::Impl::free_store_move(int32_t script, ObjectHandle unit, c
 // executed directly. Re-queried at every arrival. [port] The arrival / pause signals are the execution service's poll of
 // a stationary fleet (step_free_store_moves, before that service's matrix recompute).
 void GalacticAiWorld::Impl::step_free_store_move(FreeStoreMove& m) {
-    if (!store.alive(m.unit) || store.owner(m.unit) != m.player || tf_owns(m.unit)) {
+    if (!is_free_unit(m.unit, m.player)) {
         m.done = true;
         return;
     }
@@ -292,10 +292,10 @@ int32_t GalacticAiWorld::Impl::find_target(int32_t script, const lua::AiFindTarg
 }
 
 // --- L1 final (script_remaining.hpp) ---
-// Add_Force(unit): a live unit of the task force's player held by no task force joins it [port].
+// Add_Force(unit): a free unit of the task force's player joins it [port].
 bool GalacticAiWorld::Impl::tf_add_unit(int32_t tf, ObjectHandle unit) {
     const auto it = tfs.find(tf);
-    if (it == tfs.end() || !it->second.alive || !store.alive(unit) || store.owner(unit) != it->second.player || tf_owns(unit))
+    if (it == tfs.end() || !it->second.alive || !is_free_unit(unit, it->second.player))
         return false;
     off_free_store(unit);
     tf_join(it->second, unit);
@@ -533,7 +533,7 @@ void GalacticAiWorld::Impl::service_free_store(int32_t player) {
                 chunk.reserve(std::min(limit, batch.units.size() - batch.next));
                 while (batch.next < batch.units.size() && chunk.size() < limit) {
                     const ObjectHandle u = batch.units[batch.next++];
-                    if (!store.alive(u) || store.owner(u) != player || tf_owns(u) || unit_reserved.count(store.id(u)) != 0)
+                    if (!is_free_unit(u, player) || unit_reserved.count(store.id(u)) != 0)
                         continue;
                     chunk.push_back(u);
                 }
