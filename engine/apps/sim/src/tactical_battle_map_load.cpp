@@ -249,10 +249,11 @@ void TacticalBattle::bt_map_prepass() {
             ++map_state_.map_stats.base_level_drops;
             continue;
         }
+        const objects::TypeIndex t = index.find(pl.type_crc);
+        const bool known = t != objects::kNone && t < types.size();
         if (skirmish_land() || skirmish_map()) {  // t50: the team marker is replaced by its pad (the marker is not kept: it would block the pad)
-            const objects::TypeIndex mt = index.find(pl.type_crc);
             terrain::ObjectPlacement pad;
-            if (mt != objects::kNone && mt < types.size() && team_pad(pl, mt, pad)) {
+            if (known && team_pad(pl, t, pad)) {
                 const objects::TypeIndex et = index.find(pad.type_crc);
                 if (et != objects::kNone && et < types.size()) {
                     use_type(et);
@@ -263,14 +264,17 @@ void TacticalBattle::bt_map_prepass() {
                 continue;
             }
         }
-        const int32_t o = bt_map_owner(pl.owner);  // [probe 2026-10-29] faction index -> player
+        int32_t o = bt_map_owner(pl.owner);  // [probe 2026-10-29] faction index -> player
+        // Skirmish remap (0x29531f–0x295364): only a non-discardable decoration can outlive its faction's player.
+        if (o < 0 && cfg_.skirmish && pl.owner < galaxy_->rules().factions.size() && known &&
+            types.get(t, objects::tags::Is_Decoration) && !types.get(t, objects::tags::Is_Discardable))
+            o = galaxy_->neutral_player();
         if (!bt_owner_valid(o)) {
             ++map_state_.map_stats.owner_drops;
             continue;
         }
         pl.owner = static_cast<uint32_t>(o);  // map_state_.map owners are player ids from here on (bt_map_load, markers)
-        const objects::TypeIndex t = index.find(pl.type_crc);
-        if (t != objects::kNone && t < types.size()) {
+        if (known) {
             if (def >= 0 && !cfg_.map_battle && types.get(t, objects::tags::Is_Branched_Map_Discardable)) {
                 const bool keep = o == def || ((req_.linked || types.get(t, objects::tags::Loads_When_Faction_Present)) && o == att) ||
                                   !can_control(o) || types.get(t, objects::tags::Is_Marker) ||

@@ -2558,6 +2558,51 @@ void test_campaign_hostile(const Data& d) {
     posts = campaign_battle_posts(d, true);
     CHECK(posts.size() == 1 && posts.count(600) && posts[600] == 0);
 }
+
+// Skirmish remap (0x29531f): an absent faction can leave a non-discardable decoration behind.
+// ledger: verifies GameObjectType.Is_Discardable
+std::string decoration_types(std::string xml) {
+    xml.insert(xml.find("</S10>"),
+               " <Prop Name=\"S4_Keep\"><Is_Decoration>Yes</Is_Decoration><Is_Discardable>No</Is_Discardable></Prop>\n"
+               " <Prop Name=\"S4_Default\"><Is_Decoration>Yes</Is_Decoration></Prop>\n"
+               " <Prop Name=\"S4_Plain\"><Is_Decoration>No</Is_Decoration><Is_Discardable>No</Is_Discardable></Prop>\n");
+    return xml;
+}
+
+void test_skirmish_decorations(const Data& d, bool neutral) {
+    auto setup = make_setup(d, true);
+    if (!neutral) setup.players.pop_back();
+    DirectBattle db(d, setup);
+    CHECK(db.ok());
+    if (!db.ok()) return;
+    auto m = land_map();
+    test::BattleMapBuilder map(m);
+    map.place("S4_Keep", 600.0f, 1800.0f, 5);     // absent playable faction
+    map.place("S4_Default", 700.0f, 1800.0f, 5);  // discardable by default
+    map.place("S4_Plain", 800.0f, 1800.0f, 5);    // not a decoration
+    map.place("S4_Keep", 900.0f, 1800.0f, 0);     // existing owner
+    map.place("S4_Keep", 1000.0f, 1800.0f, 9);    // invalid faction
+    BattleConfig cfg;
+    cfg.skirmish = cfg.skirmish_map = cfg.map_battle = true;
+    cfg.skirmish_slots = {{0, 0}, {1, 1}};
+    galactic::BattleRequest r;
+    r.info.kind = galactic::ConflictKind::Land;
+    r.info.planet = 1;
+    r.info.defender = 0;
+    r.info.attacker = 1;
+    const TacticalBattle& b = db.start(std::move(r), std::move(m), cfg);
+    const auto& st = db.mode().primary();
+    std::map<int, int32_t> owners;
+    const auto keep = d.types.resolve_name("S4_Keep");
+    for (const auto h : st.all_objects())
+        if (st.alive(h) && st.type(h) == keep)
+            owners[static_cast<int>(std::lround(st.position(h).x))] = st.owner(h);
+    CHECK(owners.contains(900) && owners.at(900) == 0);
+    CHECK(!owners.contains(1000));
+    if (neutral) CHECK(owners.contains(600) && owners.at(600) == 2);
+    else CHECK(!owners.contains(600));
+    CHECK(b.map_load_stats().owner_drops == (neutral ? 3u : 4u));
+}
 // --- end S10 map owners ---
 
 // --- hangars / station contents / skirmish tactical production (tactical_battle_hangar.cpp) ---
@@ -5333,8 +5378,10 @@ ALAMO_TEST_MAIN_ARGS("alamo_sim_battle_tests") {
         test_bt_pass(*d);
         std::printf("S10 map owners: faction lookup, Hostile natives, attacker landing point [probe 2026-10-29]\n");
         {
-            auto dmo = make_data({.s4 = true});
+            auto dmo = make_data({.s4 = true}, {.types = decoration_types});
             test_map_owners(*dmo);
+            test_skirmish_decorations(*dmo, true);
+            test_skirmish_decorations(*dmo, false);
             test_campaign_hostile(*dmo);
             std::printf("ccpgt t02: Capture Control Points (0x15 domination timer)\n");
             test_control_point_domination(*dmo, true);
