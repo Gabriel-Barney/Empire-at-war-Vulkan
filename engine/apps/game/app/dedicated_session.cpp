@@ -22,10 +22,16 @@ struct LiveBattleCapture {
         : data(cfg.data), hud_types(cfg.hud_types), audio_rules(cfg.audio_rules), shot_z_adjust(cfg.shot_z_adjust),
           audio_stream(cfg.audio_stream), notice_stream(cfg.notice_stream) {
         hud_focus->set({{}, 0, cfg.show_path_lines});
+#ifdef ALAMO_DEV_TOOLS
+        environment = cfg.environment;
+#endif
     }
 
-    bool begin(const GameSession& session, BattleStartInfo& info, std::string& err) {
+    bool begin(GameSession& session, BattleStartInfo& info, std::string& err) {
         if (!capture_battle_start(session, info, &err)) return false;
+#ifdef ALAMO_DEV_TOOLS
+        override_battle_environment(session, info, environment);
+#endif
         local_player = info.local_player;
         audio.begin(audio_rules, info.player_factions);
         observers = BattleObservers{};  // #2044: each battle's own (victory declared, capture owners)
@@ -48,6 +54,9 @@ struct LiveBattleCapture {
     }
 
     const GameData* data;
+#ifdef ALAMO_DEV_TOOLS
+    std::string environment;
+#endif
     std::span<const ui::HudTypeInfo> hud_types;
     BattleAudioRules audio_rules;
     std::function<float(objects::TypeIndex)> shot_z_adjust;

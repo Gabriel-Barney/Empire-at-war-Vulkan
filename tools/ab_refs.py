@@ -147,14 +147,19 @@ def _git(*args):
                                    encoding="utf-8", errors="replace", env=os.environ.copy()).strip()
 
 
-def write_session(session_dir: Path, game: str, exe: Path | None, foc: Path, mods: list[str],
-                  monitor, sim_thread: str | None, seed: int | None, profile: Path | None, **extra) -> dict:
-    attached = extra.get("attached", False)
+def resolve_stack(foc, mods, attached=False):
     stack = mod_stack(foc, mods)
     fingerprint = None
     if not attached and (foc / "Data").is_dir() and all(mod["fingerprint"] for mod in stack):
         base = _fingerprint(foc / "Data")
         fingerprint = hashlib.sha256(json.dumps([base, stack]).encode()).hexdigest()
+    return stack, fingerprint
+
+
+def write_session(session_dir: Path, game: str, exe: Path | None, foc: Path, mods: list[str],
+                  monitor, sim_thread: str | None, seed: int | None, profile: Path | None, *, resolved=None, **extra) -> dict:
+    attached = extra.get("attached", False)
+    stack, fingerprint = resolved or resolve_stack(foc, mods, attached)
     registry = {}
     video = None
     if not attached and exe is not None:

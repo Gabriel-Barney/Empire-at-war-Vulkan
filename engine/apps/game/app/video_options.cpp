@@ -109,6 +109,14 @@ bool save_video_profile(const std::string& path, const VideoProfile& p) {
     return static_cast<bool>(f);
 }
 
+#ifdef ALAMO_DEV_TOOLS
+json::Json video_profile_json(const VideoProfile& p) {
+    auto options = json::Json::object();
+    visit_options(p, [&](const Option& row) { options.set(row.key, json::Json::string(row.value)); });
+    return options;
+}
+#endif
+
 std::string video_options_json() {
     std::ostringstream out;
     out << "{\n  \"schema\": \"alamo.video_options\",\n  \"version\": 1,\n  \"options\": [";

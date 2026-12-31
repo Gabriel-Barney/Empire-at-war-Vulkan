@@ -27,6 +27,13 @@ namespace alamo::game {
 
 struct BattleOrderStats;
 
+#ifdef ALAMO_DEV_TOOLS
+commands::EventData environment_cheat(int32_t index);
+#endif
+// Owner only, at battle start or while applying a recorded cheat. Reject invalid indices
+// before the tactical setter can clamp them to a different environment.
+bool set_battle_environment(sim::TacticalBattle& battle, int32_t index);
+
 commands::RejectReason route_battle_order(sim::CampaignBattles& battles, sim::SimHost& host, uint8_t player,
                                           const commands::EventData& ev, const std::vector<objects::ObjectId>& selection,
                                           BattleOrderStats* stats = nullptr);

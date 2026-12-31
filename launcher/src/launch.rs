@@ -430,6 +430,8 @@ mod tests {
         let issues = |extra: &str| extra_arg_issues(extra, &f);
         assert!(issues("--sim-thread dedicated").is_empty());
         assert!(issues("--sim-thread inline").is_empty());
+        assert!(issues("--developer --env 0 --ab-script menu.json --png-dir shots").is_empty());
+        assert!(issues("--developer --ab-control-port 0 --png-dir shots").is_empty());
         assert!(issues("--present-latency-out latency.csv").is_empty());
         assert_eq!(
             issues("--sim-thread invalid"),

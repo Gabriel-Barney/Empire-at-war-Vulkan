@@ -50,6 +50,7 @@
 #include "alamo/sim/battle_read_view.hpp"
 #ifdef ALAMO_DEV_TOOLS
 #include "alamo/lua/debug_server.hpp"
+#include "../src/ab_script.hpp"
 #endif
 
 namespace alamo_game_app {
@@ -280,8 +281,9 @@ bool App::init() {
     }
     js_ = std::make_unique<jobs::JobSystem>(config);
     if (bench_active()) bench_apply_window();  // BM2a: window size, present mode and frame cap
+    const bool capture = !opt_.ab_script.empty() || (opt_.hidden && opt_.ab_control_port);
     // [name-ok: the window title (the game's name), not a faction] [port-text: the window title, not in-game text]
-    if (!win_.create({"Alamo - Empire at War", opt_.width, opt_.height, true, !opt_.hidden})) return false;
+    if (!win_.create({"Alamo - Empire at War", opt_.width, opt_.height, true, !opt_.hidden, capture})) return false;
     // Vulkan validation layers add heavy per-draw CPU overhead (~5-10x in command recording). Keep them strictly on for
     // --smoke runs (which assert 0 validation messages) and when ALAMO_VK_VALIDATION=1 is set; disable by default in
     // live play and benchmarks so gameplay and timings run at native Vulkan speed.
@@ -491,7 +493,7 @@ bool App::init() {
     // display mode list picks fullscreen (exclusive when the driver offers it) / borderless / windowed; v-sync = a FIFO or Mailbox present mode (the port's
     // V-sync mode combo picks which; off = Immediate), plus the port's frame rate cap and display line.
     display_.modes = display_modes(win_.native_handle());
-    if (live_input()) display_.ui_scale = display_.profile.ui_scale;  // 100 % without a profile
+    if (live_input() || capture) display_.ui_scale = display_.profile.ui_scale;
     if (display_.have_profile && live_input() && ((display_.profile.mode.width && display_.profile.mode.height) || !windowed())) {  // the saved mode
         DisplayMode m = display_.profile.mode;  // full screen without a stored mode: the display's largest mode
         if ((!m.width || !m.height) && !display_.modes.empty()) m = display_.modes.back();
@@ -526,9 +528,11 @@ bool App::init() {
         return t != nullptr && *t != u"[TBL]";
     });
     // N1 / t09: the Save / Load dialogs' list (newest first), the Save dialog's blocker and the overwrite question.
-    menu_.saves.directory = !opt_.saves_dir.empty()                          ? opt_.saves_dir
-                 : !opt_.smoke.empty() && !opt_.png_dir.empty() ? opt_.png_dir + "/saves"
-                                                                : default_saves_dir();
+    // Starting a battle writes [AutoSave], including in unattended runs.
+    const bool isolate_saves = !opt_.smoke.empty() || !opt_.ab_script.empty() || opt_.ab_control_port;
+    menu_.saves.directory = !opt_.saves_dir.empty() ? opt_.saves_dir
+                           : isolate_saves && !opt_.png_dir.empty() ? opt_.png_dir + "/saves"
+                                                                    : default_saves_dir();
     std::printf("saves: %s\n", menu_.saves.directory.empty() ? "(no folder: %LOCALAPPDATA% unset)" : menu_.saves.directory.c_str());
     mp.saves = [this] {
         std::vector<ui::SaveGameInfo> v;
@@ -669,7 +673,8 @@ bool App::init() {
         }
     }
     // The unsynced presentation generator (0x140a2ab18, seeded from the performance counter at boot); smoke runs fixed.
-    camera_.rng.reseed(opt_.smoke.empty() && !bench_active() ? static_cast<uint64_t>(Clock::now().time_since_epoch().count()) : 0xf0f0f0f0u);
+    camera_.rng.reseed(opt_.smoke.empty() && opt_.ab_script.empty() && !bench_active()
+                           ? static_cast<uint64_t>(Clock::now().time_since_epoch().count()) : 0xf0f0f0f0u);
     // Live play: the user's Windows double-click time / rectangle (legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §0); smoke runs keep the defaults.
     if (live_input()) controls_.world = ui::InputState(ui::system_input_config());
     if (!audio_.init(data_, opt_.audio, opt_.seed ^ 0xA0D10u, &err)) log::warnf("audio", "%s (continuing without)", err.c_str());
@@ -754,6 +759,7 @@ bool App::init() {
         tools_.console.toggle("fog_of_war", "Draw battle fog shading", [this] { return bview_.draw_fog_of_war(); },
                               [this](bool v) { bview_.set_draw_fog_of_war(v); });
 #ifdef ALAMO_DEV_TOOLS
+        register_environment_command();
         bview_.debug = std::make_shared<BattleDebugRequest>();
         const auto layer = [this](const char* name, const char* help, bool DebugLayers::*field) {
             auto& layers = bview_.debug->layers;
@@ -811,6 +817,8 @@ bool App::init() {
     }
 #ifdef ALAMO_DEV_TOOLS
     if (tools_.timeline) return seek_timeline();
+    if (opt_.ab_control_port && !tools_.ab_control.open(*opt_.ab_control_port, opt_.png_dir)) return false;
+    if (!opt_.ab_script.empty() && !script::start_ab_script(opt_.ab_script, *this, script_)) return false;
 #endif
     if (!opt_.smoke.empty()) script_.start(script::make_script(options(), *this));
     if (bench_active()) return bench_start();  // BM2a: straight into the save, no intro or menus
@@ -900,7 +908,7 @@ int App::run() {
             ui_.bench_rt.present_latency.reset();
         }
     }
-    if (!script_.empty()) {
+    if (!opt_.smoke.empty()) {
         const bool finished = script_.done() && !script_.control.failed;
         std::printf("smoke %s: %zu / %zu steps, %" PRIu64 " frames, %" PRIu64 " battles, galactic AI orders %" PRIu64 "\n", opt_.smoke.c_str(),
                     script_.index(), script_.size(), frames_, totals_.battles, session_ ? session_->galactic_ai_orders() : 0);
@@ -957,6 +965,8 @@ int App::run() {
     }
 #ifdef ALAMO_DEV_TOOLS
     if (tools_.timeline && (!script_.control.smoke_ok || (!opt_.png_dir.empty() && !script_.control.shot_done))) rc = 1;
+    if (!opt_.ab_script.empty() && (!script_.done() || script_.control.failed || !script_.control.smoke_ok)) rc = 1;
+    if (!opt_.environment.empty() && script_.control.failed) rc = 1;
 #endif
     (void)ctx_.wait_idle();  // the last frames can still report the loss
     if (ctx_.device_lost()) end_on_device_loss();
@@ -964,7 +974,7 @@ int App::run() {
     // A leak fails the runs that check for one. A player's quit stays a clean exit: the launcher reports any other code as
     // a crash.
     const rhi::ShutdownReport report = rhi::report_shutdown(ctx_);
-    const bool checked = report.validated || !opt_.smoke.empty() || opt_.bench.active();
+    const bool checked = report.validated || !script_.empty() || opt_.bench.active();
     if (checked && !report.clean()) rc = 1;
     win_.destroy();
     if (!opt_.smoke.empty()) std::printf(rc == 0 ? "alamo_game smoke %s: OK\n" : "alamo_game smoke %s: FAILED\n", opt_.smoke.c_str());
@@ -974,32 +984,6 @@ int App::run() {
 }  // namespace alamo_game_app
 
 using namespace alamo_game_app;
-
-// [port-text-begin: command-line usage printed before the game loads text resources]
-const char* alamo_game_app::usage_text() {
-    return
-        "usage: alamo_game [--game DIR] [--width W] [--height H] [--hidden] [--audio device|null|off] [--seed S]\n"
-        "                  [--log ai=debug,vk=warn] [--log-flush] [--developer [--console-command LINE]...]\n"
-        "                  [--workers N] [--priority above|normal] [--frames N] [--battle-max-frames N] [--cache-dir DIR] [--vsync|--mailbox|--immediate]\n"
-        "                  [--frame-cap N|display] [--video-options FILE] [--saves-dir DIR] [--bench-scenes DIR]\n"
-        "                  [--movie NAME]... [--no-intro] [--attract] [--smoke skirmish|land|campaign|saveload --png-dir DIR] [--no-smoke-replay] [MODPATH=..]\n"
-        "                  [--frame-overlay] [--profile] [--profile-out FILE] [--profile-trace FILE] [--profile-budget MS] [FALLBACKPATH=..]\n"
-        "                  [--sim-thread dedicated|inline] [--present-latency-out FILE] [--inject-device-lost FRAME] [--hang-gpu FRAME]\n"
-#ifdef ALAMO_DEV_TOOLS
-        "       alamo_game --developer --load SAVE --replay STREAM --visual-log LOG [--console-command \"tick N\"]\n"
-        "       alamo_game --lua-debug PORT | --lua-debug-wait PORT [...]   debug Lua scripts from VS Code (0 = any free port)\n"
-#endif
-        "       alamo_game --benchmark realtime|fixed --bench-save FILE [--bench-preset NAME] [--bench-ticks N]\n"
-        "                  [--bench-frames-per-tick K] [--bench-settle N] [--bench-max-unsettled N] [--bench-report FILE]\n"
-        "                  [--bench-crc-out FILE] [--bench-png-dir DIR --bench-png-every N] [--bench-no-verify]\n"
-        "                  presets: bm-low, bm-medium, bm-high (default), bm-ultra, bm-smoke\n"
-        "       alamo_game --bench-scenario S.abench [--bench-* flags]     a BM1/BM2 scenario (host game); flags win over the file\n"
-        "       alamo_game --bench-make S.abench --bench-save FILE [...]   run from the save, then write the scenario S\n"
-        "       alamo_game --export-save SAVE.alsv --out FILE.json [--game DIR] [MODPATH=..]   (a save as JSON, no window)\n"
-        "       game data: --game DIR or ALAMO_FOC_DATA (the corruption folder)\n";
-}
-
-// [port-text-end]
 
 // SIMP sp2: the live game's CRC cadence (main below).
 static constexpr uint32_t kGameCrcCheckpoint = 64;  // the goldens' v2 checkpoint cadence
@@ -1172,6 +1156,15 @@ static const GameFlag kGameFlags[] = {
     {"--saves-dir", true, "", false, [](FT& t, const GF&, FV v) { t.opt.saves_dir = v; return true; }},
     {"--developer", false, "", false, [](FT& t, const GF&, FV) { t.opt.developer = true; return true; }},
     // The launcher's flag document is common to all builds. Packages reject these options below.
+    {"--env", true, "", false, [](FT& t, const GF&, FV v) { t.opt.environment = v; return !v.empty(); }},
+    {"--ab-script", true, "", false, [](FT& t, const GF&, FV v) { t.opt.ab_script = v; return !v.empty(); }},
+    {"--ab-control-port", true, "", false, [](FT& t, const GF&, FV v) {
+         uint16_t port{};
+         const auto [end, ec] = std::from_chars(v.data(), v.data() + v.size(), port);
+         if (ec != std::errc{} || end != v.data() + v.size()) return false;
+         t.opt.ab_control_port = port;
+         return true;
+     }},
     {"--load", true, "", false, [](FT& t, const GF&, FV v) { t.opt.replay_save = v; return !v.empty(); }},
     {"--replay", true, "", false, [](FT& t, const GF&, FV v) { t.opt.replay = v; return !v.empty(); }},
     {"--visual-log", true, "", false, [](FT& t, const GF&, FV v) { t.opt.visual_log = v; return !v.empty(); }},
@@ -1340,6 +1333,32 @@ int main(int argc, char** argv) {
         } else {
             return usage();
         }
+    }
+    if (opt.ab_control_port || !opt.ab_script.empty() || !opt.environment.empty()) {
+#ifdef ALAMO_DEV_TOOLS
+        if (!opt.developer && (opt.ab_control_port || !opt.environment.empty())) {
+            option_error("--ab-control-port and --env require --developer");
+            return 2;
+        }
+        if (!opt.environment.empty() && !opt.visual_log.empty()) {
+            option_error("--env cannot modify a --visual-log replay");
+            return 2;
+        }
+        if (opt.ab_control_port && opt.png_dir.empty()) opt.png_dir = "build/ab/live";
+        if ((opt.ab_control_port || !opt.ab_script.empty()) &&
+            (opt.png_dir.empty() || (opt.ab_control_port && !opt.ab_script.empty()) || !opt.smoke.empty() ||
+             opt.bench.active() || opt.bench_new.active() || !opt.visual_log.empty() || !export_in.empty())) {
+            option_error("Use --ab-control-port or --ab-script with --png-dir in a standalone session");
+            return 2;
+        }
+        if (!opt.ab_script.empty()) {
+            opt.seed_given = true;
+            opt.intro = opt.attract = false;
+        }
+#else
+        option_error("--env, --ab-control-port and --ab-script require a development build");
+        return 2;
+#endif
     }
     if (!opt.developer && !opt.console_commands.empty()) {
         option_error("--console-command requires --developer");

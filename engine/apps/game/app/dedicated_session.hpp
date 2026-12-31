@@ -174,6 +174,9 @@ struct DedicatedSessionConfig {
     const GameData* data = nullptr;
     jobs::JobSystem* sim_js = nullptr;
     SessionSpec spec;
+#ifdef ALAMO_DEV_TOOLS
+    std::string environment;
+#endif
     std::string saves_dir;
     std::string session_title;
     std::string playthrough;

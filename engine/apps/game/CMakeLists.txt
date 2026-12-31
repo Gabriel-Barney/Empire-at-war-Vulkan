@@ -185,6 +185,12 @@ target_link_libraries(alamo_game_unit_tests PRIVATE
   alamo_core alamo_game_core alamo_lua_vm alamo_engine_flags alamo_vfs
   alamo_ai_tactical alamo_game_open alamo_play_launch alamo_test_runner)
 
+if(ALAMO_DEV_TOOLS AND TARGET alamo_ui_hud)
+  target_sources(alamo_game_core PRIVATE src/ab_script.cpp)
+  target_sources(alamo_game_unit_tests PRIVATE tests/test_ab_script.cpp)
+  alamo_add_test_case(alamo_game_unit_tests alamo_game_ab_script_tests)
+endif()
+
 # Data-free: synthetic skirmish through GameSession (human orders routed into the battle, battle end, record/replay CRC).
 # Its retail parts run in alamo_game_retail_batch below (sharing one process-scoped FoC load).
 alamo_add_test_case(alamo_game_unit_tests alamo_game_session_tests)
@@ -591,7 +597,16 @@ function(alamo_game_add_exe)
   # ALAMO_DEV_TOOLS is ON, so only add them to alamo_game_app_unit_tests when ALAMO_DEV_TOOLS is OFF.
   if(ALAMO_DEV_TOOLS)
     target_sources(alamo_game_dedicated PRIVATE ${_dir}/app/debug_draw.cpp ${_dir}/app/unit_inspector.cpp)
-    target_sources(alamo_game PRIVATE ${_dir}/app/visual_timeline.cpp)
+    target_sources(alamo_game PRIVATE ${_dir}/app/visual_timeline.cpp ${_dir}/app/ab_control.cpp)
+    target_link_libraries(alamo_game PRIVATE ws2_32)
+    # Recheck HEAD even when a source-only commit did not cause CMake to reconfigure.
+    set(_revision_dir ${CMAKE_CURRENT_BINARY_DIR}/ab_revision)
+    add_custom_target(alamo_ab_revision
+      COMMAND ${CMAKE_COMMAND} -DOUT=${_revision_dir}/ab_revision.hpp -P ${_dir}/ab_revision.cmake
+      BYPRODUCTS ${_revision_dir}/ab_revision.hpp
+      WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} VERBATIM)
+    set_property(SOURCE ${_dir}/app/ab_control.cpp APPEND PROPERTY INCLUDE_DIRECTORIES ${_revision_dir})
+    add_dependencies(alamo_game alamo_ab_revision)
   endif()
   add_executable(alamo_game_app_unit_tests
     ${_dir}/tests/test_battle_overlays.cpp
@@ -620,6 +635,18 @@ function(alamo_game_add_exe)
   endif()
   if(ALAMO_DEV_TOOLS)
     target_sources(alamo_game_app_unit_tests PRIVATE ${_dir}/app/visual_timeline.cpp ${_dir}/tests/test_visual_timeline.cpp)
+    target_sources(alamo_game_app_unit_tests PRIVATE ${_dir}/app/ab_control.cpp ${_dir}/tests/test_ab_control.cpp)
+    target_link_libraries(alamo_game_app_unit_tests PRIVATE ws2_32)
+    add_dependencies(alamo_game_app_unit_tests alamo_ab_revision)
+    alamo_add_test_case(alamo_game_app_unit_tests alamo_game_ab_control_tests)
+    add_test(NAME alamo_game_ab_replay_guard
+             COMMAND alamo_game --developer --env 0 --visual-log test.log --load test.save --replay test.stream)
+    set_tests_properties(alamo_game_ab_replay_guard PROPERTIES PASS_REGULAR_EXPRESSION "--env cannot modify a --visual-log replay")
+    if(ALAMO_LINT_PYTHON)
+      add_test(NAME alamo_game_ab_capture
+               COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/check_ab_capture.py $<TARGET_FILE:alamo_game>)
+      set_tests_properties(alamo_game_ab_capture PROPERTIES TIMEOUT 540 COST 30 PROCESSORS 2)
+    endif()
   else()
     target_sources(alamo_game_app_unit_tests PRIVATE ${_dir}/app/debug_draw.cpp ${_dir}/app/unit_inspector.cpp)
   endif()

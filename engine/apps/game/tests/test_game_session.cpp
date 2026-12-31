@@ -65,6 +65,7 @@
 #include "alamo/game/planet_map.hpp"
 #include "alamo/game/radar_feed.hpp"
 #include "alamo/game/galactic_feedback.hpp"
+#include "alamo/game/battle_orders.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/story_capture.hpp"
 #include "alamo/game/story_present.hpp"
@@ -4466,6 +4467,11 @@ void replacement_globals_test(const game::GameData& data, const game::SessionSpe
 
 void cheat_test(const game::GameData& data, game::SessionSpec spec, bool win) {
     spec.animation = false;
+#ifdef ALAMO_DEV_TOOLS
+    auto map = space_map();
+    map->environments.environments.resize(2);
+    spec.skirmish_map_data = map;
+#endif
     jobs::JobSystem js(jobs::JobSystemConfig{2});
     commands::CommandRecording rec;
     game::GameSession s(data, js, spec);
@@ -4502,6 +4508,13 @@ void cheat_test(const game::GameData& data, game::SessionSpec spec, bool win) {
     if (!s.in_battle()) return;
     for (int i = 0; i < 60; ++i) s.tick();
     const auto& b = *s.battle();
+#ifdef ALAMO_DEV_TOOLS
+    const uint32_t target = 1u - b.environment_index();
+    CHECK(s.submit(game::environment_cheat(static_cast<int32_t>(target))).ok());
+    s.tick();
+    s.tick();
+    CHECK(b.environment_index() == target);
+#endif
     const size_t before = b.units().size();
     send("spawn", "GS_Corvette");
     CHECK(b.units().size() == before + 1);
