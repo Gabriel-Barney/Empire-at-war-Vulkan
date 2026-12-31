@@ -717,19 +717,26 @@ void TacticalAiWorld::Impl::ability_signals(const std::vector<int32_t>& ids) {
 void TacticalAiWorld::Impl::diversion_signals() {
     if (!bridge.script_hooks || !bridge.script_hooks->move_goal) return;
     const bool land = cfg.mode == TacticalMode::Land;
-    std::vector<ObjectHandle> done, active_teams;
+    std::vector<ObjectHandle> ended, done, active_teams, pending_teams;
     for (const auto& lock : bridge.script_lock_facts()) {
         if (lock.diversion == lua::Diversion::None) continue;
         const ObjectHandle unit = store.find(lock.id);
         if (!store.alive(unit) || store.dying(unit)) continue;
         const ObjectHandle team = land ? store.container(unit) : ObjectHandle{};
         Vec3 goal;
-        if (lock.diversion == lua::Diversion::Pending ||  // the AI lane has yet to apply it
-            (bridge.script_hooks->move_goal(unit, goal) && goal.x == lock.goal.x && goal.y == lock.goal.y && goal.z == lock.goal.z)) {
+        if (lock.diversion == lua::Diversion::Pending) {  // the AI lane has yet to apply it
+            if (team) pending_teams.push_back(team);
+        } else if (bridge.script_hooks->move_goal(unit, goal) && goal.x == lock.goal.x && goal.y == lock.goal.y && goal.z == lock.goal.z) {
             if (team) active_teams.push_back(team);
-            continue;
+        } else {
+            ended.push_back(unit);
         }
-        bridge.remaining_state(lock.id).diversion = lua::Diversion::None;
+    }
+    for (const ObjectHandle unit : ended) {
+        const ObjectHandle team = land ? store.container(unit) : ObjectHandle{};
+        // Keep the mark: if the battle refuses the pending order, this end is still the team's to report.
+        if (team && std::find(pending_teams.begin(), pending_teams.end(), team) != pending_teams.end()) continue;
+        bridge.remaining_state(store.id(unit)).diversion = lua::Diversion::None;
         const ObjectHandle holder = team ? team : unit;
         if (std::find(done.begin(), done.end(), holder) == done.end()) done.push_back(holder);
     }

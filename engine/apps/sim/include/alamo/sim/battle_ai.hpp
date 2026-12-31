@@ -597,7 +597,7 @@ private:
         std::vector<lua::ScriptLockFact> locks;  // slice 4e: the AI bridge's movement-lock facts after think()
     };
     // slice 4e: the movement-lock facts the battle's movement reads with the lane on (the last collected job's; at start
-    // the start scripts'); hashed and saved.
+    // the start scripts'), with the Diverts applied since (#2585); hashed and saved.
     std::vector<lua::ScriptLockFact> lane_locks_;
     LaneJob lane_job_;
     uint64_t lane_digest_ = 0;  // digest of the last collected job (hashed and saved)

@@ -4291,11 +4291,12 @@ void test_attack_move_result() {
 }
 
 void test_diversion_events() {
-    enum class End { Arrival, Replacement, Team, Normal };
+    enum class End { Arrival, Replacement, Team, TeamRefused, Normal };  // the Team cases: the last member's order is pending (#2585)
     for (bool land : {false, true}) {
         g_land = land;
-        for (End end : {End::Arrival, End::Replacement, End::Team, End::Normal}) {
-            if (!land && end == End::Team) continue;
+        for (End end : {End::Arrival, End::Replacement, End::Team, End::TeamRefused, End::Normal}) {
+            const bool team = end == End::Team || end == End::TeamRefused;
+            if (!land && team) continue;
             lua::ScriptHooks hooks;
             objects::ObjectHandle ship, last;
             Vec3 goal{};
@@ -4331,23 +4332,25 @@ void test_diversion_events() {
                     // This synchronous event follows the signal pass, before space drains its Lua queue.
                     host.weapons_online.clear();
                     if (end == End::Replacement && ship && frame == start + 3) host.weapons_online.push_back(store.id(ship));
-                    if (ship && end == End::Team && !last) {
+                    if (ship && team && !last) {
                         bridge.remaining_state(store.id(ship)).diversion = lua::Diversion::None;
                         last = host.team_member(ship);
                         for (auto member : {host.team_member(ship), last}) {
                             auto& state = bridge.remaining_state(store.id(member));
-                            state.diversion = member == last ? lua::Diversion::Pending : lua::Diversion::Active;  // #2585
+                            state.diversion = member == last ? lua::Diversion::Pending : lua::Diversion::Active;
                             state.divert_goal = goal;
                         }
                     }
-                    if (last && frame == start + 6) bridge.remaining_state(store.id(last)).diversion = lua::Diversion::Active;
+                    if (last && frame == start + 6)
+                        bridge.remaining_state(store.id(last)).diversion =
+                            end == End::Team ? lua::Diversion::Active : lua::Diversion::None;
                 });
             for (const auto& line : r.errors) std::printf("  %s\n", line.c_str());
             CHECK(r.errors.empty());
             if (end == End::Normal) CHECK(start == 0 && delivered == 0);
             else {
                 CHECK(start > 0);
-                CHECK(delivered == start + (end == End::Team ? 8 : 4));
+                CHECK(delivered == start + (end == End::Team ? 8 : end == End::TeamRefused ? 7 : 4));
                 if (end == End::Replacement) CHECK(observed);
             }
         }

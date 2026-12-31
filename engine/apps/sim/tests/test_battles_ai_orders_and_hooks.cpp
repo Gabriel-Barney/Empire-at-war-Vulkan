@@ -3397,6 +3397,7 @@ struct DivertRun {
     CrcLog log;
     int issued = 0, started = 0, ended = 0;  // ticks: the call, the apply, the first tick off the diversion
     int events = 0;
+    bool moved = false;
     SaveFile queued, moving;
 };
 
@@ -3504,6 +3505,7 @@ DivertRun run_divert(const Data& d, DivertCase c, uint32_t k_ai, const DivertRun
                 if (st.owner(h) == 0 && st.type(h) == corvette) ship = st.id(h);
         }
         const auto view = battle->movement().view(ship);
+        out.moved |= view.has_goal;
         if (!first) {
             ai->lane_sync();
             const auto* state = ai->world().object_bridge().find_state(ship);
@@ -3566,9 +3568,11 @@ void test_ai_lane_divert() {
             const bool diverted = c != DivertCase::Rejected && c != DivertCase::Ordinary;
             CHECK((serial.issued > 0) == (c != DivertCase::Ordinary));
             CHECK((serial.started > 0) == diverted);
-            CHECK(serial.events == (diverted ? 1 : 0));
+            CHECK(serial.moved && serial.events == (diverted ? 1 : 0));
             if (diverted) CHECK(serial.ended > serial.started);
+            const uint64_t jobs = ai_lane_counts().threaded_jobs;
             const DivertRun threaded = run_divert(*d, c, k_ai, &serial);
+            CHECK(ai_lane_counts().threaded_jobs > jobs);
             CHECK(!first_divergence(serial.log, threaded.log).diverged && threaded.events == serial.events);
             if (!diverted) continue;
             for (const SaveFile* save : {&serial.queued, &serial.moving}) {
