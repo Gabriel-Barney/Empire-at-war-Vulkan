@@ -11,7 +11,11 @@ Retail reverse-engineering notes and other documents that are not in this reposi
 ## Comparing retail and the port
 
 Run one game at a time with the same installed data. For a previously captured scenario, start with
-`dev.cmd ab verify menu --both-threads --build`. Substitute your scenario ID or recipe path for `menu`.
+`dev.cmd ab verify menu --both-threads --build`. Pass multiple scenario IDs or recipe paths
+(`dev.cmd ab verify menu kuat --both-threads`), or `--all` to verify every promoted retail reference that has a
+matching recipe, to run a multi-scenario suite in one unified HTML and Markdown report. Scenarios sharing the same
+mod stack and resolution share one `alamo_game` boot per simulation thread mode; differing mod stacks or resolutions
+automatically run in separate boots.
 Omit `--build` if the game is current. This runs the development port hidden with audio off and a fixed
 seed (default 1). It compares the retail reference to each simulation mode and the modes to one another
 in a single HTML and Markdown report. With no thread option it runs inline only. Select dedicated only
@@ -86,11 +90,14 @@ values. `--fail-ssim S` sets a minimum structural similarity on 8×8 luma window
 
 ### Hidden recipes and live GPU capture
 
-`verify` accepts a JSON path or looks for `<id>.json` in `build/ab/recipes/`, then `tools/ab_recipes/`.
+`verify` accepts one or more JSON paths or scenario IDs (looking for `<id>.json` in `build/ab/recipes/`, then
+`tools/ab_recipes/`), or `--all` to discover every promoted retail reference with a matching recipe.
 Use [menu](../tools/ab_recipes/menu.json) or the [base FoC skirmish](../tools/ab_recipes/kuat.json) as a template.
 The optional `scenario` defaults to the filename stem. Reference selection checks the installed content
 fingerprint, reuses the recorded mod order and sets the parity profile to the reference dimensions. If
-several references match, pass `--mod` and/or `--resolution 3840x2160`. Use `--timeout-sec` for long runs.
+several references match, pass `--mod` and/or `--resolution 3840x2160`. Multi-scenario runs group scenarios
+with the same mod stack and resolution into one composite `alamo.ab-script` (`composite_recipe.json`) per
+simulation mode, inserting `return_to_menu` between scenarios and scaling `--timeout-sec` per scenario.
 
 ```json
 {
@@ -115,6 +122,7 @@ Each step accepts a wall-clock `timeout_seconds` (default 120). Errors identify 
 | Action | Fields |
 |---|---|
 | `menu_wait` | Wait for the menu dialog |
+| `return_to_menu` | End any active session or dialog and return to the main menu dialog |
 | `start_skirmish` | `map` and optional `human`, `ai`, `difficulty` (0–2), `credits`, `env` (name or zero-based index) |
 | `start_campaign` | `campaign` or `set`, optional `faction` and `difficulty` (0–2) |
 | `load_save` | `path` |

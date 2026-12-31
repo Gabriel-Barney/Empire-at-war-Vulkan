@@ -10,10 +10,12 @@ Use `docs/MODS.md` "Comparing retail and the port" for the recipe fields and rep
 
 1. Run `dev.cmd ab status` and `dev.cmd ab refs list`. Leave a user's existing game intact.
    Match the scenario, mod stack and resolution. Record the faction, difficulty, seed, environment and event.
-2. With a matching reference, run `dev.cmd ab verify <scenario-or-recipe> --both-threads --build`.
-   Omit `--build` when the port is current. This runs hidden with audio off. It compares retail against
-   each simulation mode and the two modes against each other. Use `tools/ab_recipes/menu.json` as a template
-   for local recipes in `build/ab/recipes/`. Give each shot the same label as its retail event.
+2. With a matching reference, run `dev.cmd ab verify <scenario-or-recipe>... --both-threads --build`
+   (or `--all` to verify every promoted retail reference that has a matching recipe, filtered by `--mod`
+   and `--resolution`). Omit `--build` when the port is current. Scenarios sharing the same mod stack and
+   resolution run in one hidden boot per simulation mode and produce one unified report comparing retail
+   against each simulation mode and the modes against each other. Use `tools/ab_recipes/menu.json` as a
+   template for local recipes in `build/ab/recipes/`. Give each shot the same label as its retail event.
 3. If a reference is missing or stale, choose the display with `dev.cmd ab list-monitors`, then run
    `dev.cmd ab start retail --mod <alias-or-id> --monitor 1` with Steam running. Use `--mod vanilla` for base FoC.
    Reach the event and use `dev.cmd ab snap --label menu --bring-to-front`. Keep the window unobstructed.
