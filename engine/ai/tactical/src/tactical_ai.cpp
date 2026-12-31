@@ -16,23 +16,6 @@ std::function<uint64_t(std::string_view)> tactical_category_resolver(const objec
     return category_mask_from(types->enums());
 }
 
-uint64_t tactical_space_categories(const objects::EnumConverter& categories) {
-    if (!categories.valid) return 0;
-    const auto infantry = categories.lookup("INFANTRY");
-    if (!infantry || *infantry <= 0) return 0;
-    uint64_t m = 0;
-    for (const objects::EnumConverter::Entry& e : categories.entries) {
-        const auto v = static_cast<uint64_t>(e.value);
-        if (e.value <= 0 || !std::has_single_bit(v)) continue;
-        if (e.name == "SPACEHERO" || (e.value < *infantry && e.name != "TRANSPORT")) m |= v;
-    }
-    return m;
-}
-
-uint64_t tactical_space_categories(const objects::GameObjectTypes* types) {
-    return types ? tactical_space_categories(types->enums().get(objects::EnumId::GameObjectCategory)) : 0u;
-}
-
 TacticalAiWorld::TacticalAiWorld(objects::ObjectStore& store, const objects::GameObjectTypes* types, const FileProvider* files,
                                  GameRandom& rng, const AiDefinitions& defs, const EquationSet& equations, TacticalAiHost& host,
                                  TacticalAiConfig cfg)

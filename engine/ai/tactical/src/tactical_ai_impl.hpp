@@ -149,7 +149,6 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
     const EquationSet& eqs;
     TacticalAiHost& host;
     TacticalAiConfig cfg;
-    uint64_t space_categories = tactical_space_categories(types);  // PotentialPlan space layer (loaded enum)
 
     // perception
     PerceptionWorld w;
