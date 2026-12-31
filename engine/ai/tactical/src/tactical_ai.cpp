@@ -366,6 +366,17 @@ void run_update(TacticalAiWorld::Impl& w, bool lane) {
         w.ability_signals(take(FrameEvents::kAbilityFinished).ability_finished);      // S7 t15 A1: signal 0x29
         w.reinforcements_unloaded(take(FrameEvents::kUnloaded).unloaded);             // signal 0x19
         w.production_completed(take(FrameEvents::kProduced).produced);                // signal 0x22
+        // 0x5fe5d0, signal 0x1f: event 15 goes only to the force still holding the weapon.
+        for (const int32_t id : take(FrameEvents::kWeaponsOnline).weapons_online) {
+            const ObjectHandle weapon = w.store.find(id);
+            if (!w.store.alive(weapon) || w.store.dying(weapon)) continue;
+            const TfRec* tf = w.tf_rec(w.tf_member_of(id));
+            if (!tf) continue;
+            lua::AiEventArg arg;
+            arg.kind = lua::AiEventArg::Object;
+            arg.object = weapon;
+            w.tf_event(*tf, "Special_Weapon_Online", {arg});
+        }
         w.status_signals();                                  // S7 t21 / S7 t15 A1: ambush / ability status signals
         ALAMO_PROFILE_STEP(steps, "tac.perc.signals");
     }

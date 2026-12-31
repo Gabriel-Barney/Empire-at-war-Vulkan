@@ -920,7 +920,7 @@ float BattleAi::sight_weather_factor(int32_t type, int32_t) {
     return c < 0 ? 1.0f : b_->weather().sight_modifier(weather_categories_[static_cast<size_t>(c)]);
 }
 
-// the six signal lists in one call (the world takes each right before it handles it, or all at publish).
+// The world takes each list right before it handles it, or all at publish.
 void BattleAi::frame_events(uint32_t kinds, at::FrameEvents& out) {
     if (kinds & at::FrameEvents::kOpportunity) out.opportunity = opportunity_targets();
     if (kinds & at::FrameEvents::kAttackStates) out.attack_states = attack_state_signals();
@@ -928,6 +928,15 @@ void BattleAi::frame_events(uint32_t kinds, at::FrameEvents& out) {
     if (kinds & at::FrameEvents::kAbilityFinished) out.ability_finished = ability_finished();
     if (kinds & at::FrameEvents::kUnloaded) out.unloaded = reinforcements_unloaded();
     if (kinds & at::FrameEvents::kProduced) out.produced = production_completed();
+    if (kinds & at::FrameEvents::kWeaponsOnline) {
+        namespace ta = tactical::abilities;
+        out.weapons_online.clear();
+        const auto& weapons = b_->special_weapons();
+        // FoC 0x492010: only SPECIAL_WEAPON with a nonzero timer. Lobbing weapons share Ready feedback.
+        for (const auto& e : b_->records().special_weapon_events())
+            if (e.kind == ta::SwEventKind::Ready && (weapons.kinds(e.id) & ta::kSwSpecialWeapon) && weapons.ready_frame(e.id) != 0)
+                out.weapons_online.push_back(e.id);
+    }
 }
 
 // one rule per fact family, read from the battle. A FactTable family's lane answer is the same rule's answer at
