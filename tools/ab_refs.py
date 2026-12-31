@@ -147,7 +147,7 @@ def _git(*args):
                                    encoding="utf-8", errors="replace", env=os.environ.copy()).strip()
 
 
-def write_session(session_dir: Path, game: str, exe: Path, foc: Path, mods: list[str],
+def write_session(session_dir: Path, game: str, exe: Path | None, foc: Path, mods: list[str],
                   monitor, sim_thread: str | None, seed: int | None, profile: Path | None, **extra) -> dict:
     attached = extra.get("attached", False)
     stack = mod_stack(foc, mods)
@@ -155,11 +155,12 @@ def write_session(session_dir: Path, game: str, exe: Path, foc: Path, mods: list
     if not attached and (foc / "Data").is_dir() and all(mod["fingerprint"] for mod in stack):
         base = _fingerprint(foc / "Data")
         fingerprint = hashlib.sha256(json.dumps([base, stack]).encode()).hexdigest()
-    registry = retail_settings()
-    if not registry:
-        print("warning: retail FoC registry video settings unavailable", file=sys.stderr)
+    registry = {}
     video = None
-    if not attached:
+    if not attached and exe is not None:
+        registry = retail_settings()
+        if not registry:
+            print("warning: retail FoC registry video settings unavailable", file=sys.stderr)
         video = _options(profile) if profile else dict(PARITY, width=str(monitor.width), height=str(monitor.height))
         for diff in mismatches(registry, video):
             print(f"warning: video mismatch: {diff}", file=sys.stderr)
@@ -169,8 +170,12 @@ def write_session(session_dir: Path, game: str, exe: Path, foc: Path, mods: list
     except (OSError, subprocess.CalledProcessError):
         print("warning: git revision unavailable", file=sys.stderr)
         sha = dirty = None
+    if extra.get("source_video"):
+        extra.update(extraction_sha=sha, extraction_dirty=dirty)
+        sha = dirty = None
     run = dict(version=2, session_id=session_dir.name, game=game, git_sha=sha, dirty=dirty,
-               exe=str(exe), exe_mtime_ns=exe.stat().st_mtime_ns, foc=str(foc), mod_stack=stack,
+               exe=str(exe) if exe else None, exe_mtime_ns=exe.stat().st_mtime_ns if exe else None,
+               foc=str(foc), mod_stack=stack,
                mod_key=None if attached else "+".join(mods) or "vanilla", mod_fingerprint=fingerprint,
                sim_thread=sim_thread, seed=seed, monitor=monitor._asdict(), retail_settings=registry,
                video_options=video, **extra)
@@ -178,14 +183,30 @@ def write_session(session_dir: Path, game: str, exe: Path, foc: Path, mods: list
     return run
 
 
-def record_snap(session_dir: Path, path: Path, timestamp: str, label: str, rect: tuple[int, int, int, int]):
+def record_snap(session_dir: Path, path: Path, timestamp: str, label: str, rect: tuple[int, int, int, int], **extra):
     if path.is_relative_to(session_dir):
         path = path.relative_to(session_dir)
     else:
         path = path.absolute()
-    snap = dict(version=2, session_id=session_dir.name, time=timestamp, label=label, path=str(path), rect=rect)
+    snap = dict(version=2, session_id=session_dir.name, time=timestamp, label=label, path=str(path), rect=rect, **extra)
     with (session_dir / "snaps.jsonl").open("a", encoding="utf-8") as log:
         log.write(json.dumps(snap) + "\n")
+
+
+def _copy_png(source, folder, name, header):
+    if name.anchor or ".." in name.parts or ":" in str(name) or name.suffix.lower() != ".png":
+        raise ValueError("Promote only PNG captures inside the session directory")
+    image = (source / name).resolve()
+    if not image.is_relative_to(source):
+        raise ValueError(f"Capture outside session: {name}")
+    with image.open("rb") as stream:
+        if stream.read(len(header)) != header:
+            raise ValueError(f"Invalid PNG capture or dimensions: {name}")
+        stream.seek(-12, os.SEEK_END)
+        if stream.read() != b"\0\0\0\0IEND\xaeB\x60\x82":
+            raise ValueError(f"Incomplete PNG capture: {name}")
+    (folder / name).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(image, folder / name)
 
 
 def _promote(root: Path, source: Path, scenario_id: str):
@@ -194,10 +215,11 @@ def _promote(root: Path, source: Path, scenario_id: str):
     if not isinstance(run, dict) or run.get("version") != 2:
         raise ValueError("Expected a v2 session manifest")
     if (run.get("game") != "retail" or run.get("attached")
-            or not run.get("owned") or not run.get("mod_fingerprint")):
+            or not (run.get("owned") or run.get("source_video")) or not run.get("mod_fingerprint")):
         raise ValueError("Promotion requires an owned retail launch with a resolved mod stack")
     monitor = run["monitor"]
-    header = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", monitor["width"], monitor["height"])
+    signature = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+    header = signature + struct.pack(">II", monitor["width"], monitor["height"])
     key = dict(mod_key=run["mod_key"], mod_fingerprint=run["mod_fingerprint"],
                resolution=f"{monitor['width']}x{monitor['height']}", scenario_id=scenario_id)
     # Keep arbitrary mod paths and scenario strings out of the filesystem namespace.
@@ -217,19 +239,13 @@ def _promote(root: Path, source: Path, scenario_id: str):
             if not isinstance(shot, dict) or shot.get("version") != 2 or shot.get("session_id") != run["session_id"]:
                 raise ValueError("Snap does not match the session")
             name = Path(shot["path"])
-            if name.anchor or ".." in name.parts or ":" in str(name) or name.suffix.lower() != ".png":
-                raise ValueError("Promote only PNG captures inside the session directory")
-            image = (source / name).resolve()
-            if not image.is_relative_to(source):
-                raise ValueError(f"Capture outside session: {name}")
-            with image.open("rb") as stream:
-                if stream.read(len(header)) != header:
-                    raise ValueError(f"Expected a {key['resolution']} PNG capture: {name}")
-                stream.seek(-12, os.SEEK_END)
-                if stream.read() != b"\0\0\0\0IEND\xaeB\x60\x82":
-                    raise ValueError(f"Incomplete PNG capture: {name}")
-            (folder / name).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(image, folder / name)
+            _copy_png(source, folder, name, header)
+            if shot.get("preview"):
+                _copy_png(source, folder, Path(shot["preview"]), signature)
+            metadata = name.with_suffix(".meta.json")
+            sidecar = (source / metadata).resolve()
+            if sidecar.is_file() and sidecar.is_relative_to(source):
+                shutil.copyfile(sidecar, folder / metadata)
         (folder / "session.json").write_text(json.dumps(run, indent=2) + "\n", encoding="utf-8")
         (folder / "snaps.jsonl").write_text(snaps, encoding="utf-8")
         (folder / "ref.json").write_text(json.dumps(key, indent=2) + "\n", encoding="utf-8")
@@ -237,9 +253,13 @@ def _promote(root: Path, source: Path, scenario_id: str):
     print(target)
 
 
-def refs(action: str, session_dir: Path | None, scenario_id: str | None):
+def reference_root() -> Path:
     override = os.getenv("ALAMO_AB_REF_DIR")
-    root = Path(override) if override else Path(os.environ["LOCALAPPDATA"]) / "alamo-dev" / "ab-refs"
+    return Path(override) if override else Path(os.environ["LOCALAPPDATA"]) / "alamo-dev" / "ab-refs"
+
+
+def refs(action: str, session_dir: Path | None, scenario_id: str | None):
+    root = reference_root()
     if action == "promote":
         try:
             _promote(root, session_dir, scenario_id)

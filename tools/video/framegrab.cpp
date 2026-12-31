@@ -1,6 +1,7 @@
 // framegrab - still frames from a video file, for setting a retail capture beside a port screenshot.
 //
-//   framegrab <video> <outdir> [--width W] <seconds>...
+//   framegrab <video> <outdir> [--width W] [--indexed] <seconds>...
+// --indexed writes frame-N.png and prints "frame N timestamp" in Media Foundation's 100 ns units.
 //
 // Media Foundation decodes the video (any container / codec Windows can play: the Radeon ReLive / GeForce MP4 captures
 // included). For each <seconds> (decimal) it seeks there and writes the first frame at or after it as
@@ -21,6 +22,7 @@
 #include <propvarutil.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cwchar>
@@ -28,21 +30,9 @@
 #include <vector>
 
 #include "alamo/render/png.hpp"
+#include "com.hpp"
 
 namespace {
-
-template <class T>
-struct Com {
-    T* p = nullptr;
-    Com() = default;
-    Com(const Com&) = delete;
-    Com& operator=(const Com&) = delete;
-    ~Com() {
-        if (p) p->Release();
-    }
-    T** put() { return &p; }
-    T* operator->() const { return p; }
-};
 
 std::string utf8(const std::wstring& w) {
     if (w.empty()) return {};
@@ -80,7 +70,7 @@ std::vector<uint8_t> to_rgba(const BYTE* px, LONG stride, uint32_t w, uint32_t h
 }
 
 int usage() {
-    std::fwprintf(stderr, L"usage: framegrab <video> <outdir> [--width W] <seconds>...\n");
+    std::fwprintf(stderr, L"usage: framegrab <video> <outdir> [--width W] [--indexed] <seconds>...\n");
     return 2;
 }
 
@@ -90,9 +80,14 @@ int wmain(int argc, wchar_t** argv) {
     if (argc < 4) return usage();
     const std::wstring video = argv[1], outdir = argv[2];
     uint32_t want_w = 0;
+    bool indexed = false;
     std::vector<double> times;
     for (int i = 3; i < argc; ++i) {
         const std::wstring a = argv[i];
+        if (a == L"--indexed") {
+            indexed = true;
+            continue;
+        }
         if (a == L"--width") {
             if (++i >= argc) return usage();
             want_w = static_cast<uint32_t>(std::wcstoul(argv[i], nullptr, 10));
@@ -100,7 +95,7 @@ int wmain(int argc, wchar_t** argv) {
         }
         wchar_t* end = nullptr;
         const double t = std::wcstod(argv[i], &end);
-        if (end == argv[i] || t < 0.0) return usage();
+        if (end == argv[i] || *end || !std::isfinite(t) || t < 0.0 || t >= 9e11) return usage();
         times.push_back(t);
     }
     if (times.empty()) return usage();
@@ -136,7 +131,7 @@ int wmain(int argc, wchar_t** argv) {
                 rc = 1;
             } else {
                 const uint32_t out_w = want_w > 0 && want_w < w ? want_w : w;
-                const auto out_h = static_cast<uint32_t>(static_cast<uint64_t>(h) * out_w / w);
+                const auto out_h = std::max(1u, static_cast<uint32_t>(static_cast<uint64_t>(h) * out_w / w));
                 LONGLONG duration = 0;  // 100 ns units; 0 when the source does not say
                 PROPVARIANT dur;
                 PropVariantInit(&dur);
@@ -145,16 +140,22 @@ int wmain(int argc, wchar_t** argv) {
                     duration = static_cast<LONGLONG>(dur.uhVal.QuadPart);
                 PropVariantClear(&dur);
                 std::printf("video %ux%u, %.2f s -> frames %ux%u\n", w, h, static_cast<double>(duration) / 1e7, out_w, out_h);
-                for (const double t : times) {
-                    const auto target = static_cast<LONGLONG>(t * 1e7);
+                for (size_t i = 0; i < times.size(); ++i) {
+                    const double t = times[i];
+                    const auto target = std::llround(t * 1e7);
                     if (duration > 0 && target >= duration) {
                         std::printf("skip %.2f s: past the end\n", t);
                         continue;
                     }
                     PROPVARIANT pos;
                     InitPropVariantFromInt64(target, &pos);
-                    reader->SetCurrentPosition(GUID_NULL, pos);
+                    hr = reader->SetCurrentPosition(GUID_NULL, pos);
                     PropVariantClear(&pos);
+                    if (FAILED(hr)) {
+                        std::fprintf(stderr, "framegrab: cannot seek to %.7f s\n", t);
+                        rc = 1;
+                        break;
+                    }
                     for (;;) {
                         DWORD flags = 0;
                         LONGLONG ts = 0;
@@ -162,7 +163,7 @@ int wmain(int argc, wchar_t** argv) {
                         hr = reader->ReadSample(stream, 0, nullptr, &flags, &ts, sample.put());
                         if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM)) break;
                         if (!sample.p) continue;
-                        if (ts + 400000 < target) continue;  // the seek lands on the key frame before: decode up to t
+                        if (ts < target) continue;  // The seek can land at an earlier keyframe.
                         Com<IMFMediaBuffer> buf;
                         if (FAILED(sample->ConvertToContiguousBuffer(buf.put()))) break;
                         BYTE* px = nullptr;
@@ -172,11 +173,13 @@ int wmain(int argc, wchar_t** argv) {
                         if (len >= static_cast<DWORD>(stride) * h) {
                             const std::vector<uint8_t> rgba = to_rgba(px, stride, w, h, out_w, out_h);
                             wchar_t name[64];
-                            std::swprintf(name, 64, L"\\f_%07.2f.png", t);
+                            if (indexed) std::swprintf(name, 64, L"\\frame-%zu.png", i);
+                            else std::swprintf(name, 64, L"\\f_%07.2f.png", t);
                             const std::string path = utf8(outdir + name);
-                            if (alamo::render::write_png_rgba(path, out_w, out_h, rgba))
-                                std::printf("wrote %s (frame at %.2f s)\n", path.c_str(), static_cast<double>(ts) / 1e7);
-                            else {
+                            if (alamo::render::write_png_rgba(path, out_w, out_h, rgba)) {
+                                if (indexed) std::printf("frame %zu %lld\n", i, ts);
+                                else std::printf("wrote %s (frame at %.2f s)\n", path.c_str(), static_cast<double>(ts) / 1e7);
+                            } else {
                                 std::fprintf(stderr, "framegrab: cannot write %s\n", path.c_str());
                                 rc = 1;
                             }

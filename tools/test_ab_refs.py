@@ -144,6 +144,18 @@ class ReferenceTests(unittest.TestCase):
                 self.command("promote", self.session, "menu")
         self.assertEqual(self.command("list"), "")
 
+    def test_promotion_keeps_preview_and_settings_beside_capture(self):
+        self.capture()
+        shots = self.session / "shots"
+        manifest = self.session / "snaps.jsonl"
+        manifest.write_text(json.dumps(json.loads(manifest.read_text()) | {"preview": "shots/small.png"}))
+        (shots / "small.png").write_bytes(png((0, 0, 4, 2), bytes(32)))
+        (shots / "menu.meta.json").write_text('{"weather":"rain"}')
+        self.command("promote", self.session, "test")
+        target, = self.store.glob("*/shots")
+        self.assertTrue((target / "small.png").is_file())
+        self.assertEqual(json.loads((target / "menu.meta.json").read_text()), {"weather": "rain"})
+
     def test_bad_snap_cannot_publish_partial_set_or_copy_outside_the_session(self):
         self.capture()
         outside = self.root / "outside.png"
