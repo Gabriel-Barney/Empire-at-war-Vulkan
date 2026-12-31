@@ -300,6 +300,9 @@ static void test_ai_positions(const Db& db) {
     CHECK(e.count0(700, 300) == 0);
     CHECK(run(vm, "r = FogOfWar.Reveal(p0, Region, 100)") == "" && !gnil(vm, "r"));
     CHECK(e.count0(700, 300) == 1 && e.count0(780, 300) == 1 && e.count0(900, 300) == 0);
+    // Target.Get_Distance takes a position too (retail 0x60e3f0): 3D, from the region's own position.
+    CHECK(run(vm, "far = Region.Get_Distance(Create_Position(400, 700, 0)) == 500 up = Region.Get_Distance(Create_Position(700, 300, 50)) == 50") == "" &&
+          gtrue(vm, "far") && gtrue(vm, "up"));
     // Task force: its first live unit (the dead one is skipped).
     ai.units = {gone, far};
     CHECK(e.store.destroy(gone));
