@@ -29,7 +29,7 @@ GALACTIC_RE = re.compile(r"galactic-ai (.+?) workers (\d+): (\d+) ticks \(([\d.]
                          r"\(rejected (\d+)\), conflicts (\d+), battles (\d+), planet owner changes (\d+), running plans (\d+), Lua errors (\d+)")
 STORY_RE = re.compile(r"galactic-ai: story: (\d+) events fired, (\d+) Lua notes")
 SMOKE_RE = re.compile(r"^smoke (\S+): (\d+) / (\d+) steps", re.M)
-STEP_TIMEOUT_RE = re.compile(r"^script: step '([^']*)' timed out", re.M)
+STEP_TIMEOUT_RE = re.compile(r"^(?:\[error\] )?script: step '([^']*)' timed out", re.M)
 PARITY_FAIL_RE = re.compile(r"^total: .*\bFAIL (\d+)", re.M)  # parity_harness.py render(): one total line per scenario
 PARITY_HARNESS = os.path.join(ROOT, "tools", "parity", "parity_harness.py")
 SANITIZER_RE = re.compile(r"ERROR: AddressSanitizer: (\S+)|runtime error: (.{0,120})")

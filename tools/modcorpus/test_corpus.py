@@ -136,6 +136,8 @@ def main() -> int:
     rn = run_corpus.Runner(run_corpus.parse_args(["--stages", "check,runs,smokes,parity", "--bin", a.bin]), {})
     check("parity: no scenario is n/a", rn.parity([], {}, work) == {"status": "n/a"})
     check("parity: stage parsed", rn.a.stages == ["check", "runs", "smokes", "parity"], str(rn.a.stages))
+    timed_out = run_corpus.STEP_TIMEOUT_RE.search("x\n[error] script: step 'open the menu' timed out (battle); dialogs:\n")
+    check("smoke: a timed-out step is recognised", bool(timed_out) and timed_out.group(1) == "open the menu")
     check("parity: default stages", run_corpus.parse_args([]).stages == ["check", "runs", "smokes"])
     g = grade.grade({"stages": rn.a.stages, "report": {"errors": 0, "loaded": True, "grade": {"g3_static": True, "blocking": []}},
                      "runs": {k: {"status": "ok", "exit": 0, "orders": 1, "decisions": 1} for k in grade.RUNS},

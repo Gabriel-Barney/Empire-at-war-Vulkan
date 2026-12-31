@@ -43,7 +43,14 @@
       "land_map": "_MP_LAND_CONQUEST_UTAPAU",
       "campaign": "Campaign_Small_Empire",
       "smoke_env": {"ALAMO_SMOKE_CAMPAIGN_SET": "Small"},
-      "blockers": []
+      "blockers": [
+        "2026-12-30 (#1943, 3689306867): G2 at 894433188 (run_corpus.py --only, stages check, runs, smokes), G1 without the accepted entry below: the load has 0 errors, the runs pass (4-worker equal). Not G3: smoke_skirmish 74 of 108 (#2477), smoke_campaign 35 of 132 (#2478), 55 static findings, 48 of them the DDS image Maps.meg holds in place of the stock maps (#2347). The game-side Lua warnings are #2348"
+      ],
+      "accept": [
+        {"blocker": "^space: 400 Lua error\\(s\\)$",
+         "why": "the mod's Data/Scripts/Library/Types/Space/Spacestation.lua names 20 station types (HomeWorld_Starbase to WAR1_Starbase) whose XML files its GameObjectFiles.xml does not list, and PGBase.lua's FindAllObjectsForTypes passes each to Find_All_Objects_Of_Type: 20 errors in each of 20 passes. Retail's function raises the same 'unknown filter parameter' error for a name that is no category, property or type (read in the decompile, not seen in a retail run). The count is exact so that any other error blocks again",
+         "ref": "the 2026-12-30 corpus run's space_w0.txt (#1943); StarWarsG.exe 0x540b20; #2348"}
+      ]
     },
     "1463042552": {
       "name": "Star Wars: Age of Legends",
