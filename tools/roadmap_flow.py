@@ -2,7 +2,8 @@
 """The roadmap flowchart (docs/DEVELOPMENT.md "Roadmap").
 
 The chart lives in one open GitHub issue labelled roadmap-chart, as a ```json block in its body, so changing it is an
-issue edit, not a pull request. The page (docs/roadmap/index.html) reads that issue with all the others on every visit.
+issue edit, not a pull request. The page (docs/roadmap/index.html) reads a compact snapshot published from GitHub
+issues and applies a live delta on each visit.
 
 The chart holds the stages, top to bottom, and in each stage its boxes; a box's "to" names the boxes it leads to
 ("solid": needed first, "dashed": feeds into). The work itself is the GitHub issues: an issue belongs to a box
@@ -18,9 +19,12 @@ chart edit.
                                give every open issue without a box the box of the earlier issues most like it, or a
                                new box in the stage "New task groups" when none is, and the label box-auto;
                                .github/workflows/sort-issues.yml runs it for each new issue
+  roadmap_flow.py snapshot FILE
+                               write a compact snapshot of the live chart and all issues (no PRs, no issue bodies)
+                               to FILE for fast page loads; .github/workflows/roadmap-snapshot.yml publishes it
   roadmap_flow.py selftest     run by CTest (no network)
 
-Standard library only; pull, push, sort and a FILE-less check use gh.
+Standard library only; pull, push, sort, snapshot and a FILE-less check use gh.
 """
 
 from __future__ import annotations
@@ -45,8 +49,29 @@ BOX_ID = re.compile(r"^[A-Z][A-Z0-9]*$")
 STAGE_KEYS = {"id", "title", "goal", "exit", "boxes"}
 BOX_KEYS = {"id", "label", "note", "size", "done", "to"}
 EDGE_KINDS = {"solid", "dashed"}
-# The page finds the chart with the same pattern (index.html, chartOf).
+# The page finds the chart and checklist items with the same patterns (index.html, chartOf / tasksOf).
 JSON_BLOCK = re.compile(r"```json[ \t]*\r?\n(.*?)\r?\n```", re.S)
+TASK_OPEN = re.compile(r"^[ \t]*[-*] \[ \]", re.M)
+TASK_DONE = re.compile(r"^[ \t]*[-*] \[[xX]\]", re.M)
+SNAPSHOT_VERSION = 1
+SNAPSHOT_QUERY = """
+query($owner: String!, $name: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number
+        title
+        state
+        stateReason
+        updatedAt
+        body
+        labels(first: 100) { nodes { name } }
+      }
+    }
+  }
+}
+"""
 INTRO = """The roadmap page's chart (docs/DEVELOPMENT.md "Roadmap"): its stages, boxes and arrows. The page reads this issue live, \
 so an edit here shows on the next visit with no pull request.
 
@@ -323,6 +348,106 @@ def sort_issues(dry_run: bool) -> int:
     return 0
 
 
+def tasks_of(body: str) -> tuple[int, int]:
+    """Count open (`- [ ]`) and done (`- [x]`) checklist items in an issue body."""
+    text = body or ""
+    return len(TASK_OPEN.findall(text)), len(TASK_DONE.findall(text))
+
+
+def _gql_labels(issue: dict) -> list[str]:
+    return [n["name"] for n in (issue.get("labels") or {}).get("nodes") or []]
+
+
+def compact_issue(issue: dict) -> dict:
+    """Compact one GraphQL issue node for snapshot.json (no body, no html_url)."""
+    closed = issue.get("state") != "OPEN"
+    open_tasks, done_tasks = tasks_of(issue.get("body") or "")
+    labels = _gql_labels(issue)
+    out: dict = {
+        "n": int(issue["number"]),
+        "t": str(issue["title"]),
+        "u": str(issue.get("updatedAt") or ""),
+    }
+    if closed:
+        out["c"] = 1
+        if issue.get("stateReason") == "NOT_PLANNED":
+            out["np"] = 1
+    if labels:
+        out["l"] = labels
+    if open_tasks:
+        out["to"] = open_tasks
+    if done_tasks:
+        out["td"] = done_tasks
+    return out
+
+
+def build_snapshot(issues: list[dict], repo: str = REPO) -> dict:
+    """Build the compact roadmap snapshot from GraphQL issue nodes."""
+    chart_issues = [i for i in issues if i.get("state") == "OPEN" and CHART_LABEL in _gql_labels(i)]
+    if not chart_issues:
+        raise ValueError(f"no open issue carries {CHART_LABEL}")
+    if len(chart_issues) > 1:
+        nums = ", ".join(f"#{i['number']}" for i in chart_issues)
+        raise ValueError(f"{len(chart_issues)} open issues carry {CHART_LABEL}; keep one: {nums}")
+    chart = chart_issues[0]
+    flow = flow_of(chart.get("body") or "")
+    found = problems(flow)
+    if found:
+        raise ValueError(f"chart #{chart['number']} is not well formed: {'; '.join(found)}")
+    newest = str(chart.get("updatedAt") or "")
+    compact = []
+    for i in issues:
+        if i is chart:
+            continue
+        item = compact_issue(i)
+        if item["u"] > newest:
+            newest = item["u"]
+        compact.append(item)
+    compact.sort(key=lambda item: item["n"], reverse=True)
+    return {
+        "v": SNAPSHOT_VERSION,
+        "repo": repo,
+        "newest": newest,
+        "chartIssue": int(chart["number"]),
+        "flow": flow,
+        "issues": compact,
+    }
+
+
+def fetch_all_issues_graphql(repo: str = REPO) -> list[dict]:
+    """Fetch every issue (excluding pull requests) via GitHub GraphQL."""
+    owner, name = repo.split("/", 1)
+    out: list[dict] = []
+    cursor: str | None = None
+    while True:
+        args = ["api", "graphql", "-f", f"query={SNAPSHOT_QUERY}", "-f", f"owner={owner}", "-f", f"name={name}"]
+        if cursor:
+            args += ["-f", f"cursor={cursor}"]
+        resp = json.loads(gh(*args))
+        if resp.get("errors"):
+            raise SystemExit(f"roadmap_flow.py: GraphQL error: {resp['errors']}")
+        conn = resp["data"]["repository"]["issues"]
+        out.extend(n for n in conn["nodes"] if n is not None)
+        page = conn["pageInfo"]
+        if not page.get("hasNextPage"):
+            break
+        cursor = page.get("endCursor")
+    return out
+
+
+def write_snapshot(path: str) -> int:
+    issues = fetch_all_issues_graphql(REPO)
+    try:
+        snap = build_snapshot(issues, REPO)
+    except ValueError as e:
+        raise SystemExit(f"roadmap_flow.py: snapshot refused: {e}")
+    text = json.dumps(snap, ensure_ascii=False, separators=(",", ":")) + "\n"
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    print(f"snapshot written to {path} ({len(snap['issues'])} issues, {len(text.encode('utf-8'))} bytes)")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     cmd, rest = (argv[0], argv[1:]) if argv else ("", [])
     if cmd == "selftest":
@@ -340,6 +465,8 @@ def main(argv: list[str]) -> int:
         return push(rest[0])
     if cmd == "sort" and rest in ([], ["--dry-run"]):
         return sort_issues(dry_run=bool(rest))
+    if cmd == "snapshot" and len(rest) == 1:
+        return write_snapshot(rest[0])
     print(__doc__)
     return 2
 
@@ -433,6 +560,50 @@ class _Tests(unittest.TestCase):
             flow_of("just words")
         with self.assertRaisesRegex(ValueError, "broken"):
             flow_of("```json\n{\"title\": \n```")
+
+    def test_tasks_of_counts_open_and_done_checklist_items(self):
+        body = "Intro\n- [ ] one\n  * [x] two\n\t- [X] three\n- [ ] four\nnot a box [x]\n"
+        self.assertEqual(tasks_of(body), (2, 2))
+        self.assertEqual(tasks_of(""), (0, 0))
+
+    def test_build_snapshot_compacts_graphql_issues_and_excludes_chart(self):
+        flow = self.flow()
+        chart = {
+            "number": 10, "title": "Roadmap chart", "state": "OPEN", "stateReason": None,
+            "updatedAt": "2026-12-30T10:00:00Z", "body": body_of(flow),
+            "labels": {"nodes": [{"name": CHART_LABEL}, {"name": EXCLUDE_LABEL}]},
+        }
+        open_iss = {
+            "number": 12, "title": "[T1] Open work", "state": "OPEN", "stateReason": None,
+            "updatedAt": "2026-12-31T08:00:00Z", "body": "- [ ] a\n- [x] b\n",
+            "labels": {"nodes": [{"name": "roadmap:A1"}]},
+        }
+        dropped = {
+            "number": 11, "title": "[T2] Dropped work", "state": "CLOSED", "stateReason": "NOT_PLANNED",
+            "updatedAt": "2026-12-29T08:00:00Z", "body": "no tasks",
+            "labels": {"nodes": []},
+        }
+        snap = build_snapshot([dropped, chart, open_iss], repo="o/r")
+        self.assertEqual(snap["v"], SNAPSHOT_VERSION)
+        self.assertEqual(snap["repo"], "o/r")
+        self.assertEqual(snap["newest"], "2026-12-31T08:00:00Z")
+        self.assertEqual(snap["chartIssue"], 10)
+        self.assertEqual(snap["flow"], flow)
+        self.assertEqual(snap["issues"], [
+            {"n": 12, "t": "[T1] Open work", "u": "2026-12-31T08:00:00Z", "l": ["roadmap:A1"], "to": 1, "td": 1},
+            {"n": 11, "t": "[T2] Dropped work", "u": "2026-12-29T08:00:00Z", "c": 1, "np": 1},
+        ])
+
+    def test_build_snapshot_refuses_missing_or_invalid_chart(self):
+        with self.assertRaisesRegex(ValueError, "no open issue"):
+            build_snapshot([{"number": 1, "title": "Work", "state": "OPEN", "labels": {"nodes": [{"name": "roadmap:A1"}]}}])
+        bad_chart = {
+            "number": 10, "title": "Roadmap chart", "state": "OPEN",
+            "updatedAt": "2026-12-30T10:00:00Z", "body": "```json\n{\"title\": \"t\", \"repo\": \"o/r\", \"stages\": []}\n```",
+            "labels": {"nodes": [{"name": CHART_LABEL}]},
+        }
+        with self.assertRaisesRegex(ValueError, "not well formed"):
+            build_snapshot([bad_chart])
 
 
 if __name__ == "__main__":
