@@ -36,7 +36,9 @@ GuiRect choice_cell(GuiRect r, size_t count, size_t index) {
 constexpr uint32_t kPopupLayer = 12;
 constexpr float kScrollWidth = 12.0f;  // [port] list scroll bar column width (canvas units) when no texture size
 constexpr float kFieldInset = 5.0f;    // [port] QA D8 / D10: left padding of edit and closed combo text (canvas units)
-constexpr float kListTextGap = 3.0f;   // legacy docs/re/UI.md §3.7.3: listbox rows are cut to the row width less 3 / 1024 of the screen width
+constexpr float kListTextGap = 3.0f;   // before a list row's text, 1/1024ths of the screen width (0x13ce0, legacy docs/re/UI.md §3.7.3)
+constexpr float kRadioTextGap = 14.0f; // after a radio button's art, 1/1024ths of the screen width (0x13ec0)
+constexpr float kTextLinePitch = 1.05f;  // between a static's lines, in line heights (0x1ee440)
 constexpr float kCheckGlyph = 13.0f;   // [port] QA D8: one check box size; the shipped rows are 10 to 23 units tall
 
 }  // namespace
@@ -205,8 +207,15 @@ GuiRect GuiDialog::control_rect(size_t i) const {
     const Vec2f off = controls_[i].offset, sc = controls_[i].scale;
     r.min.x = origin_.x + (static_cast<float>(c.x) + off.x) * stretch_x_;
     r.max.y = origin_.y - static_cast<float>(c.y) + off.y;
-    r.max.x = r.min.x + static_cast<float>(c.w) * sc.x * stretch_x_;
-    r.min.y = r.max.y - static_cast<float>(c.h) * sc.y;
+    const Vec2f fitted = controls_[i].fitted;
+    r.max.x = r.min.x + (fitted.x > 0.0f ? fitted.x : static_cast<float>(c.w) * sc.x) * stretch_x_;
+    r.min.y = r.max.y - (fitted.y > 0.0f ? fitted.y : static_cast<float>(c.h) * sc.y);
+    return r;
+}
+
+GuiRect GuiDialog::combo_field(size_t i) const {
+    GuiRect r = control_rect(i);
+    r.min.y = std::max(r.min.y, r.max.y - controls_[i].field_height);
     return r;
 }
 
@@ -219,11 +228,7 @@ int32_t GuiDialog::control_at(Vec2f p) const {
             return c.label_for;
         if (c.type == GuiGadgetType::Text || c.type == GuiGadgetType::ProgressBar || c.type == GuiGadgetType::CustomImage)
             continue;  // [port] passive gadgets never take the pointer
-        GuiRect r = control_rect(k);
-        if (c.type == GuiGadgetType::ComboBox) {  // closed field only (the RC height includes the drop-down)
-            const float field = std::min(r.height(), c.field_height);
-            r.min.y = r.max.y - field;
-        }
+        const GuiRect r = c.type == GuiGadgetType::ComboBox ? combo_field(k) : control_rect(k);
         if (r.contains(p)) return static_cast<int32_t>(k);
     }
     return -1;
@@ -243,7 +248,10 @@ void GuiManager::resize(uint32_t width, uint32_t height) {
     const HudCanvas next = HudCanvas::make(width, height, canvas_.ui_scale);  // the UI scale is kept
     if (fonts_ && next.font_height() != canvas_.font_height()) fonts_->clear();
     canvas_ = next;
-    for (auto& d : stack_) place(*d);
+    for (auto& d : stack_) {
+        place(*d);
+        fit_to_skin(*d);
+    }
 }
 
 std::u32string gui_unescape(std::u32string s) {
@@ -307,7 +315,7 @@ void GuiManager::place(GuiDialog& d) const {
         // right edge; legacy docs/re/UI.md §3.3 at 4:3). Its IDC_MENU_PETRO_LOGO hotspot follows the stretched backdrop (build()).
         d.origin_ = {0.5f * canvas_.width - w, 0.5f * canvas_.height};
     } else {
-        d.origin_ = {std::round(-0.5f * w), std::round(0.5f * h)};  // centred [port]
+        d.origin_ = {-0.5f * w, 0.5f * h};  // centred, not rounded (0x1c1570 [H])
     }
 }
 
@@ -347,9 +355,8 @@ GuiDialog* GuiManager::open(std::string_view name, GuiOpenOptions opt) {
         }
         d->controls_.push_back(std::move(c));
     }
-    for (size_t i = 0; i < d->controls_.size(); ++i)
-        if (d->controls_[i].type == GuiGadgetType::ComboBox) d->controls_[i].field_height = combo_field_height(*d, i);
     place(*d);
+    fit_to_skin(*d);
     stack_.push_back(std::move(d));
     return stack_.back().get();
 }
@@ -421,7 +428,7 @@ bool GuiManager::hit(int32_t px, int32_t py) const {
     const GuiDialog& t = *stack_.back();
     if (t.opt_.modal || t.rect().contains(p)) return true;
     for (size_t i = 0; i < t.size(); ++i)
-        if (t[i].open && combo_list(t, i).contains(p)) return true;
+        if (t[i].open && popup_rect(t, i).contains(p)) return true;
     for (const auto& d : stack_)
         if (d->opt_.always_input && d->rect().contains(p)) return true;
     return false;
@@ -451,13 +458,21 @@ void GuiManager::sfx(std::string_view e, int32_t control) const {
 float GuiManager::row_height(const GuiDialog& d, size_t i) const {
     const int32_t f = control_font(d, i);
     if (f < 0 || !fonts_) return 12.0f;
-    return static_cast<float>(std::max(1, fonts_->metrics(f).line_height)) * canvas_.units_per_pixel_y;
+    // 0x25b880 [H]: embossed or outlined text has a higher line.
+    const GuiFontSpec& spec = font_spec(d, i);
+    const int32_t effect = spec.emboss || spec.outline ? static_cast<int32_t>(static_cast<float>(canvas_.font_height()) / 600.0f + 0.5f) : 0;
+    return static_cast<float>(std::max(1, fonts_->metrics(f).line_height + effect)) * canvas_.units_per_pixel_y;
+}
+
+// A static's lines stand 1.05 line heights apart (0x1ee440 [H]); HudTextStyle::line_pitch counts the font's own height.
+float GuiManager::text_pitch(const GuiDialog& d, size_t i) const {
+    const auto font_line = static_cast<float>(std::max(1, fonts_->metrics(control_font(d, i)).line_height));
+    return kTextLinePitch * row_height(d, i) / (font_line * canvas_.units_per_pixel_y);
 }
 
 int32_t GuiManager::visible_rows(const GuiDialog& d, size_t i) const {
-    const float rh = row_height(d, i);
-    const GuiRect r = d.control_rect(i);
-    return std::max(1, static_cast<int32_t>((r.height() - 4.0f) / rh));
+    // The slack keeps the rows of a box already cut to whole rows (fit_to_skin).
+    return std::max(1, static_cast<int32_t>((d.control_rect(i).height() - 2.0f * list_margin(d, i).y) / row_height(d, i) + 0.01f));
 }
 
 float GuiManager::combo_field_height(const GuiDialog& d, size_t i) const {
@@ -466,26 +481,9 @@ float GuiManager::combo_field_height(const GuiDialog& d, size_t i) const {
     return b.valid && b.size.y > 0.0f ? b.size.y : 15.0f;  // legacy docs/re/UI.md §3.7.1: 22 x 25 button, 2 x 25 caps
 }
 
-GuiRect GuiManager::combo_field(const GuiDialog& d, size_t i) const {
-    GuiRect r = d.control_rect(i);
-    r.min.y = r.max.y - std::min(r.height(), combo_field_height(d, i));
-    return r;
-}
-
 int32_t GuiManager::combo_rows(const GuiDialog& d, size_t i) const {
-    const float rh = row_height(d, i);
-    const float avail = std::max(rh, d.control_rect(i).height() - combo_field(d, i).height());
-    return std::max(1, std::min(static_cast<int32_t>(d[i].items.size()), static_cast<int32_t>(avail / rh)));
-}
-
-GuiRect GuiManager::combo_list(const GuiDialog& d, size_t i) const {
-    const GuiRect f = combo_field(d, i);
-    const float rh = row_height(d, i);
-    const int32_t rows = combo_rows(d, i);
-    GuiRect r;
-    r.max = {f.max.x, f.min.y};
-    r.min = {f.min.x, f.min.y - static_cast<float>(rows) * rh - 4.0f};
-    return r;
+    const float avail = d.control_rect(i).height() - d.combo_field(i).height() - 2.0f * list_margin(d, i).y;
+    return std::max(1, std::min(static_cast<int32_t>(d[i].items.size()), static_cast<int32_t>(avail / row_height(d, i))));
 }
 
 int32_t GuiManager::scroll_rows(const GuiDialog& d, size_t i) const {
@@ -501,20 +499,22 @@ float GuiManager::scroll_width(const GuiDialog& d, size_t i) const {
 GuiManager::ScrollBar GuiManager::scroll_bar(const GuiDialog& d, size_t i) const {
     ScrollBar sb;
     const GuiControl& c = d[i];
-    const GuiRect area = c.type == GuiGadgetType::ComboBox ? combo_list(d, i) : d.control_rect(i);
+    const GuiRect area = list_layout(d, i).frame;
     const auto count = static_cast<int32_t>(c.items.size());
     sb.vis = scroll_rows(d, i);
     sb.active = count > sb.vis;
     sb.max_top = std::max(0, count - sb.vis);
     const float sw_base = scroll_width(d, i);
-    const float sw = std::min(sw_base * d.stretch_x(), area.width());
+    const float sw = sw_base * d.stretch_x();
     float ah = std::min(sw_base, area.width());  // arrow button height: the art's aspect at unstretched width
     if (skin_) {
         const GuiImage up = image(skin_->texture(d.name(), c.id(), "Scroll_Up_Button"));
         if (up.valid && up.size.x > 0.0f) ah = std::min(sw_base, area.width()) * up.size.y / up.size.x;
     }
     ah = std::min(ah, 0.5f * area.height());
-    sb.col = {{area.max.x - sw, area.min.y}, area.max};
+    // The bar covers the list's right border (0x1cfca0 [H]).
+    const float border = skin_ ? image(skin_->texture(d.name(), c.id(), "Small_Frame_Right")).size.x * d.stretch_x() : 0.0f;
+    sb.col = {{area.max.x - border, area.min.y}, {area.max.x - border + sw, area.max.y}};
     sb.up = {{sb.col.min.x, sb.col.max.y - ah}, sb.col.max};
     sb.down = {sb.col.min, {sb.col.max.x, sb.col.min.y + ah}};
     sb.track_top = sb.up.min.y;
@@ -592,9 +592,7 @@ bool GuiManager::wrap_list_items(GuiDialog& d, std::string_view control) {
     if (c.type != GuiGadgetType::ListBox) return false;
     const int32_t font = control_font(d, ui);
     if (font < 0) return true;
-    // What draw_control leaves for a row's text: the list less the scroll column, 2 + 2 + 2 units of inset and the gap.
-    const float units = d.control_rect(ui).width() - scroll_width(d, ui) * d.stretch_x() - 6.0f - kListTextGap;
-    const float max_px = units / canvas_.units_per_pixel_x;
+    const float max_px = (list_layout(d, ui).row(0).width() - kListTextGap * d.stretch_x()) / canvas_.units_per_pixel_x;
     if (max_px <= 0.0f) return true;
     std::vector<std::u32string> items;
     std::vector<Rgba8> colors, text_colors;
@@ -669,13 +667,8 @@ bool GuiManager::list_row_point(const GuiDialog& d, std::string_view control, in
         return true;
     }
     if (row < c.top || row >= c.top + visible_rows(d, ui)) return false;
-    // the inverse of the press hit test in update(): row = top + (r.max.y - 2 - y) / row height
-    const GuiRect r = d.control_rect(ui);
-    const float rh = row_height(d, ui);
-    const ScrollBar sb = scroll_bar(d, ui);
-    const bool has_vscroll = c.def && c.def->has_style("WS_VSCROLL");
-    const float right = (sb.active || has_vscroll) ? sb.col.min.x : r.max.x;
-    out = {0.5f * (r.min.x + right), r.max.y - 2.0f - (static_cast<float>(row - c.top) + 0.5f) * rh};
+    const GuiRect r = list_layout(d, ui).row(row - c.top);
+    out = {0.5f * (r.min.x + r.max.x), 0.5f * (r.min.y + r.max.y)};
     return true;
 }
 
@@ -1047,16 +1040,13 @@ void GuiManager::key_input(GuiDialog& d, const InputFrame& raw, std::u32string_v
 void GuiManager::update(const InputFrame& raw, const RoutedInput& routed, double now, std::vector<GuiEvent>& events,
                         std::u32string_view typed) {
     cursor_ = canvas_.pixel_to_canvas(static_cast<float>(raw.mouse_x) + 0.5f, static_cast<float>(raw.mouse_y) + 0.5f);
-    for (auto& dp : stack_)  // closed combo hit height follows the skin (the image resolver may load it late)
-        for (size_t i = 0; i < dp->size(); ++i)
-            if (dp->controls_[i].type == GuiGadgetType::ComboBox) dp->controls_[i].field_height = combo_field_height(*dp, i);
     // Pointer target: the topmost dialog (inside it, or anywhere when modal), else an always-input dialog under it.
     GuiDialog* target = nullptr;
     if (!stack_.empty()) {
         GuiDialog& t = *stack_.back();
         bool in_popup = false;
         for (size_t i = 0; i < t.size(); ++i)
-            if (t[i].open && combo_list(t, i).contains(cursor_)) in_popup = true;
+            if (t[i].open && popup_rect(t, i).contains(cursor_)) in_popup = true;
         if (t.opt_.modal || t.rect().contains(cursor_) || in_popup) target = &t;
         if (!target)
             for (size_t i = stack_.size(); i-- > 0;)
@@ -1078,7 +1068,7 @@ void GuiManager::update(const InputFrame& raw, const RoutedInput& routed, double
             const ScrollBar sb = scroll_bar(*target, i);
             in_scroll = sb.active && sb.col.contains(cursor_);
         }
-        if (c.type == GuiGadgetType::ComboBox) in_field = combo_field(*target, i).contains(cursor_);
+        if (c.type == GuiGadgetType::ComboBox) in_field = target->combo_field(i).contains(cursor_);
     }
     const bool entered = target != hover_dialog_ || hc != hover_control_;
     if (entered) {
@@ -1149,11 +1139,10 @@ void GuiManager::update(const InputFrame& raw, const RoutedInput& routed, double
                 continue;
             }
             // UI5 t06 (legacy docs/re/UI.md §3.6): the click on the field that closes the drop-down is a press too.
-            if (combo_field(*target, i).contains(cursor_)) sfx("GUI_Common_Dialog_Button_Press", static_cast<int32_t>(i));
-            const GuiRect lr = combo_list(*target, i);
-            if (lr.contains(cursor_)) {
-                const float rh = row_height(*target, i);
-                const int32_t row = c.top + static_cast<int32_t>((lr.max.y - 2.0f - cursor_.y) / rh);
+            if (target->combo_field(i).contains(cursor_)) sfx("GUI_Common_Dialog_Button_Press", static_cast<int32_t>(i));
+            const ListLayout list = list_layout(*target, i);
+            if (list.frame.contains(cursor_)) {
+                const int32_t row = c.top + list.row_at(cursor_.y);
                 if (row >= c.top && row < c.top + sb.vis && row < static_cast<int32_t>(c.items.size()))
                     list_select(*target, i, row, events);
             }
@@ -1216,16 +1205,12 @@ void GuiManager::update(const InputFrame& raw, const RoutedInput& routed, double
                             break;
                         }
                         const ScrollBar sb = scroll_bar(*target, i);
-                        const bool has_vscroll = c.def && c.def->has_style("WS_VSCROLL");
                         if (const ScrollPart part = scroll_part_at(sb, cursor_); part != ScrollPart::None) {
                             sfx("GUI_Common_Dialog_Button_Press", hc);
                             scroll_press(*target, i, part, now);
-                        } else if ((sb.active || has_vscroll) && cursor_.x >= sb.col.min.x) {
-                            // inside the scroll column (active or reserved) but outside every part: nothing
-                        } else {
-                            const float rh = row_height(*target, i);
-                            const int32_t row = c.top + static_cast<int32_t>((r.max.y - 2.0f - cursor_.y) / rh);
-                            if (row >= 0 && row < static_cast<int32_t>(c.items.size())) {
+                        } else if (cursor_.x < sb.col.min.x) {  // the scroll column is no row, with or without a bar in it
+                            const int32_t row = c.top + list_layout(*target, i).row_at(cursor_.y);
+                            if (row >= c.top && row < c.top + sb.vis && row < static_cast<int32_t>(c.items.size())) {
                                 const bool dbl = last_list_click_ == hc && last_list_row_ == row &&
                                                  now - last_list_time_ <= style_.double_click;
                                 list_select(*target, i, row, events);
@@ -1301,7 +1286,7 @@ void GuiManager::update(const InputFrame& raw, const RoutedInput& routed, double
         const auto notches = static_cast<int32_t>(std::lround(raw.wheel));
         for (size_t i = 0; i < target->size() && !wheel_used; ++i) {
             GuiControl& c = target->controls_[i];
-            if (c.open && combo_list(*target, i).contains(cursor_)) {
+            if (c.open && popup_rect(*target, i).contains(cursor_)) {
                 scroll_list(c, i, *target, -3 * notches);  // [port] 3 rows / notch
                 wheel_used = true;
             }
@@ -1480,6 +1465,7 @@ void GuiManager::draw_text(HudDrawList& dl, uint32_t layer, const GuiDialog& d, 
         s.gradient = false;
     }
     s.align = align;
+    if (d[i].type == GuiGadgetType::Text) s.line_pitch = text_pitch(d, i);
     // [port] one-line captions wider than their control (the substituted system faces are wider than the EmpireAtWar
     // TTFs the layouts were made for) are narrowed, at most to half, so they stop at the control edge instead of running
     // into the next control or out of the dialog. t47: by width_scale; Stretch_Factor changes only the glyph height
@@ -1527,6 +1513,7 @@ void GuiManager::draw_fit_text(HudDrawList& dl, uint32_t layer, const GuiDialog&
     HudTextStyle s = text_style(d, i, !c.enabled);
     if (s.font < 0) return;
     s.align = c.def->align;
+    s.line_pitch = text_pitch(d, i);
     std::u32string block;
     for (const std::u32string& line : fit_text_lines(*fonts_, s.font, without_empty_lines(c.text), wrap_width_px(canvas_, r.width(), 1.0f), c.fit_lines)) {
         if (!block.empty()) block.push_back(U'\n');
@@ -1580,11 +1567,10 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
             // the rect - checked = Radio_On, hovered = Radio_Mouse_Over, else Radio_Off - instead of the generic
             // three-piece pressed button (a glaring white bar).
             if (pushlike && c.type != GuiGadgetType::PushButton) {
-                const std::string_view on = skin_->texture(dn, id, "Radio_On");
-                if (on != skin_->texture("", "", "Radio_On") && image(on).valid) {
+                if (radio_art(d, c)) {
+                    const std::string_view on = skin_->texture(dn, id, "Radio_On");
                     const std::string_view k = c.checked ? "Radio_On" : (hot || focused) ? "Radio_Mouse_Over" : "Radio_Off";
-                    const bool compact = c.type == GuiGadgetType::RadioButton && c.text.empty() && c.def->w <= c.def->h;
-                    if (!(compact && compact_radio(dl, layer, d, c, k, r)) &&
+                    if (!(c.beside_label() && compact_radio(dl, layer, d, c, k, r)) &&
                         !quad(dl, layer, skin_->texture(dn, id, k), r)) quad(dl, layer, on, r);
                     draw_text(dl, layer, d, i, c.text, r, TextAlign::Center, false, true, !c.enabled);
                     break;
@@ -1603,7 +1589,7 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
                 const bool any = image(skin_->texture(dn, sid, l)).valid || image(skin_->texture(dn, sid, m)).valid ||
                                  image(skin_->texture(dn, sid, rr)).valid;
                 if (any) {
-                    three_piece(dl, layer, d, sid, l, m, rr, r);
+                    three_piece(dl, layer, d, sid, l, m, rr, r, d.stretch_x());
                 } else if (style_.fallback_art) {
                     fill(dl, layer, r, down ? style_.fallback_button_down : hot || focused ? style_.fallback_button_hot
                                                                                          : style_.fallback_button);
@@ -1615,17 +1601,20 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
                 if (c.type == GuiGadgetType::CheckBox) k = c.checked ? "Check_On" : "Check_Off";
                 else k = c.checked ? "Radio_On" : (hot ? "Radio_Mouse_Over" : "Radio_Off");
                 const GuiImage im = image(skin_->texture(dn, id, k));
+                const bool check = c.type == GuiGadgetType::CheckBox;
                 const float art = im.valid ? std::max(im.size.x, im.size.y) : r.height();
-                const float sz = c.type == GuiGadgetType::CheckBox ? std::min(kCheckGlyph, art) : std::min(r.height(), art);
+                const float sz = check ? std::min(kCheckGlyph, art) : r.height();
+                const float width = check ? sz : (im.valid ? im.size.x : sz) * d.stretch_x();
                 const float cy = 0.5f * (r.min.y + r.max.y);
-                const GuiRect ir{{r.min.x, cy - 0.5f * sz}, {r.min.x + sz, cy + 0.5f * sz}};
+                const GuiRect ir{{r.min.x, cy - 0.5f * sz}, {r.min.x + width, cy + 0.5f * sz}};
                 if (!quad(dl, layer, skin_->texture(dn, id, k), ir) && style_.fallback_art) {
                     fill(dl, layer, ir, {200, 200, 200, 255});
                     if (c.checked) fill(dl, layer, {{ir.min.x + 2, ir.min.y + 2}, {ir.max.x - 2, ir.max.y - 2}}, {40, 40, 40, 255});
                 }
                 if (focused) fill(dl, layer, r, style_.focus);
                 GuiRect tr = r;
-                tr.min.x += sz + 4.0f;
+                tr.min.x += width + (check ? 4.0f : kRadioTextGap * d.stretch_x());
+                if (!check) tr.max.x = tr.min.x;  // the art is the whole control, so nothing narrows the caption
                 draw_text(dl, layer, d, i, c.text, tr, TextAlign::Left, false, true, !c.enabled);
             }
             break;
@@ -1654,7 +1643,7 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
                     // below) is one line in retail's widened dialog; wrapped, it ran into the list. It is narrowed instead.
                     if (wrap) {
                         const float lines = std::ceil(w / r.width());
-                        const float bottom = r.max.y - lines * row_height(d, i);  // +Y up
+                        const float bottom = r.max.y - (1.0f + (lines - 1.0f) * kTextLinePitch) * row_height(d, i);  // +Y up
                         for (size_t j = 0; j < d.size() && wrap; ++j) {
                             if (j == i || !d[j].visible || !d[j].def) continue;
                             const GuiRect o = d.control_rect(j);
@@ -1727,23 +1716,17 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
                 }
                 break;
             }
-            const float rh = row_height(d, i);
-            const int32_t vis = visible_rows(d, i);
+            const ListLayout list = list_layout(d, i);
+            const float rh = list.row_height;
             const ScrollBar sb = scroll_bar(d, i);
-            const bool has_vscroll = c.def && c.def->has_style("WS_VSCROLL");
-            // #1546: a ListBox with WS_VSCROLL reserves its vertical scroll-bar column on the right even when the
-            // scroll bar is hidden, so its frame aligns with neighbouring panels (e.g. TR's IDD_SELECT_TUTORIAL_DIALOG:
-            // list right 659 - 26 scroll = 633, matching the description groupbox and Start Game button).
-            const float right = (sb.active || has_vscroll) ? sb.col.min.x : r.max.x;
-            frame9(dl, layer, d, id, {r.min, {right, r.max.y}}, true);
-            for (int32_t k = 0; k < vis; ++k) {
+            frame9(dl, layer, d, id, list.frame, true);
+            for (int32_t k = 0; k < sb.vis; ++k) {
                 const int32_t row = c.top + k;
                 if (row < 0 || row >= static_cast<int32_t>(c.items.size())) break;
-                const float y1 = r.max.y - 2.0f - static_cast<float>(k) * rh;
-                const GuiRect rr{{r.min.x + 2.0f, y1 - rh}, {right - 2.0f, y1}};
-                if (row == c.selected) fill(dl, layer, rr, style_.selection);
+                const GuiRect rr = list.row(k);
+                if (row == c.selected) fill(dl, layer, list.highlight(k), style_.selection);
                 GuiRect tr = rr;
-                tr.min.x += 2.0f;
+                tr.min.x += kListTextGap * d.stretch_x();
                 {
                     const size_t ri = static_cast<size_t>(row);
                     // [port: Gabriel] indent and icon (saved games tree)
@@ -1758,9 +1741,9 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
                     const Rgba8* ic = ri < c.item_colors.size() ? &c.item_colors[ri] : nullptr;
                     const Rgba8* tc = ic ? ic : ri < c.item_text_colors.size() && c.item_text_colors[ri].a > 0 ? &c.item_text_colors[ri] : nullptr;
                     // legacy docs/re/UI.md §3.7.3: a row wider than the box drops trailing characters (no ellipsis, no squeeze) until it
-                    // fits the row less a 3-unit gap; the item keeps its whole text.
+                    // fits the row less its gap; the item keeps its whole text.
                     std::u32string_view txt = c.items[ri];
-                    const float avail = tr.width() - kListTextGap;
+                    const float avail = tr.width();
                     if (fonts_ && avail > 0.0f) {
                         const HudTextStyle ms = text_style(d, i, !c.enabled && !ic);
                         if (ms.font >= 0)
@@ -1773,10 +1756,10 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
             break;
         }
         case GuiGadgetType::ComboBox: {
-            const GuiRect f = combo_field(d, i);
+            const GuiRect f = d.combo_field(i);
             const GuiImage btn = image(skin_->texture(dn, id, "Combo_Box_Popdown_Button"));
-            const float bw = btn.valid && btn.size.y > 0 ? btn.size.x * f.height() / btn.size.y : f.height();
-            three_piece(dl, layer, d, id, "Combo_Box_Left_Cap", "Combo_Box_Text_Box", "", {f.min, {f.max.x - bw, f.max.y}});
+            const float bw = btn.valid && btn.size.y > 0 ? btn.size.x * d.stretch_x() : f.height();
+            three_piece(dl, layer, d, id, "Combo_Box_Left_Cap", "Combo_Box_Text_Box", "", {f.min, {f.max.x - bw, f.max.y}}, d.stretch_x());
             if (!image(skin_->texture(dn, id, "Combo_Box_Text_Box")).valid && style_.fallback_art)
                 fill(dl, layer, {f.min, {f.max.x - bw, f.max.y}}, {10, 12, 18, 220});
             const std::string_view bk = c.open ? "Combo_Box_Popdown_Button_Pressed"
@@ -1801,22 +1784,20 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
                 draw_text(dl, layer, d, i, txt, tr, c.left_justified ? TextAlign::Left : TextAlign::Center, false, true, !c.enabled && !ic, ic);
             }
             if (c.open) {  // drop-down list on the popup layer
-                const GuiRect lr = combo_list(d, i);
+                const ListLayout list = list_layout(d, i);
+                const GuiRect& lr = list.frame;
                 fill(dl, kPopupLayer, lr, {8, 9, 14, 255});  // [port] opaque under the skin's translucent frame art: the rows it covers do not show through
                 frame9(dl, kPopupLayer, d, id, lr, true);
-                const float rh = row_height(d, i);
                 const ScrollBar sb = scroll_bar(d, i);
-                const float right = sb.active ? sb.col.min.x : lr.max.x;
                 const int32_t top = std::clamp(c.top, 0, sb.max_top);
                 for (int32_t k = 0; k < sb.vis; ++k) {  // rows top .. top + rows - 1 (the list scrolls)
                     const int32_t row = top + k;
                     if (row >= static_cast<int32_t>(c.items.size())) break;
                     const auto ri = static_cast<size_t>(row);
-                    const float y1 = lr.max.y - 2.0f - static_cast<float>(k) * rh;
-                    const GuiRect rr{{lr.min.x + 2.0f, y1 - rh}, {right - 2.0f, y1}};
-                    if (row == c.selected || rr.contains(cursor_)) fill(dl, kPopupLayer, rr, style_.selection);
-                    GuiRect tr = rr;
-                    tr.min.x += 2.0f;
+                    const GuiRect bar = list.highlight(k);
+                    if (row == c.selected || bar.contains(cursor_)) fill(dl, kPopupLayer, bar, style_.selection);
+                    GuiRect tr = list.row(k);
+                    tr.min.x += kListTextGap * d.stretch_x();
                     draw_text(dl, kPopupLayer, d, i, c.items[ri], tr, TextAlign::Left, false, true, false,
                               ri < c.item_colors.size() ? &c.item_colors[ri] : nullptr);
                 }
@@ -1829,7 +1810,7 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
             const float th = mid.valid ? std::min(r.height(), mid.size.y) : std::min(r.height(), 6.0f);
             const float cy = 0.5f * (r.min.y + r.max.y);
             const GuiRect track{{r.min.x, cy - 0.5f * th}, {r.max.x, cy + 0.5f * th}};
-            if (mid.valid) three_piece(dl, layer, d, id, "Dial_Left", "Dial_Middle", "Dial_Right", track);
+            if (mid.valid) three_piece(dl, layer, d, id, "Dial_Left", "Dial_Middle", "Dial_Right", track, 1.0f);
             else if (style_.fallback_art) fill(dl, layer, track, {60, 66, 80, 255});
             // #1035: the step buttons, _Pressed while their press is held on them, _Mouse_Over under the cursor
             if (const SliderParts sp = slider_parts(d, i); sp.buttons) {
@@ -1857,7 +1838,7 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
             break;
         }
         case GuiGadgetType::CustomImage:
-            if (!c.image.empty()) quad(dl, layer, c.image, r, c.tint);
+            if (!c.image.empty()) quad(dl, layer, c.image, image_rect(d, i), c.tint);
             if (c.image_frame && !c.image.empty()) frame9(dl, layer, d, c.id(), r, false);  // #1489: the shown border
             if (!c.text.empty() && fonts_) {  // #1818 (0x1eb600): a text of its own sits in the lower right corner
                 HudTextStyle s = text_style(d, i, false);
@@ -1914,6 +1895,7 @@ void GuiManager::build(HudDrawList& dl, double now) {
         }
     }
     if (!skin_ || !fonts_) return;
+    for (auto& dp : stack_) fit_to_skin(*dp);  // the image resolver may load a texture late
     if (!backdrop_.empty()) {
         // GALAXY_MAP_PRESENTATION §5: the overlay is one full-window quad, stretched to any aspect.
         const GuiRect all{{-0.5f * canvas_.width, -0.5f * canvas_.height}, {0.5f * canvas_.width, 0.5f * canvas_.height}};

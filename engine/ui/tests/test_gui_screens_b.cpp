@@ -857,7 +857,8 @@ void test_info_screens() {
     st.cancel = true;
     CHECK(is.show_story(st));
     d = env.gui.find(dlg::kStory);
-    CHECK(d && d->get("IDC_STORY_TEXT")->items.size() == 2 && d->get("IDC_STORY_DIALOG_CANCEL")->visible && !d->get("IDC_IMAGE")->visible);
+    CHECK(d && d->get("IDC_STORY_TEXT")->items.size() == 2 && d->get("IDC_STORY_DIALOG_CANCEL")->visible && !d->get("IDC_IMAGE")->visible &&
+          d->get("IDC_IMAGE")->image_frame);
     is.update(env.click(dlg::kStory, "IDC_STORY_DIALOG_ACCEPT"), acts);
     CHECK(acts.size() == 1 && acts[0].kind == ScreenAction::Kind::StoryAccepted && acts[0].tag == "intro");
     // Story dialog script timing: coloured lines appear at their WAIT times, SFX / speech cues fire once each.

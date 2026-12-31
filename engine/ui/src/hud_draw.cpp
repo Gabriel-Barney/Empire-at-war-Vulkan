@@ -475,10 +475,10 @@ TextBlock text_block(HudDrawList* dl, uint32_t layer, HudList list, FontCache& f
         const float w = width_px * canvas.units_per_pixel_x * s * style.width_scale;
         tb.width = std::max(tb.width, w);
         if (dl && !lines[i].empty())
-            add_text(*dl, layer, list, fonts, canvas, lines[i], {anchor.x, anchor.y - (static_cast<float>(i) + 0.5f) * lh}, style);
+            add_text(*dl, layer, list, fonts, canvas, lines[i], {anchor.x, anchor.y - (static_cast<float>(i) * style.line_pitch + 0.5f) * lh}, style);
     }
     tb.lines = static_cast<uint32_t>(lines.size());
-    tb.height = static_cast<float>(lines.size()) * lh;
+    if (!lines.empty()) tb.height = (static_cast<float>(lines.size() - 1) * style.line_pitch + 1.0f) * lh;
     return tb;
 }
 }  // namespace

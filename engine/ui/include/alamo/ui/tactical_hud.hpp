@@ -712,7 +712,7 @@ inline constexpr float kCohesionMinWidthScale = 0.85f;
 // [port: Gabriel] #1094: the gap between the planet name's top and the fleet cohesion line, in name lines. It puts the
 // line over the planet panel's top frame (i_main_skirmish: the frame's top edge is about 0.9 name line above the
 // name's top) and under Movie_tactical's bone.
-inline constexpr float kCohesionLift = 0.78f;
+inline constexpr float kCohesionLift = 0.82f;
 // Reinforce event (legacy docs/re/COMMANDS.md §2 id 12) for a reinforcement unit dropped at a world point.
 commands::EventData reinforce_event(uint32_t unit, Vec3 point);
 // SetUnitAbilityMode (id 43) toggling `ability` on `units` (max 127).

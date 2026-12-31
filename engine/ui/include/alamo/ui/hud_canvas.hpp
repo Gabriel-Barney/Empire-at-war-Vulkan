@@ -89,8 +89,8 @@ struct HudCanvas {
 };
 
 // Font em height in pixels for a point size at a screen height (legacy docs/re/UI.md §3.4 [H]):
-// point * (screenH * 96 / 600) / 72. Returned unrounded; font_pixel_height_int rounds to nearest [port]
-// (CreateFont takes an int; rounding mode not in the doc), at least 1.
+// point * (screenH * 96 / 600) / 72. Returned unrounded; font_pixel_height_int is the height CreateFont gets: both
+// divisions drop the fraction (0x2706c0 [H]: 8 pt is 25 pixels at 1440, not 26), at least 1.
 float font_pixel_height(float point_size, uint32_t screen_height);
 int32_t font_pixel_height_int(float point_size, uint32_t screen_height);
 

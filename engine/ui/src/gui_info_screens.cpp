@@ -217,6 +217,7 @@ bool InfoScreens::show_story(const StoryDialogInfo& s) {
     while (story_shown_ < s.lines.size() && (story_shown_ >= s.line_at.size() || s.line_at[story_shown_] <= 0.0)) ++story_shown_;
     fill_story_lines(*d);
     image(*d, "IDC_IMAGE", s.image);
+    if (GuiControl* c = d->get("IDC_IMAGE")) c->image_frame = true;
     d->show("IDC_STORY_DIALOG_ACCEPT", s.accept);
     d->show("IDC_STORY_DIALOG_CANCEL", s.cancel);
     d->show("IDC_STORY_DIALOG_CLOSE_BUTTON", s.close);

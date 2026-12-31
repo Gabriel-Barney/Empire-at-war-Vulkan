@@ -368,7 +368,7 @@ void test_skirmish_preview() {
              map_row("_MP_LAND_ALPHA", "TEXT_MAP_NAME_ALPHA", 2, false, false)});
     rig.open_staging();
     const GuiControl* img = rig.control("IDC_IMAGE");
-    CHECK(img->image == "tex:_MP_LAND_ALPHA" && img->markers.size() == 3);  // the dialog opens on Land
+    CHECK(img->image == "tex:_MP_LAND_ALPHA" && img->markers.size() == 3 && img->image_frame);  // the dialog opens on Land
     CHECK(img->markers[0].pos.x == 0.25f && img->markers[0].pos.y == 0.5f && img->markers[1].pos.x == 0.75f);
     // Start i shows the number i + 1 in opaque white, whatever the slot colours are (legacy docs/re/UI.md 9.6.1).
     const Rgba8 white{255, 255, 255, 255};
@@ -986,7 +986,7 @@ END
     if (!d) return;
     fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kCustom, "IDC_STAGING_MAP_LIST", 0)}, InputFrame{}, acts);
     const GuiControl* img = d->get("IDC_IMAGE");
-    CHECK(img && img->image == "Galactic_Back.tga" && img->markers.size() == 3u);
+    CHECK(img && img->image == "Galactic_Back.tga" && img->markers.size() == 3u && img->image_frame);
     if (img && img->markers.size() == 3u) {
         for (const GuiMarker& m : img->markers)
             CHECK(m.icon == "i_radar_galactic_planet.tga" && m.label.empty() && m.color == (Rgba8{100, 100, 100, 255}));

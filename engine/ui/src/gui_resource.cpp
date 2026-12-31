@@ -597,7 +597,8 @@ bool GuiSkin::parse(const data::XmlNode& root) {
         compressed_atlas_file = std::string(tex.attribute("Compressed_File"));
         for (data::XmlNode set = tex.first_child(); set; set = set.next_sibling()) {
             const std::string name = ascii_upper(set.name());
-            KeyMap& km = name == "DEFAULT" ? default_ : overrides_[name];  // duplicate sets merge, later keys win [port]
+            if (overrides_.contains(name)) continue;  // the first of two sets with one name counts (0x1bf7e0 [H])
+            KeyMap& km = name == "DEFAULT" ? default_ : overrides_[name];
             for (data::XmlNode k = set.first_child(); k; k = k.next_sibling()) {
                 std::string v(trim(k.text()));
                 if (ascii_iequals(v, "none")) v.clear();
@@ -620,7 +621,7 @@ bool GuiSkin::parse(const data::XmlNode& root) {
             const std::string name = ascii_upper(e.name());
             if (name == "DEFAULT") continue;
             if (is_font_entry(e)) {
-                control_fonts_[name] = read_font(e, global_);
+                control_fonts_.try_emplace(name, read_font(e, global_));  // the first of two entries counts (0x1bf300 [H])
                 ++font_entries_;
             } else {  // <IDD_...> with nested gadget-key / IDC entries
                 auto& m = dialog_fonts_[name];

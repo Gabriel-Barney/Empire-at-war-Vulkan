@@ -1,6 +1,6 @@
 // P2 HUD fonts (legacy docs/re/UI.md §3.4 [H]): TrueType faces rasterised at runtime into glyph texture pages,
 // colours applied at draw time.
-//   * Pixel em height = point size * (screenH * 96 / 600) / 72 (hud_canvas.hpp font_pixel_height_int);
+//   * Pixel em height = point size * (screenH * 96 / 600) / 72, fractions dropped (hud_canvas.hpp font_pixel_height_int);
 //   * weight 700 for bold faces else 400, antialiased; Stretch_Factor s outside 0.9999..1.0001 re-creates the font at
 //     height floor(h x s + 0.5) keeping the unstretched tmAveCharWidth (taller / squatter glyphs, same widths;
 //     legacy docs/re/GALACTIC_DIALOGS.md §6);

@@ -178,8 +178,9 @@ void test_canvas() {
     }
     // Font pixel rule: point * (screenH * 96 / 600) / 72.
     CHECK(near(font_pixel_height(9, 768), 15.36f) && font_pixel_height_int(9, 768) == 15);
-    CHECK(near(font_pixel_height(9, 1080), 21.6f) && font_pixel_height_int(9, 1080) == 22);
+    CHECK(near(font_pixel_height(9, 1080), 21.6f) && font_pixel_height_int(9, 1080) == 21);
     CHECK(near(font_pixel_height(9, 1024), 20.48f) && font_pixel_height_int(9, 1024) == 20);
+    CHECK(font_pixel_height_int(8, 1440) == 25);  // fractions dropped, 25.6 is not rounded up (0x2706c0 [H], #2254)
     CHECK(font_pixel_height_int(7, 600) == 9 && font_pixel_height_int(0.01f, 100) == 1);
 }
 
@@ -605,7 +606,7 @@ void test_text() {
     FontCache fonts(*box, 128);
     const HudCanvas cv = HudCanvas::make(1920, 1080);
     const int32_t f = fonts.font("EmpireAtWar-Medium", 9, cv.screen_height);
-    CHECK(f >= 0 && fonts.metrics(f).pixel_height == 22 && fonts.font("empireatwar-medium", 9, 1080) == f);
+    CHECK(f >= 0 && fonts.metrics(f).pixel_height == 21 && fonts.font("empireatwar-medium", 9, 1080) == f);
     CHECK(fonts.font("EmpireAtWar-Medium", 9, 768) != f);
     CHECK(face_is_bold("EmpireAtWar-Bold") && !face_is_bold("Arial"));
     HudDrawList dl;
