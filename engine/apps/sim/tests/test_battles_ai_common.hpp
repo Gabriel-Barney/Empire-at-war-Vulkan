@@ -29,6 +29,7 @@ void test_battle_map_hints();
 void test_ai_pose_writes();
 void test_ai_garrison_hooks();  // #816
 void test_ai_station_hooks();   // #816
+void test_ai_weapon_online();
 void test_battle_attack_team();
 void test_land_team_targeting();
 void test_team_speed_and_owner();

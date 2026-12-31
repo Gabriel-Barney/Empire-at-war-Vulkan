@@ -115,6 +115,7 @@ ALAMO_TEST_MAIN_ARGS("alamo_sim_battle_ai_tests") {
     test_ai_garrison_hooks();
     std::printf("#816: the AI VMs' space-station special weapon hooks (live and on the AI lane)\n");
     test_ai_station_hooks();
+    test_ai_weapon_online();
     std::printf("q6: an attack ordered on a TEAM container (AI host and human order; nearest member, order ends with the container)\n");
     test_battle_attack_team();
     std::printf("a1g t04 follow-up: BattleAi::land_drop_ok (impassable / fogged / movers / enabling radius)\n");

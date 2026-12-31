@@ -1266,10 +1266,11 @@ public:
             if (u.owner == player) n += u.type == tFrigate ? 2.0f : u.type == tCorvette ? 1.0f : 0.0f;
         return n;
     }
-    // the six signal lists (only opportunity, damaged, ability_finished and unloaded are emitted here)
+    // Only opportunity, damaged, ability_finished and unloaded are emitted here.
     void frame_events(uint32_t kinds, FrameEvents& out) override {
         if (kinds & FrameEvents::kOpportunity) out.opportunity = opportunity_targets();
         if (kinds & FrameEvents::kAttackStates) out.attack_states.clear();
+        if (kinds & FrameEvents::kWeaponsOnline) out.weapons_online.clear();
         if (kinds & FrameEvents::kDamaged) out.damaged = unit_damaged_signals();
         if (kinds & FrameEvents::kAbilityFinished) out.ability_finished = ability_finished();
         if (kinds & FrameEvents::kUnloaded) out.unloaded = reinforcements_unloaded();

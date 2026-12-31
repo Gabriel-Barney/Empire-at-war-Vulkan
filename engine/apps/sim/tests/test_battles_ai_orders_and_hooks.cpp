@@ -2956,6 +2956,132 @@ std::string special_station_types(std::string t) {
 }
 }  // namespace
 
+// #2556: charge a special weapon held by a tactical plan. Only the callback can fire it again.
+void test_ai_weapon_online() {
+    WorldPatches patches;
+    patches.types = [](std::string xml) {
+        xml.insert(xml.find("<CategoryMask>Frigate</CategoryMask>"), "<Has_Space_Evaluator>Yes</Has_Space_Evaluator>");
+        xml.insert(xml.find("<CategoryMask>Corvette</CategoryMask>"), R"(
+            <SpaceBehavior>STARSHIP_LOCOMOTOR, SPECIAL_WEAPON</SpaceBehavior>
+            <Projectile_Types>S10_Laser_Proj</Projectile_Types>
+            <Projectile_Fire_Recharge_Seconds>1</Projectile_Fire_Recharge_Seconds>
+            <Is_Special_Weapon_In_Space>Yes</Is_Special_Weapon_In_Space><Special_Weapon_Index>0</Special_Weapon_Index>
+            <Special_Weapon_Valid_Targets>Frigate | Corvette</Special_Weapon_Valid_Targets>)");
+        return xml;
+    };
+    patches.data_extra = [](const fs::path& root) {
+        write_file(root / "Data/Scripts/AI/SpaceMode/Fire.lua", R"(
+function Base_Definitions()
+    Category = "Shoot"
+    IgnoreTarget = true
+    TaskForce = {{"MainForce", "S10_Corvette = 1"}, {"OtherForce", "TaskForceRequired"}}
+end
+function MainForce_Thread()
+    MainForce.Set_As_Goal_System_Removable(false)
+    local build = MainForce.Produce_Force()
+    while not build.IsFinished() do coroutine.yield(true) end
+    MainForce.Fire_Special_Weapon("S10_Corvette", AITarget)
+    while true do coroutine.yield(true) end
+end
+function OtherForce_Thread()
+    while true do coroutine.yield(true) end
+end
+function MainForce_Special_Weapon_Online(tf, gun, ...)
+    assert(tf == MainForce and arg.n == 0 and gun == tf.Get_Unit_Table()[1])
+    assert(gun.Fire_Special_Weapon(AITarget, PlayerObject) == gun)
+end
+function OtherForce_Special_Weapon_Online()
+    error("wrong force")
+end
+)");
+    };
+    const auto d = make_data({}, patches);
+    ai::AiDefinitions defs;
+    defs.add_goals(R"(<Goals><Shoot><AIGoalApplicationFlags>Enemy_Unit</AIGoalApplicationFlags>
+        <GameMode>Space</GameMode><Category>Tactical_Targeted</Category><Reachability>Any</Reachability></Shoot></Goals>)", "goals.xml");
+    defs.link();
+    defs.add_function_set("Weapons", "<FunctionSet><A><Goal>Shoot</Goal><Function>One</Function></A></FunctionSet>", "Weapons.xml");
+    defs.add_templates(R"(<AITemplates><Guns><Priority>1</Priority><Trigger>One</Trigger>
+        <Turn_On><Goals><Category>Tactical_Targeted</Category></Goals><Plans><Goal_Category>Tactical_Targeted</Goal_Category></Plans>
+        </Turn_On></Guns></AITemplates>)", "templates.xml");
+    defs.add_players(R"(<AIPlayerType><Name>Gunner</Name><GoalProposalFunctionSets>Weapons</GoalProposalFunctionSets>
+        <Templates><Space>Guns</Space></Templates></AIPlayerType>)", "player.xml");
+    ai::EquationSet eqs;
+    eqs.add("One", "1.0");
+    eqs.link();
+    auto setup = std::make_shared<TacticalAiSetup>();
+    setup->defs = &defs;
+    setup->equations = &eqs;
+    setup->files = d->files.get();
+    setup->space_plans = {"Data\\Scripts\\AI\\SpaceMode\\Fire.lua"};
+    setup->ai_type = [](int32_t p, const auto&) { return p == 0 ? "Gunner" : ""; };
+    enum class Scenario { Normal, Reload, Transfer, Lobbing };
+    SaveFile save;
+    for (Scenario scenario : {Scenario::Normal, Scenario::Reload, Scenario::Transfer, Scenario::Lobbing}) {
+        jobs::JobSystem js(jobs::JobSystemConfig{0});
+        SimHost host(d->types, js, campaign_sim_config());
+        auto* gs = host.start_galactic(d->rules, make_setup(*d, false));
+        CHECK(gs);
+        if (!gs) return;
+        CampaignBattleOptions opt;
+        opt.tactical_ai = setup;
+        opt.conflict.human_choice = galactic::BattleChoice::Fight;
+        opt.battle.order_interval = 0;
+        opt.battle.fog = false;
+        CampaignBattles battles(host, d->crules, *d->catalog, load_space_b, opt);
+        CHECK(battles.attach(nullptr));
+        std::string why;
+        if (scenario == Scenario::Reload) {
+            CHECK(host.load(save, &why));
+        } else {
+            const auto fleets = gs->fleets_at(2, 1);
+            CHECK(!fleets.empty());
+            if (fleets.empty()) return;
+            CHECK(gs->move_fleet(1, fleets.front(), 1) == commands::RejectReason::None);
+        }
+        std::vector<uint32_t> fired, ready;
+        objects::ObjectId gun = objects::kNoObjectId;
+        for (int i = 0; i < 1500; ++i) {
+            host.tick_once();
+            auto* battle = battles.battle();
+            if (!battle) continue;
+            for (const auto& e : battle->records().special_weapon_events()) {
+                if (e.kind == ta::SwEventKind::Fired) {
+                    gun = e.id;
+                    fired.push_back(e.frame);
+                }
+                if (e.kind == ta::SwEventKind::Ready) ready.push_back(e.frame);
+            }
+            if (battle->frame() == 20) {
+                CHECK(gun != objects::kNoObjectId);
+                if (scenario == Scenario::Normal) CHECK(host.save(save, &why));
+                if (scenario == Scenario::Transfer) {
+                    auto& mode = *host.tactical();
+                    CHECK(battle->script_change_owner(mode, mode.primary().find(gun), 1));
+                }
+                if (scenario == Scenario::Lobbing) {
+                    // Same holder and ready frame, but only a lobbing weapon.
+                    auto& weapons = TacticalBattleTestAccess::special_weapons(*battle);
+                    weapons.remove(gun);
+                    ta::SpecialWeaponDesc lob;
+                    lob.kinds = ta::kSwLobbing;
+                    lob.recharge_seconds = 1.0f;
+                    CHECK(weapons.add(gun, weapons.add_desc(lob), 0, 10));
+                    CHECK(weapons.restart(gun, 10));
+                }
+            }
+            if (battle->frame() >= 80) break;
+        }
+        CHECK(battles.tactical_ai() && battles.tactical_ai()->world().lua_errors().empty());
+        const bool held = scenario == Scenario::Normal || scenario == Scenario::Reload;
+        std::vector<uint32_t> expected;
+        if (scenario != Scenario::Reload) expected.push_back(10);
+        if (held) expected.insert(expected.end(), {40, 70});
+        CHECK(fired == expected);
+        CHECK(ready == (held ? std::vector<uint32_t>{40, 70} : std::vector<uint32_t>{40}));
+    }
+}
+
 void test_ai_station_hooks() {
     const char* prefix = g_temp_prefix;
     g_temp_prefix = "alamo_sim_battle_ai_tests_816_station";

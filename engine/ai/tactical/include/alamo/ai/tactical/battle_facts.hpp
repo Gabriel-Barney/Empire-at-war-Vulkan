@@ -133,6 +133,8 @@ struct FrameEvents {
     std::vector<ReinforcementsUnloaded> unloaded;
     // Land and skirmish builds completed in the tick just run, in completion order.
     std::vector<ProductionCompleted> produced;
+    // Signal 0x1f. A special weapon completed its recharge this frame.
+    std::vector<int32_t> weapons_online;
     // The lists by bit (TacticalAiHost::frame_events), in the order the world handles them.
     enum Kind : uint32_t {
         kOpportunity = 1u,
@@ -141,7 +143,8 @@ struct FrameEvents {
         kAbilityFinished = 8u,
         kUnloaded = 16u,
         kProduced = 32u,
-        kAll = 63u
+        kWeaponsOnline = 64u,
+        kAll = 127u
     };
 };
 
