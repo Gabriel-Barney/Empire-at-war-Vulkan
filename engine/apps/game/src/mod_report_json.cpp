@@ -24,7 +24,7 @@
 #include "alamo/vfs/install_locations.hpp"
 #include "alamo/vfs/mod_registry.hpp"
 #include "alamo/vfs/steam_workshop.hpp"  // kFocSteamAppId
-#include "json_text.hpp"  // the JSON string escaper, shared with benchmark.cpp
+#include "alamo/core/json_text.hpp"  // the JSON string escaper, shared with benchmark.cpp
 
 namespace alamo::game {
 

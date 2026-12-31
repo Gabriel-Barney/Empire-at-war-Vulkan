@@ -15,6 +15,7 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/log.hpp"
+#include "alamo/core/run_coverage.hpp"
 #include "alamo/lua/ai_bridge.hpp"
 #include "alamo/lua/bindings.hpp"
 #include "alamo/lua/lua_vm.hpp"
@@ -373,6 +374,31 @@ static void test_landing_machine() {
     CHECK(t.entries().size() == 1);
 }
 
+static void test_argument_warnings(const Db& db) {
+    coverage::Recording rec(false);
+    Env e(db, objects::ModeKind::Land);
+    LuaVm& vm = *e.vm;
+    CHECK(run(vm, "Set_Cinematic_Camera_Key(5, 300, 5, 100, 1, 0, 0, 0) Point_Camera_At(nil) "
+                  "t = Create_Cinematic_Transport('Shuttle', 1, 'bad', 0, 1, 0, 2, 0)") == "");
+    CHECK(gnil(vm, "t") && last_message_has(vm, "SCRIPT WARNING: Create_Cinematic_Transport"));
+    const auto prop = make(e.store, db.t("Prop"), 1, {0, 0, 0});
+    CHECK(run(vm, "prop = Find_First_Object('Prop')") == "" && !gnil(vm, "prop"));
+    e.store.destroy(prop);
+    CHECK(run(vm, "Create_Cinematic_Transport('Shuttle', 1, prop, 0, 1, 0, 2, 0)") == "");
+    CHECK(last_message_has(vm, "unable to get a position from parameter 3"));
+    CHECK(run(vm, "Find_Best_Local_Threat_Center({false}, 20)") == "");
+    CHECK(last_message_has(vm, "no objects supplied") && !vm.exit_requested());
+    const auto snapshot = rec.snapshot();
+    const auto& rejected = snapshot.counts[static_cast<size_t>(coverage::Table::BindingRejections)];
+    CHECK(rejected.size() == 4);  // the invalid table entry counts, the subsequent empty list warning does not
+    CHECK(rejected.contains({"Set_Cinematic_Camera_Key", "LuaSetCinematicCameraKey -- Invalid parameter 1, expected a position.", ""}));
+    CHECK(rejected.contains({"Point_Camera_At", "LuaPointCamera -- Expected position parameter 1", ""}));
+    const auto transport = rejected.find({"Create_Cinematic_Transport", "Create_Cinematic_Transport -- unable to get a position from parameter 3", ""});
+    CHECK(transport != rejected.end() && transport->second == 1);  // only the string argument, not the dead object
+    CHECK(rejected.contains({"Find_Best_Local_Threat_Center",
+                             "Find_Best_Local_Threat_Center -- invalid type for entry at index 1 in object table.", ""}));
+}
+
 static void test_cinematic_transport(const Db& db) {
     Env e(db, objects::ModeKind::Land);
     LuaVm& vm = *e.vm;
@@ -544,6 +570,7 @@ ALAMO_TEST_MAIN("alamo_lua_script_gaps_tests") {
     test_land_task_force(db);
     test_tsw_and_spawn(db);
     test_landing_machine();
+    test_argument_warnings(db);
     test_cinematic_transport(db);
     test_space_retreat(db);
     test_markup(db);

@@ -21,6 +21,7 @@
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/galaxy.hpp"
 #include "alamo/core/host_fs.hpp"
+#include "alamo/core/json_text.hpp"
 #include "alamo/data/game_database.hpp"
 #include "alamo/data/xml_values.hpp"
 #include "alamo/galactic/campaign.hpp"
@@ -60,7 +61,7 @@ namespace fs = std::filesystem;
 // Frames per scripted-object phase (idle, combat and death).
 constexpr uint32_t kScriptFrames = 30;
 
-// ---- synthetic data: a box space map, two sides and eight ship types. Planted: SWP_Dud_Frigate's only weapon may
+// ---- synthetic data: a box space map, two sides and a mix of units and structures. Planted: SWP_Dud_Frigate's only weapon may
 // fire at no category of target, so it never fires; SWP_Stalled_Frigate is too slow to leave its spot; the
 // unarmed, untargetable SWP_Spawner_Dummy is as slow, but SELF_DESTRUCT is its only ability, so its class skips moving;
 // SWP_Misread_Corvette is a plain corvette whose Max_Speed the sweep reads at half (SweepLimits::misread_type);
@@ -210,7 +211,7 @@ const char* kScripts[][2] = {
     {"GameObject/SWP_Four_Errors.lua",
      "function Base_Definitions() ServiceRate = 0 end\nfunction Fail(msg) error(msg) end\n"
      "function main() Create_Thread('Fail', 'a') Create_Thread('Fail', 'b') "
-     "Create_Thread('Fail', 'c') Create_Thread('Fail', 'd') end\n"},
+     "Create_Thread('Fail', 'c') Create_Thread('Fail', string.char(233)) end\n"},
 };
 // #1869: the synthetic story (--sweep story-synthetic): one plot set for player 0, one plot with a script. The events wait
 // on a flag nothing sets, so only the sweep fires them. Planted: SWP_Story_Disabler's reward disables SWP_Story_Disabled
@@ -613,16 +614,9 @@ bool Session::start(Data& d, jobs::JobSystem& js, const Args& a, std::string& er
 }
 
 std::string json_string(std::string_view s) {
-    std::string o = "\"";
-    for (const char c : s) {
-        if (c == '"' || c == '\\') o += '\\';
-        if (static_cast<unsigned char>(c) < 0x20) {
-            char buf[8];
-            std::snprintf(buf, sizeof buf, "\\u%04x", static_cast<unsigned>(c));
-            o += buf;
-        } else o += c;
-    }
-    return o + "\"";
+    std::string o;
+    json_text::json_str(o, s);
+    return o;
 }
 
 std::string json_strings(const std::vector<std::string>& v) {

@@ -78,6 +78,17 @@ def leads(report, families, docs):
     return sorted(ranked, key=lambda x: (-x["weight"], -x["hits"], x["subject"]))
 
 
+def sweep_scope(docs):
+    """Record passing subjects too, so a narrower run cannot claim to have fixed a missing case."""
+    scope = defaultdict(set)
+    for doc in docs:
+        for table, field in (("types", "type"), ("scripts", "type"), ("campaigns", "campaign"), ("events", "event")):
+            for row in doc.get(table, []):
+                context = (doc.get("kind"), doc.get("map"), table, row.get("context"), row.get("plot"))
+                scope[row[field]].add("/".join(filter(None, context)))
+    return {name: sorted(runs) for name, runs in scope.items()}
+
+
 def measurements(docs):
     """Keep passing values too. A later run can drift while remaining inside the bounds."""
     out = {}
@@ -105,7 +116,7 @@ def measurements(docs):
 
 
 def metrics(audit):
-    return {"measured": [f["family"] for f in audit["families"] if f.get("measured")],
+    return {"sweep_scope": audit.get("sweep_scope"), "measured": [f["family"] for f in audit["families"] if f.get("measured")],
             "coverage": next((f.get("figures", {}) for f in audit["families"] if f["family"] == "run_coverage"), {}),
             "measurements": audit.get("measurements", {}), "stale_verdicts": audit["stale_verdicts"]}
 
@@ -132,8 +143,16 @@ def write_diff(previous, current, folder, subject):
     diff.update(schema="alamo.mod_audit_diff", version=1, unpaired=sorted(old.keys() ^ new.keys()))
     for k in sorted(old.keys() & new.keys()):
         a, b = old[k], new[k]
+        previous_scope, current_scope = a.get("sweep_scope"), b.get("sweep_scope")
+        omitted = set()
+        if previous_scope is not None and current_scope is not None:
+            omitted = {name for name, runs in previous_scope.items()
+                       if not set(runs).issubset(current_scope.get(name, []))}
         for label, left, right in (("new", b, a), ("resolved", a, b)):
             for family, kind, name in sorted(left["findings"] - right["findings"]):
+                # Grouped script/story signatures name the error rather than one tested subject.
+                if label == "resolved" and family == "sweep" and omitted and (name in omitted or name not in previous_scope):
+                    continue
                 if "measured" not in right or family in right["measured"]:
                     diff[label].append(dict(setup=k, family=family, kind=kind, subject=name))
         for kind in sorted(a.get("coverage", {}).keys() & b.get("coverage", {}).keys()):

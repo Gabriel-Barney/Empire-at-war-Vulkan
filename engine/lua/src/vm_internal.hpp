@@ -406,7 +406,12 @@ struct Call {
     // argument) ignores the return value.
     int script_error_stop(const char* fmt, ...);
     // The original's warning 0x248620: logs "SCRIPT WARNING: <text>", sets no flag, returns 0 (nothing).
-    int script_warning(const char* fmt, ...);
+    enum class Warning { General, InvalidArgument };
+    int script_warning(Warning kind, const char* fmt, ...);
+    template <class... Args>
+    int script_warning(const char* fmt, Args... args) {
+        return script_warning(Warning::General, fmt, args...);
+    }
 };
 
 // Pushers. Wrappers are cached per VM: the same engine entity gives the SAME userdata every time, so

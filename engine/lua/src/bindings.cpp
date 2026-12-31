@@ -380,13 +380,15 @@ int Call::script_error_stop(const char* fmt, ...) {
     return 0;
 }
 
-int Call::script_warning(const char* fmt, ...) {
+int Call::script_warning(Warning kind, const char* fmt, ...) {
     char buf[640];
     va_list ap;
     va_start(ap, fmt);
     std::vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
     vm->message(std::string("SCRIPT WARNING: ") + buf);
+    if (kind == Warning::InvalidArgument && vm->coverage_recorder)
+        vm->coverage_recorder->count(coverage::Table::BindingRejections, label, buf);
     return 0;
 }
 

@@ -371,6 +371,29 @@ def corpus_folder(out_root: str, key: str, today: str) -> str:
     return os.path.join(out_root, today, setup_folder(key))
 
 
+def installed_setups(exe: str, game: str, out: str) -> list[dict]:
+    """The installed setups with data, as run_corpus.py discovers them: [{key, arg, name}]."""
+    listed = os.path.join(out, "mod_list.json")
+    if os.path.exists(listed):
+        os.remove(listed)
+    with open(os.path.join(out, "mod_list.txt"), "w", encoding="utf-8", errors="replace") as log:
+        code = subprocess.run([os.path.abspath(exe), "--game", game, "--list-mods", "--json", listed], stdout=log,
+                              stderr=subprocess.STDOUT).returncode
+    if code != 0 or not os.path.isfile(listed):
+        raise RuntimeError(f"alamo_mod_check --list-mods failed (exit {code}); see {os.path.join(out, 'mod_list.txt')}")
+    with open(listed, encoding="utf-8") as f:
+        mods = json.load(f)["mods"]
+    return [{"key": m["key"], "arg": "STEAMMOD=" + m["key"] if m["kind"] == "workshop" else m["arg"], "name": m.get("name") or m["key"]}
+            for m in mods if m.get("has_data")]
+
+
+def setup_argument(key: str, setups: list[dict]) -> str:
+    for setup in setups:
+        if setup["key"].casefold() == key.casefold():
+            return setup["arg"]
+    return "STEAMMOD=" + key  # allow unlisted workshop variants
+
+
 def setup_plan(key: str, kind: str, report: dict, corpus: dict) -> tuple[list[str], str | None]:
     """A setup's mod arguments (its resolved stack) and the map of `kind`: the corpus entry's <kind>_map when the stack
     mounts it, else the corpus runner's pick (the Official tab first, the mod's own maps first)."""
@@ -379,15 +402,19 @@ def setup_plan(key: str, kind: str, report: dict, corpus: dict) -> tuple[list[st
     import run_corpus  # noqa: E402  (the corpus runner's own map choice and settings merge)
     stack = report.get("stack") or {}
     settings = run_corpus.merged_settings(corpus, key, [m.get("key") for m in stack.get("mods", [])] or [key])
-    args = stack.get("args") or ["STEAMMOD=" + key]
+    args = stack.get("args") or report.get("args") or ["STEAMMOD=" + key]
     return args, None if kind not in ("space", "land") else run_corpus.Runner.pick_map(report, kind, settings.get(kind + "_map"))
 
 
 def check_report(mod_check: str, game: str, key: str) -> dict:
-    """The setup's load report (alamo_mod_check --resolve --json STEAMMOD=KEY, as run_audit.py --setup runs it)."""
+    """The setup's load report (alamo_mod_check --resolve --json with the installed argument, as run_audit.py --setup runs it)."""
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "report.json")
-        r = subprocess.run([os.path.abspath(mod_check), "--game", game, "--resolve", "--json", path, "STEAMMOD=" + key],
+        try:
+            arg = setup_argument(key, installed_setups(mod_check, game, tmp))
+        except RuntimeError as e:
+            raise SystemExit(f"sweep: {e}") from e
+        r = subprocess.run([os.path.abspath(mod_check), "--game", game, "--resolve", "--json", path, arg],
                            capture_output=True, text=True, errors="replace")
         if r.returncode not in (0, 1) or not os.path.isfile(path):
             raise SystemExit(f"sweep: alamo_mod_check failed for setup {key} (exit {r.returncode}): {(r.stdout + r.stderr)[-400:]}")
@@ -588,6 +615,7 @@ def selftest(exe: str | None, out: str | None) -> int:
         assert any(x["effect"] == "partial" and x["name"] == "GameObjectWrapper.Get_AI_Power_Vs_Unit"
                    for x in ran["binding_gaps"]), ran["binding_gaps"]
         assert any(x["kind"] == "script_error" and x["count"] >= 2 for x in ran["compat_issues"]), ran["compat_issues"]
+        assert any("é" in x["subject"] for x in ran["compat_issues"]), "non-UTF-8 Lua error lost"
         # #1864: --sweep-types takes NAME, PREFIX*, *SUFFIX and *INFIX*; a pattern that names no type is an error
         picked = os.path.join(out, "picked.sweep.json")
         rc = sweep(exe, "synthetic", picked, ["--sweep-scripts", "--sweep-types", "*error_b,*SCORING*,SWP_Clean"], log=lambda s: None)

@@ -44,7 +44,7 @@ sys.path.insert(0, HERE)
 import comparison  # noqa: E402
 import run_coverage  # noqa: E402
 import sweep  # noqa: E402
-from sweep import norm_text  # noqa: E402
+from sweep import installed_setups, norm_text, setup_argument  # noqa: E402
 
 CORPUS = os.path.join(ROOT, "tools", "modcorpus", "corpus.json")
 READER_TABLE = os.path.join(ROOT, "docs", "re", "field_reader_sites.tsv")
@@ -521,6 +521,7 @@ def build_audit(report: dict, name: str, ctx: Context | None = None, setup: str 
             "subject_count": sum(f["subject_count"] for f in families),
             "settled_count": sum(len(f["settled"]) for f in families),
             "correlated_leads": comparison.leads(report, families, ctx.coverage.docs),
+            "sweep_scope": comparison.sweep_scope(ctx.sweeps.docs),
             "measurements": comparison.measurements(ctx.sweeps.docs),
             "stale_verdicts": stale,
             "stale_inputs": stale_inputs(report, ctx),
@@ -610,29 +611,6 @@ def default_name(report: dict) -> str:
 
 CORPUS_SCHEMA = "alamo.mod_audit_corpus"
 CORPUS_MD_SIGNATURES = 60  # limit: signatures corpus.md lists (corpus.json holds all)
-
-
-def installed_setups(exe: str, game: str, out: str) -> list[dict]:
-    """The installed setups with data, as run_corpus.py discovers them: [{key, arg, name}]."""
-    listed = os.path.join(out, "mod_list.json")
-    if os.path.exists(listed):
-        os.remove(listed)
-    with open(os.path.join(out, "mod_list.txt"), "w", encoding="utf-8", errors="replace") as log:
-        code = subprocess.run([os.path.abspath(exe), "--game", game, "--list-mods", "--json", listed], stdout=log,
-                              stderr=subprocess.STDOUT).returncode
-    if code != 0 or not os.path.isfile(listed):
-        raise RuntimeError(f"alamo_mod_check --list-mods failed (exit {code}); see {os.path.join(out, 'mod_list.txt')}")
-    with open(listed, encoding="utf-8") as f:
-        mods = json.load(f)["mods"]
-    return [{"key": m["key"], "arg": "STEAMMOD=" + m["key"] if m["kind"] == "workshop" else m["arg"], "name": m.get("name") or m["key"]}
-            for m in mods if m.get("has_data")]
-
-
-def setup_argument(key: str, setups: list[dict]) -> str:
-    for setup in setups:
-        if setup["key"].casefold() == key.casefold():
-            return setup["arg"]
-    return "STEAMMOD=" + key  # allow unlisted workshop variants
 
 
 def audit_setup(setup: dict, exe: str, game: str, corpus_root: str, root: str, settled: list[dict]) -> dict:
@@ -827,6 +805,7 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
         os.makedirs(out, exist_ok=True)
         local = setup_argument("FixtureMod", installed_setups(exe, game, out))
         assert local.startswith("MODPATH="), local
+        assert sweep.check_report(exe, game, "FixtureMod")["stack"]["args"] == [local]
         report = run_mod_check(exe, game, ["--resolve", local], out)
         assert report is not None
         with tempfile.TemporaryDirectory(dir=out) as cache:
@@ -1007,6 +986,13 @@ def selftest_comparison() -> None:
         comparison.write_diff(old, absent, folder, finding_subject)
         with open(os.path.join(folder, "diff.json"), encoding="utf-8") as f:
             assert not json.load(f)["resolved"]
+    for mode, unit in (("land", "A"), ("space", "B")):
+        run = sweep.Sweeps([{"kind": mode, "types": [{"type": unit, "failed": []}]}])
+        other = build_audit(report, "demo", Context(sweeps=run, settled=[]))
+        with tempfile.TemporaryDirectory() as folder:
+            comparison.write_diff(old, other, folder, finding_subject)
+            with open(os.path.join(folder, "diff.json"), encoding="utf-8") as f:
+                assert not json.load(f)["resolved"], (mode, unit)
     assert new["correlated_leads"][0]["hits"] == 1000
     assert not any(x["subject"] == "Foo" for x in new["correlated_leads"]), new["correlated_leads"]
     shots = comparison.measurements([{"kind": "land", "types": [

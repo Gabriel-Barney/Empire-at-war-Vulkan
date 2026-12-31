@@ -825,7 +825,8 @@ For saved reports use `run_audit.py --report current/corpus.json --diff previous
 (the same works for two audit files). `diff.json` (`alamo.mod_audit_diff` version 1) and `diff.md` list new and
 resolved family/kind/subject signatures, changes in reached and total counts per kind, measured sweep shifts
 including passing values, and newly stale ledger entries. Only paired successful setups and common measurements
-are compared. Old corpus files carry signatures only. The Markdown view shows up to 40 entries per section.
+are compared. When both documents include `sweep_scope`, the comparison skips resolutions for omitted cases
+and requires a full rerun to confirm that a grouped sweep error disappeared. Old corpus files carry signatures only. The Markdown view shows up to 40 entries per section.
 
 | Family | Source | Finding |
 |---|---|---|
@@ -1044,7 +1045,7 @@ differs from the report the audit lists the run and the mismatched fields in `st
 | `story_rewards` | [{`type`, `count`}]: story rewards applied per reward type |
 | `compat_issues` | Load findings from the VFS and session loaders and live Lua errors (including runaways), in the load report's `issues` format |
 | `binding_gaps` | [{`name`, `effect`, `count`}]: calls to partial, noop-gap and unconsumed recorded bindings |
-| `binding_rejections` | [{`name`, `reason`, `count`}]: binding script errors, including wrong argument counts and types |
+| `binding_rejections` | [{`name`, `reason`, `count`}]: binding script errors and argument rejections reported as warnings |
 | `perception_failures` | [{`name`, `reason`, `count`}]: `EvaluatePerception` by equation and result (`nil` or `error`) |
 | `command_rejections` | [{`name`, `reason`, `ability`, `count`}]: refused commands by event, rejection reason and ability ID when applicable |
 | `invariant_skips` | [{`name`, `reason`, `count`}]: sweep types and the checks their classes deliberately skip |
@@ -1077,7 +1078,7 @@ checks sell offers against explicit eligibility before attempting a sale. Inspec
 step N of `GalacticSim::build_check`. An unmet prerequisite can reflect the probe setup.
 The probe adds temporary units to reach the current limit and repeats production to reach the lifetime
 limit. `current_limit_checked` and `lifetime_limit_checked` indicate which thresholds it could exercise.
-The probe stops after 128 copies or 108,000 galactic updates per type.
+The probe stops after 128 copies or 108,000 galactic updates per type. The `limit_hit` array lists exhausted budgets separately from failed production checks.
 
 `--sweep perception` evaluates each loaded AI equation against a live galaxy and live space and land battle
 snapshots. Each equation appears under `types` once per context with its source, value or error. Parse failures,

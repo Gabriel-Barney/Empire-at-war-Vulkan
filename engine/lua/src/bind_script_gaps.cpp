@@ -284,15 +284,16 @@ int g_create_cinematic_transport(Call& c) {
     if (c.is_number(2)) player = detail::to_int(c.number(2));
     else c.script_error_stop("%s -- invalid type for parameter 2. Expected player id.", kName);
     Vec3 pos{};
-    bool have_pos = false;
-    if (const Ud* o = c.userdata(3, detail::cls_game_object()); o && detail::object_alive(*c.vm, *o)) {
+    const Ud* o = c.userdata(3, detail::cls_game_object());
+    if (o && detail::object_alive(*c.vm, *o)) {
         pos = st->position(detail::object_handle(*o));
-        have_pos = true;
     } else if (const Ud* p = c.userdata(3, cls_position())) {
         pos = position_of(*p);
-        have_pos = true;
+    } else {
+        // A dead object still has the right argument type.
+        return c.script_warning(o ? Call::Warning::General : Call::Warning::InvalidArgument,
+                                "%s -- unable to get a position from parameter 3", kName);
     }
-    if (!have_pos) return c.script_warning("%s -- unable to get a position from parameter 3", kName);
     auto number = [&c](int i, double fallback) {
         if (c.is_number(i)) return c.number(i);
         c.script_error_stop("Create_Cinematic_Transport -- invalid type for parameter %d. Expected number.", i);

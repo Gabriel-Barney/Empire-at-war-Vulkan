@@ -4,29 +4,13 @@
 #include <cstdio>
 #include <utility>
 
+#include "alamo/core/json_text.hpp"
+
 namespace alamo::coverage {
 
 namespace {
 std::mutex g_shared_m;
 std::shared_ptr<Recorder> g_shared;
-
-void escape_into(std::string& out, std::string_view s) {
-    out += '"';
-    for (const char ch : s) {
-        const auto c = static_cast<unsigned char>(ch);
-        if (c == '"' || c == '\\') {
-            out += '\\';
-            out += ch;
-        } else if (c < 0x20) {
-            char buf[8];
-            std::snprintf(buf, sizeof buf, "\\u%04x", c);
-            out += buf;
-        } else {
-            out += ch;
-        }
-    }
-    out += '"';
-}
 
 struct TableShape {
     const char* key;              // the document's array name
@@ -98,13 +82,13 @@ Recording::~Recording() {
 
 std::string Provenance::json_fields() const {
     std::string out = ",\n  \"build_id\": ";
-    escape_into(out, build_id);
+    json_text::json_str(out, build_id);
     out += ",\n  \"mods\": [";
     bool first = true;
     for (const auto& [key, hash] : mods) {
         out += first ? "{\"key\": " : ", {\"key\": ";
         first = false;
-        escape_into(out, key);
+        json_text::json_str(out, key);
         char hex[24];
         std::snprintf(hex, sizeof hex, "%016llx", static_cast<unsigned long long>(hash));
         out += ", \"content_hash\": \"";
@@ -130,7 +114,7 @@ void append_counts(std::string& out, const Tables& t, size_t begin, size_t end) 
                 out += '"';
                 out += s.fields[f];
                 out += "\": ";
-                escape_into(out, *parts[f]);
+                json_text::json_str(out, *parts[f]);
                 out += ", ";
             }
             out += "\"count\": " + std::to_string(n) + "}";
@@ -142,14 +126,14 @@ void append_counts(std::string& out, const Tables& t, size_t begin, size_t end) 
 
 std::string to_json(const Tables& t, std::string_view run, const Provenance& provenance) {
     std::string out = "{\n  \"schema\": \"alamo.run_coverage\",\n  \"version\": 1,\n  \"run\": ";
-    escape_into(out, run);
+    json_text::json_str(out, run);
     out += provenance.json_fields();
     out += ",\n  \"scripts\": [";
     bool first = true;
     for (const auto& [path, lines] : t.lines) {
         out += first ? "\n    {\"path\": " : ",\n    {\"path\": ";
         first = false;
-        escape_into(out, path);
+        json_text::json_str(out, path);
         out += ", \"lines\": [";
         bool first_line = true;
         for (const uint32_t l : lines) {
@@ -176,13 +160,13 @@ std::string telemetry_fields(const Tables& t) {
     });
     for (const auto* i : ordered) {
         out += i == ordered.front() ? "\n    {\"kind\": " : ",\n    {\"kind\": ";
-        escape_into(out, issue_kind_name(i->kind));
+        json_text::json_str(out, issue_kind_name(i->kind));
         out += ", \"severity\": ";
-        escape_into(out, issue_severity_name(i->severity));
+        json_text::json_str(out, issue_severity_name(i->severity));
         out += ", \"subject\": ";
-        escape_into(out, i->subject);
+        json_text::json_str(out, i->subject);
         out += ", \"source\": ";
-        escape_into(out, i->source);
+        json_text::json_str(out, i->source);
         out += ", \"layer\": ";
         if (i->layer == kBaseLayer) out += "\"base\"";
         else if (i->layer == kNoLayer) out += "\"none\"";
@@ -190,7 +174,7 @@ std::string telemetry_fields(const Tables& t) {
         out += ", \"retail_equivalent\": ";
         out += i->retail_equivalent ? "true" : "false";
         out += ", \"count\": " + std::to_string(i->count) + ", \"detail\": ";
-        escape_into(out, i->detail);
+        json_text::json_str(out, i->detail);
         out += "}";
     }
     out += ordered.empty() ? "]" : "\n  ]";

@@ -10,7 +10,7 @@
 #include <iterator>
 
 #include "alamo/core/build_identity.hpp"
-#include "json_text.hpp"
+#include "alamo/core/json_text.hpp"
 
 namespace alamo::game {
 
