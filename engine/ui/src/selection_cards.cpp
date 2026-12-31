@@ -91,6 +91,14 @@ int ability_state(const HudAbility* a) {
     if (a->recharge < 1.0f) return 3;
     return a->active ? 2 : a->enabled ? 1 : 4;
 }
+
+// 0x3108b0 [H]: an ability that is on, recharging or on autofire stands in small on the card.
+void add_small_abilities(Entry& e) {
+    for (size_t k = 0; k < 2; ++k) {
+        const HudAbility* a = find_ability(e.abilities, e.ability[k]);
+        if (a && (a->active || a->recharge < 1.0f || a->autofire)) e.group.small_abilities[k] = {a->icon, a->recharge, a->autofire};
+    }
+}
 }  // namespace
 
 SelectionCards selection_cards(std::span<const HudUnit> units, std::span<const HudTypeInfo> types, const HudProviders& providers,
@@ -103,6 +111,7 @@ SelectionCards selection_cards(std::span<const HudUnit> units, std::span<const H
         for (uint8_t& a : e.ability)
             if (!find_ability(e.abilities, a)) a = 0;
         const int state = ability_state(find_ability(e.abilities, e.ability[0]));
+        add_small_abilities(e);
         merge_abilities(out.abilities, e.group.ids, e.abilities, 256);
         out.ids.insert(out.ids.end(), e.group.ids.begin(), e.group.ids.end());
         ++blocks[e.ability[0]];

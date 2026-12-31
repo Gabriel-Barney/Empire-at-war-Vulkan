@@ -730,6 +730,7 @@ void TacticalHud::build_skeleton(const TacticalHudFrame& f) {
         frame_rect(dl_, 2, {0.0f, -hh + 104.0f}, {canvas_.width + 4.0f, 208.0f}, Rgba8{8, 12, 20, 150}, kPanelEdge);
     // Credits / top bar.
     if (f.credits >= 0) {
+        stats_.credits = f.credits;
         const CommandBarComponent* c = credits_ >= 0 ? &(*table_)[static_cast<size_t>(credits_)] : nullptr;
         const ComponentPlacement p = credits_ >= 0 ? layout_.placement(static_cast<uint32_t>(credits_)) : ComponentPlacement{};
         const Vec2f at = p.placed ? p.center : Vec2f{hw - 70.0f, hh - 16.0f};
@@ -985,17 +986,7 @@ void TacticalHud::build_panel(std::span<const HudTypeInfo> types) {
             ++stats_.panel_slots;
             continue;
         }
-        draw_slot_icon(ci, at, t.icon_name, Rgba8{});
-        if (g.cards > 1) {
-            HudTextStyle st;
-            st.font = fonts_->component_font(c.font_name, c.font_point_size, FontUse::Text, canvas_.font_height());
-            st.color = c.has_text_color ? c.text_color : Rgba8{};
-            st.outline = c.text_outline;
-            st.align = TextAlign::Center;
-            char buf[16];
-            std::snprintf(buf, sizeof buf, "x%u", g.cards);
-            add_text(dl_, layer, HudList::Text, *fonts_, canvas_, ascii32(buf), p.center, st);
-        }
+        draw_card(ci, at, g, t.icon_name);
         hit(ci, layer, p.center, size, static_cast<uint32_t>(s));
         // Bars under the portrait (their own bones when the shell is loaded).
         const int32_t bars[2] = {health_component_[s], shield_component_[s]};

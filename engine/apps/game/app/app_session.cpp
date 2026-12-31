@@ -879,8 +879,9 @@ void App::session_started(const std::vector<std::string>& diag) {
         for (const std::string& d : diag) std::printf("  session: %s\n", d.c_str());
         return;
     }
-    enter_game_ui(local_faction());
+    // Before local_faction(): attaching drops the last session's panels, which would name its faction for the command bar.
     if (const galactic::GalacticSim* g = session_->galaxy()) gview_.attach(*g, local_player());
+    enter_game_ui(local_faction());
     sync_simplified_colors();  // #468: before the first capture
     capture_galactic_view();
     if (spec.kind == SessionKind::Campaign) {

@@ -60,8 +60,9 @@ ScriptStep step_ticks(std::string name, uint64_t n);
 ScriptStep step_click_hud(std::string component);
 // One key press.
 ScriptStep step_key(std::string name, uint16_t key);
-// Galactic: a human combat fleet ordered (selected, then right-click) at the nearest defended hostile planet.
-ScriptStep step_galactic_attack();
+// Galactic: a human combat fleet ordered (selected, then right-click) at the nearest defended hostile planet. `unit` asks for
+// the fleet that holds a unit of this type and sends every fleet in orbit with it, `planet` asks for this target.
+ScriptStep step_galactic_attack(std::string unit = {}, std::string planet = {});
 // A hotkey slot pressed with its current binding (key + modifier from the HotkeyTable).
 ScriptStep step_hotkey(std::string name, uint16_t slot);
 // The battle camera jumps to the centre of the local player's movable units.
