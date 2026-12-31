@@ -2,6 +2,7 @@
 // XML and Lua files that describe engine behaviour the mod relies on. Comments are read from the raw bytes: the XML
 // parser drops them.
 #include "mod_check_detail.hpp"
+#include "mod_check_scripts.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -47,6 +48,7 @@ constexpr size_t kMaxText = 240;  // limit: guard report text of one comment (th
 
 struct Comment {
     size_t begin = 0, end = 0;  // the comment's body in the file text (delimiters excluded)
+    std::string_view element = {};
 };
 
 bool blank(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
@@ -54,15 +56,29 @@ bool word(char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (
 
 std::vector<Comment> xml_comments(std::string_view s) {
     std::vector<Comment> out;
-    for (size_t at = s.find("<!--"); at != std::string_view::npos;) {
+    std::vector<std::string_view> stack;
+    for (size_t at = s.find('<'); at != std::string_view::npos;) {
+        if (s.substr(at, 4) != "<!--") {
+            const size_t close = s.find('>', at + 1);
+            if (close == std::string_view::npos) break;
+            const auto element = ascii_trim(s.substr(at + 1, close - at - 1));
+            if (element.starts_with('/')) {
+                if (!stack.empty()) stack.pop_back();
+            } else if (!element.empty() && !element.ends_with('/') && !element.starts_with('!') && !element.starts_with('?')) {
+                stack.push_back(element.substr(0, element.find_first_of(" \t\r\n")));
+            }
+            at = s.find('<', close + 1);
+            continue;
+        }
         const size_t body = at + 4;
         const size_t close = s.find("-->", body);
         const size_t end = close == std::string_view::npos ? s.size() : close;
         size_t first = body;
         while (first < end && blank(s[first])) ++first;
-        if (first < end && s[first] != '<') out.push_back({body, end});  // text starting with '<' is commented-out markup
+        if (first < end && s[first] != '<')  // text starting with '<' is commented-out markup
+            out.push_back({body, end, stack.empty() ? std::string_view{} : stack.back()});
         if (close == std::string_view::npos) break;
-        at = s.find("<!--", close + 3);
+        at = s.find('<', close + 3);
     }
     return out;
 }
@@ -161,9 +177,9 @@ bool api_doc(std::string_view lower) {
     return false;
 }
 
-// A definition stub: Lua whose code only declares names for an editor's completion (an EmmyLua stub such as Thrawn's
-// Revenge's eaw-types-emmyluadoc.lua): empty functions `[local] function A.b(x, ...) end` and empty tables
-// `[local] A = {}`, at least one function, and at most a final `return A`.
+}  // namespace
+
+// A definition stub has only empty functions and tables, optionally followed by a module return.
 bool definition_stub(std::string_view s) {
     std::vector<std::string_view> tokens;  // names, "...", and single punctuation characters; comments dropped
     if (s.substr(0, 3) == "\xEF\xBB\xBF") s.remove_prefix(3);  // a UTF-8 byte order mark
@@ -218,7 +234,9 @@ bool definition_stub(std::string_view s) {
     return functions > 0;
 }
 
-// The first table phrase `lower` holds on word boundaries; its offset in `where`.
+namespace {
+
+// The first table phrase in the flattened comment and its offset.
 const Phrase* find_phrase(std::string_view lower, size_t& where) {
     for (const Phrase& p : kPhrases)
         for (size_t f = lower.find(p.text); f != std::string_view::npos; f = lower.find(p.text, f + 1)) {
@@ -237,21 +255,41 @@ bool has_extension(std::string_view path, std::string_view ext) {
 
 std::string_view as_text(const std::vector<uint8_t>& bytes) { return {reinterpret_cast<const char*>(bytes.data()), bytes.size()}; }
 
-// The flattened comments of the base game's copy of a file.
-std::set<std::string> comment_texts(std::string_view text, bool lua) {
+// A mod can copy a base file to a new path, or copy just one object's definition.
+std::set<std::string> comment_texts(const ModCheckReport& r) {
+    const auto tree = base_game_vfs(r);
     std::set<std::string> out;
+    if (!tree) return out;
+    std::vector<uint8_t> bytes;
     std::string flat;
     std::vector<size_t> at;
-    for (const Comment& c : lua ? lua_comments(text) : xml_comments(text)) {
-        flatten(text, c, flat, at);
-        out.insert(flat);
+    for (const auto pattern : {"Data\\**.xml", "Data\\**.lua"}) {
+        for (const auto& file : tree->list(pattern)) {
+            if (!tree->read(file, bytes)) continue;
+            const auto text = as_text(bytes);
+            for (const Comment& c : has_extension(file, ".lua") ? lua_comments(text) : xml_comments(text)) {
+                flatten(text, c, flat, at);
+                out.insert(flat);
+            }
+        }
     }
     return out;
 }
 
-// `inherited`: comments the base game's copy of the file already has are the base game's, not the mod's.
-void scan_file(const std::string& path, std::string_view text, bool lua, const std::set<std::string>& inherited,
-               std::vector<QuirkComment>& out) {
+std::string lua_context(const Script& script, const RunInventory& inv, const std::string& path, uint32_t line) {
+    for (const auto& site : script.bindings)
+        if (site.call.line + 1 >= line && site.call.line <= line + 1) return site.name;
+    const auto it = std::lower_bound(inv.scripts.begin(), inv.scripts.end(), path,
+                                     [](const auto& s, const auto& file) { return s.file < file; });
+    if (it == inv.scripts.end() || it->file != path) return {};
+    for (auto f = it->functions.rbegin(); f != it->functions.rend(); ++f)
+        if (f->line && f->line <= line && !f->lines.empty() && line <= f->lines.back()) return f->name;
+    return {};
+}
+
+void scan_file(const std::string& path, std::string_view text, const Script* script, const std::set<std::string>& inherited,
+               ModCheckReport& r) {
+    const bool lua = script != nullptr;
     std::string flat, lower;
     std::vector<size_t> at;
     size_t line = 1, counted = 0;  // comments come in file order: lines are counted once
@@ -270,40 +308,30 @@ void scan_file(const std::string& path, std::string_view text, bool lua, const s
         q.kind = p->kind;
         q.phrase = p->text;
         q.text = flat.size() > kMaxText ? flat.substr(0, kMaxText) + "..." : flat;
-        out.push_back(std::move(q));
+        q.context = script ? lua_context(*script, r.audit.inventory, path, q.line) : std::string(c.element);
+        q.reachable = !script || script->reachable;
+        r.audit.quirk_comments.push_back(std::move(q));
     }
 }
 
 }  // namespace
 
-void check_quirk_comments(const GameData& d, ModCheckReport& r) {
-    if (!d.vfs || !vfs::has_mod_layer(*d.vfs)) return;
+void check_quirk_comments(const GameData& d, ModCheckReport& r, const ScriptGraph& graph) {
     const vfs::Vfs& v = *d.vfs;
-    r.audit.ran = true;
+    const auto inherited = comment_texts(r);
     std::set<std::string> seen;
-    std::vector<uint8_t> bytes, base_bytes;
+    std::vector<uint8_t> bytes;
     for (const vfs::Layer& layer : v.layers()) {
         if (!layer.from_mod()) continue;  // loose mod folders and the MEGs a mod mounts
         for (const std::string& path : v.layer_files(layer)) {
             const bool lua = has_extension(path, ".lua");
             if (!lua && !has_extension(path, ".xml")) continue;
             if (!seen.insert(path).second) continue;
-            if (lua && !under_script_root(path)) continue;  // a script the game never loads: an editor's stub
-            const auto res = v.resolve(path);  // the copy the game reads; a base file that wins is not the mod's
-            const vfs::Layer* winner = res ? v.layer_of(*res) : nullptr;
-            if (!winner || !winner->from_mod() || !v.read(path, bytes)) continue;
-            size_t base_copy = 0;  // the first copy below the mods (0: the base game has none)
-            const std::vector<vfs::Vfs::Resolution> copies = v.resolve_all(path);
-            for (size_t n = 1; n < copies.size() && !base_copy; ++n) {
-                const vfs::Layer* below = v.layer_of(copies[n]);
-                if (below && !below->from_mod()) base_copy = n;
-            }
-            // a stub the mod adds; a base script the mod empties is the game's script, and its notes may be quirks
-            if (lua && !base_copy && definition_stub(as_text(bytes))) continue;
+            const auto script = lua ? graph.scripts.find(path) : graph.scripts.end();
+            if (lua && script == graph.scripts.end()) continue;
+            if (!from_mod(v, path) || !v.read(path, bytes)) continue;
             ++r.audit.files_scanned;
-            std::set<std::string> inherited;
-            if (base_copy && v.read_nth(path, base_copy, base_bytes)) inherited = comment_texts(as_text(base_bytes), lua);
-            scan_file(path, as_text(bytes), lua, inherited, r.audit.quirk_comments);
+            scan_file(path, as_text(bytes), lua ? &script->second : nullptr, inherited, r);
         }
     }
     std::stable_sort(r.audit.quirk_comments.begin(), r.audit.quirk_comments.end(),

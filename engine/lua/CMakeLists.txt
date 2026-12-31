@@ -259,19 +259,17 @@ alamo_lua_patch(lvm.c
   "        setclvalue(ra, ncl);\n        luaC_checkGC(L);\n        break;\n"
   "        setclvalue(ra, ncl);\n        ALAMO_CHECKGC();\n        break;\n")
 
-# The Lua debugger (src/debugger.cpp), development builds only:
-#   * a line hook gets no stack room of its own. It pushes nothing, and growing the stack would change Lua's byte count
-#     and so the moment of the next collection: a debugged run must stay the same run;
-#   * coroutine.resume and coroutine.wrap go through alamo_lua_coresume, since a coroutine a script makes has no hook;
-#   * alamo_lua_raised hears of an error before it unwinds. alamo_lua_catches knows pcall and xpcall, and
-#     alamo_lua_rethrows the function coroutine.wrap returns.
-if(ALAMO_DEV_TOOLS)
-  alamo_lua_patch(ldo.c
+# The debugger and coverage line hook pushes nothing. Growing the stack for it would change Lua's byte count and GC
+# timing. coroutine.resume and coroutine.wrap go through alamo_lua_coresume since a coroutine starts with no hook.
+alamo_lua_patch(ldo.c
     "    luaD_checkstack(L, LUA_MINSTACK);  /* ensure minimum stack size */\n    L->ci->top = L->top + LUA_MINSTACK;\n    L->allowhook = 0;"
     "    if (event != LUA_HOOKLINE) luaD_checkstack(L, LUA_MINSTACK);  /* ensure minimum stack size */\n    L->ci->top = L->top + LUA_MINSTACK;\n    L->allowhook = 0;")
-  alamo_lua_patch(lbaselib.c "static int auxresume (lua_State *L, lua_State *co, int narg) {\n"
+alamo_lua_patch(lbaselib.c "static int auxresume (lua_State *L, lua_State *co, int narg) {\n"
     "int (*alamo_lua_coresume) (lua_State *co, int narg) = lua_resume;\n\nstatic int auxresume (lua_State *L, lua_State *co, int narg) {\n")
-  alamo_lua_patch(lbaselib.c "  status = lua_resume(co, narg);\n" "  status = alamo_lua_coresume(co, narg);\n")
+alamo_lua_patch(lbaselib.c "  status = lua_resume(co, narg);\n" "  status = alamo_lua_coresume(co, narg);\n")
+if(ALAMO_DEV_TOOLS)
+  # alamo_lua_raised hears of an error before it unwinds. alamo_lua_catches knows pcall and xpcall, and
+  # alamo_lua_rethrows the function coroutine.wrap returns.
   alamo_lua_patch(ldebug.c "void luaG_errormsg (lua_State *L) {\n"
     "void (*alamo_lua_raised) (lua_State *L) = NULL;\n\nvoid luaG_errormsg (lua_State *L) {\n  if (alamo_lua_raised) alamo_lua_raised(L);\n")
   alamo_lua_patch(lbaselib.c "static const luaL_reg co_funcs[] = {\n"

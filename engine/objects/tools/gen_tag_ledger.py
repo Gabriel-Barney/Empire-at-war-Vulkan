@@ -547,9 +547,10 @@ def engine_texts():
         yield rel(path), repo_cache.read_text(path, encoding="utf-8", errors="replace")
 
 
-def find_consumers(rows, exact_only=frozenset(), sources=None):
+def find_consumers(rows, exact_only=frozenset(), sources=None, *, by_site=False):
     """Returns (consumers, verifiers, problems): consumers[(class, tag lower)] = set of files; verifiers likewise from
-    test annotations; problems = annotation errors (unknown row, no code next to it). Rows in `exact_only` (the
+    test annotations. With by_site, consumers are (file, line) pairs, line zero for inferred concatenations.
+    problems = annotation errors (unknown row, no code next to it). Rows in `exact_only` (the
     RETAIL_UNUSED keys) count only literals and annotations, not names guessed from concatenation (built_tag_reads):
     an RE answer outweighs that heuristic ("Music_Event_" + ... + "_Super_Weapon" is no read of
     Can_Win_By_Destroying_Super_Weapon). `sources` [(path, text)] replaces the engine tree (the lint selftest)."""
@@ -567,28 +568,29 @@ def find_consumers(rows, exact_only=frozenset(), sources=None):
             continue
         has_tags_handle = "tags::" in text
         concat = []
-        lits, comments, code_lines = scan_source(text, concat, need_meta=has_ledger or has_tags_handle)
+        lits, comments, code_lines = scan_source(text, concat, need_meta=by_site or has_ledger or has_tags_handle)
         file_class_cache = {}
         if not excluded:
-            for _, s in lits:
+            for ln, s in lits:
                 low = s.lower()
                 cls_list = by_tag.get(low)
                 if cls_list:
                     for cls in literal_classes(cls_list, text, file_class_cache):
-                        consumers.setdefault((cls, low), set()).add(r)
+                        consumers.setdefault((cls, low), set()).add((r, ln) if by_site else r)
             # a typed handle read (objects::tags::Name, alamo/objects/type_tags.hpp) in code names the tag too
             if has_tags_handle:
-                code = "\n".join(line for i, line in enumerate(text.split("\n"), 1) if i in code_lines)
-                for m in TAG_HANDLE.finditer(re.sub(r"//[^\n]*", "", code)):
-                    low = m.group(1).lower()
-                    cls_list = by_tag.get(low)
-                    if cls_list:
-                        for cls in literal_classes(cls_list, text, file_class_cache):
-                            consumers.setdefault((cls, low), set()).add(r)
+                for ln, line in enumerate(text.splitlines(), 1):
+                    if ln not in code_lines or "tags::" not in line:
+                        continue
+                    for m in TAG_HANDLE.finditer(line.partition("//")[0]):
+                        low = m.group(1).lower()
+                        if low in by_tag:
+                            for cls in literal_classes(by_tag[low], text, file_class_cache):
+                                consumers.setdefault((cls, low), set()).add((r, ln) if by_site else r)
             for tag in built_tag_reads(concat, by_tag, tag_index):
                 for cls in literal_classes(by_tag[tag], text, file_class_cache):
                     if (cls, tag) not in exact_only:
-                        consumers.setdefault((cls, tag), set()).add(r)
+                        consumers.setdefault((cls, tag), set()).add((r, 0) if by_site else r)
         if not has_ledger:
             continue
         text_low = None
@@ -606,10 +608,11 @@ def find_consumers(rows, exact_only=frozenset(), sources=None):
                     if excluded:
                         problems.append(f"{where}: a consumes annotation in a file the scan skips (tests, tools, tables)")
                         continue
-                    if not any(l in code_lines for l in (ln, ln + 1, ln + 2)):
+                    site = next((i for i in range(ln, ln + 3) if i in code_lines), None)
+                    if site is None:
                         problems.append(f"{where}: no code on the annotation's line or the two after it")
                         continue
-                    consumers.setdefault(key, set()).add(r)
+                    consumers.setdefault(key, set()).add((r, site) if by_site else r)
                 else:
                     if not is_test:
                         problems.append(f"{where}: a verifies annotation outside a tests/ folder")

@@ -651,7 +651,7 @@ int evaluate_perception(Call& c, const LuaPlayerWorld* w, const PerceptionSource
     return push_num(c, r.value);
 }
 
-int g_evaluate_perception(Call& c) {
+int evaluate_perception_call(Call& c) {
     ALAMO_PROFILE_SCOPE("lua.eval_perc");
     if (c.nargs != 2 && c.nargs != 3)
         return c.script_error_stop("Evaluate_Perception: Invalid number of parameters. Expected 2 or 3, got %d.", c.nargs);
@@ -681,6 +681,15 @@ int g_evaluate_perception(Call& c) {
     if (c.nargs == 3 && !perception_target(c, w, 3, target))
         return c.script_error_stop("Evaluate_Perception: Invalid parameter type for parameter 3. Expected AI target or game object.");
     return evaluate_perception(c, w, w->perception(), name, p, target);
+}
+
+int g_evaluate_perception(Call& c) {
+    const int results = evaluate_perception_call(c);
+    if (c.vm->coverage_recorder && (results == 0 || lua_isnil(c.L, -1))) {
+        const std::string_view name = c.is_string(1) ? c.string(1) : "<invalid name>";
+        c.vm->coverage_recorder->count(coverage::Table::PerceptionFailures, name, results == 0 ? "error" : "nil");
+    }
+    return results;
 }
 
 // 0x69e1b0 in a tactical mode with a parent galaxy (players.hpp TacticalGalacticContext, A1_READINGS §38).

@@ -1,6 +1,7 @@
 // #1858: one step of alamo_headless --sweep KIND --sweep-scripts (battle_script_sweep.hpp).
 #include "alamo/sim/battle_script_sweep.hpp"
 
+#include <algorithm>
 #include <exception>
 #include <map>
 
@@ -9,6 +10,7 @@
 #include "alamo/sim/campaign_battles.hpp"
 #include "alamo/sim/object_scripts.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "tactical_battle_common.hpp"
 
 namespace alamo::sim {
@@ -16,7 +18,7 @@ namespace alamo::sim {
 namespace {
 
 void field(SimHost& host, CampaignBattles& battles, uint32_t type, bool company, uint32_t frames, uint8_t player,
-           ScriptSweepResult& r) {
+           uint8_t enemy, const SweepTarget& opponent, ScriptSweepResult& r) {
     TacticalBattle& b = *battles.battle();
     TacticalMode& mode = *host.tactical();
     float mn[2], mx[2];
@@ -28,17 +30,60 @@ void field(SimHost& host, CampaignBattles& battles, uint32_t type, bool company,
     p.owner = player;
     p.position = at;
     p.facing = {1.0f, 0.0f, 0.0f};
+    const size_t first = b.units().size();
     const objects::ObjectHandle h = company ? b.script_spawn_company(mode, p) : b.script_spawn(mode, p, true);
+    std::vector<objects::ObjectId> group;
+    for (size_t i = first; i < b.units().size(); ++i) group.push_back(b.units()[i].id);
     r.created = static_cast<bool>(h);
     r.attached = h && host.object_scripts()->has_script(mode.primary(), h);
-    for (uint32_t f = 0; f < frames && battles.battle() && host.tactical(); ++f) host.tick_once();
-    if (h && battles.battle() && host.tactical() && host.tactical()->primary().alive(h)) battles.battle()->script_despawn(*host.tactical(), h);
+    if (!h) return;
+    // Combat can kill the subject before our lethal hit. Probe immediately after that
+    // tick, before the next object-script service releases its VM.
+    const auto observe_death = [&] {
+        if (r.killed) return;
+        r.killed = group.empty() ? !mode.primary().alive(h) || mode.primary().dying(h)
+                                 : std::none_of(group.begin(), group.end(), [&](auto id) { return b.combat().alive(id); });
+        if (r.killed) r.on_death = host.object_scripts()->sweep_death(mode.primary(), h);
+    };
+    const auto advance = [&] {
+        for (uint32_t f = 0; f < frames; ++f) {
+            host.tick_once();
+            if (battles.battle() != &b || host.tactical() != &mode) return false;
+            observe_death();
+        }
+        return true;
+    };
+    if (!advance() || r.killed) return;
+    if (opponent.type != objects::kNone) {
+        p.type = opponent.type;
+        p.owner = enemy;
+        p.position.x += b.is_space_battle() ? 300.0f : 60.0f;
+        if (!b.is_space_battle()) p.position.z = b.ground_height(p.position.x, p.position.y);
+        p.facing = {-1.0f, 0.0f, 0.0f};
+        const size_t before = b.units().size();
+        if (opponent.company) b.script_spawn_company(mode, p);
+        else b.script_spawn(mode, p, true);
+        if (!group.empty() && b.units().size() > before) {
+            const auto target = b.units()[before].id;
+            b.order_attack(mode, player, group, target, host.random().synced());
+            r.combat = true;
+        }
+    }
+    if (group.empty()) r.damaged = b.script_object_damage(mode, h, 1.0f, true);
+    for (const auto id : group)
+        if (b.combat().alive(id)) r.damaged |= b.script_damage(mode, id, 1.0f, true);
+    if (!advance()) return;
+    for (const auto id : group)
+        if (b.combat().alive(id)) b.script_damage(mode, id, 1.0e9f, false);
+    if (group.empty() && !r.killed) b.script_object_damage(mode, h, 1.0e9f, false);
+    observe_death();
+    if (advance() && mode.primary().alive(h)) b.script_despawn(mode, h);
 }
 
 }  // namespace
 
 ScriptSweepResult sweep_script(SimHost& host, CampaignBattles& battles, uint32_t type, bool company, uint32_t frames,
-                               uint8_t player, uint8_t enemy) {
+                               const SweepTarget& opponent, uint8_t player, uint8_t enemy) {
     ScriptSweepResult r;
     const ObjectScriptHost* scripts = host.object_scripts();
     if (!battles.battle() || !host.tactical() || !scripts) {
@@ -48,7 +93,7 @@ ScriptSweepResult sweep_script(SimHost& host, CampaignBattles& battles, uint32_t
     }
     const std::map<std::string, uint64_t> before = scripts->error_counts();
     try {
-        field(host, battles, type, company, frames, player, r);
+        field(host, battles, type, company, frames, player, enemy, opponent, r);
         sweep_clear_sides(host, battles, player, enemy);
         host.tick_once();  // the removed object's script is released at this service
     } catch (const std::exception& e) {

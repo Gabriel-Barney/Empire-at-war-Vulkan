@@ -3,6 +3,7 @@
 
 #include <utility>
 
+#include "alamo/core/run_coverage.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/conflict_rules.hpp"
 #include "alamo/galactic/galactic_rules.hpp"
@@ -15,7 +16,13 @@ SessionDataStage session_data_stage(std::vector<std::string>* diag, std::vector<
     return [diag, battle_diag](const char* name, const std::function<bool(std::vector<std::string>&)>& step) {
         const std::string_view n(name);
         const bool battle = n == "conflict rules" || n == "battle catalog";
-        return step(battle && battle_diag ? *battle_diag : *diag);
+        auto& messages = battle && battle_diag ? *battle_diag : *diag;
+        const auto begin = messages.size();
+        const bool ok = step(messages);
+        if (auto* rec = coverage::recorder())
+            for (size_t i = begin; i < messages.size(); ++i)
+                rec->issue({IssueKind::LoaderDiagnostic, IssueSeverity::Warning, false, messages[i], "", kNoLayer, name});
+        return ok;
     };
 }
 

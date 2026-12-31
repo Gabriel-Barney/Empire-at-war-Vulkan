@@ -1,6 +1,7 @@
 // Static scan of Lua 5.0 sources: called / defined names, classified against the binding table.
 #include <algorithm>
 #include <cstdio>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -218,28 +219,67 @@ CallUse call_use(const std::vector<Token>& t, size_t start, size_t end) {
     return CallUse::Used;
 }
 
-// The arguments of the call whose name is token i: count, whether the last one expands, and the index of the token that
+std::string_view literal_type(const std::vector<Token>& t, size_t first, size_t end) {
+    if (first >= end) return {};
+    if (is_punct(t[first], "{") && match_forward(t, first) + 1 == end) return "table";
+    if (first + 2 == end && is_punct(t[first], "-") && t[first + 1].kind == Tok::Number) return "number";
+    if (first + 1 != end) return {};
+    const Token& v = t[first];
+    if (v.kind == Tok::String) return "string";
+    if (v.kind == Tok::Number) return "number";
+    if (v.text == "nil") return "nil";
+    if (v.text == "true" || v.text == "false") return "boolean";
+    return {};
+}
+
+std::string_view factory_class(std::string_view name) {
+    if (name == "Find_Player") return "PlayerWrapper";
+    if (name == "Find_First_Object") return "GameObjectWrapper";
+    if (name == "Find_Object_Type") return "GameObjectTypeWrapper";
+    return {};
+}
+
+// Evidence ends with a compound right-hand side, including chained lookups on the factory result.
+std::string_view assigned_class(const std::vector<Token>& t, size_t i) {
+    if (i + 3 >= t.size() || !is_punct(t[i + 3], "(")) return {};
+    const auto cls = factory_class(t[i + 2].text);
+    if (cls.empty()) return {};
+    const size_t next = match_forward(t, i + 3) + 1;
+    if (next == t.size() || is_punct(t[next], ";")) return cls;
+    if (t[next].kind != Tok::Name || t[next].text == "and" || t[next].text == "or") return {};
+    return cls;
+}
+
+// The arguments of the call whose name is token i: whether the last one expands, and the index of the token that
 // ends them (the closing ')' or '}', or the string).
 struct Arguments {
-    uint32_t count = 0;
     bool variable = false;
     size_t end = 0;
 };
-Arguments call_arguments(const std::vector<Token>& t, size_t i) {
+Arguments call_arguments(const std::vector<Token>& t, size_t i, std::vector<std::string_view>& literals) {
     const Token& n = t[i + 1];
-    if (n.kind == Tok::String) return {1, false, i + 1};
+    if (n.kind == Tok::String) {
+        literals.push_back("string");
+        return {false, i + 1};
+    }
     const size_t close = match_forward(t, i + 1);
-    if (is_punct(n, "{")) return {1, false, close};
-    Arguments a{0, false, close};
+    if (is_punct(n, "{")) {
+        literals.push_back("table");
+        return {false, close};
+    }
+    Arguments a{false, close};
     if (close == i + 2) return a;  // f()
     size_t last = i + 2;  // first token of the last argument
     int depth = 0;
     for (size_t k = i + 2; k < close; ++k) {
         if (opens(t[k])) ++depth;
         else if (closes(t[k])) --depth;
-        else if (depth == 0 && is_punct(t[k], ",")) last = k + 1, ++a.count;
+        else if (depth == 0 && is_punct(t[k], ",")) {
+            literals.push_back(literal_type(t, last, k));
+            last = k + 1;
+        }
     }
-    ++a.count;
+    literals.push_back(literal_type(t, last, close));
     // the last argument expands when it is `...` or ends in a call: `g(x)`, `g "s"`, `g {..}` (not a parenthesised `(g(x))`)
     const Token& e = t[close - 1];
     if (is_punct(e, "...")) {
@@ -254,6 +294,22 @@ Arguments call_arguments(const std::vector<Token>& t, size_t i) {
 
 }  // namespace
 
+std::string_view retail_argument_type(std::string_view binding, uint32_t position) {
+    struct Contract {
+        std::string_view binding;
+        uint32_t position;
+        std::string_view type;
+    };
+    static constexpr Contract contracts[] = {
+#include "argument_types.inc"
+    };
+    auto it = std::lower_bound(std::begin(contracts), std::end(contracts), binding,
+                               [](const Contract& c, std::string_view key) { return c.binding < key; });
+    for (; it != std::end(contracts) && it->binding == binding; ++it)
+        if (it->position == position) return it->type;
+    return {};
+}
+
 void scan_script(std::string_view source, ScriptScan& scan) {
     ++scan.files;
     const std::vector<Token> t = lex(source);
@@ -266,8 +322,15 @@ void scan_script(std::string_view source, ScriptScan& scan) {
         counted = at;
         return line;
     };
+    std::map<std::string_view, std::string_view> receivers;
     for (size_t i = 0; i < t.size(); ++i) {
-        if (t[i].kind != Tok::Name || is_keyword(t[i].text)) continue;
+        if (t[i].kind != Tok::Name) continue;
+        if (is_keyword(t[i].text)) {
+            // Retain only straight-line evidence. A local must not escape its lexical block.
+            if (scan.collect_sites && (t[i].text == "function" || t[i].text == "end" || t[i].text == "until" ||
+                                       t[i].text == "else" || t[i].text == "elseif")) receivers.clear();
+            continue;
+        }
         const Token* prev = i > 0 ? &t[i - 1] : nullptr;
         const bool after_dot = prev && prev->kind == Tok::Punct && (prev->text == "." || prev->text == ":");
         const bool after_function = prev && prev->kind == Tok::Name && prev->text == "function";
@@ -282,6 +345,8 @@ void scan_script(std::string_view source, ScriptScan& scan) {
             continue;
         }
         const bool assigned = i + 1 < t.size() && is_punct(t[i + 1], "=");
+        if (scan.collect_sites && !after_dot && (assigned || after_local))
+            receivers[t[i].text] = assigned ? assigned_class(t, i) : std::string_view{};
         if (!after_dot && !after_local && assigned) scan.defined.insert(name);
         if (scan.collect_sites && after_dot && assigned && i + 2 < t.size() && t[i + 2].kind == Tok::Name && t[i + 2].text == "function")
             scan.defined_fields.insert(name);  // A.B = function
@@ -309,11 +374,21 @@ void scan_script(std::string_view source, ScriptScan& scan) {
             ++scan.global_calls[name];
         }
         if (!scan.collect_sites) continue;
-        const Arguments a = call_arguments(t, i);
         CallSite site;
+        const Arguments a = call_arguments(t, i, site.literals);
+        if (after_dot && i >= 2) {
+            const size_t r = i - 2;
+            if (t[r].kind == Tok::Name && global_name(t, r)) {
+                if (const auto it = receivers.find(t[r].text); it != receivers.end()) site.receiver_class = it->second;
+                else if (scan.object_context && t[r].text == "Object") site.receiver_class = "GameObjectWrapper";
+            } else if (is_punct(t[r], ")")) {
+                const size_t open = match_back(t, r);
+                if (open > 0 && global_name(t, open - 1)) site.receiver_class = factory_class(t[open - 1].text);
+            }
+        }
         site.name = name;
         site.line = line_of(t[i]);
-        site.args = a.count;
+        site.args = static_cast<uint32_t>(site.literals.size());
         site.variable = a.variable;
         site.receiver = after_dot ? prev->text[0] : 0;
         site.use = call_use(t, prefix_start(t, i), a.end);

@@ -11,7 +11,7 @@ inline constexpr char kUsage[] =
     "       (any run with --crc-out FILE also takes --crc-checkpoint N [--crc-keep T,T,...]: write the checkpoint log)\n"
     "       (session runs without --crc-out, --golden or --check-workers also take --crc-ring N: keep the newest N records)\n"
     "       (--skirmish-ai and --galactic-ai runs also take --audit-out FILE: the alamo.run_coverage document)\n"
-    "       alamo_headless --sweep space|land|synthetic [--game DIR] [--map NAME] [--sweep-out FILE] [...] (sweep_run.hpp)\n"
+    "       alamo_headless --sweep space|land|story|galactic|perception|synthetic [--game DIR] [--map NAME] [--sweep-out FILE] [...] (sweep_run.hpp)\n"
     "       alamo_headless --map NAME [--game DIR] [--ticks N] [--workers W] [--seed S] [--no-ai] [--realtime]\n"
     "                      [--record-orders FILE | --replay FILE] [--crc-out FILE] [--golden FILE] [--check-workers]\n"
     "       alamo_headless --economy | --story (--game DIR | --data DIR) [--campaign NAME] [--ticks N] [--workers W]\n"

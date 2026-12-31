@@ -1,6 +1,9 @@
 #include "alamo/commands/events.hpp"
 
 #include <algorithm>
+#include <string>
+
+#include "alamo/core/run_coverage.hpp"
 
 namespace alamo::commands {
 
@@ -26,6 +29,21 @@ std::string_view reject_reason_name(RejectReason r) noexcept {
         case RejectReason::FirstCustom: break;
     }
     return static_cast<uint16_t>(r) >= static_cast<uint16_t>(RejectReason::FirstCustom) ? "custom" : "unknown";
+}
+
+void record_rejection(const EventData& event, RejectReason reason) {
+    if (auto* rec = coverage::recorder()) {
+        std::string ability;
+        switch (event.type()) {
+            case EventType::SpecialAbility: ability = std::to_string(event.u("kind")); break;
+            case EventType::TacticalSpecialAbility:
+            case EventType::TacticalSpecialAbilityWithDummyTarget:
+            case EventType::SetUnitAbilityMode:
+            case EventType::SetAbilityAutofire: ability = std::to_string(event.u("ability")); break;
+            default: break;
+        }
+        rec->count(coverage::Table::CommandRejections, event.def().name, reject_reason_name(reason), ability);
+    }
 }
 
 EventBus::SubscriberId EventBus::subscribe(Subscriber fn) {

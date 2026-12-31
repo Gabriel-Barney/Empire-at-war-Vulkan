@@ -375,17 +375,20 @@ int Call::script_error_stop(const char* fmt, ...) {
     if (debug::attached()) debug::script_stopped(buf);
 #endif
     vm->message(std::string("SCRIPT ERROR: ") + buf);
+    if (vm->coverage_recorder) vm->coverage_recorder->count(coverage::Table::BindingRejections, label, buf);
     vm->exit_requested = true;
     return 0;
 }
 
-int Call::script_warning(const char* fmt, ...) {
+int Call::script_warning(Warning kind, const char* fmt, ...) {
     char buf[640];
     va_list ap;
     va_start(ap, fmt);
     std::vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
     vm->message(std::string("SCRIPT WARNING: ") + buf);
+    if (kind == Warning::InvalidArgument && vm->coverage_recorder)
+        vm->coverage_recorder->count(coverage::Table::BindingRejections, label, buf);
     return 0;
 }
 
@@ -521,7 +524,7 @@ int invoke(lua_State* L, const Invocation& inv, char* err, size_t cap) noexcept 
         else ++cov->extra[inv.label];
     }
     const StoreSwap swap(inv.vm, inv.self);
-    Call c{L, inv.vm, inv.self, inv.first, inv.nargs};
+    Call c{L, inv.vm, inv.self, inv.first, inv.nargs, inv.label};
     if (gate_fails(*inv.vm, inv.gate)) {
         for (const auto& [name, text] : kGateTexts)
             if (name == inv.method) return c.script_error_stop("%s", text);

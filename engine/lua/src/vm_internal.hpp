@@ -364,6 +364,7 @@ struct LuaVm::Impl {
 
     void message(std::string line);
     void error(std::string line);
+    void record_failure(std::string_view text);
     void kill_thread(int32_t id);  // marks; removal happens in reap()
     void reap();
     // Starts a thread running the function at absolute stack index fn_index of `from` with `nargs`
@@ -384,6 +385,7 @@ struct Call {
     const Ud* self;  // the receiver (methods) or the global userdata (calls)
     int first;
     int nargs;
+    const char* label = "";  // qualified binding name for the runtime diagnostics
 
     int idx(int i) const { return first + i - 1; }
     bool has(int i) const { return i >= 1 && i <= nargs; }
@@ -404,7 +406,12 @@ struct Call {
     // argument) ignores the return value.
     int script_error_stop(const char* fmt, ...);
     // The original's warning 0x248620: logs "SCRIPT WARNING: <text>", sets no flag, returns 0 (nothing).
-    int script_warning(const char* fmt, ...);
+    enum class Warning { General, InvalidArgument };
+    int script_warning(Warning kind, const char* fmt, ...);
+    template <class... Args>
+    int script_warning(const char* fmt, Args... args) {
+        return script_warning(Warning::General, fmt, args...);
+    }
 };
 
 // Pushers. Wrappers are cached per VM: the same engine entity gives the SAME userdata every time, so

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "alamo/core/run_coverage.hpp"
 #include "alamo/tactical/abilities/ability_data.hpp"
 #include "class_rules.hpp"
 
@@ -75,7 +76,11 @@ bool AbilitySystem::apply(Obj& o, SpecialState& sp, ObjectId target, int32_t hp,
     const ClassRules* rules = class_rules(desc(sp).cls);
     if (!rules || !rules->apply) return false;
     ClassCall c{*this, o, sp, desc(sp), frame};
-    return rules->apply(c, target, hp);
+    if (!rules->apply(c, target, hp)) return false;
+    // The XML class also covers automatic effects with no Unit_Abilities_Data entry.
+    if (auto* rec = coverage::recorder(); rec && !c.s.class_tag.empty())
+        rec->count(coverage::Table::Abilities, desc(o).name, c.s.class_tag, "EffectOn");
+    return true;
 }
 
 void AbilitySystem::remove_special(Obj& o, SpecialState& sp, uint32_t frame) {

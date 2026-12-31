@@ -297,7 +297,7 @@ int g_find_best_local_threat_center(Call& c) {
         if (ud && ud->cls == detail::cls_game_object()) {
             if (detail::object_alive(*c.vm, *ud)) units.push_back(detail::object_handle(*ud));
         } else {
-            c.script_warning("%s -- invalid type for entry at index %d in object table.", kName, k);
+            c.script_warning(Call::Warning::InvalidArgument, "%s -- invalid type for entry at index %d in object table.", kName, k);
         }
         lua_pop(c.L, 1);
     }
@@ -831,7 +831,7 @@ int m_best_of(Call& c) {
                 c.script_warning("Find_Best_Of -- target %d is dead", k);
             }
         } else {
-            c.script_warning("Find_Best_Of -- invalid type for target %d", k);
+            c.script_warning(Call::Warning::InvalidArgument, "Find_Best_Of -- invalid type for target %d", k);
         }
         lua_pop(c.L, 1);
         if (a.present) {

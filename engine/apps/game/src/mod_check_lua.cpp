@@ -274,6 +274,30 @@ void binding_findings(const BindingCallMap& globals, const BindingCallMap& metho
 
 }  // namespace
 
+// Parse the files with possible script declarations to ignore commented-out references.
+std::set<std::string> xml_script_roots(const GameData& d) {
+    std::set<std::string> names;
+    std::vector<uint8_t> bytes;
+    for (const auto& file : d.vfs->list("Data\\XML\\**.xml")) {
+        if (!d.files->read(file, bytes)) continue;
+        const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        if (ascii_upper(text).find("SCRIPT") == std::string::npos) continue;
+        const auto doc = data::XmlDocument::parse(bytes, file);
+        if (!doc.ok()) continue;
+        std::vector<data::XmlNode> pending{doc.root()};
+        while (!pending.empty()) {
+            const auto node = pending.back();
+            pending.pop_back();
+            if (std::any_of(std::begin(kScriptNameTags), std::end(kScriptNameTags),
+                            [&](auto tag) { return iequals(tag, node.name()); })) {
+                if (const auto name = ascii_trim(node.text()); !name.empty()) names.emplace(name);
+            }
+            for (const auto child : node.children()) pending.push_back(child);
+        }
+    }
+    return names;
+}
+
 void check_lua(const GameData& d, ModCheckReport& r, bool run_chunks, int script_budget) {
     if (!d.vfs) return;
     lua::LuaHost host;

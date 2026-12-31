@@ -257,16 +257,21 @@ cmd::RejectReason BattleAi::execute(uint8_t player, const cmd::EventData& ev) {
     facts_.wrote();  // ref5 t07
     if (world_ && world_->ai_lane()) {  // queued for the batch due N + k_ai
         // sp3 slice 4c: an event execute_order does not act on is not run from the AI side either
-        if (!lane_batched(ev)) return cmd::RejectReason::Unhandled;
+        if (!lane_batched(ev)) {
+            cmd::record_rejection(ev, cmd::RejectReason::Unhandled);
+            return cmd::RejectReason::Unhandled;
+        }
         const cmd::RejectReason p = predict_order(player, ev);
         if (p == cmd::RejectReason::None) {
             cmd::Command c = lane_command(player);
             c.payload = ev;
             lane_job_.batch.push_back(std::move(c));  // visible when the job is collected
-        }
+        } else cmd::record_rejection(ev, p);
         return p;
     }
-    return execute_live(player, ev);
+    const cmd::RejectReason result = execute_live(player, ev);
+    if (result != cmd::RejectReason::None) cmd::record_rejection(ev, result);
+    return result;
 }
 
 cmd::RejectReason BattleAi::script_attack_move(uint8_t player, const cmd::EventData& ev) {

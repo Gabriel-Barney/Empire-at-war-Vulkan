@@ -343,7 +343,10 @@ void BattleAi::apply_lane_batch(uint64_t frame) {
         const cmd::RejectReason r = reinforce && !lane_drop_valid(c) ? cmd::RejectReason::InvalidPosition
                                                                      : execute_order(static_cast<uint8_t>(c.header.player), c.payload);  // uint8_t ids: lossless
         if (r == cmd::RejectReason::None) order_signals(static_cast<uint8_t>(c.header.player), c.payload);
-        else count_mismatch();  // queued only when predicted accepted
+        else {
+            count_mismatch();  // queued only when predicted accepted
+            cmd::record_rejection(c.payload, r);
+        }
         count_executed(c.payload, r);
         if (reinforce) {  // slice 4d: the AI waits for an unload record of every lane drop
             const auto key = static_cast<int32_t>(c.payload.u("unit"));

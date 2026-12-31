@@ -22,11 +22,11 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/ai/perception_equations.hpp"
 #include "alamo/core/ascii.hpp"
-#include "alamo/core/compat_issue.hpp"
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/data/game_database.hpp"
 #include "alamo/game/open_game_data.hpp"  // ref4 t05
+#include "audit_out.hpp"
 #include "alamo/data/values.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/galactic_rules.hpp"
@@ -421,8 +421,7 @@ bool foc_load(Session& s, const MapRunOptions& opt, std::vector<std::string>& di
         skipped = true;
         return false;
     }
-    IssueSink issues;  // the VFS findings (nothing reads them here yet)
-    game::OpenedGameData opened = game::open_game_data(root, opt.game_args, issues);  // ref4 t05
+    game::OpenedGameData opened = alamo_headless::open_audit_data(root, opt.game_args);
     if (!opened.ok()) {  // the VFS error or the D1 base-EaW refusal
         diag.push_back(opened.error);
         return false;
