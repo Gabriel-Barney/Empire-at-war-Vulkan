@@ -65,6 +65,9 @@ struct ScriptMovementHooks {
     std::function<void()> resume_hyperspace_in;
     // The player's faction Space_Retreat_Unit_Increment_Wait_Frames (+0x20c0). Unset: 0 [port].
     std::function<int32_t(int32_t player)> retreat_increment_frames;
+    // PlayerWrapper.Retreat in a battle (0x603de0): the retreat coordinator's answer, 1 accepted, 0 refused, < 0 no
+    // coordinator. [port] Unset (the AI VMs): refused without stopping the script.
+    std::function<int32_t(int32_t player)> request_retreat;
     // The binding keeps the diversion flag (move flag 0x40) itself: Divert issues a plain move through move_to and
     // records the goal move_goal reports right after; Is_On_Diversion = that goal is still the unit's current goal.
     // move_to: a position move of one unit (type 1, mask 0x3f) -> accepted. Unset: Divert answers false.

@@ -65,6 +65,7 @@ constexpr BattleScriptHookRow kTable[] = {
     {"ScriptMovementHooks.cinematic_hyperspace_in",     B, N, N, kR},
     {"ScriptMovementHooks.resume_hyperspace_in",        H, N, N, kR},
     {"ScriptMovementHooks.retreat_increment_frames",    B, N, B},
+    {"ScriptMovementHooks.request_retreat",             B, N, N, kR},  // [port] an AI script's Retreat is refused
     {"ScriptMovementHooks.move_to",                     B, N, H},
     {"ScriptMovementHooks.move_goal",                   B, N, B},
     {"ScriptCombatHooks.in_hero_clash",                 B, N, B},
@@ -382,6 +383,11 @@ void wire_battle_script_hooks(BattleVm vm, BattleScriptHookSource source, const 
         k.retreat_increment_frames = [src](int32_t player) {
             TacticalBattle* bt = src->battle();
             return bt ? bt->retreat_increment_frames(player) : 0;
+        };
+    if (wired("ScriptMovementHooks.request_retreat"))
+        k.request_retreat = [src](int32_t player) {
+            TacticalBattle* bt = src->battle();
+            return bt ? static_cast<int32_t>(bt->script_request_retreat(player)) : -1;
         };
 
     // ---- ScriptHooks: fields, weather, Divert, hero clashes, build pads, combat queries, land strikes ----

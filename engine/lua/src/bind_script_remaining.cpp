@@ -1042,6 +1042,7 @@ constexpr detail::ImplEntry kImpl[] = {
     {M, "GameObjectTypeWrapper", "Is_Obsolete", m_type_is_obsolete},
     {M, "PlayerWrapper", "Get_GameSpy_Stats_Player_ID", m_get_gamespy_stats_player_id},
     {M, "PlayerWrapper", "Give_Random_Sliceable_Tech", m_give_random_sliceable_tech},
+    {M, "PlayerWrapper", "Retreat", m_retreat},
     // task forces
     {M, TF, "Add_Force", m_tf_add_force},
     {M, TF, "Add_Opportunity_Fire_Event_Subscription", m_tf_add_subscription},

@@ -112,6 +112,15 @@ bool TacticalBattle::request_retreat(int32_t player) {
     return true;
 }
 
+bool TacticalBattle::script_request_retreat(int32_t player) {
+    if (cfg_.skirmish || !vm_player_playable(player)) return false;
+    const RetreatRules rules = retreat_rules();
+    const int32_t blocking_side = retreat_.side == rules.side_of(player) ? -1 : retreat_.side;
+    if (rules.gate(*this, player, blocking_side).block != 0) return false;
+    if (player != galaxy_->local_player()) (void)request_retreat(player);
+    return true;
+}
+
 bool TacticalBattle::retreat_listed(const Unit& u, uint8_t side) const {
     return retreat_side_unit(u, side) && u.alive && !u.retreated && u.movable && u.container == kNoContainer && !l1_.departing(u.id);
 }

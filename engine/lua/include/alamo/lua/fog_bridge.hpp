@@ -2,7 +2,7 @@
 // FogOfWar global and the LuaFOWCellsClass handles (src/bind_fog.cpp).
 //
 // Bound by the family (vm_internal.hpp impl_fog):
-//   FogOfWar(...)                                         the global called directly: [port] no documented form, nil
+//   FogOfWar(...)                                         the global called directly: itself (0x698f80)
 //   FogOfWar.Reveal(player, object)                       §6.2: exactly 2 args and a game object -> RevealObject
 //                                                         (force 0: the object's own sight when allied to the
 //                                                         player, its footprint otherwise); a LuaFOWCellsClass

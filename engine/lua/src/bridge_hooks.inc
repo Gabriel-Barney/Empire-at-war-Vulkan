@@ -51,6 +51,7 @@
 {"ScriptMovementHooks", "cinematic_hyperspace_in", [](const void* p) { return static_cast<bool>(static_cast<const ScriptHooks*>(p)->cinematic_hyperspace_in); }},
 {"ScriptMovementHooks", "resume_hyperspace_in", [](const void* p) { return static_cast<bool>(static_cast<const ScriptHooks*>(p)->resume_hyperspace_in); }},
 {"ScriptMovementHooks", "retreat_increment_frames", [](const void* p) { return static_cast<bool>(static_cast<const ScriptHooks*>(p)->retreat_increment_frames); }},
+{"ScriptMovementHooks", "request_retreat", [](const void* p) { return static_cast<bool>(static_cast<const ScriptHooks*>(p)->request_retreat); }},
 {"ScriptMovementHooks", "move_to", [](const void* p) { return static_cast<bool>(static_cast<const ScriptHooks*>(p)->move_to); }},
 {"ScriptMovementHooks", "move_goal", [](const void* p) { return static_cast<bool>(static_cast<const ScriptHooks*>(p)->move_goal); }},
 {"ScriptCombatHooks", "in_hero_clash", [](const void* p) { return static_cast<bool>(static_cast<const ScriptHooks*>(p)->in_hero_clash); }},

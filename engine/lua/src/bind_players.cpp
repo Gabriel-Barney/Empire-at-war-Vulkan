@@ -351,13 +351,6 @@ int m_enable_as_actor(Call& c) {
     return 0;
 }
 
-int m_retreat(Call& c) {
-    LuaPlayerWorld* w = self_world(c);
-    if (!w) return bad_player(c, "Retreat");
-    ++w->states()[static_cast<size_t>(c.self->id)].retreat_requests;
-    return 0;
-}
-
 int m_get_team(Call& c) {
     const LuaPlayerWorld* w = self_world(c);
     if (!w) return bad_player(c, "Get_Team");
@@ -1366,7 +1359,6 @@ constexpr detail::ImplEntry kImpl[] = {
     {M, "PlayerWrapper", "Unlock_Tech", m_unlock_tech},
     {M, "PlayerWrapper", "Select_Object", m_select_object},
     {M, "PlayerWrapper", "Enable_As_Actor", m_enable_as_actor},
-    {M, "PlayerWrapper", "Retreat", m_retreat},
     {M, "PlayerWrapper", "Get_Team", m_get_team},
     {M, "PlayerWrapper", "Get_Clan_ID", m_get_clan_id},
     {M, "PlayerWrapper", "Release_Credits_For_Tactical", m_release_credits_for_tactical},

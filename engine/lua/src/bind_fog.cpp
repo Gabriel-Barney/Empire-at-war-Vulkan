@@ -25,8 +25,11 @@ namespace {
 
 constexpr const char* kName = "LuaFOWRevealCommandClass";
 
-// The FogOfWar global called as a function: no documented form [port].
-int g_fog_of_war(Call&) { return 0; }
+// FogOfWar(...) returns the object itself (0x698f80, as SFXManager's call).
+int g_fog_of_war(Call& c) {
+    lua_pushvalue(c.L, 1);
+    return 1;
+}
 
 #ifdef ALAMO_LUA_HAVE_FOG
 namespace fw = tactical::fog;

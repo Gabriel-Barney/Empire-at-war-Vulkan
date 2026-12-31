@@ -206,8 +206,9 @@ static void test_reveal(const Db& db) {
     CHECK(run(vm, "r = FogOfWar.Reveal(p0, 'x')") == "" && gnil(vm, "r") && last_message_has(vm, "Expected 3rd parameter for reveal radius"));
     CHECK(run(vm, "r = FogOfWar.Reveal(p0, 'x', 50)") == "" && gnil(vm, "r") && last_message_has(vm, "Undable to get a valid position"));
     CHECK(run(vm, "r = FogOfWar.Reveal(p0, own, 'x')") == "" && gnil(vm, "r") && last_message_has(vm, "Expected number as 3rd parameter"));
-    // The global called directly: nothing.
-    CHECK(run(vm, "r = FogOfWar(p0)") == "" && gnil(vm, "r"));
+    // The global called directly returns itself, whatever the arguments (0x698f80).
+    CHECK(run(vm, "assert(FogOfWar() == FogOfWar and FogOfWar(p0) == FogOfWar) c4 = FogOfWar().Reveal(p0, own)") == "" &&
+          !gnil(vm, "c4"));
 }
 
 static void test_others(const Db& db) {

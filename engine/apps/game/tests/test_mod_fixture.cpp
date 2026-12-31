@@ -321,8 +321,9 @@ void test_compat_checks(const std::string& foc) {
     CHECK(r.grade.grade == "G1" && !r.grade.g3_static);
     const std::string js = alamo::game::format_mod_report_json(r);
     CHECK(contains(js, "\"CHECKS_NO_SUCH_REWARD\""));
-    // Only Add_Objective's extra argument and Event_Object_In_Range's missing result differ.
-    // Stop, Game_Message and the debug alert return nothing in both engines. Tactical withdrawal returns a boolean.
+    // Only Add_Objective's extra argument and _MessagePopup's missing result are findings.
+    // Event_Object_In_Range returns true in both engines (#1880). Stop, Game_Message and the debug alert return nothing in
+    // both. Tactical withdrawal returns a boolean.
     const alamo::game::CallShapes& shapes = r.audit.call_shapes;
     CHECK(shapes.ran && shapes.scripts == 3 && shapes.findings.size() == 2);
     if (shapes.findings.size() == 2) {
@@ -330,8 +331,8 @@ void test_compat_checks(const std::string& foc) {
         const auto& nothing = shapes.findings[1];
         CHECK(icontains(extra.file, "Checks_Scoring.lua") && extra.line == 17 && extra.kind == "rejected");
         CHECK(extra.binding == "Add_Objective" && extra.args == 3 && extra.retail == "rejects" && extra.use == "dropped");
-        CHECK(nothing.file == extra.file && nothing.line == 19 && nothing.kind == "no_result" && nothing.retail == "returns");
-        CHECK(nothing.binding == "GameObjectWrapper.Event_Object_In_Range" && nothing.use == "used");
+        CHECK(nothing.file == extra.file && nothing.line == 22 && nothing.kind == "no_result" && nothing.retail == "unknown");
+        CHECK(nothing.binding == "_MessagePopup" && nothing.use == "used");
     }
     for (const auto& f : shapes.findings) std::printf("  call shape: %s(%u) %s %s\n", f.file.c_str(), f.line, f.kind.c_str(), f.text.c_str());
     CHECK(contains(js, "\"call_shapes\": {") && contains(js, "\"kind\": \"no_result\""));

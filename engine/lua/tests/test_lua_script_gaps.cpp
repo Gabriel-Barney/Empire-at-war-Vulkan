@@ -450,6 +450,36 @@ static void test_space_retreat(const Db& db) {
     CHECK(run(*land.vm, "Start_Cinematic_Space_Retreat(1)") == "" && last_message_has(*land.vm, "space tactical mode"));
 }
 
+// #1880 (0x575c50): true once the registration is added, nothing on every other path. The dead wrapper is tested first, so
+// it reports no argument error.
+static void test_event_object_in_range(const Db& db) {
+    Env e(db, objects::ModeKind::Space);
+    LuaVm& vm = *e.vm;
+    vm.set_object_global("unit", make(e.store, db.t("Ship"), 1, {0, 0, 0}));
+    vm.set_object_global("other", make(e.store, db.t("Ship"), 2, {10, 0, 0}));
+    const objects::ObjectHandle dead = make(e.store, db.t("Ship"), 1, {1000, 0, 0});
+    vm.set_object_global("dead", dead);
+    CHECK(run(vm, "function results(...) return arg.n, arg[1] end hits = 0 function prox() hits = hits + 1 end") == "");
+    CHECK(run(vm, "n, r = results(unit.Event_Object_In_Range(prox, 50))") == "" && gnum(vm, "n") == 1.0 && gtrue(vm, "r"));
+    CHECK(run(vm, "n, r = results(unit.Event_Object_In_Range(prox, 50, other.Get_Owner(), other.Get_Type()))") == "" &&
+          gnum(vm, "n") == 1.0 && gtrue(vm, "r"));
+    CHECK(run(vm, "unit.Service_Wrapper()") == "" && gnum(vm, "hits") == 2.0);
+    const std::pair<const char*, const char*> errors[] = {{"", "Invalid number of params."},
+                                                          {"prox", "Invalid number of params."},
+                                                          {"5, 50", "Expected function object as parameter 1."},
+                                                          {"prox, 'x'", "Expected number as parameter 2."}};
+    for (const auto& [args, error] : errors) {
+        CHECK(run(vm, std::string("n = results(unit.Event_Object_In_Range(") + args + "))") == "" && gnum(vm, "n") == 0.0);
+        CHECK(last_message_has(vm, error));
+    }
+    CHECK(run(vm, "hits = 0 unit.Service_Wrapper()") == "" && gnum(vm, "hits") == 2.0);  // the failed calls added nothing
+    e.store.destroy(dead);
+    const size_t messages = vm.messages().size();
+    CHECK(run(vm, "n = results(dead.Event_Object_In_Range(prox, 50))") == "" && gnum(vm, "n") == 0.0);
+    CHECK(run(vm, "n = results(dead.Event_Object_In_Range())") == "" && gnum(vm, "n") == 0.0);
+    CHECK(vm.messages().size() == messages);
+}
+
 struct FakeMarkup final : ScriptMarkupHost {
     const objects::ObjectStore* store = nullptr;
     std::map<int32_t, double> value;
@@ -573,6 +603,7 @@ ALAMO_TEST_MAIN("alamo_lua_script_gaps_tests") {
     test_argument_warnings(db);
     test_cinematic_transport(db);
     test_space_retreat(db);
+    test_event_object_in_range(db);
     test_markup(db);
     test_markup_weak_registry(db);  // #2269
     test_parent_mode_object(db);

@@ -1741,6 +1741,46 @@ void test_mcx8_t12_can_land() {
     CHECK(!gtrue(vm, "c1") && gtrue(vm, "c2") && !gtrue(vm, "c3"));  // A full; B hidden but not tested; a fleet: false
 }
 
+// #1880, PlayerWrapper.Retreat (0x603de0): true in galactic mode; in a battle the retreat coordinator's answer; without a
+// coordinator a script error and false; nothing for a wrapper without a player.
+void test_retreat_result() {
+    Galaxy g;
+    const std::string results = "function results(...) return arg.n, arg[1] end ";
+    LuaVm galactic_vm(g.host());
+    attach_player_world(galactic_vm, &g.world);
+    CHECK(run(galactic_vm, results + "und = Find_Player('Underworld') n, r = results(und.Retreat())") == "" &&
+          gnum(galactic_vm, "n") == 1.0 && gtrue(galactic_vm, "r"));
+    attach_player_world(galactic_vm, nullptr);
+    CHECK(run(galactic_vm, "n = results(und.Retreat())") == "" && gnum(galactic_vm, "n") == 0.0);
+
+    objects::ObjectStore battle(objects::ModeKind::Space, objects::StoreKind::Primary, g.types, &g.ids);
+    LuaHost host = g.host();
+    host.store = &battle;
+    LuaVm vm(host);
+    attach_player_world(vm, &g.world);
+    ObjectBridge bridge;
+    ScriptHooks hooks;
+    attach_object_bridge(vm, &bridge);
+    CHECK(run(vm, results + "und = Find_Player('Underworld')") == "");
+    const auto refused = [&vm] { return gnum(vm, "n") == 1.0 && !gnil(vm, "r") && !gtrue(vm, "r"); };
+    const char* call = "n, r = results(und.Retreat())";
+    const char* no_coordinator = "SCRIPT ERROR: PlayerWrapper::Lua_Retreat -- No retreat coordinator!  What's going on?";
+    CHECK(run(vm, call) == "" && refused());  // [port] a host without the hook: refused, no script error
+    bridge.script_hooks = &hooks;
+    CHECK(run(vm, call) == "" && refused());
+    int32_t answer = 1, asked = -1;
+    hooks.request_retreat = [&](int32_t player) {
+        asked = player;
+        return answer;
+    };
+    CHECK(run(vm, call) == "" && gnum(vm, "n") == 1.0 && gtrue(vm, "r") && asked == 1);
+    answer = 0;
+    CHECK(run(vm, call) == "" && refused());
+    answer = -1;
+    CHECK(run(vm, call).find(no_coordinator) != std::string::npos && refused());
+    CHECK(g.world.states()[1].retreat_requests == 6);
+}
+
 // #2269: WeightedTypeList.Create() and DiscreteDistribution.Create() store instance data in weak-key registry table
 // alamo.players.instances so dropped wrappers do not accumulate after GC.
 void test_weak_registry_instances() {
@@ -1788,6 +1828,7 @@ ALAMO_TEST_MAIN("alamo_lua_players_tests") {
     if (::alamo::test::run_synthetic_part()) {
         test_players();
         test_weak_registry_instances();  // #2269
+        test_retreat_result();
         test_mcx8_t12();
         test_mcx8_t12_can_land();
         test_spawn_assemble();  // a1g t06

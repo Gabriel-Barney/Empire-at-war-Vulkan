@@ -686,6 +686,26 @@ int m_give_random_sliceable_tech(Call& c) {
     return 0;
 }
 
+// Retail 0x603de0. In galactic mode it flags the auto-resolve's retreat (0x60cf00), ignores that answer and returns true.
+// The port's auto-resolve ends in the tick that starts it (GALACTIC_DIALOGS §1.5), so there is no retreat to flag. In a
+// battle the retreat coordinator answers. A wrapper without a player returns nothing.
+int m_retreat(Call& c) {
+#if ALAMO_LUA_PLAYERS
+    LuaPlayerWorld* w = players(c);
+    const int32_t player = c.self->id;
+    if (!w || !w->valid(player)) return 0;
+    ++w->states()[static_cast<size_t>(player)].retreat_requests;
+    if (const objects::ObjectStore* st = store(c); st && st->mode() == objects::ModeKind::Galactic) return push_bool(c, true);
+    const ScriptHooks* hk = hooks(c);
+    if (!hk || !hk->request_retreat) return push_bool(c, false);  // [port] no hook: refused, the script goes on
+    const int32_t answer = hk->request_retreat(player);
+    if (answer < 0) c.script_error_stop("PlayerWrapper::Lua_Retreat -- No retreat coordinator!  What's going on?");
+    return push_bool(c, answer > 0);
+#else
+    return 0;
+#endif
+}
+
 }  // namespace remaining_bindings
 
 }  // namespace alamo::lua

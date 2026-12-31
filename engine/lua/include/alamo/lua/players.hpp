@@ -12,7 +12,7 @@
 //   * perception: an ai::EquationSet + ai::TokenResolver per context (current mode, galactic), evaluated
 //     with ai::evaluate; A2 tactical: '#' uses the evaluator's own reseeded LCG (AI_GALACTIC_3 §7.3: game seed
 //     = PerceptionSource::game_seed, target name CRC 0 on this path [M]) and never the synced GameRandom stream;
-//   * everything else (diplomacy, tech locks, AI suspension, selection/actor/retreat flags, tutorial and
+//   * everything else (diplomacy, tech locks, AI suspension, selection/actor flags, the retreat call count, tutorial and
 //     bombardment switches, goal requests) lives here until the owning systems exist; requests are
 //     queued in call order for the AI / UI hosts to drain.
 //
@@ -85,7 +85,7 @@ struct LuaPlayerState {
     std::map<uint32_t, bool> tech_override;   // TypeIndex -> locked (Lock_Tech / Unlock_Tech)
     bool actor = false;                       // Enable_As_Actor
     objects::ObjectId selected = objects::kNoObjectId;  // Select_Object
-    int32_t retreat_requests = 0;             // Retreat
+    int32_t retreat_requests = 0;             // Retreat calls, accepted or not
     bool bombing_run_disabled = false;        // Disable_Bombing_Run
     bool orbital_bombardment_disabled = false;  // Disable_Orbital_Bombardment
     bool orbital_bombardment_removed = false;   // Remove_Orbital_Bombardment
