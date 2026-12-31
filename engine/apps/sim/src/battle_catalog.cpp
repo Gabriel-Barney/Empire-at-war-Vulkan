@@ -319,6 +319,7 @@ tc::ProjectileDesc BattleCatalog::projectile_desc(uint32_t t, bool full) const {
     const int32_t cat = ty.get(t, objects::tags::Projectile_Category);
     p.homing = cat == 1;
     p.max_rate_of_turn = ty.get(t, objects::tags::Max_Rate_Of_Turn);  // missile-shield / homing turn limit
+    p.generic_projectile = ty.has_behavior(t, objects::BehaviorSet::Generic, objects::beh::Projectile);
     p.causes_infection = ty.get(t, objects::tags::Causes_Infection);    // INFECTION behaviour on hit
     p.lobbed = cat == 3;
     // --- S8 t04 (legacy docs/re/LOB_SOLVER.md §1.1): grenade gravity / lob mod - an XML value (0 included) replaces the constructor

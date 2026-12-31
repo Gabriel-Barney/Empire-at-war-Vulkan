@@ -4089,6 +4089,10 @@ void test_catalog_weapon_damage() {
         patches.types = [](std::string xml) {
             const std::string guns = "HP_S10_Laser_A, HP_S10_Laser_B";
             xml.replace(xml.find(guns), guns.size(), "HP_Test, HP_S10_Laser_B");
+            xml.insert(xml.find("</Projectile>"), "<Behavior>PROJECTILE</Behavior><Max_Rate_Of_Turn>4</Max_Rate_Of_Turn>");
+            xml.insert(xml.find("</Projectile>") + std::string("</Projectile>").size(),
+                       "<Projectile Name=\"HP_Derived\"><Variant_Of_Existing_Type>S10_Laser_Proj</Variant_Of_Existing_Type></Projectile>"
+                       "<Projectile Name=\"HP_Land\"><LandBehavior>PROJECTILE</LandBehavior></Projectile>");
             xml.insert(xml.find("</Projectile>"), "<Max_Secs_For_AE_Delayed_Damage>0</Max_Secs_For_AE_Delayed_Damage>"
                                                  "<Max_Secs_For_AE_Delayed_Damage>0.75</Max_Secs_For_AE_Delayed_Damage>");
             return xml;
@@ -4100,6 +4104,9 @@ void test_catalog_weapon_damage() {
         CHECK(guns.size() == 2);
         if (guns.size() != 2) return;
         const auto& hp = bt.combat.hardpoints[guns.front()];
+        const auto derived = d->catalog->projectile_desc(type_of(*d, "HP_Derived"));
+        CHECK(derived.generic_projectile && derived.max_rate_of_turn == 4.0f);
+        CHECK(!d->catalog->projectile_desc(type_of(*d, "HP_Land")).generic_projectile);
         CHECK(hp.projectile >= 0);
         if (hp.projectile < 0) return;
         CHECK(bt.combat.projectiles[static_cast<size_t>(hp.projectile)].blast.max_delay_secs == 0.75f);

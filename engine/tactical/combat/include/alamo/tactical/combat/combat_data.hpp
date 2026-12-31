@@ -135,9 +135,10 @@ struct ProjectileDesc {
     float redirect_chance_modifier = 1.0f;  // Projectile_Redirect_Chance_Modifier
     float block_chance_modifier = 1.0f;     // Projectile_Block_Chance_Modifier
     // S9 t05 (legacy docs/re/S9_DEATH_CLONE_SHIELDS.md §2.3): Max_Rate_Of_Turn (type +0x38c, type default 2.3) in degrees per flight
-    // step, x the mode's Object_Max_Speed_Multiplier (CombatConfig). Homing steering and the missile-shield turn are
-    // limited by it; 0 (vanilla lasers) = never turned.
+    // step. Types without generic PROJECTILE also apply the mode's Object_Max_Speed_Multiplier. This limits homing,
+    // missile-shield turns and rocket facing. Zero leaves the direction unchanged.
     float max_rate_of_turn = 2.3f;
+    bool generic_projectile = false;  // PROJECTILE in Behavior, including inherited bits
     // S9 t04 (§1.5): Causes_Infection (+0xa7): a hit attaches / resumes the victim's INFECTION behaviour (kUnitInfected).
     bool causes_infection = false;
     // ---- OI abilities: detonation effects 0x4cb070 (TACTICAL_GAPS §1.10). Category masks: 0 = every category [M]. ----
@@ -626,7 +627,7 @@ struct CombatConfig {
     float sensor_jamming_time = 0.5f;            // Sensor_Jamming_Time
     bool death_clones = true;                    // tactical mode: Die spawns death clones (kind != 15)
     // Object_Max_Speed_Multiplier_Space / _Land (GC +0x15c0 / +0x15c4; FoC 1.2 / 1.56), the factor on a
-    // projectile's Max_Rate_Of_Turn (0x372560). apply_game_constants reads both; the mode picks one.
+    // projectile's Max_Rate_Of_Turn unless the generic behavior set includes PROJECTILE (0x372560).
     float turn_multiplier_space = 1.0f;
     float turn_multiplier_land = 1.0f;
     // #1248: Auto_Rotate_For_Space_Targeting (GC +0x15d0, bool; FoC False [port: False without the tag]). Set, every idle

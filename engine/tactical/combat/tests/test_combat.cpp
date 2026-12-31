@@ -146,6 +146,7 @@ int main(int argc, char** argv) {
         test_hit_event_travel();         // #367
         test_clip_holds_fire();          // #263
         test_lost_target_no_rescan(); // mcx4 t03
+        test_projectile_turn_multiplier();
         test_blast_dropoff();         // mcx4 t03
         test_bomb_fall();             // mcx4 t18
         test_base_shield_state();    // tru1 t02

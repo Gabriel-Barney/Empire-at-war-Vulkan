@@ -11,7 +11,8 @@ void CombatSystem::add_projectile(const Projectile& p) {
 
 float CombatSystem::projectile_turn_rate(const ProjectileDesc& pd) const {
     // 0x372560 (rate <= 0 path of Turn_Toward): Max_Rate_Of_Turn x Object_Max_Speed_Multiplier_{Space,Land} x 1.0.
-    // [port] the type flag (+0x790 byte 1 bit 0) that skips the multiplier is not read.
+    // Only generic PROJECTILE (type +0x790 byte 1 bit 0) bypasses the multiplier.
+    if (pd.generic_projectile) return pd.max_rate_of_turn;
     return pd.max_rate_of_turn * (cfg_.mode == GameMode::Space ? cfg_.turn_multiplier_space : cfg_.turn_multiplier_land);
 }
 

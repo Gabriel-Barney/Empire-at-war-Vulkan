@@ -668,7 +668,7 @@ void test_rocket_replan();
 struct RocketWorld {
     World w;
     explicit RocketWorld(GameMode mode, bool on_terrain = false, bool emitter = false, Vec3 emitter_pos = {-300, -40, 0},
-                         bool explode = false) {
+                         bool explode = false, float turn_multiplier = 1.0f) {
         ProjectileDesc rk;
         rk.name = "Rocket";
         rk.max_speed = 12.0f;
@@ -697,6 +697,8 @@ struct RocketWorld {
         CombatConfig cfg;
         cfg.mode = mode;
         cfg.inaccuracy_enabled = false;
+        cfg.turn_multiplier_land = turn_multiplier;
+        cfg.turn_multiplier_space = turn_multiplier;
         w.make(cfg);
         RocketTerrain tr;
         tr.height = [](float x, float) { return 0.02f * x; };
@@ -1255,6 +1257,7 @@ void test_crouch_move_fire_cone();       // mcx4 (lane mcx4-tac2)
 void test_hit_event_travel();            // #367
 void test_clip_holds_fire();             // #263
 void test_lost_target_no_rescan();   // mcx4 t03
+void test_projectile_turn_multiplier();
 void test_blast_dropoff();           // mcx4 t03
 void test_bomb_fall();               // mcx4 t18
 void test_base_shield_state();    // tru1 t02

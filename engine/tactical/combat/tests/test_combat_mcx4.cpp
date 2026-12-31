@@ -77,6 +77,59 @@ void test_fires_forward() {
     }
 }
 
+void test_projectile_turn_multiplier() {
+    const auto steer = [](bool generic, float multiplier) {
+        World w;
+        ProjectileDesc m;
+        m.homing = true;
+        m.category = ProjectileCategory::Missile;
+        m.max_speed = 5.0f;
+        m.max_flight_distance = 3000.0f;
+        m.max_rate_of_turn = 4.0f;
+        m.generic_projectile = generic;
+        w.data.projectiles.push_back(m);
+        UnitDesc target;
+        target.tactical_health = 100.0f;
+        target.radius = 5.0f;
+        const auto desc = push_unit(w.data, target);
+        CombatConfig cfg;
+        cfg.mode = GameMode::Land;
+        cfg.turn_multiplier_land = multiplier;
+        w.make(cfg);
+        w.add(2, desc, 1, {400, 0, 0});
+        ProjectileLaunch shot;
+        shot.owner = 0;
+        shot.projectile = 0;
+        shot.target = 2;
+        CHECK(w.sys->launch_projectile(shot, w.frame));
+        w.tick();
+        w.sys->set_position(2, {0, 400, 0});
+        w.tick();
+        CHECK(w.sys->projectile_count() == 1);
+        return w.sys->projectile_count() == 1 ? w.sys->projectile(0).dir.y : 0.0f;
+    };
+    const float plain = steer(false, 1.0f);
+    CHECK(plain > 0 && steer(false, 1.36f) > plain);
+    CHECK_F(steer(true, 1.36f), plain);
+
+    // A rocket turns only its facing toward the next spline point.
+    RocketWorld a(GameMode::Space, false, false, {}, false, 2.0f);
+    RocketWorld b(GameMode::Space, false, false, {}, false, 2.0f);
+    a.w.data.projectiles[0].generic_projectile = true;
+    bool diverged = false;
+    for (int i = 0; i < 100; ++i) {
+        a.w.tick();
+        b.w.tick();
+        CHECK(a.w.sys->projectile_count() == b.w.sys->projectile_count());
+        if (!a.w.sys->projectile_count() || !b.w.sys->projectile_count()) continue;
+        const auto p = a.w.sys->projectile(0);
+        const auto q = b.w.sys->projectile(0);
+        CHECK(p.pos.x == q.pos.x && p.pos.y == q.pos.y && p.pos.z == q.pos.z);
+        if (p.dir.x != q.dir.x || p.dir.y != q.dir.y || p.dir.z != q.dir.z) diverged = true;
+    }
+    CHECK(diverged);
+}
+
 // ledger: verifies GameObjectType.Projectile_Max_Scan_Range
 void test_lost_target_no_rescan() {
     // TACTICAL_COMBAT §3.3 "Lost targets": a homing missile whose target is gone never re-acquires one (the scan's best
