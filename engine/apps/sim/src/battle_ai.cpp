@@ -396,8 +396,8 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
     };
     br.order_finished = [this, f = std::move(br.order_finished)](objects::ObjectId id, uint32_t serial) {
         if (lane_view()) {
-            const LaneView::Unit* u = view_unit(id);
-            return !u || !u->mv || !u->has_goal;
+            if (const LaneView::Unit* u = view_unit(id)) return !u->mv || !u->has_goal;
+            return std::ranges::none_of(view_.teams, [&](const LaneView::Team& t) { return t.id == id && t.moving; });
         }
         return f(id, serial);
     };

@@ -58,6 +58,8 @@
 #include "alamo/game/tactical_hud_feed.hpp"
 #include "alamo/game/hud_actions.hpp"
 #include "alamo/commands/fleet_group.hpp"
+#include "alamo/ai/tactical/group_order.hpp"
+#include "alamo/lua/object_bridge.hpp"
 #include "alamo/ui/galactic_hud.hpp"  // galactic_structure_pads_shown
 #include "alamo/ui/camera.hpp"     // camera_mode_crc_test (#1180)
 #include "alamo/ui/gui_menus.hpp"  // kAutoResolve*
@@ -423,7 +425,7 @@ void presentation_merge_test(const game::GameData& data, const game::SessionSpec
     CHECK(b.events.size() == want.size() && std::equal(b.events.begin(), b.events.end(), want.begin(), same));
 }
 
-// #2611: in a game session a script's order reaches the battle once, whichever hook would also take it.
+// #2611, #2612: in a game session a script's order reaches the battle once, whichever hook would also take it.
 void script_orders_test(const game::GameData& data, const game::SessionSpec& base) {
     game::SessionSpec spec = base;
     spec.ask_battle_choice = false;
@@ -462,6 +464,15 @@ void script_orders_test(const game::GameData& data, const game::SessionSpec& bas
     CHECK(b.movement().view(id).has_goal);
     CHECK(script(commands::ev::attack(foe, {ship})) == R::None && given == 1);
     CHECK(b.combat().ordered_target(id) == static_cast<objects::ObjectId>(foe));
+    const auto lua_order = [&](lua::LuaOrder order, uint32_t target, Vec3 at) {
+        const uint32_t units[] = {ship};
+        return *ai::tactical::tf_group_order_event(lua::kLuaOrderSubtype + static_cast<uint32_t>(order), units,
+                                                   static_cast<int32_t>(target), at.x, at.y, at.z, 0);
+    };
+    CHECK(script(lua_order(lua::LuaOrder::MoveTo, commands::kNoObject, {500.0f, 0.0f, 0.0f})) == R::None && given == 1);
+    CHECK(b.movement().view(id).has_goal);
+    CHECK(script(lua_order(lua::LuaOrder::Guard, foe, {})) == R::None && given == 1);
+    CHECK(b.movement().view(id).has_goal);
     CHECK(s.order_stats().routed == 0);  // the player's order counters
     b.remove_order_replaced_listener(listener);
 }

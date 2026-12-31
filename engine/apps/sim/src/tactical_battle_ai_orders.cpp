@@ -1,8 +1,10 @@
 // #147: the tactical AI's order rules (BattleAi before), reached through apply_order with the AI as the issuer, and the
-// AI's follow re-paths and guard drops. Object scripts share the Lua movement rules for Attack_Move and Stop,
+// AI's follow re-paths and guard drops. Object scripts share the Lua rules for Move_To, Attack_Move, Guard_Target and Stop,
 // without the AI's task-force group orders or production privileges.
 #include "tactical_battle_internal.hpp"
 
+#include <algorithm>
+#include <array>
 #include <bit>
 
 #include "alamo/ai/tactical/tactical_ai.hpp"  // kTfAttackMoveIssueAttack
@@ -213,23 +215,35 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
     }
 }
 
+bool TacticalBattle::is_script_order(const cmd::EventData& ev) {
+    using L = lua::LuaOrder;
+    switch (ev.type()) {
+        case cmd::EventType::Facing:
+        case cmd::EventType::MoveToObject:
+        case cmd::EventType::Attack: return true;
+        case cmd::EventType::PortExtension: break;
+        default: return false;
+    }
+    return std::ranges::any_of(std::array{L::MoveTo, L::AttackMove, L::Guard, L::Stop}, [&](L order) {
+        return ev.u("subtype") == lua::kLuaOrderSubtype + static_cast<uint32_t>(order);
+    });
+}
+
 cmd::RejectReason TacticalBattle::script_order(TacticalMode& mode, uint8_t player, const cmd::EventData& ev,
                                                SimRng& rng, AiOrderIssuer* ai) {
     using R = cmd::RejectReason;
-    switch (ev.type()) {
-        case cmd::EventType::Facing: return script_unit_order(mode, player, ev, "units", rng, ai);
-        case cmd::EventType::MoveToObject: return script_unit_order(mode, player, ev, "movers", rng, ai);
-        case cmd::EventType::Attack: return script_unit_order(mode, player, ev, "attackers", rng, ai);
-        case cmd::EventType::PortExtension: break;
-        default: return R::Unhandled;
-    }
-    const uint32_t sub = ev.u("subtype");
-    const bool stop = sub == lua::kLuaOrderSubtype + static_cast<uint32_t>(lua::LuaOrder::Stop);
-    if (!stop && sub != lua::kLuaOrderSubtype + static_cast<uint32_t>(lua::LuaOrder::AttackMove)) return R::Unhandled;
+    if (!is_script_order(ev)) return R::Unhandled;
+    if (ev.type() == cmd::EventType::Facing) return script_unit_order(mode, player, ev, "units", rng);
+    if (ev.type() == cmd::EventType::MoveToObject) return script_unit_order(mode, player, ev, "movers", rng);
+    if (ev.type() == cmd::EventType::Attack) return script_unit_order(mode, player, ev, "attackers", rng);
+    const auto order = static_cast<lua::LuaOrder>(ev.u("subtype") - lua::kLuaOrderSubtype);
+    const bool stop = order == lua::LuaOrder::Stop;
     if (finished_) return R::NotAllowed;
     // GameObjectWrapper emits exactly one object, no task-force flags or appended members.
     const auto b = ev.bytes_view("data");
-    if (b.size() != lua::kLuaOrderPayloadBytes || le32(b, 20) != 0) return R::Malformed;
+    if (b.size() != lua::kLuaOrderPayloadBytes) return R::Malformed;
+    const uint32_t arg = le32(b, 20);  // Move_To's threat threshold; the other orders have none
+    if (order == lua::LuaOrder::MoveTo ? !std::isfinite(std::bit_cast<float>(arg)) : arg != 0) return R::Malformed;
     const auto target = le32(b, 4);
     if (stop && target != cmd::kNoObject) return R::Malformed;
     for (size_t offset = 8; offset <= 16; offset += 4)
@@ -241,6 +255,10 @@ cmd::RejectReason TacticalBattle::script_order(TacticalMode& mode, uint8_t playe
         const auto& st = mode.primary();
         if (target > 0x7FFFFFFFu || !st.alive(st.find(static_cast<objects::ObjectId>(target)))) return R::InvalidTarget;
     }
+    if (!stop) {
+        fleet_interrupt(ids);  // [port] fleet groups
+        end_for_order(NewOrder::ScriptMove, ids);
+    }
     const auto result = lua_order(mode, player, ev, ids, rng, ai);
     if (result == R::None) raise_order_replaced(ids);
     return result;
@@ -249,20 +267,14 @@ cmd::RejectReason TacticalBattle::script_order(TacticalMode& mode, uint8_t playe
 // Lua Turn_To_Face, Move_To(object) and Attack_Target. `units` names the event's unit list. apply_order's rules know units
 // only, so a TEAM container is replaced by its members first (Move_Internal 0x57da90 does the same).
 cmd::RejectReason TacticalBattle::script_unit_order(TacticalMode& mode, uint8_t player, const cmd::EventData& ev, const char* units,
-                                                    SimRng& rng, AiOrderIssuer* ai) {
-    std::vector<objects::ObjectId> ids;
-    std::vector<uint32_t> wire;
+                                                    SimRng& rng) {
+    std::vector<uint32_t> members;
     for (const uint32_t w : ev.ids(units))
         for (const objects::ObjectId id : team_units(mode, player, w))
-            if (std::ranges::find(ids, id) == ids.end()) {
-                ids.push_back(id);
-                wire.push_back(static_cast<uint32_t>(id));
-            }
+            if (const auto m = static_cast<uint32_t>(id); std::ranges::find(members, m) == members.end()) members.push_back(m);
     cmd::EventData order = ev;
-    order.set_ids(units, std::move(wire));
-    const auto result = apply_order(mode, player, order, {}, rng);
-    if (ai && result == cmd::RejectReason::None) ai->follow_drop(ids);
-    return result;
+    order.set_ids(units, std::move(members));
+    return apply_order(mode, player, order, {}, rng);
 }
 
 cmd::RejectReason TacticalBattle::lua_order(TacticalMode& mode, uint8_t player, const cmd::EventData& ev,

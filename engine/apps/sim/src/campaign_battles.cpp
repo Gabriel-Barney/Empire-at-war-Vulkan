@@ -218,7 +218,7 @@ bool CampaignBattles::attach(std::vector<std::string>* diag) {
     // keep its object-goal follows in sync (including the #1605 attract controller).
     const auto script_orders = [this](SimHost& h, uint8_t player, const commands::EventData& ev) {
         TacticalMode* tm = h.tactical();
-        if (!battle_ || !tm || pending_) return commands::RejectReason::Unhandled;
+        if (!battle_ || !tm || pending_ || !TacticalBattle::is_script_order(ev)) return commands::RejectReason::Unhandled;
         return ai_ ? ai_->script_order(player, ev) : battle_->script_order(*tm, player, ev, h.random().synced());
     };
     host_->set_tactical_command_hook(commands, script_orders);
