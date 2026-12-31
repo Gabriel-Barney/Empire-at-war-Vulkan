@@ -477,6 +477,7 @@ int32_t BattleCatalog::hardpoint(std::string_view name, BuildState& s) const {
         h.turret_rest.pitch = rest[1];
         h.turret_rest.yaw = rest[2];
     }
+    h.projectile_damage = num("PROJECTILE_DAMAGE", 0.0f);  // 0x382dd7 selects a positive override before ability scaling.
     const std::string_view proj = tag("FIRE_PROJECTILE_TYPE");
     if (!proj.empty()) {
         const objects::TypeIndex pt = types_->resolve_name(proj);

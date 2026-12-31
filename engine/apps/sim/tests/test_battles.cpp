@@ -4068,6 +4068,75 @@ void test_oi_objects_scheduling() {
 }
 // --- end OI objects ---
 
+void test_catalog_weapon_damage() {
+    namespace tc = tactical::combat;
+    struct Scale final : tc::CombatHooks {
+        bool fire_gate(tc::ObjectId, const tc::HardpointDesc* hp, int32_t&, float& damage) override {
+            if (!hp || hp->name_crc != name_crc("HP_Test")) return false;
+            damage = 2.0f;
+            return true;
+        }
+    };
+    const auto run = [](const std::string& value, float expected) {
+        WorldPatches patches;
+        patches.hardpoints = [&](std::string xml) {
+            const std::string field = value.empty() ? "" : "<Projectile_Damage>" + value + "</Projectile_Damage>";
+            xml.insert(xml.rfind("</HardPoints>"),
+                       "<HardPoint Name=\"HP_Test\"><Variant_Of_Existing_Type>HP_S10_Laser_A</Variant_Of_Existing_Type>" +
+                           field + "<Damage_Type>Damage_Laser</Damage_Type></HardPoint>");
+            return xml;
+        };
+        patches.types = [](std::string xml) {
+            const std::string guns = "HP_S10_Laser_A, HP_S10_Laser_B";
+            xml.replace(xml.find(guns), guns.size(), "HP_Test, HP_S10_Laser_B");
+            return xml;
+        };
+        const auto d = make_data({}, patches);
+        std::vector<uint32_t> idx;
+        const BattleTables bt = d->catalog->build_battle({type_of(*d, "S10_Frigate")}, idx);
+        const auto& guns = bt.combat.units[idx[0]].hardpoints;
+        CHECK(guns.size() == 2);
+        if (guns.size() != 2) return;
+        const auto& hp = bt.combat.hardpoints[guns.front()];
+        CHECK(hp.projectile >= 0);
+        if (hp.projectile < 0) return;
+        CHECK(hp.projectile_damage == expected && hp.damage_type == bt.combat.damage.damage_index("Damage_Laser"));
+        tc::CombatConfig cfg;
+        cfg.mode = tc::GameMode::Space;
+        cfg.opportunity_fire = false;
+        Scale scale;
+        tc::CombatSystem cs(bt.combat, cfg, std::vector<tc::PlayerInfo>(2));
+        cs.set_hooks(&scale);
+        tactical::TreeSet trees(2);
+        SimRng rng(26);
+        for (int owner = 0; owner < 2; ++owner) {
+            tc::UnitSpawn unit;
+            unit.id = static_cast<tc::ObjectId>(owner + 1);
+            unit.desc = idx[0];
+            unit.owner = owner;
+            unit.position.x = owner == 0 ? 0.0f : 600.0f;
+            unit.facing = {1.0f, 0.0f, 0.0f};
+            CHECK(cs.add_unit(unit, 1, rng));
+            tactical::TreeMembership m;
+            m.owner = owner;
+            const float x = unit.position.x;
+            CHECK(trees.add(static_cast<tactical::EntityHandle>(unit.id), {{x - 60, -60, -60}, {x + 60, 60, 60}}, 1u, m));
+        }
+        cs.order_attack(1, 2);
+        for (uint32_t f = 1; f <= 180 && cs.projectile_count() == 0; ++f) cs.tick(f, trees, rng, serial_for);
+        CHECK(cs.projectile_count() > 0);
+        if (cs.projectile_count()) {
+            const auto shot = cs.projectile(0);
+            CHECK(shot.shooter == 1 && shot.target == 2);
+            CHECK(shot.damage == 2.0f * (expected > 0.0f ? expected : 150.0f));
+        }
+    };
+    run("4.25", 4.25f);
+    run("0", 0.0f);
+    run("-2", -2.0f);
+    run("", 0.0f);
+}
+
 // S8 t10 follow-up (LOB_SOLVER §3.5 "MARKER removal", ABILITIES_HARDPOINTS §2.9): command 57 (special ability with a
 // Dummy_Barrage_Target at a ground point) with PLACE_REMOTE_BOMB. The marker has no lifetime: it stays after the apply
 // consumed the pending ability, while the thrower waits for its toss (the [port] cleanup of other markers would drop it
@@ -5415,6 +5484,7 @@ ALAMO_TEST_MAIN_ARGS("alamo_sim_battle_tests") {
         std::printf("S8 t02 / S7 t13: obstacle footprints follow their objects (land stamps, space static entries)\n");
         test_runtime_obstacles(false);
         for (const bool teams : {false, true}) test_remote_bomb_marker(teams);  // S8 t10 follow-up, #2118
+        test_catalog_weapon_damage();
         test_turret_bone_tables();
         test_battle_preload_gaps();
         test_runtime_obstacles(true);
