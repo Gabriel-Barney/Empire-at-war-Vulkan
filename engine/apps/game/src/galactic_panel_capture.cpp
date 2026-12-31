@@ -2,12 +2,21 @@
 #ifdef ALAMO_GAME_HAVE_CONTROLS
 
 #include <algorithm>
+#include <atomic>
 #include <vector>
 
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/sim/campaign_missions.hpp"
 
 namespace alamo::game {
+
+#ifdef ALAMO_DEV_TOOLS
+static std::atomic<uint64_t> panel_captures{0};
+
+uint64_t galactic_panel_capture_count() {
+    return panel_captures.load(std::memory_order_relaxed);
+}
+#endif
 
 bool capture_galactic_session_panels(const GameSession& session, const GalacticSessionCaptureInputs& in,
                                      render::GalacticPanelSnapshot& out) {
@@ -59,6 +68,9 @@ bool capture_galactic_session_panels(const GameSession& session, const GalacticS
         ctx.linked_banner.up = true;
     }
     render::build_galactic_panel_snapshot(*g, ctx, out);
+#ifdef ALAMO_DEV_TOOLS
+    panel_captures.fetch_add(1, std::memory_order_relaxed);
+#endif
     return true;
 }
 

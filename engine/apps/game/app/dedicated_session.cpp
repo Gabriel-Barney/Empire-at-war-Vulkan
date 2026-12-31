@@ -314,9 +314,9 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
         std::lock_guard<std::mutex> lk(st->battle_mu);
         st->capture.reset();
     };
-    lcfg.galactic_capture_fn = [st, capture_galaxy](const GameSession& s, jobs::JobSystem& js, uint64_t /*seq*/,
-                                                    std::shared_ptr<const void>& out_payload, size_t& out_bytes,
-                                                    std::string& cap_err) -> bool {
+    lcfg.galactic_capture_fn = [st, capture_galaxy](
+        const GameSession& s, jobs::JobSystem& js, std::shared_ptr<const render::GalacticPanelSnapshot>& out_panels,
+        std::shared_ptr<const void>& out_payload, size_t& out_bytes, std::string& cap_err) -> bool {
         if (!st->galactic_types) {
             cap_err = "DedicatedCampaign: GalacticTypeTable missing";
             return false;
@@ -327,6 +327,7 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
             return false;
         }
         out_bytes = sizeof(render::GalacticSnapshot);
+        out_panels = snap->panels;
         out_payload = std::move(snap);
         return true;
     };

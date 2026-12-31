@@ -13,6 +13,11 @@
 
 namespace alamo::game {
 
+#ifdef ALAMO_DEV_TOOLS
+// Process-wide diagnostic for detecting redundant panel builds, including discarded copies.
+uint64_t galactic_panel_capture_count();
+#endif
+
 struct GalacticSessionCaptureInputs {
     const GameData* data = nullptr;
     std::span<const ui::HudTypeInfo> hud_types;

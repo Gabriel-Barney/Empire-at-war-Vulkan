@@ -172,9 +172,9 @@ struct LiveSessionConfig {
     std::function<bool(const GameSession&, jobs::JobSystem&, uint64_t seq, std::shared_ptr<const void>& out_payload,
                        size_t& out_bytes, std::string& out_err)>
         capture_fn;
-    // Optional galactic capture hook (invoked when !session.in_battle(); defaults to GalacticPanelSnapshot capture).
-    std::function<bool(const GameSession&, jobs::JobSystem&, uint64_t seq, std::shared_ptr<const void>& out_payload,
-                       size_t& out_bytes, std::string& out_err)>
+    // A full galaxy capture supplies its own panels. Without this hook the host publishes just the panels.
+    std::function<bool(const GameSession&, jobs::JobSystem&, std::shared_ptr<const render::GalacticPanelSnapshot>& out_panels,
+                       std::shared_ptr<const void>& out_payload, size_t& out_bytes, std::string& out_err)>
         galactic_capture_fn;
     // What the player selected and hovers in a battle, and the owner's hook that copies the HUD for it between ticks.
     std::shared_ptr<HudFocusChannel> hud_focus;

@@ -315,6 +315,24 @@ struct LiveSessionHost::State {
     std::shared_ptr<const SimOwnerPublication> step_pub;
     uint64_t step_seq = 0;
     SimOwner* active_owner = nullptr;  // guarded by mu; cleared before join returns
+
+    bool capture_galaxy(const LiveSessionConfig& cfg, uint64_t gen, const GameSession& session, jobs::JobSystem& js,
+                        std::shared_ptr<const void>& payload, size_t& bytes, std::string& err) {
+        std::shared_ptr<const render::GalacticPanelSnapshot> panels;
+        if (cfg.galactic_capture_fn) {
+            if (!cfg.galactic_capture_fn(session, js, panels, payload, bytes, err)) return false;
+        } else {
+            panels = capture_galactic_panels_on_owner(session, cfg.data);
+            payload = panels;
+            bytes = panels ? sizeof(render::GalacticPanelSnapshot) : 0;
+        }
+        std::lock_guard<std::mutex> lk(mu);
+        if (session_generation == gen)
+            latest_galactic_panels = std::move(panels);
+        else if (staged_replace_snapshot && gen > session_generation)
+            staged_replace_panels = std::move(panels);  // the candidate's initial publication precedes promotion
+        return true;
+    }
 };
 
 LiveSessionHost::LiveSessionHost() : state_(std::make_shared<State>()) {}
@@ -497,7 +515,7 @@ SimOwnerHooks LiveSessionHost::make_hooks(uint64_t gen, bool from_save, const Li
 
         const LoadedSessionSnapshot ready_snap = extract_loaded_session_snapshot(session);
         std::shared_ptr<const render::GalacticPanelSnapshot> initial_panels;
-        if (!session.in_battle()) {
+        if (!session.in_battle() && cfg_copy.skip_initial_capture) {
             initial_panels = capture_galactic_panels_on_owner(session, cfg_copy.data);
         }
         std::optional<LiveBattleEnterSnapshot> initial_enter;
@@ -571,19 +589,7 @@ SimOwnerHooks LiveSessionHost::make_hooks(uint64_t gen, bool from_save, const Li
             out_bytes = 0;
             return true;
         }
-        // Galactic capture: always refresh immutable GalacticPanelSnapshot for copied-data HUD/tests.
-        std::shared_ptr<const render::GalacticPanelSnapshot> panels =
-            capture_galactic_panels_on_owner(session, cfg_copy.data);
-        if (panels) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            if (st->session_generation == gen) st->latest_galactic_panels = panels;
-        }
-        if (cfg_copy.galactic_capture_fn) {
-            return cfg_copy.galactic_capture_fn(session, js, seq, out_payload, out_bytes, cap_err);
-        }
-        out_payload = std::move(panels);
-        out_bytes = out_payload ? sizeof(render::GalacticPanelSnapshot) : 0;
-        return true;
+        return st->capture_galaxy(cfg_copy, gen, session, js, out_payload, out_bytes, cap_err);
     };
 
     return hooks;
@@ -763,18 +769,7 @@ void LiveSessionHost::publish_between_ticks_on_owner(GameSession& session, uint6
     if (session.in_battle() && cfg.capture_fn) {
         captured = cfg.capture_fn(session, *cfg.sim_js, seq, payload, cap_bytes, cap_err);
     } else if (!session.in_battle()) {
-        auto panels = capture_galactic_panels_on_owner(session, cfg.data);
-        if (panels) {
-            std::lock_guard<std::mutex> lk(state_->mu);
-            if (state_->session_generation == my_gen) state_->latest_galactic_panels = panels;
-        }
-        if (cfg.galactic_capture_fn) {
-            captured = cfg.galactic_capture_fn(session, *cfg.sim_js, seq, payload, cap_bytes, cap_err);
-        } else {
-            payload = std::move(panels);
-            cap_bytes = payload ? sizeof(render::GalacticPanelSnapshot) : 0;
-            captured = payload != nullptr;
-        }
+        captured = state_->capture_galaxy(cfg, my_gen, session, *cfg.sim_js, payload, cap_bytes, cap_err) && payload;
     }
     if (captured) {
         auto pub = std::make_shared<SimOwnerPublication>();
