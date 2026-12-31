@@ -43,7 +43,7 @@ cmd::RejectReason route_battle_order(sim::CampaignBattles& battles, sim::SimHost
 namespace {
 
 // Wire format of the CH extension. The opcode is followed by the arguments in little endian.
-enum class Cheat : uint8_t { Credits = 1, Spawn = 2, Invulnerable = 3, Win = 4, Lose = 5 };
+enum class Cheat : uint8_t { Credits = 1, Spawn = 2, Invulnerable = 3, Win = 4, Lose = 5, Environment = 6 };
 
 bool valid_type_name(std::string_view name) {
     return !name.empty() && name.size() <= 255 && std::ranges::none_of(name, [](unsigned char c) { return c <= ' '; });
@@ -84,6 +84,18 @@ std::optional<commands::EventData> cheat_event(bool developer, std::string_view 
     return commands::ev::port_extension(commands::port_subtype::kCheat, w.bytes());
 }
 
+#ifdef ALAMO_DEV_TOOLS
+commands::EventData environment_cheat(int32_t index) {
+    ByteWriter w;
+    w.u8(static_cast<uint8_t>(Cheat::Environment)).i32(index);
+    return commands::ev::port_extension(commands::port_subtype::kCheat, w.bytes());
+}
+#endif
+
+bool set_battle_environment(sim::TacticalBattle& battle, int32_t index) {
+    return index >= 0 && static_cast<size_t>(index) < battle.map().environments.environments.size() && battle.set_environment(index);
+}
+
 bool GameSession::apply_cheat(std::span<const uint8_t> payload) {
     ByteReader r(payload);
     const auto op = static_cast<Cheat>(r.u8());
@@ -97,6 +109,10 @@ bool GameSession::apply_cheat(std::span<const uint8_t> payload) {
     auto* battle = battles_ ? battles_->battle() : nullptr;
     auto* mode = host_->tactical();
     if (!battle || !mode || battle->finished() || battle->victory_declared()) return false;
+    if (op == Cheat::Environment) {
+        const int32_t index = r.i32();
+        return r.ok() && r.done() && set_battle_environment(*battle, index);
+    }
     if (op == Cheat::Spawn) {
         const auto type = r.str();
         return r.ok() && r.done() && valid_type_name(type) && spawn(*data_, *battle, *mode, local_player_, type);

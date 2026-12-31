@@ -1,8 +1,10 @@
 // alamo_game App: attract demo, movies, story steps, session / battle flow (split from game_main.cpp).
 #include "game_app.hpp"
+#include "battle_environment.hpp"
 #include "alamo/core/heartbeat.hpp"
 #include "bench_threaded.hpp"
 #include "present_latency.hpp"
+#include "alamo/game/battle_orders.hpp"
 #include "alamo/game/live_session_host.hpp"
 #include "options_pages.hpp"  // new_game_fleet_groups
 
@@ -555,6 +557,9 @@ bool App::start_session(const SessionSpec& spec) {
             dcfg.data = &data_;
             dcfg.sim_js = js_.get();
             dcfg.spec = spec;
+#ifdef ALAMO_DEV_TOOLS
+            if (opt_.developer) dcfg.environment = opt_.environment;
+#endif
             dcfg.saves_dir = menu_.saves.directory;
             dcfg.session_title = spec.skirmish_map;
             dcfg.playthrough = new_playthrough_id(now);
@@ -1031,6 +1036,29 @@ bool App::reveal_battle() {
     return true;
 }
 
+#ifdef ALAMO_DEV_TOOLS
+void App::register_environment_command() {
+    // [port-text-begin: environment selector in the developer console]
+    tools_.console.command("env", "[name|index] List or change battle environments (zero-based)",
+                           [this](std::string_view args, std::string& reply) {
+        const auto* scene = bview_.scene();
+        if (screen() != Screen::Battle || !scene) {
+            reply = "Enter a battle first";
+            return false;
+        }
+        if (!args.empty() && !opt_.visual_log.empty()) {
+            reply = "Replay is read-only";
+            return false;
+        }
+        const auto submit = [this](int32_t index) {
+            return admitted(submit_correlated(environment_cheat(index), false));
+        };
+        return environment_command(scene->map().environments.environments, scene->environment_index(), args, reply, submit);
+    }, Console::Flag::Cheat);
+    // [port-text-end]
+}
+#endif
+
 void App::start_battle_view() {
     diagnostics::Work idle(false);
     if (session_ui_.battle.dedicated_start) return start_dedicated_battle_view();
@@ -1040,13 +1068,18 @@ void App::start_battle_view() {
     BattleView::StartInfo info;
     using Start = game::BattlePresentation::Start;
     const auto kind = demo_session() ? Start::Attract : Start::Inline;
-    if (!capture_battle_start(*session_, info, &err) ||
+    const bool captured = capture_battle_start(*session_, info, &err);
+#ifdef ALAMO_DEV_TOOLS
+    if (captured && opt_.developer && kind != Start::Attract) override_battle_environment(*session_, info, opt_.environment);
+#endif
+    if (!captured ||
         !enter_battle_view(kind, info, [this] {
             bview_.capture_tick(*session_, menu_.options.camera.show_path_lines, !opt_.bench_reduced);
             return true;
         }, err)) {
         log::errorf("render", "battle view: %s", err.c_str());
         control().notes.push_back("battle view failed: " + err);
+        if (screen() == Screen::Quit) return;
         if (demo_session()) {
             driver_.clear_fades();  // the failed view cannot reach the reveal frame
             return;
@@ -1061,6 +1094,14 @@ void App::start_battle_view() {
 bool App::enter_battle_view(game::BattlePresentation::Start kind, const BattleView::StartInfo& info,
                             std::function<bool()> capture, std::string& err) {
     using Start = game::BattlePresentation::Start;
+#ifdef ALAMO_DEV_TOOLS
+    if (!info.environment_error.empty()) {
+        err = info.map + " --env: " + info.environment_error;
+        control().failed = true;
+        quit();
+        return false;
+    }
+#endif
     return session_ui_.battle.enter_view(kind, {
         .open = [&] {
             return bview_.start_from_info(gpu_, data_, info, targets_.width, targets_.height, &err, ui_.hud_types);

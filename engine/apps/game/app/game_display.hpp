@@ -14,6 +14,9 @@
 #include "alamo/ui/gui_menus.hpp"
 #include "alamo/ui/hotkeys.hpp"
 #include "overlay_anchor.hpp"
+#ifdef ALAMO_DEV_TOOLS
+#include "alamo/core/json.hpp"
+#endif
 
 namespace alamo::render {
 struct RecordOptions;
@@ -132,6 +135,9 @@ std::string default_video_profile_path();  // "" when %LOCALAPPDATA% is unset
 bool load_video_profile(const std::string& path, VideoProfile& p);
 inline constexpr char kOverlayAnchorKey[] = "overlay_anchor";
 std::string video_options_json();  // --list-video-options --json, alamo.video_options v1
+#ifdef ALAMO_DEV_TOOLS
+json::Json video_profile_json(const VideoProfile& p);
+#endif
 bool save_video_profile(const std::string& path, const VideoProfile& p);
 // The original's advanced detail options that map onto the renderer's frame options, applied on top of the view's own
 // options: Mesh detail -> RecordOptions::lod_detail (slider / 100, legacy docs/re/RENDER.md §5), Shadow detail level 0 (Off) -> no

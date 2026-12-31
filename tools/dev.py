@@ -37,7 +37,7 @@
                                           wall and CPU time, compile / link / archive, the costliest targets and
                                           files (tools\\build_report.py)
   dev.cmd launcher | launcher-test        build (and stage into build\\bin\\) or test the Rust Command Center launcher
-  dev.cmd ab COMMAND [OPTIONS]            start retail|port, status, snap, stop, list-monitors, refs, extract-video, compare
+  dev.cmd ab COMMAND [OPTIONS]            start retail|port, status, snap, stop, list-monitors, refs, extract-video, compare, verify
   dev.cmd retail-tr | port-tr [OPTIONS]   A/B shortcuts, defaulting to Thrawn's Revenge
   dev.cmd play [--preset P] [--build] [-- COMMAND-CENTER ARGS]
                                           launch Command Center from <preset>\\bin\\ against its alamo_game.exe

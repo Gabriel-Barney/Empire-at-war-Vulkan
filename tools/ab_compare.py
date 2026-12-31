@@ -14,6 +14,10 @@ def add_parser(actions):
     parser = actions.add_parser("compare", help=__doc__, allow_abbrev=False)
     parser.add_argument("baseline", help="retail or port session directory, or a promoted scenario ID")
     parser.add_argument("port", type=Path, help="port session directory")
+    add_diff_options(parser)
+
+
+def add_diff_options(parser):
     parser.add_argument("--roi", action="append", default=[], metavar="NAME:x,y,w,h",
                         help="add a pixel region to the metrics table (repeatable)")
     parser.add_argument("--probe", action="append", default=[], metavar="NAME:x,y",
@@ -50,7 +54,7 @@ def _baseline(value):
     return matches[0]
 
 
-def _session(folder):
+def session(folder):
     run = _load(folder / "session.json")
     manifest = folder / "snaps.jsonl"
     shots = {}
@@ -85,6 +89,9 @@ def _revision(run):
 
 
 def _settings(left, right):
+    for key in ("screen", "map", "campaign", "sim_tick", "battle_frame", "paused", "camera", "active_dialogs"):
+        if key in left and key in right and left[key] != right[key]:
+            yield f"{key}: {left[key]} vs {right[key]}"
     for key in ("environment", "weather", "fog_of_war", "resolution", "ui_scale", "seed", "mods"):
         if left.get(key) != right.get(key):
             yield f"{key}: {left.get(key, '?')} vs {right.get(key, '?')}"
@@ -97,7 +104,8 @@ def _settings(left, right):
         versions = [[mod.get("version") for mod in run.get("mod_stack") or []] for run in (left, right)]
         yield f"Mod stack differs (versions in load order): {versions[0]} vs {versions[1]}"
     first, second = left.get("video_options") or {}, right.get("video_options") or {}
-    for key in sorted(first.keys() | second.keys()):
+    # A live port sidecar records more settings than a retail registry capture can measure.
+    for key in sorted(first.keys() & second.keys()):
         if str(first.get(key)) != str(second.get(key)):
             yield f"video_options.{key}: {first.get(key, '?')} vs {second.get(key, '?')}"
     if left.get("game") == "retail" and left.get("retail_settings") and {"width", "height"} <= second.keys():
@@ -180,15 +188,34 @@ def _pair(html, md, label, first, second, folder, result):
         html.append("</details>")
 
 
-def compare(a, tool: Path, reports: Path) -> int:
+def compare(a, tool: Path, reports: Path, comparisons=None) -> int:
     if a.fail_mae is not None and not 0 <= a.fail_mae <= 255:
         raise ValueError("--fail-mae must be between 0 and 255")
     if a.fail_ssim is not None and not -1 <= a.fail_ssim <= 1:
         raise ValueError("--fail-ssim must be between -1 and 1")
-    left, first = _session(_baseline(a.baseline))
-    right, second = _session(a.port)
+    if comparisons is None:
+        comparisons = [("", _baseline(a.baseline), a.port)]
     report = reports / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     report.mkdir(parents=True)
+    html = [_HEADER, f"<p>Changed pixels have a channel difference above {a.threshold}.</p>"]
+    md = ["## A/B comparison", ""]
+    failed = False
+    for index, (title, baseline, port) in enumerate(comparisons, 1):
+        if title:
+            html.append(f"<h2>{escape(title)}</h2>")
+            md.extend(["", f"### {_md(title)}", ""])
+        prefix = f"{index}-" if title else ""
+        failed |= _section(a, tool, report, prefix, session(baseline), session(port), html, md)
+    for name, lines in (("report.html", html), ("report.md", md)):
+        path = report / name
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        print(path)
+    return int(failed)
+
+
+def _section(a, tool, report, prefix, baseline, port, html, md):
+    left, first = baseline
+    right, second = port
     session_notes = list(_settings(left, right))
     notes = []
     for name, shots, other in (("baseline", first, second), ("port", second, first)):
@@ -199,11 +226,15 @@ def compare(a, tool: Path, reports: Path) -> int:
     if not pairs:
         notes.append("No matching labels")
     gallery, table, previews = [], [], []
-    failed = not pairs
+    failed = not pairs or (a.action == "verify" and any(key not in first for key in second))
     for index, key in enumerate(pairs, 1):
-        folder = report / f"{index:04d}"
+        folder = report / f"{prefix}{index:04d}"
         label = _label(key)
-        settings = _settings(_metadata(first[key], left), _metadata(second[key], right))
+        before, after = _metadata(first[key], left), _metadata(second[key], right)
+        for run, shot in ((left, before), (right, after)):
+            if shot.get("git_sha") and run.get("git_sha") and shot["git_sha"] != run["git_sha"]:
+                notes.append(f"{label}: captured with {shot['git_sha']}, checkout {run['git_sha']}")
+        settings = _settings(before, after)
         notes.extend(f"{label}: {note}" for note in settings if note not in session_notes)
         try:
             result = _diff(tool, a, first[key], second[key], folder)
@@ -221,10 +252,9 @@ def compare(a, tool: Path, reports: Path) -> int:
             failed = True
         _pair(gallery, table, label, first[key], second[key], folder.name, result)
 
-    html = [_HEADER, f"<p>Changed pixels have a channel difference above {a.threshold}.</p>"]
     if len(previews) > 1:
         for start in range(0, len(previews), 12):
-            sheet = "sheet.png" if not start else f"sheet-{start // 12 + 1}.png"
+            sheet = prefix + ("sheet.png" if not start else f"sheet-{start // 12 + 1}.png")
             batch = previews[start:start + 12]
             try:
                 _native(tool, "sheet", report / sheet, *batch)
@@ -236,7 +266,7 @@ def compare(a, tool: Path, reports: Path) -> int:
 
     revision = f"{_revision(left)} vs {_revision(right)}"
     html.append(f"<p>{escape(revision)}</p>")
-    md = ["## A/B comparison", "", _md(revision), ""]
+    md.extend([_md(revision), ""])
     for note in (*session_notes, *notes):
         print(f"warning: {note}", file=sys.stderr)
         html.append(f'<p class="warn">{escape(note)}</p>')
@@ -245,8 +275,4 @@ def compare(a, tool: Path, reports: Path) -> int:
     if table:
         md.extend(["", "| Label | Baseline | Port | MAE | SSIM | RGB probes | Top differences |",
                    "|---|---|---|---:|---:|---|---|", *table])
-    for name, lines in (("report.html", html), ("report.md", md)):
-        path = report / name
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        print(path)
-    return int(failed)
+    return failed

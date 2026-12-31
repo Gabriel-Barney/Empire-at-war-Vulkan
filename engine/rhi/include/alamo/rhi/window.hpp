@@ -14,6 +14,7 @@ struct WindowDesc {
     uint32_t width = 1280, height = 720;  // client area
     bool resizable = true;
     bool visible = true;
+    bool borderless = false;  // exact client extent for scripted frames, without caption or resize borders
 };
 
 class Window {

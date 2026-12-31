@@ -1,4 +1,5 @@
 #include "../app/console.hpp"
+#include "../app/battle_environment.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/core/log_file.hpp"
 #include "alamo/test/runner.hpp"
@@ -12,6 +13,32 @@ using alamo::test::g_fail;
 
 ALAMO_TEST_MAIN("alamo_game_console_tests") {
     Console c;
+#ifdef ALAMO_DEV_TOOLS
+    std::vector<alamo::terrain::Environment> environments(2);
+    environments[0].name = "Dawn";
+    environments[1].name = "High Noon";
+    std::string error;
+    CHECK(alamo::game::find_environment(environments, "hIGH noon", error) == 1);
+    CHECK(alamo::game::find_environment(environments, "0", error) == 0);
+    CHECK(alamo::game::find_environment(environments, "1", error) == 1);
+    for (const char* bad : {"2", "-1", "1x", "999999999999999", "night"}) {
+        CHECK(!alamo::game::find_environment(environments, bad, error));
+        CHECK(error.find(bad) != std::string::npos && error.find("0 Dawn") != std::string::npos &&
+              error.find("1 High Noon") != std::string::npos);
+    }
+    int32_t requested = -1;
+    c.command("env", "", [&](std::string_view args, std::string& reply) {
+        return alamo::game::environment_command(environments, 0, args, reply, [&](int32_t index) {
+            requested = index;
+            return true;
+        });
+    }, Console::Flag::Cheat);
+    CHECK(c.execute("env") && c.response().find("Active: 0 Dawn") != std::string::npos &&
+          c.response().find("1 High Noon") != std::string::npos && requested == -1);
+    CHECK(c.execute("env   high noon  ") && requested == 1);
+    CHECK(!c.execute("env 0 extra") && c.response().find("0 Dawn") != std::string::npos && requested == 1);
+    CHECK(c.execute("env 0") && requested == 0);
+#endif
     bool shown = false;
     c.toggle("overlay", "Show frame times", shown);
     CHECK(c.execute("overlay on"));

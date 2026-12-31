@@ -10,20 +10,25 @@ Retail reverse-engineering notes and other documents that are not in this reposi
 
 ## Comparing retail and the port
 
-Use the Windows desktop with Steam and the same installed data for both games. Run one game at a time.
-Choose a monitor with `dev.cmd ab list-monitors`. Record the scenario, faction, difficulty and inputs so
-that you can match the same event in the port. For example, capture the main menu in separate runs.
+Run one game at a time with the same installed data. For a previously captured scenario, start with
+`dev.cmd ab verify menu --both-threads --build`. Substitute your scenario ID or recipe path for `menu`.
+Omit `--build` if the game is current. This runs the development port hidden with audio off and a fixed
+seed (default 1). It compares the retail reference to each simulation mode and the modes to one another
+in a single HTML and Markdown report. With no thread option it runs inline only. Select dedicated only
+with `--sim-thread dedicated`. Use the same ROI, probe and failure thresholds as `compare` below.
+
+For a new reference, use the Windows desktop with Steam. Choose a monitor with `dev.cmd ab list-monitors`.
+Record the scenario, faction, difficulty and inputs so you can match the same event in the port.
 
 ```powershell
 dev.cmd ab start retail --mod tr --monitor 1
 dev.cmd ab snap --label menu --bring-to-front
 dev.cmd ab stop
-dev.cmd ab start port --mod tr --monitor 1 --audio off
-dev.cmd ab snap --label menu --bring-to-front
-dev.cmd ab stop
+dev.cmd ab refs promote <checked-retail-session-dir> menu
+dev.cmd ab verify menu --both-threads --build
 ```
 
-Both default to Thrawn's Revenge. Use `--mod vanilla` for base FoC, a corpus alias (`tr`, `fotr`, `remake`, `aol`),
+Live launches default to Thrawn's Revenge. Use `--mod vanilla` for base FoC, a corpus alias (`tr`, `fotr`, `remake`, `aol`),
 a Workshop ID or a folder. Repeat in load order, submod first, for example `--mod MODPATH=Mods/Patch --mod tr`.
 Build the catalog with `dev.cmd build alamo_mod_check` for mod versions and reference promotion.
 Use `--build` for a missing or stale port and `--preset fast|package|debug` to choose the tree. Pass
@@ -78,6 +83,65 @@ Integer probe coordinates are pixels. Use decimals for normalized positions from
 Open `report.html` under `build\ab\reports\<stamp>` for the contact sheets, heatmaps and native crops.
 `report.md` summarizes the results for issues. `--fail-mae N` limits mean absolute error in RGB byte
 values. `--fail-ssim S` sets a minimum structural similarity on 8×8 luma windows. Both apply per full frame.
+
+### Hidden recipes and live GPU capture
+
+`verify` accepts a JSON path or looks for `<id>.json` in `build/ab/recipes/`, then `tools/ab_recipes/`.
+Use [menu](../tools/ab_recipes/menu.json) or the [base FoC skirmish](../tools/ab_recipes/kuat.json) as a template.
+The optional `scenario` defaults to the filename stem. Reference selection checks the installed content
+fingerprint, reuses the recorded mod order and sets the parity profile to the reference dimensions. If
+several references match, pass `--mod` and/or `--resolution 3840x2160`. Use `--timeout-sec` for long runs.
+
+```json
+{
+  "schema": "alamo.ab-script",
+  "version": 1,
+  "scenario": "menu",
+  "steps": [
+    {"action": "menu_wait"},
+    {"action": "shot", "label": "menu"}
+  ]
+}
+```
+
+Run a recipe directly without a reference using
+`build\bin\alamo_game.exe --developer --hidden --no-intro --audio off --ab-script tools/ab_recipes/menu.json --png-dir build/ab/trial`.
+Omit `--hidden` to watch. Use trusted recipes as they can send input and developer commands.
+Scripts and loopback sessions keep saves under `<png-dir>/saves` unless you supply `--saves-dir`.
+Dedicated loads require a supported campaign save. Use inline for skirmish saves. The runner reports
+an unsupported dedicated load at its step so an inline fallback cannot pass as a dedicated capture.
+Each step accepts a wall-clock `timeout_seconds` (default 120). Errors identify the step, screen and dialog.
+
+| Action | Fields |
+|---|---|
+| `menu_wait` | Wait for the menu dialog |
+| `start_skirmish` | `map` and optional `human`, `ai`, `difficulty` (0–2), `credits`, `env` (name or zero-based index) |
+| `start_campaign` | `campaign` or `set`, optional `faction` and `difficulty` (0–2) |
+| `load_save` | `path` |
+| `click_control`, `select_row` | `dialog`, `control`, plus zero-based `row` for selection |
+| `click_hud`, `hover_hud` | `component` |
+| `key`, `console` | Windows virtual key code `vk` or console `command`, respectively |
+| `set_camera` | `x`, `y`, optional `z`, `fov` and tactical `yaw`, `pitch`, `distance`. Input angles in degrees |
+| `focus_unit`, `focus_planet` | `id` or `type` |
+| `wait_screen` | `screen` from `menu`, `movie`, `session-load`, `galactic`, `battle-load`, `battle` |
+| `wait_ticks`, `wait_seconds` | Positive `ticks` or wall-clock `seconds` |
+| `shot` | Unique `label` matching retail (1–100 ASCII letters, digits, hyphens or underscores). Include at least one shot |
+
+For a live port run, use `dev.cmd ab start port --mod vanilla --audio off --ab-control-port 0`.
+This enables `--developer` and prints a free loopback port. `dev.cmd ab snap --label menu` now reads
+the next Vulkan frame directly. The listener on 127.0.0.1 accepts one line such as `snap menu.png` and
+replies with `ok menu.meta.json` or an error. Use a new filename in the configured PNG directory
+(`build/ab/live` if invoking `alamo_game --developer --ab-control-port 0` directly without `--png-dir`).
+Sessions without a listener use desktop capture. `--native`, preview and ROI options also select desktop capture.
+
+Check the render channel in `%LOCALAPPDATA%\alamo\logs\engine-*.log` for the map's environment count,
+selection, lighting and weather. Pin one with
+`--env <name-or-index>` on `start port` or `verify`. A skirmish step's `env` takes precedence for that session.
+In a developer battle, console `env` lists choices and
+`env <name-or-index>` switches live as a cheat, which can change weather. Packaged builds reject the A/B hooks.
+Each developer-build GPU shot has a sibling `.meta.json`. Recipes write `<label>_port.png`. Compare the
+simulation tick, scene, environment, fog, camera (angles in radians), dialogs, selection, draw counts, build,
+mods and video options before treating a visual mismatch as a rendering bug.
 
 ## The agnostic-loading rule
 
@@ -432,6 +496,7 @@ C++ tools; each starts with `schema` and `version`, and the versioning rule abov
 |---|---|---|---|
 | `alamo.ab_capture` | 1 | `ab_tool capture` (one record per saved frame) | `dev.cmd ab snap` |
 | `alamo.ab_diff` | 1 | `ab_tool diff` | `dev.cmd ab compare` |
+| `alamo.ab_shot` | 1 | Development `alamo_game` GPU readback | `dev.cmd ab compare` and `verify` |
 | `alamo.mod_report` | 5 | `alamo_mod_check [--resolve] --json` | corpus runner, Command Center (`stack.rs`) |
 | `alamo.mod_list` | 1 | `alamo_mod_check --list-mods` | corpus runner (discovery) |
 | `alamo.mod_catalog` | 1 | `alamo_mod_check --list [--mod-dir DIR] [--no-hash]` | Command Center (`catalog.rs`) |

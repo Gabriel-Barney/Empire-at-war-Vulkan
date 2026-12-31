@@ -106,6 +106,9 @@ bool App::start_dedicated_campaign(const DedicatedCampaignStart& start, std::str
     dcfg.data = &data_;
     dcfg.sim_js = js_.get();
     dcfg.spec = start.spec;
+#ifdef ALAMO_DEV_TOOLS
+    if (opt_.developer) dcfg.environment = opt_.environment;
+#endif
     dcfg.save_path = start.save_path;
     dcfg.allow_different_data = start.allow_different_data;
     dcfg.saves_dir = menu_.saves.directory;
@@ -285,6 +288,10 @@ void App::start_dedicated_battle_view() {
     const auto& info = *std::static_pointer_cast<const BattleView::StartInfo>(start.info);
     std::string err;
     if (enter_battle_view(game::BattlePresentation::Start::Dedicated, info, [&] { return start.attach(live, &err); }, err)) return;
+    if (screen() == Screen::Quit) {
+        log::errorf("render", "battle view: %s", err.c_str());
+        return;
+    }
     if (live.campaign_poll()) {
         log::errorf("sim_thread", "campaign battle view start failed: %s", err.c_str());
         if (ui_.load.is_open()) ui_.load.close();  // its progress would never fill

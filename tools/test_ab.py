@@ -8,6 +8,33 @@ import ab
 
 
 class Commands(unittest.TestCase):
+    def test_opt_in_gpu_snap_does_not_require_foreground_or_desktop_pixels(self):
+        import json
+        from unittest.mock import Mock, patch
+
+        args = ab.parse(["ab", "start", "port", "--ab-control-port", "0", "--env", "Night"])
+        flags = ab.launch_args(args, Path("FoC"), [], None, Path("run/profile"))
+        self.assertIn("--developer", flags)
+        self.assertEqual(flags[flags.index("--env") + 1], "Night")
+        self.assertEqual(flags[flags.index("--ab-control-port") + 1], "0")
+        desktop = Mock()
+        desktop.identity.return_value = ("exe", "time")
+        desktop.processes.return_value = {1: "alamo_game.exe"}
+        with tempfile.TemporaryDirectory() as tmp:
+            session = dict(game="port", pid=1, exe="exe", created="time", dir=tmp, ab_control_port=1234)
+
+            def capture(port, path):
+                self.assertEqual(port, 1234)
+                path.write_bytes(b"png")
+                path.with_suffix(".meta.json").write_text('{"resolution":{"width":10,"height":20}}')
+
+            with patch("ab_control.request", capture):
+                ab.snap(ab.parse(["ab", "snap", "--label", "My scene"]), desktop, session)
+            row = json.loads((Path(tmp) / "snaps.jsonl").read_text())
+            self.assertEqual((row["label"], row["backend"], row["rect"]), ("My scene", "vulkan", [0, 0, 10, 20]))
+            desktop.capture.assert_not_called()
+            desktop.foreground.assert_not_called()
+
     def test_legacy_extras_cannot_override_the_manifest_or_evade_game_detection(self):
         from contextlib import redirect_stderr
         import io

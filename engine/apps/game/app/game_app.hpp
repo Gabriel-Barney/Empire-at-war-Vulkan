@@ -96,10 +96,12 @@
 #include "console.hpp"
 #ifdef ALAMO_DEV_TOOLS
 #include "visual_timeline.hpp"
+#include "ab_control.hpp"
 #endif
 #include "frame_overlay.hpp"
 #include "motion_clock.hpp"
 #include "game_display.hpp"
+#include "game_usage.hpp"
 #include "alamo/ui/movie_caption.hpp"
 #include "alamo/game/game_info.hpp"
 #include "battle_overlays.hpp"
@@ -172,12 +174,13 @@ struct Options {
     // [port] --video-options FILE: the video options file to read (live play reads and writes the default one,
     // game_display.hpp default_video_profile_path; smoke / hidden runs read only this one and write none).
     std::string video_options;
-    // N1 / t09: --saves-dir DIR = where the Save / Load dialogs keep saves (default: %LOCALAPPDATA%\alamo\Saves; smoke
-    // runs: <png-dir>\saves).
+    // N1 / t09: --saves-dir DIR overrides the default %LOCALAPPDATA%\alamo\Saves
+    // (smoke, capture script and loopback runs use <png-dir>\saves).
     std::string saves_dir;
     bool developer = false;
+    std::optional<uint16_t> ab_control_port;
     std::vector<std::string> console_commands;
-    std::string replay_save, replay, visual_log;
+    std::string replay_save, replay, visual_log, environment, ab_script;
     // --frame-overlay (F11 toggles it, Ctrl+F11 moves it, Shift+F11 starts/stops a live capture); --profile [--profile-out FILE]
     // [--profile-trace FILE] [--profile-budget MS]: tick profiler + per-mode frame/GPU report and Perfetto trace (frame_overlay.hpp).
     bool frame_overlay = false, profile = false;
@@ -193,7 +196,6 @@ struct Options {
     bool size_set = false;
 };
 
-const char* usage_text();
 inline int usage() {
     std::fprintf(stderr, "%s",
                  usage_text());
@@ -272,11 +274,15 @@ private:
         bool inspect = false;
         commands::CommandRecording replay_orders;
         std::optional<VisualTimeline> timeline;
+        AbControl ab_control;
+        std::optional<std::string> ab_environment_default;
 #endif
         Console console;
     } tools_;
 #ifdef ALAMO_DEV_TOOLS
     bool open_timeline();
+    void register_environment_command();
+    AbShot ab_shot() const;
     bool seek_timeline();
     void timeline_input(ui::InputFrame& frame);
 #endif
@@ -308,6 +314,11 @@ private:
     std::vector<objects::ObjectId> sim_selection() const override;
     std::vector<objects::ObjectId> control_group(uint8_t group) const override;
     void menu_action(const ui::MenuAction& action) override;
+#ifdef ALAMO_DEV_TOOLS
+    bool ab_start_session(const game::SessionChoice& choice, const std::string& environment) override;
+    bool ab_load_save(const std::string& path) override;
+    bool ab_console(const std::string& command) override;
+#endif
     ScriptControl& control() override { return script_.control; }
     uint64_t frames() const override { return frames_; }
     double now_s() const override { return now_s_; }
@@ -494,7 +505,7 @@ private:
     game::BattleOverlays battle_overlays_;
     void move_ack(const ui::MoveAck& a);
     // legacy docs/re/P1_CAMERA_INPUT.md §3.1 options -> CameraTuning (live play only; smoke / replay runs keep `t`).
-    bool live_input() const { return opt_.smoke.empty() && !opt_.hidden && !opt_.bench.active(); }
+    bool live_input() const { return opt_.smoke.empty() && opt_.ab_script.empty() && !opt_.hidden && !opt_.bench.active(); }
     ui::CameraTuning option_tuning(ui::CameraTuning t) const;
     void apply_camera_tuning();
     // info_ui_.config (GameConstants + IDC_DELAY_TOOLTIPS) to the encyclopedia, the galactic / tactical HUDs and the shell panels.

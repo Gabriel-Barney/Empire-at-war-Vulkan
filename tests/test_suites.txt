@@ -142,6 +142,7 @@ alamo_headless_galactic_ai_scriptable_human  retail
 # alamo_game itself on real data, with a (hidden) window: the game and a GPU.
 ^alamo_game_bench_.*$                    retail+vulkan
 ^alamo_game_smoke_.*$                    retail+vulkan
+alamo_game_ab_capture                    retail+vulkan optional
 
 # --- The slow Vulkan layer checks: dev.cmd suite validation --------------------------------------------------------
 # The game's skirmish, campaign and land smokes under synchronization (sync) and GPU-assisted (gpu) validation, and for

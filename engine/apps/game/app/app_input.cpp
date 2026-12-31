@@ -488,7 +488,7 @@ void App::galactic_input() {
         set_planet_map(true);
         wheel_to_camera = false;  // #1526: opening the planet map consumes that wheel notch
     }
-    if ((!opt_.hidden || !opt_.smoke.empty()) && wheel_to_camera) gview_.camera().update(controls_.world, ui_.bindings, dt_);
+    if ((!opt_.hidden || !script_.empty()) && wheel_to_camera) gview_.camera().update(controls_.world, ui_.bindings, dt_);
     gview_.camera().step(dt_);
     session_ui_.transition.step(*this, *this);  // #1250
     const uint32_t planet_before_input = session_ui_.selected_planet;  // LOCK_PLANET_SELECTION restores it below
@@ -631,7 +631,7 @@ void App::update_battle_camera(uint32_t w, uint32_t h) {
     auto& observers = session_ui_.battle.observers;
     observers.update_follow(bview_.camera(), bview_.frame().objects, [this](auto type) { return bview_.type_radius(type); });
     bview_.camera().set_scroll_locked(session_ui_.presenter.scroll_locked() || session_ui_.presenter.controls_locked());  // the story's SCROLL_LOCK reward
-    if (!opt_.hidden || !opt_.smoke.empty()) bview_.camera().update(controls_.world, ui_.bindings, dt_);
+    if (!opt_.hidden || !script_.empty()) bview_.camera().update(controls_.world, ui_.bindings, dt_);
     if (!bview_.camera().following()) observers.clear_follow();
     bview_.camera().bound_look_at(static_cast<float>(w) / static_cast<float>(std::max(1u, h)));  // #297 (0x2d0df0)
 }

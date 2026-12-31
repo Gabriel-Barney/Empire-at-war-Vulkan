@@ -64,6 +64,8 @@ def parse(argv):
     port.add_argument("--audio", "-PortAudio", choices=("off", "null", "device"))
     port.add_argument("--sim-thread", choices=("inline", "dedicated"))
     port.add_argument("--seed", type=int)
+    port.add_argument("--env", help="development build environment name or index")
+    port.add_argument("--ab-control-port", type=int, help="enable loopback GPU snaps (0 chooses a free port)")
     port.add_argument("--with-intro", action="store_true")
     port.add_argument("--hidden", action="store_true")
     port.add_argument("--ui-scale", "-UiScale", type=int)
@@ -85,8 +87,10 @@ def parse(argv):
     snap.add_argument("--change-threshold", type=float, help="mark region changes above this mean RGB error")
     import ab_compare
     import ab_video
+    import ab_verify
     ab_compare.add_parser(actions)
     ab_video.add_parser(actions)
+    ab_verify.add_parser(actions)
     refs = actions.add_parser("refs").add_subparsers(dest="operation", required=True)
     refs.add_parser("list")
     refs.add_parser("show").add_argument("scenario_id")
@@ -97,6 +101,10 @@ def parse(argv):
     if a.action == "snap" and (a.count < 0 or a.every < 0 or not math.isfinite(a.every)):
         cli.error("provide a non-negative interval and count")
     if a.action == "start":
+        if a.ab_control_port is not None and not 0 <= a.ab_control_port <= 65535:
+            cli.error("--ab-control-port must be in 0..65535")
+        if (a.ab_control_port is not None or a.env is not None) and (a.game != "port" or a.attach or a.preset == "package"):
+            cli.error("--ab-control-port and --env require a new development port session")
         if a.timeout_sec <= 0 or a.settle_sec < 0 or a.monitor <= 0:
             cli.error("provide a positive monitor and timeout, and a non-negative settle cap")
         if a.ui_scale is not None and not 100 <= a.ui_scale <= 500:
@@ -106,7 +114,9 @@ def parse(argv):
         if a.port_exe and os.path.basename(a.port_exe).lower() != GAMES["port"]:
             cli.error("--port-exe must point to alamo_game.exe so all worktrees can detect it")
         reserved = {"steammod", "modpath", "fallbackpath", "screenwidth", "screenheight",
-                    "--game", "--video-options", "--width", "--height", "--sim-thread", "--seed"}
+                    "--game", "--video-options", "--width", "--height", "--sim-thread", "--seed", "--ab-control-port", "--env"}
+        if a.ab_control_port is not None:
+            reserved.add("--png-dir")
         for arg in a.extra_args:
             if arg.partition("=")[0].lower() in reserved:
                 cli.error(f"Use the A/B launch options for {arg}, so the session manifest matches the game")
@@ -156,7 +166,13 @@ def launch_args(a, foc, stack, monitor, profile):
         args.append("--no-intro")
     if a.hidden:
         args.append("--hidden")
-    for flag, value in (("--audio", a.audio), ("--sim-thread", a.sim_thread), ("--seed", a.seed)):
+        if a.ab_control_port is not None:
+            args.extend(["--width", str(monitor.width), "--height", str(monitor.height)])
+    if a.ab_control_port is not None or a.env is not None:
+        args.append("--developer")
+    if a.ab_control_port is not None:
+        args.extend(["--ab-control-port", str(a.ab_control_port), "--png-dir", str(profile.parent / "shots")])
+    for flag, value in (("--audio", a.audio), ("--sim-thread", a.sim_thread), ("--seed", a.seed), ("--env", a.env)):
         if value is not None:
             args.extend([flag, str(value)])
     return args + a.extra_args
@@ -293,7 +309,8 @@ def video_tool(name, *, build=True):
         return Path(os.environ["ALAMO_AB_TOOL"])
     exe = Path(dev.build_dir("fast")) / "bin" / (name + ".exe")
     sources = Path(__file__).parent / "video"
-    inputs = sources.glob("ab_*.*pp") if name == "ab_tool" else [sources / "framegrab.cpp"]
+    inputs = list(sources.glob("ab_*.*pp")) if name == "ab_tool" else [sources / "framegrab.cpp"]
+    inputs.append(sources / "com.hpp")
     stale = not exe.is_file() or any(path.stat().st_mtime_ns > exe.stat().st_mtime_ns for path in inputs)
     if build and stale and dev.main(["build", name]):
         raise ValueError(f"Could not build {name}")
@@ -303,6 +320,10 @@ def video_tool(name, *, build=True):
 def run(a):
     if a.action == "selftest":
         return selftest()
+    if a.action == "verify":
+        from pathlib import Path
+        from ab_verify import verify
+        return verify(a, video_tool("ab_tool"), Path(RUNS), mods(a.mod) if a.mod else None)
     if a.action == "compare":
         from pathlib import Path
         from ab_compare import compare
@@ -449,6 +470,10 @@ def start(a, desktop, current, hold_session):
         if not a.hidden:
             session["hwnd"] = settle(desktop, session, monitor, a.timeout_sec, a.settle_sec, log, marker)
             hold_session(session["pid"])
+        if a.ab_control_port is not None:
+            from ab_control import listening_port
+            session["ab_control_port"] = listening_port(log, a.timeout_sec, lambda: live(desktop, session))
+            print(f"GPU snap enabled on 127.0.0.1:{session['ab_control_port']}")
     finally:
         # Keep the identity for a later stop even if placement or readiness failed.
         if live(desktop, session):
@@ -502,7 +527,6 @@ def native_snap(a, tool, window, run, folder):
 
 def snap(a, desktop, session):
     import re
-    import time
     from datetime import datetime
     from pathlib import Path
     from ab_guards import Burst, check_capture
@@ -514,13 +538,13 @@ def snap(a, desktop, session):
     folder = Path(a.dir).resolve() if a.dir else run / "shots"
     folder.mkdir(parents=True, exist_ok=True)
     native = a.native or a.preview_width is not None or a.watch_roi is not None or a.change_threshold is not None
+    if not native and session.get("ab_control_port"):
+        import ab_control
+        return ab_control.snap(a, desktop, session, folder, lambda: live(desktop, session))
     tool = video_tool("ab_tool", build=native) if native or a.count > 1 or a.every else None
     label = re.sub(r"[^\w-]+", "-", a.label)
     burst = Burst(a.dedup)
-    count = a.count or (None if a.every else 1)
-    taken = 0
-    while count is None or taken < count:
-        started = time.monotonic()
+    for taken in burst.samples(a.count, a.every):
         window = main_window(desktop, session["pid"])
         if not window or not live(desktop, session):
             raise ValueError("No visible game window for this session")
@@ -535,9 +559,6 @@ def snap(a, desktop, session):
             path.write_bytes(desktop.png(window.rect, pixels))
             record_snap(run, path, now.isoformat(), a.label, window.rect)
             print(path, flush=True)
-        taken += 1
-        if a.every and taken != count:
-            time.sleep(max(0, started + a.every - time.monotonic()))
 
 
 def control(a, desktop):

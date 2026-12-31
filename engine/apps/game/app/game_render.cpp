@@ -599,6 +599,16 @@ bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const Start
         scene_.reset();
         return false;
     }
+    if (const terrain::Environment* env = scene_->environment()) {
+        const auto& sun = env->light_color[0];
+        log::infof("render", "battle map=%s environments=%zu index=%u name=\"%s\" sun=(%g,%g,%g) intensity=%g yaw_rad=%g "
+                             "ambient=(%g,%g,%g) weather=%s",
+                   map.c_str(), scene_->map().environments.environments.size(), scene_->environment_index(), env->name.c_str(),
+                   sun[0], sun[1], sun[2], env->intensity[0], env->yaw[0], env->ambient[0], env->ambient[1], env->ambient[2],
+                   env->weather_effect.empty() ? "none" : env->weather_effect.c_str());
+    } else {
+        log::infof("render", "battle map=%s environments=0 weather=none", map.c_str());
+    }
     if (start_info_.space) mutable_table->omit_skydomes(scene_->lighting().skydome);
     table_ = std::move(mutable_table);
     builder_ = std::make_unique<render::SimInstanceBuilder>(*table_, gpu.resolver.get());

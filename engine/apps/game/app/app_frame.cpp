@@ -250,6 +250,61 @@ bool App::in_gameplay() const {
            !session_ui_.transition.intro() && !menu_.paused && !session_ui_.transition.end_open() && !session_ui_.story_summary_open && !ui_.gui.has_focus();
 }
 
+#ifdef ALAMO_DEV_TOOLS
+AbShot App::ab_shot() const {
+    AbShot shot;
+    shot.screen = screen_name(screen());
+    const auto* replay = threaded_bench_ptr(driver_.bench.threaded_replay);
+    const bool dedicated = dedicated_live() || replay || (!has_game() && dedicated_play());
+    shot.sim_thread = dedicated ? "dedicated" : "inline";
+    shot.paused = sim_paused() || menu_.paused;
+    if (const auto* spec = active_spec()) {
+        shot.seed = spec->seed;
+        shot.map = spec->skirmish_map;
+        shot.campaign = spec->campaign;
+        shot.sim_tick = game_frame();
+    } else if (replay) {
+        shot.seed = replay->seed();
+        shot.sim_tick = replay->current_frame();
+    } else if (opt_.seed_given) {
+        shot.seed = opt_.seed;
+    }
+    if (bview_.active()) {
+        shot.map = bview_.map();
+        // A dedicated owner may already be publishing the next frame. Use the one we drew.
+        if (const auto& pub = bview_.drawn_publication(); pub && pub->snapshot) {
+            shot.sim_tick = pub->snapshot->tick;
+            shot.battle_frame = pub->snapshot->mode_frame;
+        }
+        if (const auto* scene = bview_.scene()) {
+            shot.environment = scene->environment();
+            shot.environment_index = scene->environment_index();
+        }
+        shot.fog_of_war = bview_.stats().fog_drawn;
+    } else if (const auto snap = gview_.latest_snapshot()) {
+        shot.sim_tick = snap->tick;
+    }
+    shot.width = width();
+    shot.height = height();
+    shot.active_dialogs = ui_.gui.open_names();
+    shot.selection_count = selection().size();
+    shot.draws = draw_stats_.draws;
+    shot.instances = draw_stats_.instances;
+    shot.mods = data_.mods;
+    shot.ui_scale = display_.ui_scale;
+    shot.detail_options = display_.detail_options;
+    shot.video = display_.profile;
+    shot.video.mode = {width(), height(), display_.refresh_hz};
+    shot.video.window_mode = display_.window_mode;
+    shot.video.ui_scale = display_.ui_scale;
+    shot.video.widescreen = display_.widescreen;
+    shot.video.vsync = opt_.mode != rhi::PresentMode::Immediate;
+    shot.video.vsync_mode = display_.vsync_mode;
+    shot.video.frame_cap = static_cast<int32_t>(display_.frame_cap);
+    return shot;
+}
+#endif
+
 bool App::render_frame() {
     const profile::WorkloadScope render_workload(profile::Workload::Render);
     driver_.bench.drawn = false;  // BM2a: set once this frame is submitted
@@ -368,6 +423,9 @@ bool App::render_frame() {
     if (galactic) {
         ui::CameraParams cp = gview_.camera_params(w, h);
         bench_camera(cp, 1, w, h);  // a scenario's scripted camera
+#ifdef ALAMO_DEV_TOOLS
+        debug_camera = cp;
+#endif
         const auto prep0 = Clock::now();
         update_map_pause();
         gview_.set_zoom_planet(session_ui_.zoom_planet);  // #1245
@@ -404,7 +462,7 @@ bool App::render_frame() {
         camera_ready = cinematic_camera(cp) || driver_.demo.shot_start >= 0.0;
         bench_camera(cp, 2, w, h);  // a scenario's scripted camera replaces the drawn view in a benchmark run
 #ifdef ALAMO_DEV_TOOLS
-        if (bview_.debug) debug_camera = cp;
+        debug_camera = cp;
 #endif
         const float env_scale = display_.detail_options ? environment_fade_scale(display_.profile.advanced.environment) : 1.0f;  // Environment detail [M]
         gpu_.renderer.set_object_fade(cp.fade_begin * env_scale, cp.fade_end * env_scale);
@@ -752,7 +810,14 @@ bool App::render_frame() {
     if (!gpu_.renderer.draw_output(*f, cmd, shown, slot.color.view, presented, sc_.view(image), gamma))
         rhi::cmd_stretch_rect(fn, cmd, shown, presented, VK_FILTER_LINEAR);  // a failure (logged)
     present_gpu_scope.close();
-    const bool readback = !script_.control.shot_path.empty();  // a PNG of the frame, at its own size
+    const auto& local_path = script_.control.shot_path;
+#ifdef ALAMO_DEV_TOOLS
+    const auto remote_path = local_path.empty() ? tools_.ab_control.poll() : std::string();
+    const auto& shot_path = remote_path.empty() ? local_path : remote_path;
+#else
+    const auto& shot_path = local_path;
+#endif
+    const bool readback = !shot_path.empty();  // a PNG of the frame, at its own size
     rhi::RenderTarget shot;  // the PNG's 8-bit frame; lives until the wait_idle() below
     bool shot_ok = false;
     if (readback) {
@@ -838,9 +903,21 @@ bool App::render_frame() {
         const auto* px = static_cast<const uint8_t*>(targets_.readback.mapped());
         std::vector<uint8_t> rgba(px, px + static_cast<size_t>(w) * h * 4);
         for (size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 255;
-        const bool wrote = shot_ok && render::write_png_rgba(script_.control.shot_path, w, h, rgba);
-        std::printf("%s %s (%s: %u draws, %u instances)\n", wrote ? "wrote" : "FAILED", script_.control.shot_path.c_str(), screen_name(screen()), draw_stats_.draws,
+#ifdef ALAMO_DEV_TOOLS
+        auto state = ab_shot();
+        if (world_view) state.camera = debug_camera;
+        const bool wrote = shot_ok && state.write(shot_path, rgba, !remote_path.empty());
+#else
+        const bool wrote = shot_ok && render::write_png_rgba(shot_path, w, h, rgba);
+#endif
+        std::printf("%s %s (%s: %u draws, %u instances)\n", wrote ? "wrote" : "FAILED", shot_path.c_str(), screen_name(screen()), draw_stats_.draws,
                     draw_stats_.instances);
+#ifdef ALAMO_DEV_TOOLS
+        if (!remote_path.empty()) {
+            tools_.ab_control.finish(wrote);
+            return ok;
+        }
+#endif
         if (!wrote) script_.control.smoke_ok = false;
         script_.control.shot_path.clear();
         script_.control.shot_done = true;

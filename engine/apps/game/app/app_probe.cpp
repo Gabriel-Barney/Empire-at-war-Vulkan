@@ -94,6 +94,39 @@ std::vector<objects::ObjectId> App::control_group(uint8_t group) const {
 
 void App::menu_action(const ui::MenuAction& action) { handle_menu_actions({action}); }
 
+#ifdef ALAMO_DEV_TOOLS
+bool App::ab_start_session(const game::SessionChoice& choice, const std::string& environment) {
+    if (!environment.empty() && !opt_.developer) {
+        log::errorf("script", "env requires --developer");
+        return false;
+    }
+    // Battle entry can be asynchronous. Keep the override for this session, then fall back to the CLI selection.
+    if (!tools_.ab_environment_default) tools_.ab_environment_default = opt_.environment;
+    opt_.environment = environment.empty() ? *tools_.ab_environment_default : environment;
+    return start_session(make_session_spec(choice, session_options()));
+}
+
+bool App::ab_load_save(const std::string& path) {
+    if (tools_.ab_environment_default) opt_.environment = *tools_.ab_environment_default;
+    if (!load_save_file(path)) return false;
+    if (opt_.sim_thread == "dedicated" && !dedicated_live()) {
+        log::errorf("script", "load_save fell back to inline. Dedicated loads require a supported campaign save and render pool");
+        return false;
+    }
+    return true;
+}
+
+bool App::ab_console(const std::string& command) {
+    if (!opt_.developer) {
+        log::errorf("script", "console requires --developer");
+        return false;
+    }
+    const bool ok = tools_.console.execute(command);
+    log::infof("console", "%s", tools_.console.response().c_str());
+    return ok;
+}
+#endif
+
 bool App::scroll_list_to(const std::string& dialog, const std::string& control, int32_t row) {
     ui::GuiDialog* d = ui_.gui.find(dialog);
     if (!d) return false;

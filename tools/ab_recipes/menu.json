@@ -1,0 +1,9 @@
+{
+  "schema": "alamo.ab-script",
+  "version": 1,
+  "scenario": "menu",
+  "steps": [
+    {"action": "menu_wait"},
+    {"action": "shot", "label": "menu"}
+  ]
+}

@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "alamo/game/game_session.hpp"
@@ -57,6 +58,9 @@ struct BattleStartInfo {
     uint32_t terrain_env_count = 0;
     uint32_t terrain_type = 0;
     uint32_t env_wanted = 0;
+#ifdef ALAMO_DEV_TOOLS
+    std::string environment_error;
+#endif
     std::string map;
     std::string skirmish_map;
     std::string local_faction;
@@ -82,5 +86,8 @@ struct BattleStartInfo {
 };
 
 bool capture_battle_start(const GameSession& session, BattleStartInfo& out, std::string* err = nullptr);
+#ifdef ALAMO_DEV_TOOLS
+void override_battle_environment(GameSession& session, BattleStartInfo& info, std::string_view selector);
+#endif
 
 }  // namespace alamo::game

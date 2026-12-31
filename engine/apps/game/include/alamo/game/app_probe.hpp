@@ -161,6 +161,11 @@ public:
     virtual bool market_open() const = 0;          // the black market panel
     // Front-end and info-screen actions, as their buttons do them.
     virtual void menu_action(const alamo::ui::MenuAction& action) = 0;
+#ifdef ALAMO_DEV_TOOLS
+    virtual bool ab_start_session(const alamo::game::SessionChoice& choice, const std::string& environment) = 0;
+    virtual bool ab_load_save(const std::string& path) = 0;
+    virtual bool ab_console(const std::string& command) = 0;
+#endif
     virtual bool show_battle_end(const alamo::ui::BattleEndInfo& info) = 0;  // false: the dialog is missing
     virtual void open_holocron(alamo::ui::InfoPage page) = 0;
     virtual void open_story_summary() = 0;

@@ -1,0 +1,120 @@
+#include <winsock2.h>
+#include <chrono>
+#include <thread>
+
+#include "../app/ab_control.hpp"
+#include "alamo/core/json.hpp"
+#include "alamo/game/host_text.hpp"
+#include "alamo/test/runner.hpp"
+#include "alamo/test/support.hpp"
+
+using namespace alamo;
+using namespace alamo_game_app;
+using test::g_fail;
+
+namespace {
+namespace fs = std::filesystem;
+
+std::string request(AbControl& server, const std::string& command, const fs::path& dir) {
+    const SOCKET client = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons(server.port());
+    CHECK(::connect(client, reinterpret_cast<const sockaddr*>(&addr), sizeof addr) == 0);
+    CHECK(::send(client, command.data(), 2, 0) == 2);
+    CHECK(server.poll().empty());
+    const int remaining = static_cast<int>(command.size()) - 2;
+    CHECK(::send(client, command.data() + 2, remaining, 0) == remaining);
+    u_long mode = 1;
+    CHECK(::ioctlsocket(client, static_cast<long>(FIONBIO), &mode) == 0);
+    std::string reply;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (auto path = server.poll(); !path.empty()) {
+            AbShot frame;
+            frame.width = frame.height = 1;
+            const uint8_t pixel[] = {64, 128, 192, 255};
+            const bool within_dir = game::host_path(path).parent_path() == dir;
+            CHECK(within_dir);
+            server.finish(within_dir && frame.write(path, pixel, true));
+        }
+        char buffer[256];
+        const int n = ::recv(client, buffer, sizeof buffer, 0);
+        if (n > 0) reply.append(buffer, static_cast<size_t>(n));
+        if (!n || reply.ends_with('\n')) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ::closesocket(client);
+    return reply;
+}
+
+void loopback() {
+    AbControl server;
+    CHECK(server.poll().empty());
+    const auto dir = fs::absolute(game::host_path(test::artifact_dir()) / "capture").lexically_normal();
+    CHECK(server.open(0, game::host_utf8(dir)));
+    CHECK(server.port() != 0);
+    if (!server.port()) return;
+    for (const char* bad : {"../shot.png", "sub/shot.png", "test.exe", "CON.png", "nul.png", "foo:bar.png"})
+        CHECK(request(server, std::string("snap ") + bad + "\n", dir).starts_with("error "));
+    CHECK(request(server, "exec shot.png\n", dir).starts_with("error "));
+    const fs::path png = dir / "shot.png", meta = dir / "shot.meta.json";
+    fs::remove(png);
+    fs::remove(meta);
+    CHECK(request(server, "snap shot.png\r\n", dir) == "ok shot.meta.json\n");
+    CHECK(fs::exists(png) && fs::file_size(png) > 8);
+    CHECK(fs::exists(meta) && fs::file_size(meta) > 0);
+    std::ofstream(png) << "keep";
+    CHECK(request(server, "snap shot.png\n", dir).starts_with("error "));
+    CHECK(fs::file_size(png) == 4);
+    fs::remove(png);
+    std::ofstream(meta) << "keep";
+    CHECK(request(server, "snap shot.png\n", dir).starts_with("error "));
+    CHECK(!fs::exists(png) && fs::file_size(meta) == 4);
+    fs::remove(meta);
+    CHECK(request(server, "snap " + game::host_utf8(png) + "\n", dir) == "ok shot.meta.json\n");
+}
+}  // namespace
+
+ALAMO_TEST_MAIN("alamo_game_ab_control_tests") {
+    loopback();
+    terrain::Environment env;
+    env.name = "Night \"blue\"";
+    env.ambient[1] = 0.25f;
+    env.weather_effect = "Storm";
+    AbShot shot;
+    shot.sim_tick = 231;
+    shot.battle_frame = 17;
+    shot.screen = "Battle";
+    shot.sim_thread = "dedicated";
+    shot.seed = 31;
+    shot.environment = &env;
+    shot.environment_index = 3;
+    shot.camera.emplace().eye.z = 210;
+    shot.active_dialogs = {"HUD"};
+    shot.width = 1280;
+    shot.video.gamma = 68;
+    shot.instances = 73;
+    json::Json doc;
+    CHECK(json::Json::parse(shot.json(), doc));
+    CHECK(doc.at("schema") && doc.at("schema")->as_string() == "alamo.ab_shot");
+    CHECK(doc.at("version") && doc.at("version")->as_number() == 1);
+    for (const char* key : {"sim_tick", "battle_frame", "screen", "sim_thread", "paused", "seed", "map", "campaign",
+                            "environment.name", "environment.index", "environment.sun_rgb", "environment.sun_yaw",
+                            "environment.ambient_rgb", "weather", "fog_of_war", "camera.position", "camera.target",
+                            "camera.yaw", "camera.pitch", "camera.distance", "camera.fov", "resolution.width",
+                            "resolution.height", "ui_scale", "active_dialogs", "selection_count", "draw_stats.draws",
+                            "draw_stats.instances", "git_sha", "mods", "video_options.gamma"}) {
+        CHECK(doc.at(key));
+        if (!doc.at(key)) return 1;
+    }
+    CHECK(doc.at("sim_tick")->as_number() == 231 && doc.at("battle_frame")->as_number() == 17);
+    CHECK(doc.at("environment.name")->as_string() == "Night \"blue\"" && doc.at("environment.index")->as_number() == 3);
+    CHECK(doc.at("environment.ambient_rgb")->items().at(1).as_number() == 0.25);
+    CHECK(doc.at("weather")->as_string() == "Storm");
+    CHECK(doc.at("camera.position")->items().at(2).as_number() == 210);
+    CHECK(doc.at("draw_stats.instances")->as_number() == 73);
+    CHECK(doc.at("video_options.gamma")->as_string() == "68");
+    return g_fail ? 1 : 0;
+}

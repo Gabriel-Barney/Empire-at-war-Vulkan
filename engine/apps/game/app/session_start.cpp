@@ -1,12 +1,27 @@
 #include "session_start.hpp"
+#include "battle_environment.hpp"
 
 #include "alamo/galactic/campaign.hpp"
+#include "alamo/game/battle_orders.hpp"
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/sim/story_session.hpp"
 
 namespace alamo::game {
+
+#ifdef ALAMO_DEV_TOOLS
+// On the owner, after the normal map-load RNG draw and before the first capture. Land weather
+// follows the same switch as Set_New_Environment. Return lookup errors with the held start info
+// so a bad selector cannot trigger a dedicated-to-inline fallback.
+void override_battle_environment(GameSession& session, BattleStartInfo& info, std::string_view selector) {
+    if (selector.empty()) return;
+    auto& battle = *session.battles()->battle();
+    const sim::LiveBattleReadView view(battle);
+    const auto index = find_environment(view.map().environments.environments, selector, info.environment_error);
+    if (index && set_battle_environment(battle, *index)) info.env_wanted = view.environment_index();
+}
+#endif
 
 bool capture_battle_start(const GameSession& session, BattleStartInfo& out, std::string* err) {
     const sim::TacticalBattle* b = session.battle();

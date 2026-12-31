@@ -129,6 +129,18 @@ class Burst:
         self.dedup = dedup
         self.previous = None
 
+    @staticmethod
+    def samples(count, every):
+        """With an interval but no count, continue until interrupted."""
+        limit = count or (None if every else 1)
+        taken = 0
+        while limit is None or taken < limit:
+            started = time.monotonic()
+            yield taken
+            taken += 1
+            if every and taken != limit:
+                time.sleep(max(0, started + every - time.monotonic()))
+
     def changed(self, pixels: bytes) -> bool:
         if not self.dedup:
             return True
