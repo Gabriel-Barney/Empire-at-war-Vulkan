@@ -773,7 +773,7 @@ std::vector<at::OpportunityTargetEvent> BattleAi::opportunity_targets() {
 
 std::vector<at::AttackStateSignal> BattleAi::attack_state_signals() {
     std::vector<at::AttackStateSignal> out;
-    for (const tc::AttackStateEvent& e : b_->combat_system()->attack_state_events()) out.push_back({e.unit, e.target});
+    for (const tc::AttackStateEvent& e : b_->combat_system()->attack_state_events()) out.push_back({e.unit, e.target, e.hardpoint});
     return out;
 }
 

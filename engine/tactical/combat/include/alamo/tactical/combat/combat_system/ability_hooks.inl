@@ -60,7 +60,7 @@
     // True for a live LOBBING_SUPERWEAPON unit with an own weapon (the units order_fire_at_position accepts).
     bool fires_at_position(ObjectId id) const;
     std::span<const LobEvent> lob_events() const { return lob_events_; }  // this tick's (cleared at tick start)
-    // this tick's signal 0x1E raises (AttackStateEvent), in service order (cleared at tick start).
+    // This tick's unit and hardpoint range signals, in service order.
     std::span<const AttackStateEvent> attack_state_events() const { return attack_events_; }
     // ---- L1 systems ----
     // A host-launched projectile (ProjectileLaunch). Max travel = the 3-D distance to the aim point (+ the target's

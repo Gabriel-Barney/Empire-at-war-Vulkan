@@ -38,7 +38,7 @@ void CombatSystem::tick(uint32_t frame, const TreeSet& trees, SimRng& rng, const
     cough_events_.clear();  // #688
     shot_events_.clear();  // OI fog
     lob_events_.clear();   // S8 t30
-    attack_events_.clear();  // s78f t08 (signal 0x1E)
+    attack_events_.clear();
     survivor_events_.clear();  // OI abilities
     const auto n = static_cast<uint32_t>(units_.size());
     profile::Steps steps;  // the phases' times (cmb.*), timing only
@@ -265,7 +265,7 @@ void CombatSystem::tick(uint32_t frame, const TreeSet& trees, SimRng& rng, const
                 x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
                 SimRng shot_rng(static_cast<uint32_t>(x ^ (x >> 31)));
                 if (!pf_item.opp) {
-                    if (!fire_hardpoint(u, h, frame, shot_rng)) {
+                    if (!fire_primary_hardpoint(u, h, frame, shot_rng)) {
                         const HardpointDesc& hd = data_->hardpoints[h.desc];
                         const bool hp_idle = !live(unit(h.target));
                         if (cfg_.opportunity_fire && opportunity_allowed(u, hd, hp_idle))

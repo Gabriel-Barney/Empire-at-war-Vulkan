@@ -195,13 +195,12 @@ public:
     virtual void request_deploy(ObjectId /*id*/, uint32_t /*frame*/) {}
 };
 
-// signal 0x1E (slot 31 entering targeting state 4 the first time) - its only listener is the AI task force
-// (TaskForceClass::Add_Force 0x5f9a90 -> 0x5fe5d0 case 0x1E: task-force Lua event 12 Target_In_Range(unit, target),
-// raised synchronously). `unit` = the object the signal is raised on (a team member's: its container), `target` = the
-// formation attack target when it has one, else the current target.
+// Task force range signals (0x5fe5d0): entering targeting state 4 (0x1E) or a hardpoint's first successful
+// primary shot (0x20). A team member reports on its container. The formation attack target takes precedence.
 struct AttackStateEvent {
     ObjectId unit = kNoObject;
     ObjectId target = kNoObject;
+    bool hardpoint = false;
 };
 
 // Unit flags (subset of the original's +0x3a0..+0x3b4 bytes).

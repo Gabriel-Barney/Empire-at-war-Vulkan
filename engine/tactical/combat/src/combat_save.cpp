@@ -49,7 +49,7 @@ using save_io::put_vec3;
 
 namespace {
 
-constexpr uint32_t kCombatSaveVersion = 22;  // 2: refix t02 INFECTION state, refix t03 death clone key; 3: refixf t01 rockets;
+constexpr uint32_t kCombatSaveVersion = 23;  // 2: refix t02 INFECTION state, refix t03 death clone key; 3: refixf t01 rockets;
                                              // 4: refixf t06 attack goal / weapon aim / order lock; 5: refixf t06 scan
                                              // target hardpoint (auto_hp); 6: a1g t03 damage event hull_lost; 7: S8 t04
                                              // grenade flight / sticky state; 8: S8 t06 stuck_offset in the parent's frame
@@ -70,7 +70,7 @@ constexpr uint32_t kCombatSaveVersion = 22;  // 2: refix t02 INFECTION state, re
                                              // key adds the ability CRC; 20: cmb3 t04 shot event hardpoint +
                                              // projectile serial; 21: #367 hit event travel (the
                                              // flinch direction); 22: #1841 the relation table holds
-                                             // neutral (2) apart from friendly (0). Only the current version is read (cu6).
+                                             // neutral (2) apart from friendly (0); 23: #2555 hardpoint primary fire flag.
 constexpr uint32_t kWeatherSaveVersion = 1;
 constexpr uint32_t kNoIndex = 0xFFFFFFFFu;
 
@@ -174,7 +174,7 @@ void CombatSystem::write(ByteWriter& w) const {
 
     w.u32(static_cast<uint32_t>(hps_.size()));
     for (const Hardpoint& h : hps_) {
-        w.u32(h.desc).f32(h.health).i32(h.cooldown).i32(h.pulses).u8(h.destroyed).u8(h.disabled);
+        w.u32(h.desc).f32(h.health).i32(h.cooldown).i32(h.pulses).u8(h.destroyed).u8(h.disabled).u8(h.primary_in_range);
         w.i32(h.target).i32(h.target_hp).i32(h.opp_target).i32(h.opp_hp).u32(h.opp_next_scan);
         w.f32(h.turret_pitch).f32(h.turret_yaw).f32(h.aim_pitch).f32(h.aim_yaw);  // r1b t10 (version 18)
     }
@@ -425,6 +425,7 @@ bool CombatSystem::read(ByteReader& r) {
         h.pulses = r.i32();
         h.destroyed = r.u8();
         h.disabled = r.u8();
+        h.primary_in_range = r.u8() != 0;
         h.target = r.i32();
         h.target_hp = r.i32();
         h.opp_target = r.i32();

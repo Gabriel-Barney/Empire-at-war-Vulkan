@@ -756,7 +756,10 @@ void CombatSystem::set_tstate(Unit& u, uint8_t s, ObjectId target) {
     const bool enter = s == 4 && !(u.tstate == 4 && u.ttarget == target);
     u.tstate = s;
     u.ttarget = target;
-    if (!enter) return;
+    if (enter) emit_attack_event(u, target, false);
+}
+
+void CombatSystem::emit_attack_event(const Unit& u, ObjectId target, bool hardpoint) {
     ObjectId on = u.id;
     if (u.team != 0) {
         for (const Unit& m : units_)  // ascending id
@@ -764,7 +767,8 @@ void CombatSystem::set_tstate(Unit& u, uint8_t s, ObjectId target) {
         if (u.team <= static_cast<uint32_t>(kNoObject)) on = static_cast<ObjectId>(u.team);
     }
     const Unit* g = unit(u.goal_target);
-    attack_events_.push_back({on, live(g) ? u.goal_target : target});
+    if (live(g)) target = u.goal_target;
+    if (target != kNoObject) attack_events_.push_back({on, target, hardpoint});
 }
 
 void CombatSystem::drop_clash_targets() {

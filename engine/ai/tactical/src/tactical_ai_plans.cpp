@@ -170,10 +170,7 @@ void TacticalAiWorld::Impl::opportunity_events(const std::vector<OpportunityTarg
     }
 }
 
-// s78f t08 (TACTICAL_COMBAT §3.1.1 "s78f t08 answers" 4 [H]): the task-force handler 0x5fe5d0 case 0x1E takes the unit's
-// formation attack target, or its TD +8 target (the host's AttackStateSignal::target), and when there is one raises plan
-// event 12 Target_In_Range (unit wrapper, target wrapper) synchronously (0x6006b0). The unit is matched as a TF unit
-// (the signal of a team member is raised on its container, which the TF holds).
+// TaskForce 0x5fe5d0 cases 0x1E and 0x20: events 12 and 16 share the unit and attack target arguments.
 void TacticalAiWorld::Impl::target_in_range_events(const std::vector<AttackStateSignal>& events) {
     for (const AttackStateSignal& e : events) {
         const ObjectHandle unit = store.find(e.unit);
@@ -191,9 +188,10 @@ void TacticalAiWorld::Impl::target_in_range_events(const std::vector<AttackState
         a.kind = b.kind = lua::AiEventArg::Object;
         a.object = unit;
         b.object = target;
-        decide(t->player, [&] { return "event Target_In_Range (tf " + t->name + ")"; });
+        const char* event = e.hardpoint ? "Hardpoint_Target_In_Range" : "Target_In_Range";
+        decide(t->player, [&] { return std::string("event ") + event + " (tf " + t->name + ")"; });
         const TfRec copy = *t;
-        tf_event(copy, "Target_In_Range", {a, b});
+        tf_event(copy, event, {a, b});
     }
 }
 

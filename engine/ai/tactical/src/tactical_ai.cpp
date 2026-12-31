@@ -361,7 +361,7 @@ void run_update(TacticalAiWorld::Impl& w, bool lane) {
             return now_events;
         };
         w.opportunity_events(take(FrameEvents::kOpportunity).opportunity);            // STRATEGIC_GAPS §5.3
-        w.target_in_range_events(take(FrameEvents::kAttackStates).attack_states);     // signal 0x1E
+        w.target_in_range_events(take(FrameEvents::kAttackStates).attack_states);     // signals 0x1E, 0x20
         w.unit_damaged_events(take(FrameEvents::kDamaged).damaged);                   // signal 0x18
         w.ability_signals(take(FrameEvents::kAbilityFinished).ability_finished);      // S7 t15 A1: signal 0x29
         w.reinforcements_unloaded(take(FrameEvents::kUnloaded).unloaded);             // signal 0x19
