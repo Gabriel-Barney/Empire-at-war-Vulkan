@@ -80,6 +80,7 @@ CampaignBattles::~CampaignBattles() {
         story_fog_session_->set_weather_objective_hook({});  // #1347
         story_fog_session_->set_victory_hooks({}, {});  // story t09
         story_fog_session_->set_tactical_reward_hook({});  // STY1 t06
+        story_fog_session_->set_raid_test({});
     }
 }
 
