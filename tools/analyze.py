@@ -167,7 +167,7 @@ def main(argv: list[str]) -> int:
     new, gone = found - baseline, collections.Counter() if only else baseline - found
     print(f"analyze: {len(files)} sources, {su_files} stack-usage files, {len(findings)} findings, "
           f"{new.total()} not in the baseline, {gone.total()} fixed")
-    for key in sorted(gone):
+    for key in sorted(gone.elements()):
         print(f"  fixed (remove from tests/analyze_baseline.txt): {' '.join(key)}")
     for key, text in findings:
         if key in new:
