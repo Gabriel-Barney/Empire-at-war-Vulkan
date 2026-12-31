@@ -193,7 +193,9 @@ void test_coverage() {
     CHECK((t.lines["cov_chunk_loop"] == std::set<uint32_t>{1, 2, 3}));
     CHECK((t.lines["cov_lines"] == std::set<uint32_t>{1, 2, 4}));
     CHECK(t.lines["cov_resume"].contains(2) && t.lines["cov_resume"].contains(3));
-    CHECK(t.issues.count(alamo::IssueKind::ScriptRunaway) == 2);  // Forever and the main chunk
+    // The coroutine and main chunk report the same budget diagnostic without a source location.
+    CHECK(t.issues.count(alamo::IssueKind::ScriptRunaway) == 1);
+    CHECK(!t.issues.empty() && t.issues.issues().front().count == 2);
     const auto& calls = t.counts[static_cast<size_t>(cov::Table::Bindings)];
     const auto now = calls.find({"GetCurrentTime", "", ""});
     CHECK(now != calls.end() && now->second == 1);

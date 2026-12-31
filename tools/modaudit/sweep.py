@@ -312,11 +312,12 @@ def sweep_family(report: dict, sweeps: Sweeps) -> dict:
             if not names:
                 continue
             file, line = where.get(t["type"].upper(), ("", 0))
-            text = "; ".join(measured_text(t, f) for f in failed) + (f' ({t["error"]})' if t.get("error") else "") \
+            diagnostics = [measured_text(t, f) for f in failed]
+            text = "; ".join(diagnostics) + (f' ({t["error"]})' if t.get("error") else "") \
                 + (f' Lua: {" | ".join(t["lua_texts"])}' if t.get("lua_texts") else "")
             findings.append({"weight": max(WEIGHT.get(k, 1) for k in names), "kind": names[0], "file": file, "line": line,
                              "name": t["type"], "sweep": doc.get("kind", ""), "failed": failed, "error": t.get("error", ""),
-                             "lua": t.get("lua_texts") or [], "text": f'{t["type"]} ({doc.get("kind")}): {text}'})
+                             "lua": t.get("lua_texts") or [], "diagnostics": diagnostics, "text": f'{t["type"]} ({doc.get("kind")}): {text}'})
     failed_types = len(findings)
     scripted, script_figures, script_summary = script_findings(sweeps.docs)
     findings += scripted
@@ -551,6 +552,9 @@ def selftest(exe: str | None, out: str | None) -> int:
         swept = load_documents([path])[0]
         assert first["build_id"] == swept["build_id"]
         assert first["mods"] == swept["mods"] == []
+        station = {a["ability"].upper() for a in load_coverage(coverage_path(path, 1))["ability_events"]
+                   if a["type"] == "SWP_Station" and a["event"] == "EffectOn"}
+        assert {"BLAST_ABILITY", "COMBAT_BONUS_ABILITY"} <= station, station
         resumed = load_coverage(coverage_path(path, 1))
         assert resumed["schema"] == "alamo.run_coverage" and {"mode": "space", "type": "SWP_Dud_Frigate"} in [
             {k: c[k] for k in ("mode", "type")} for c in resumed["objects_created"]], resumed["objects_created"]

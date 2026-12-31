@@ -10,6 +10,7 @@
 #include "alamo/sim/campaign_battles.hpp"
 #include "alamo/sim/object_scripts.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "tactical_battle_common.hpp"
 
 namespace alamo::sim {

@@ -168,4 +168,3 @@ def write_diff(previous, current, folder, subject):
         f.write("\n")
     with open(os.path.join(folder, "diff.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
-

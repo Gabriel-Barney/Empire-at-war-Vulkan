@@ -576,11 +576,11 @@ void test_pipeline_replay() {
 
     // Non-scheduled events cannot take the direct path either; no handler -> Unhandled.
     CommandPipeline fs;
-    alamo::coverage::Recording rec;
+    alamo::coverage::Recording coverage;
     CHECK(fs.execute_direct(5, 0, CommandSource::Script, EventData(EventType::Chat)) == RejectReason::NotScheduled);
     CHECK(fs.execute_direct(5, 0, CommandSource::Script, ev::stop()) == RejectReason::Unhandled);
     CHECK(fs.execute_direct(5, 0, CommandSource::AI, ev::ability({1}, 7, 2)) == RejectReason::Unhandled);
-    const auto snapshot = rec.snapshot();
+    const auto snapshot = coverage.snapshot();
     const auto& rejections = snapshot.counts[static_cast<size_t>(alamo::coverage::Table::CommandRejections)];
     CHECK(rejections.size() == 3);
     CHECK(rejections.contains({"TacticalSpecialAbility", "unhandled", "7"}));

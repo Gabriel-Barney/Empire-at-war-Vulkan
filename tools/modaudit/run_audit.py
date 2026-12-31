@@ -327,11 +327,12 @@ def split_lua(x: dict) -> list[dict]:
         out.append({"weight": sweep.SCRIPT_WEIGHT.get(stage, sweep.WEIGHT["lua"]), "kind": "lua", "file": where[1] if where else x["file"],
                     "line": int(where[2]) if where else x["line"], "name": x["name"], "sweep": x.get("sweep", ""),
                     "error": text, "text": f'{text} ({stage}): {x["name"]} ({x.get("sweep", "")}, script {script})'})
-    rest = [f for f in x.get("failed", []) if sweep.invariant(f) != "lua"]
-    if rest:
+    remaining = [(f, text) for f, text in zip(x["failed"], x["diagnostics"]) if sweep.invariant(f) != "lua"]
+    if remaining:
+        rest, details = map(list, zip(*remaining))
         names = sorted({sweep.invariant(f) for f in rest}, key=lambda k: sweep.ORDER.get(k, len(sweep.ORDER)))
-        out.append(dict(x, weight=max(sweep.WEIGHT.get(k, 1) for k in names), kind=names[0], failed=rest, lua=[],
-                        text=f'{x["name"]} ({x.get("sweep", "")}): ' + "; ".join(rest)
+        out.append(dict(x, weight=max(sweep.WEIGHT.get(k, 1) for k in names), kind=names[0], failed=rest, diagnostics=details, lua=[],
+                        text=f'{x["name"]} ({x.get("sweep", "")}): ' + "; ".join(details)
                         + (f' ({x["error"]})' if x.get("error") else "")))
     return out
 
@@ -897,6 +898,10 @@ def selftest_grouping() -> None:
                                                         "quirk_comments"], [f["family"] for f in audit["families"]]
     md = markdown(audit)
     assert md.index("| Directed sweep |") < md.index("| Run coverage |") < md.index("| Call shapes |") < md.index("| Quirk comments |")
+    mixed = {"kind": "space", "types": [{"type": "D", "failed": ["lua", "fired:D/HP_1"],
+             "lua_texts": [f"Script_One: load: {lua}"],
+             "weapons": [{"type": "D", "weapon": "HP_1", "silence_reason": "out_of_arc"}]}]}
+    assert "out_of_arc" in markdown(build_audit({}, "mixed", Context(sweeps=sweep.Sweeps([mixed]))))
     swept = family_of(audit, "sweep")
     # the Lua error of two scripts is one finding naming both types, ahead of the crash; B's other invariant stays B's
     assert [(x["kind"], x["count"], x["subjects"]) for x in swept["findings"]] == [
