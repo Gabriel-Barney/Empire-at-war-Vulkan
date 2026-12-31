@@ -619,6 +619,44 @@ function MainForce_Thread()
   Report(string.format("AMRESULT player=%d res=%s valid=%s", PlayerObject.Get_ID(), tostring(res), tostring(TestValid(Target))))
 end
 )";
+const char* kPlanDiversion = R"(
+require("SynAICommands")
+function Definitions()
+  Category = "Syn_Destroy_Unit"
+  TaskForce = { { "MainForce", "Frigate | Corvette = 1,3" } }
+end
+function MainForce_Thread()
+  MainForce.Set_As_Goal_System_Removable(false)
+  BlockOnCommand(MainForce.Produce_Force())
+  if PlayerObject.Get_ID() ~= DivertingPlayer then ScriptExit() return end
+  ship = MainForce.Get_Unit_Table()[1]
+  if Normal then
+    MainForce.Move_To(AITarget)
+    while true do Sleep(1) end
+  end
+  assert(ship.Divert(AITarget.Get_Game_Object()))
+  assert(ship.Is_On_Diversion())
+  while true do Sleep(1) end
+end
+function Default_Unit_Diversion_Finished(tf, unit, ...)
+  assert(tf == MainForce and unit == ship and arg.n == 0 and not unit.Is_On_Diversion())
+  assert(not Named and not reported)
+  reported = true
+  unit.Prevent_All_Fire(true)
+end
+function MainForce_Special_Weapon_Online(tf, unit)
+  assert((reported == true) == Land)
+  unit.Prevent_Opportunity_Fire(true)
+end
+if Named then
+  function MainForce_Unit_Diversion_Finished(tf, unit, ...)
+    assert(tf == MainForce and unit == ship and arg.n == 0 and not unit.Is_On_Diversion())
+    unit.Prevent_All_Fire(true)
+    ScriptExit()
+  end
+end
+)";
+
 // The original target is an enemy station. Only MainForce has an order, against a different unit.
 const char* kPlanTargetEvents = R"(
 require("SynAICommands")
@@ -899,6 +937,10 @@ public:
         });
         facts_.base_alive.live = [this](int32_t) { return base_alive; };  // skm1 t03
     }
+    objects::ObjectHandle team_member(objects::ObjectHandle team) {
+        return store_.create({.type = store_.type(team), .owner = store_.owner(team), .container = team});
+    }
+
     BattleFacts& facts() override { return facts_; }
     BattleFacts facts_;
     float frame_used_[2] = {0.0f, 0.0f};  // g_room_for_one: the population at the start of the AI frame
@@ -1266,11 +1308,10 @@ public:
             if (u.owner == player) n += u.type == tFrigate ? 2.0f : u.type == tCorvette ? 1.0f : 0.0f;
         return n;
     }
-    // Only opportunity, damaged, ability_finished and unloaded are emitted here.
     void frame_events(uint32_t kinds, FrameEvents& out) override {
         if (kinds & FrameEvents::kOpportunity) out.opportunity = opportunity_targets();
         if (kinds & FrameEvents::kAttackStates) out.attack_states.clear();
-        if (kinds & FrameEvents::kWeaponsOnline) out.weapons_online.clear();
+        if (kinds & FrameEvents::kWeaponsOnline) out.weapons_online = weapons_online;
         if (kinds & FrameEvents::kDamaged) out.damaged = unit_damaged_signals();
         if (kinds & FrameEvents::kAbilityFinished) out.ability_finished = ability_finished();
         if (kinds & FrameEvents::kUnloaded) out.unloaded = reinforcements_unloaded();
@@ -1455,6 +1496,7 @@ public:
     bool retreat_[2] = {false, false};
     int32_t pad_ = -1;
     std::vector<MockUnit> units_;
+    std::vector<int32_t> weapons_online;
 
 private:
     objects::ObjectStore& store_;
@@ -1627,7 +1669,7 @@ RunResult run(int32_t frames, int32_t difficulty0, int variant = 0, std::vector<
     for (auto& goal : defs.goals) {
         if (goal.name != "Syn_Destroy_Unit") continue;
         if (variant == 4 || variant == 14) goal.application = app::EnemyUnit;
-        if (variant == 15 || variant == 16 || variant == 17) goal.application = app::EnemyStructure;
+        if (variant >= 15 && variant <= 20) goal.application = app::EnemyStructure;
     }
     if (variant == 2) files.add("Data\\Scripts\\AI\\SpaceMode\\SynBuild.lua", kPlanProduce);
     if (variant == 4) files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", kPlanGroupAttack);
@@ -1654,6 +1696,12 @@ RunResult run(int32_t frames, int32_t difficulty0, int variant = 0, std::vector<
     if (variant == 13) files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", kPlanSameFrame);     // ref5 t07
     if (variant == 14) files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", kPlanTypeList);      // #1403
     if (variant == 16) files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", kPlanTargetEvents);
+    if (variant >= 18 && variant <= 20) {
+        std::string script = g_land ? "DivertingPlayer=1 Land=true\n" : "DivertingPlayer=0 Land=false\n";
+        if (variant == 18) script += "Named=true\n";
+        if (variant == 20) script += "Normal=true\n";
+        files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", script + kPlanDiversion);
+    }
     if (variant == 17) files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", std::string("Guarding = true\n") + kPlanTargetEvents);
     if (variant == 8) files.add("Data\\Scripts\\AI\\LandMode\\SynLandOnly.lua", kPlanLanding);  // replaces kPlanLandOnly
     if (variant == 9) {  // a1k t01
@@ -4189,6 +4237,70 @@ void test_attack_move_result() {
     CHECK(rep_line.find("res=nil") != std::string::npos && rep_line.find("valid=false") != std::string::npos);
 }
 
+void test_diversion_events() {
+    enum class End { Arrival, Replacement, Team, Normal };
+    for (bool land : {false, true}) {
+        g_land = land;
+        for (End end : {End::Arrival, End::Replacement, End::Team, End::Normal}) {
+            if (!land && end == End::Team) continue;
+            lua::ScriptHooks hooks;
+            objects::ObjectHandle ship, last;
+            Vec3 goal{};
+            int start = 0, now = 0, delivered = 0;
+            bool observed = false;
+            hooks.move_to = [&](objects::ObjectHandle unit, Vec3 point) {
+                ship = unit;
+                goal = point;
+                start = now;
+                return true;
+            };
+            hooks.move_goal = [&](objects::ObjectHandle unit, Vec3& current) {
+                current = goal;
+                if (now < start + 3) return true;
+                if (end == End::Replacement) {
+                    current.x += 100.0f;
+                    return true;
+                }
+                return unit == last && now < start + 7;
+            };
+            const int variant = end == End::Arrival ? 18 : end == End::Normal ? 20 : 19;
+            const RunResult r = run(land ? 445 : 60, 1, variant, nullptr, false,
+                [&](int frame, MockHost& host, TacticalAiWorld& world) {
+                    now = frame;
+                    auto& bridge = world.object_bridge();
+                    bridge.script_hooks = &hooks;
+                    const auto& store = world.view_store();
+                    for (const auto& u : host.units_) {
+                        const auto* state = bridge.find_state(u.id);
+                        if (state && state->prevent_all_fire && !delivered) delivered = frame;
+                        if (state && state->prevent_opportunity_fire) observed = true;
+                    }
+                    // This synchronous event follows the signal pass, before space drains its Lua queue.
+                    host.weapons_online.clear();
+                    if (end == End::Replacement && ship && frame == start + 3) host.weapons_online.push_back(store.id(ship));
+                    if (ship && end == End::Team && !last) {
+                        bridge.remaining_state(store.id(ship)).diverted = false;
+                        last = host.team_member(ship);
+                        for (auto member : {host.team_member(ship), last}) {
+                            auto& state = bridge.remaining_state(store.id(member));
+                            state.diverted = true;
+                            state.divert_goal = goal;
+                        }
+                    }
+                });
+            for (const auto& line : r.errors) std::printf("  %s\n", line.c_str());
+            CHECK(r.errors.empty());
+            if (end == End::Normal) CHECK(start == 0 && delivered == 0);
+            else {
+                CHECK(start > 0);
+                CHECK(delivered == start + (end == End::Team ? 8 : 4));
+                if (end == End::Replacement) CHECK(observed);
+            }
+        }
+    }
+    g_land = false;
+}
+
 void test_target_events() {
     enum class Change { Original, Capture, Current, Unrelated, Guard };
     for (const bool land : {false, true}) {
@@ -4712,6 +4824,7 @@ ALAMO_TEST_MAIN_ARGS("alamo_ai_tactical_world_tests") {
     scenario("outside_owner_lists", test_outside_owner_lists);  // skai t22
     scenario("attack_positioning", test_attack_positioning);  // mcx6 t06
     scenario("attack_move_result", test_attack_move_result);  // q6 t19
+    scenario("diversion_events", test_diversion_events);
     scenario("target_events", test_target_events);
     scenario("attack_positioning_save", test_attack_positioning_save);  // mcx6 t06
     scenario("prevent_ai_usage_save", test_prevent_ai_usage_save);      // #911

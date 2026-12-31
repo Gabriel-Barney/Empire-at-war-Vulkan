@@ -364,6 +364,7 @@ void run_update(TacticalAiWorld::Impl& w, bool lane) {
         w.target_in_range_events(take(FrameEvents::kAttackStates).attack_states);     // signals 0x1E, 0x20
         w.unit_damaged_events(take(FrameEvents::kDamaged).damaged);                   // signal 0x18
         w.ability_signals(take(FrameEvents::kAbilityFinished).ability_finished);      // S7 t15 A1: signal 0x29
+        w.diversion_signals();                                                       // signal 0x2A
         w.reinforcements_unloaded(take(FrameEvents::kUnloaded).unloaded);             // signal 0x19
         w.production_completed(take(FrameEvents::kProduced).produced);                // signal 0x22
         // 0x5fe5d0, signal 0x1f: event 15 goes only to the force still holding the weapon.
