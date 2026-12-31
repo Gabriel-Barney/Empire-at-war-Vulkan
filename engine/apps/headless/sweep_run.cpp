@@ -178,7 +178,8 @@ const char* kScripts[][2] = {
     {"GameObject/SWP_Base_Error.lua", "function Base_Definitions()\n  local t = nil\n  ServiceRate = t.rate\nend\n"},
     {"GameObject/SWP_Resume_Error.lua",
      "function Base_Definitions()\n  ServiceRate = 1\nend\nfunction main()\n  local t = nil\n  return t.first\nend\n"},
-    {"GameObject/SWP_Clean.lua", "function Base_Definitions()\n  ServiceRate = 1\nend\nfunction main()\nend\n"},
+    {"GameObject/SWP_Clean.lua", "function Base_Definitions()\n  ServiceRate = 1\nend\nfunction main()\n"
+                                 "  Object.Get_AI_Power_Vs_Unit(Object)\nend\n"},
     {"GameObject/SWP_Four_Errors.lua",
      "function Base_Definitions() ServiceRate = 0 end\nfunction Fail(msg) error(msg) end\n"
      "function main() Create_Thread('Fail', 'a') Create_Thread('Fail', 'b') "
@@ -356,9 +357,7 @@ bool load(Data& d, const Args& a, std::string& err, bool& skipped) {
             skipped = true;
             return false;
         }
-        game::OpenGameDataOptions options;
-        options.hash = !a.out.empty() || !alamo_headless::audit_out_path().empty();
-        game::OpenedGameData opened = alamo_headless::open_audit_data(root, a.game_args, options);
+        game::OpenedGameData opened = alamo_headless::open_audit_data(root, a.game_args);
         if (!opened.ok()) {
             err = opened.error;
             return false;
@@ -861,7 +860,7 @@ std::vector<std::string> story_messages(const sim::StorySession* story, uint64_t
 // --sweep story / story-synthetic: every event of every plot of the campaigns' plot sets fired once (StorySession::
 // sweep_fire), each followed by kStoryTicks frames; an event already swept in an earlier campaign (the same plot file
 // name and event name) is not fired again.
-int story_sweep(Data& d, const Args& a) {
+int story_sweep(Data& d, const Args& a, alamo_headless::AuditOut& coverage) {
     std::vector<const data::CampaignDef*> campaigns;
     if (d.synthetic) campaigns.push_back(nullptr);
     for (const data::CampaignDef& c : d.db.campaigns())
@@ -909,7 +908,7 @@ int story_sweep(Data& d, const Args& a) {
     };
     // #1865 --audit-out: what this process fired and ran, as the alamo.run_coverage document (written when it goes)
     const std::string run_name = "sweep " + a.kind + (a.map.empty() ? std::string() : " " + a.map);
-    const alamo_headless::AuditOut coverage(run_name);
+    coverage.set_run_name(run_name);
     jobs::JobSystem js(jobs::JobSystemConfig{a.workers});
     StoryAi story_ai;
     story_ai.load(d);
@@ -1004,7 +1003,7 @@ int story_sweep(Data& d, const Args& a) {
         return o + (v.empty() ? "]" : "\n  ]");
     };
     const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": " + std::string(kSweepVersion) + ",\n  \"run\": " + json_string(run_name) + ",\n  \"kind\": " +
-                            json_string(a.kind) + coverage.provenance_fields() + ",\n  \"map\": " + json_string(a.map) +
+                            json_string(a.kind) + coverage.sweep_fields() + ",\n  \"map\": " + json_string(a.map) +
                             ",\n  \"types\": [],\n  \"scripts\": [],\n  \"campaigns\": " + list(campaign_entries) +
                             ",\n  \"events\": " + list(events) + "\n}\n";
     std::ofstream out(path_from_host_string(a.out), std::ios::binary);
@@ -1021,6 +1020,7 @@ int story_sweep(Data& d, const Args& a) {
 }
 
 int run(const Args& a) {
+    alamo_headless::AuditOut coverage("sweep " + a.kind, !a.out.empty());
     auto data = std::make_unique<Data>();
     Data& d = *data;
     std::string err;
@@ -1034,7 +1034,7 @@ int run(const Args& a) {
         return 2;
     }
     if (d.story) {
-        return story_sweep(d, a);
+        return story_sweep(d, a, coverage);
     }
     const std::vector<std::pair<uint32_t, bool>> types = sweep_types(d, a, err);
     if (!err.empty()) {
@@ -1059,7 +1059,7 @@ int run(const Args& a) {
             if (entry.find("\"crash\"") != std::string::npos) progress.note("done\t" + type + "\t" + entry);
     }
     // #1865 --audit-out: what this process's groups ran, as the alamo.run_coverage document (written when it goes)
-    const alamo_headless::AuditOut coverage("sweep " + a.kind + (a.scripts ? " scripts " : " ") + d.map_name);
+    coverage.set_run_name("sweep " + a.kind + (a.scripts ? " scripts " : " ") + d.map_name);
     jobs::JobSystem js(jobs::JobSystemConfig{a.workers});
     Session session;
     bool live = false;
@@ -1102,6 +1102,8 @@ int run(const Args& a) {
             failures = r.failed;
         } else {
             sim::SweepResult r = sim::sweep_group(*session.host, *session.battles, type, company, type, company, lim);
+            if (auto* rec = alamo::coverage::recorder())
+                for (const auto& invariant : r.skipped) rec->count(alamo::coverage::Table::InvariantSkips, name, invariant);
             r.type = name;
             entry = result_json(r);
             error = r.error;
@@ -1128,7 +1130,7 @@ int run(const Args& a) {
     };
     const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": " + std::string(kSweepVersion) + ",\n  \"run\": " +
                             json_string("sweep " + a.kind + (a.scripts ? " scripts " : " ") + d.map_name) + ",\n  \"kind\": " +
-                            json_string(a.kind) + coverage.provenance_fields() + ",\n  \"map\": " + json_string(d.map_name) +
+                            json_string(a.kind) + coverage.sweep_fields() + ",\n  \"map\": " + json_string(d.map_name) +
                             ",\n  \"types\": " + list(!a.scripts) + ",\n  \"scripts\": " + list(a.scripts) +
                             ",\n  \"campaigns\": [],\n  \"events\": []\n}\n";
     std::ofstream out(path_from_host_string(a.out), std::ios::binary);

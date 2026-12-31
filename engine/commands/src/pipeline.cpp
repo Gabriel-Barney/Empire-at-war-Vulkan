@@ -72,7 +72,10 @@ SubmitResult CommandPipeline::submit(uint16_t player, CommandSource source, Comm
 }
 
 RejectReason CommandPipeline::execute_direct(uint64_t tick, uint16_t player, CommandSource source, const EventData& event) {
-    if (player >= kMaxPlayerSlots) return RejectReason::InvalidPlayer;  // not encodable (13-bit ids); nothing posted
+    if (player >= kMaxPlayerSlots) {  // not encodable (13-bit ids); nothing posted
+        record_rejection(event, RejectReason::InvalidPlayer);
+        return RejectReason::InvalidPlayer;
+    }
     Command c;
     c.header.player = player;
     c.header.source = source;
@@ -89,6 +92,7 @@ RejectReason CommandPipeline::execute_direct(uint64_t tick, uint16_t player, Com
         r.reason = RejectReason::Malformed;
     else
         r.reason = handler_ ? handler_(tick, c) : RejectReason::Unhandled;
+    if (!r.accepted()) record_rejection(event, r.reason);
     bus_.post(r);
     return r.reason;
 }
@@ -111,6 +115,7 @@ const CommandBatch& CommandPipeline::begin_tick(uint64_t tick) {
         r.header = c.header;
         r.type = c.payload.type_id();
         r.reason = handler_ ? handler_(tick, c) : RejectReason::Unhandled;
+        if (!r.accepted()) record_rejection(c.payload, r.reason);
         bus_.post(r);
     }
     return last_;

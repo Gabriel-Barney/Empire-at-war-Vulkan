@@ -406,7 +406,10 @@ def sweep(exe: str, kind: str, out: str, extra: list[str], exit_at: str | None =
     seconds). `exit_at` (tests) ends the first run while that type is fielded. Each run writes its run coverage
     (coverage_path), checkpointed after each completed group. Returns the last run's exit code (0: the document is written)."""
     progress = out + ".progress"
-    for stale in [progress] + glob.glob(glob.escape(coverage_path(out, 0)[:-len(".coverage.json")]) + "*.coverage.json"):
+    base = coverage_path(out, 0).removesuffix(".coverage.json")
+    resumes = [path for path in glob.glob(glob.escape(base) + ".resume*.coverage.json")
+               if re.fullmatch(r"\.resume[0-9]+\.coverage\.json", path[len(base):])]
+    for stale in [progress, coverage_path(out, 0), *resumes]:
         if os.path.exists(stale):
             os.remove(stale)
     cmd = [os.path.abspath(exe), "--sweep", kind, "--sweep-out", out, "--quiet"] + extra
@@ -503,7 +506,11 @@ def selftest(exe: str | None, out: str | None) -> int:
         path = os.path.join(out, "synthetic.sweep.json")
         if os.path.exists(path):
             os.remove(path)
+        other = path[:-5] + ".scripts.coverage.json"
+        with open(other, "w", encoding="utf-8") as f:
+            f.write("{}")
         rc = sweep(exe, "synthetic", path, ["--workers", "4"], exit_at="SWP_Corvette", log=lambda s: None)
+        assert os.path.exists(other), "running one sweep deleted another sweep's coverage"
         assert rc == 0 and os.path.isfile(path), rc
         got = sweep_family({}, Sweeps.from_paths([path]))
         assert [(x["name"], x["kind"]) for x in got["findings"]] == [
@@ -539,6 +546,9 @@ def selftest(exe: str | None, out: str | None) -> int:
         assert got["figures"]["scripts"]["scripted_types"] == 6, got
         ran = load_coverage(coverage_path(scripts, 0))  # #1865: the scripts the sweep ran are in its run coverage
         assert any(x["path"].endswith("SWP_Clean.lua") for x in ran["scripts"]), ran["scripts"]
+        assert any(x["effect"] == "partial" and x["name"] == "GameObjectWrapper.Get_AI_Power_Vs_Unit"
+                   for x in ran["binding_gaps"]), ran["binding_gaps"]
+        assert any(x["kind"] == "script_error" and x["count"] >= 2 for x in ran["compat_issues"]), ran["compat_issues"]
         # #1864: --sweep-types takes NAME, PREFIX*, *SUFFIX and *INFIX*; a pattern that names no type is an error
         picked = os.path.join(out, "picked.sweep.json")
         rc = sweep(exe, "synthetic", picked, ["--sweep-scripts", "--sweep-types", "*error_b,*SCORING*,SWP_Clean"], log=lambda s: None)

@@ -32,6 +32,7 @@
 #include "alamo/commands/pipeline.hpp"
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
+#include "alamo/core/run_coverage.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/galactic/campaign.hpp"
@@ -503,6 +504,7 @@ void test_players() {
 // ------------------------------------------------------------------------------------------
 
 void test_perception() {
+    alamo::coverage::Recording rec;
     Galaxy g;
     LuaVm vm(g.host());
     attach_player_world(vm, &g.world);
@@ -575,6 +577,13 @@ void test_perception() {
     CHECK(run(vm, "EvaluatePerception('X')").find("Evaluate_Perception: Invalid number of parameters. Expected 2 or 3, got 1.") !=
           std::string::npos);
     CHECK(run(vm, "EvaluatePerception('X', 3)").find("Expected player object.") != std::string::npos);
+    const auto snapshot = rec.snapshot();
+    const auto& failures = snapshot.counts[static_cast<size_t>(alamo::coverage::Table::PerceptionFailures)];
+    CHECK(failures.contains({"Missing_Token", "nil", ""}));
+    CHECK(failures.contains({"No_Such_Equation", "nil", ""}));
+    CHECK((failures.at({"X", "error", ""}) == 2));
+    const auto& rejected = snapshot.counts[static_cast<size_t>(alamo::coverage::Table::BindingRejections)];
+    CHECK(rejected.size() == 2);  // wrong count, wrong type
     CHECK(run(vm, "Evaluate_In_Galactic_Context(1, und)") == "" &&
           last_message_has(vm, "Evaluate_In_Galactic_Context: This function may only be used in tactical games spawned from campaign mode."));
 

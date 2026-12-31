@@ -806,10 +806,12 @@ private:
             commands::RejectReason why = battle()->handle_command(*mode(), player_, on, rng());
             if (why != commands::RejectReason::None) {
                 const auto foes = living(targets_);
+                commands::record_rejection(on, why);
                 const commands::EventData at =
                     commands::ev::ability(std::vector<uint32_t>(live.begin(), live.end()), type,
                                           foes.empty() ? commands::kNoObject : static_cast<uint32_t>(foes.front()));
                 why = battle()->handle_command(*mode(), player_, at, rng());
+                if (why != commands::RejectReason::None) commands::record_rejection(at, why);
             }
             if (why == commands::RejectReason::None) r.abilities[index].used = true;
             else r.abilities[index].reject_reason = commands::reject_reason_name(why);

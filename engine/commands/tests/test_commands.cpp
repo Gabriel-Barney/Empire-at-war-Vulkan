@@ -26,6 +26,7 @@
 #include "alamo/core/hash.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/log.hpp"
+#include "alamo/core/run_coverage.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -575,8 +576,14 @@ void test_pipeline_replay() {
 
     // Non-scheduled events cannot take the direct path either; no handler -> Unhandled.
     CommandPipeline fs;
+    alamo::coverage::Recording rec;
     CHECK(fs.execute_direct(5, 0, CommandSource::Script, EventData(EventType::Chat)) == RejectReason::NotScheduled);
     CHECK(fs.execute_direct(5, 0, CommandSource::Script, ev::stop()) == RejectReason::Unhandled);
+    CHECK(fs.execute_direct(5, 0, CommandSource::AI, ev::ability({1}, 7, 2)) == RejectReason::Unhandled);
+    const auto snapshot = rec.snapshot();
+    const auto& rejections = snapshot.counts[static_cast<size_t>(alamo::coverage::Table::CommandRejections)];
+    CHECK(rejections.size() == 3);
+    CHECK(rejections.contains({"TacticalSpecialAbility", "unhandled", "7"}));
 }
 
 // ---- N1: pipeline save / load, replay from a save ------------------------------------------------------

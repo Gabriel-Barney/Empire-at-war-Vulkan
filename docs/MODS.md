@@ -821,10 +821,11 @@ never an empty list that reads as "nothing found". `--report FILE` audits an exi
 | `reader_sites` | The load report's `audit.tags_set`, `docs/re/field_reader_sites.tsv`, the port's consumer sites | A tag the mod sets whose retail readers and the port's disagree |
 | `call_shapes` | The load report's `audit.call_shapes` (`mod_check_call_shapes.cpp`) | A call of an engine binding in the mod's own Lua whose argument count, `.` / `:` or use of the value the port treats differently from retail's argument contract |
 | `run_coverage` | The load report's `audit.run_inventory` (`mod_check_inventory.cpp`), the `alamo.run_coverage` documents of the corpus runs and the directed sweeps | The mod's own content no run reached: a script never loaded, a function or a run of code lines never executed, a binding the scripts call never called, a unit type never fielded, a projectile never spawned, an ability never used (switched on, a targeted one issued or applied, or its effect on), a hardpoint never fired, a story event never fired |
+| `runtime_telemetry` | Coverage documents and standalone sweeps | Live compatibility issues and rejected operations, ranked by severity and number of occurrences |
 | `sweep` | The `alamo.sweep` documents of a directed sweep (`--sweep FILE\|DIR`; `--setup`: `*.sweep.json` in the setup's newest corpus folder that has one) | A unit type that failed an invariant of the sweep; an object-script error the scripted-object sweep raised, once per distinct text with the scripts and types that raised it; a story sweep's Lua and reward errors, campaigns whose story did not start and the events it could not drive ("Directed sweep") |
 
 **Order and grouping** (#1860). `audit.json` and `audit.md` list the families in the order of the table above, read
-bottom up: the families that run the mod first, the directed sweep (`sweep`) then `run_coverage`, then the static ones,
+bottom up: the families that run the mod first, the directed sweep (`sweep`), `runtime_telemetry` and `run_coverage`, then the static ones,
 `call_shapes`, `value_census`, `reader_sites` and `quirk_comments`, by how often their findings have been the port's
 bug (on Thrawn's Revenge, 2026-12-17, the one port bug came from the sweep, and no static finding was one). Within a
 family findings are ranked by `weight`, 1 to 5, set per kind in the family's paragraph below. Within the sweep the
@@ -1014,6 +1015,19 @@ differs from the report the audit lists the run and the mismatched fields in `st
 | `projectiles` | [{`type`, `count`}]: projectiles spawned per projectile type |
 | `story_events` | [{`plot`, `event`, `event_type`, `count`}]: story events fired |
 | `story_rewards` | [{`type`, `count`}]: story rewards applied per reward type |
+| `compat_issues` | Load findings from the VFS and session loaders and live Lua errors (including runaways), in the load report's `issues` format |
+| `binding_gaps` | [{`name`, `effect`, `count`}]: calls to partial, noop-gap and unconsumed recorded bindings |
+| `binding_rejections` | [{`name`, `reason`, `count`}]: binding script errors, including wrong argument counts and types |
+| `perception_failures` | [{`name`, `reason`, `count`}]: `EvaluatePerception` by equation and result (`nil` or `error`) |
+| `command_rejections` | [{`name`, `reason`, `ability`, `count`}]: refused commands by event, rejection reason and ability ID when applicable |
+| `invariant_skips` | [{`name`, `reason`, `count`}]: sweep types and the checks their classes deliberately skip |
+
+The last six tables also appear in a standalone `--sweep-out` document. With both switches only the coverage document
+holds the tables, so an audit reading both counts each observation once. The audit ranks script failures and errors
+first, then binding gaps and rejections, perception failures and other warnings, command refusals, and finally
+informational and retail-equivalent findings. Within each weight the most frequent observations (`hits`) come first.
+A rejected command can be an expected probe of an ability. These are leads, and change no grade. Older documents
+without telemetry leave this family unmeasured.
 
 Every list is sorted by its key fields, so equal runs give equal files. The counters are observational
 (docs/SIMULATION.md "Determinism rules"): not hashed, not saved, never read by sim logic, and off without the switch

@@ -43,6 +43,8 @@ enum class RejectReason : uint16_t {
     FirstCustom = 0x100, // game-specific reasons
 };
 std::string_view reject_reason_name(RejectReason r) noexcept;
+// Observational run coverage. Call once for each rejected order, including orders that bypass the pipeline.
+void record_rejection(const EventData& event, RejectReason reason);
 
 struct CommandResult {
     uint64_t tick = 0;  // tick the command was applied (drained) in

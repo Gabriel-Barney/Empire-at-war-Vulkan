@@ -364,6 +364,7 @@ struct LuaVm::Impl {
 
     void message(std::string line);
     void error(std::string line);
+    void record_failure(std::string_view text);
     void kill_thread(int32_t id);  // marks; removal happens in reap()
     void reap();
     // Starts a thread running the function at absolute stack index fn_index of `from` with `nargs`
@@ -384,6 +385,7 @@ struct Call {
     const Ud* self;  // the receiver (methods) or the global userdata (calls)
     int first;
     int nargs;
+    const char* label = "";  // qualified binding name for the runtime diagnostics
 
     int idx(int i) const { return first + i - 1; }
     bool has(int i) const { return i >= 1 && i <= nargs; }

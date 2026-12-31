@@ -253,12 +253,51 @@ def sweep_family(report: dict, ctx: Context) -> dict:
     return sweep.sweep_family(report, ctx.sweeps)
 
 
+def runtime_family(report: dict, ctx: Context) -> dict:
+    """Aggregate live observations independently of the static inventory, including standalone sweeps."""
+    tables = {"binding_gaps": ("binding_gap", 4), "binding_rejections": ("binding_rejection", 4),
+              "perception_failures": ("perception_failure", 3), "command_rejections": ("command_rejection", 2),
+              "invariant_skips": ("invariant_skip", 1)}
+    groups = {}
+    measured = 0
+    for doc in ctx.coverage.docs + ctx.sweeps.docs:
+        if not ("compat_issues" in doc or any(key in doc for key in tables)):
+            continue
+        measured += 1
+        for table, (kind, weight) in tables.items():
+            for row in doc.get(table, []):
+                reason = row.get("effect") or row.get("reason", "")
+                if row.get("ability"):
+                    reason += " (ability " + row["ability"] + ")"
+                key = kind, row["name"], reason
+                finding = groups.setdefault(key, dict(kind=kind, name=row["name"], reason=reason, hits=0,
+                                                      weight=weight, file="", line=0))
+                finding["hits"] += row["count"]
+        for issue in doc.get("compat_issues", []):
+            key = issue["kind"], issue["subject"], issue["source"]
+            weight = 5 if issue["kind"] in ("script_error", "script_runaway") or issue["severity"] == "error" else 3
+            if issue.get("retail_equivalent") or issue["severity"] == "info":
+                weight = 1
+            finding = groups.setdefault(key, dict(kind=issue["kind"], name=issue["subject"], file=issue["source"],
+                                                  reason=issue["detail"], line=0, weight=weight, hits=0))
+            finding["weight"] = max(finding["weight"], weight)
+            finding["hits"] += issue["count"]
+    findings = sorted(groups.values(), key=lambda x: (-x["weight"], -x["hits"], x["kind"], x["name"], x["file"], x["reason"]))
+    for x in findings:
+        why = f' ({x["reason"]})' if x["reason"] and x["reason"] != x["name"] else ""
+        x["text"] = f'{x["name"]}{why}, {x["hits"]} occurrence(s)'
+    summary = f"{len(findings)} live leads in {measured} run(s)" if measured else "not measured: no runtime telemetry"
+    return dict(family="runtime_telemetry", title="Runtime telemetry", measured=bool(measured), findings=findings, summary=summary)
+
+
 # One function per family: (report, Context) -> {family, title, measured, summary, findings [{weight, file, line, kind,
 # text, ...}]}; line 0 = the finding names a file, not a line. In the order audit.json and audit.md list them: the
 # families that ran the mod first (the directed sweep found the one real bug of #1857's TR audit), then the static ones,
 # the call shapes (a call site whose result or count differs from retail's) before the value census, the reader sites
 # and the quirk comments (none of whose TR findings was a port bug).
-FAMILIES = (sweep_family, coverage_family, call_shapes_family, census_family, reader_family, quirk_family)
+FAMILIES = {"sweep": sweep_family, "runtime_telemetry": runtime_family, "run_coverage": coverage_family,
+            "call_shapes": call_shapes_family, "value_census": census_family, "reader_sites": reader_family,
+            "quirk_comments": quirk_family}
 
 # The directed sweep's tiers (#1860): Lua and load errors, then a type that crashed, threw, was not created or left the
 # map, then the other invariants.
@@ -355,14 +394,13 @@ def load_settled(path: str) -> list[dict]:
         doc = json.load(f)
     if doc.get("schema") != SETTLED_SCHEMA or doc.get("version") != 1:
         raise ValueError(f"{path}: not an {SETTLED_SCHEMA} version 1 document")
-    known = ("sweep", "run_coverage", "call_shapes", "value_census", "reader_sites", "quirk_comments")  # FAMILIES' names
     for i, e in enumerate(doc.get("entries", [])):
         where = f'{path}: entry {i + 1} ({e.get("subject", "?")})'
         missing = [k for k in ("family", "subject", "verdict", "evidence", "date") if not e.get(k)]
         if missing:
             raise ValueError(f"{where}: no {', '.join(missing)}")
-        if e["family"] not in known:
-            raise ValueError(f'{where}: family {e["family"]} is not one of {", ".join(known)}')
+        if e["family"] not in FAMILIES:
+            raise ValueError(f'{where}: family {e["family"]} is not one of {", ".join(FAMILIES)}')
         if e["verdict"] not in VERDICTS:
             raise ValueError(f'{where}: verdict {e["verdict"]} is not one of {", ".join(VERDICTS)}')
         if (e["verdict"] == "port_bug") != isinstance(e.get("issue"), int):
@@ -385,6 +423,8 @@ def finding_subject(family: str, x: dict) -> str:
         return x["binding"]
     if family == "sweep":
         return x.get("error") or x.get("name", "")
+    if family == "runtime_telemetry":
+        return x["name"] + (f' ({x["reason"]})' if x["kind"] == "command_rejection" else "")
     if family == "run_coverage":
         return x.get("name") or x["file"]
     return x.get("lead_text", x["text"]).removeprefix("(script nothing loads) ")  # the comment, as the mod wrote it
@@ -460,7 +500,7 @@ def stale_inputs(report: dict, ctx: Context) -> list[dict]:
 def build_audit(report: dict, name: str, ctx: Context | None = None, setup: str | None = None) -> dict:
     """`setup`: the corpus key audited, for the ledger's stale entries (None: none is reported stale)."""
     ctx = ctx or Context()
-    families = [group_findings(family(report, ctx)) for family in FAMILIES]
+    families = [group_findings(family(report, ctx)) for family in FAMILIES.values()]
     stale = apply_settled(families, ctx.settled(), setup)
     return {"schema": SCHEMA, "version": VERSION, "name": name, "game": report.get("game", ""), "args": report.get("args", []),
             "mods": [{"key": m.get("key", ""), "name": m.get("name", ""), "version": m.get("version", "")}
@@ -616,7 +656,7 @@ def corpus_summary(results: list[dict]) -> dict:
                 if r["key"] not in g["setups"]:
                     g["setups"].append(r["key"])
                     g["example"] = g["example"] or f'{r["name"]}: {x["text"]}'
-    order = {f: i for i, f in enumerate(("sweep", "run_coverage", "call_shapes", "value_census", "reader_sites", "quirk_comments"))}
+    order = {f: i for i, f in enumerate(FAMILIES)}
     ranked = sorted(sigs.values(), key=lambda g: (-len(g["setups"]), order[g["family"]], -g["weight"], -g["findings"], g["subject"]))
     return {"schema": CORPUS_SCHEMA, "version": 1, "setups": setups, "signatures": ranked}
 
@@ -725,6 +765,7 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
     assert "**Audit checks that failed:** quirk comments: exception: x" in markdown(failed)
     assert setup_name("1125571106") == "Thrawn_s_Revenge" and setup_name("no such setup") is None
     selftest_coverage()
+    selftest_telemetry()
     sweep.selftest(None, None)
     census = census_selftest()
     assert [(x["tag"], x["weight"]) for x in census["findings"]] == [
@@ -809,7 +850,7 @@ def selftest_grouping() -> None:
             {"file": "B.LUA", "line": 5, "kind": "no_result", "binding": "S", "args": 0, "retail": "unknown", "use": "indexed", "text": "s"}]}}}
     ctx = Context(reader_table=os.path.join(ROOT, "no such table.tsv"), consumers={}, sweeps=sweep.Sweeps([doc], "canned"))
     audit = build_audit(report, "grouped", ctx)
-    assert [f["family"] for f in audit["families"]] == ["sweep", "run_coverage", "call_shapes", "value_census", "reader_sites",
+    assert [f["family"] for f in audit["families"]] == ["sweep", "runtime_telemetry", "run_coverage", "call_shapes", "value_census", "reader_sites",
                                                         "quirk_comments"], [f["family"] for f in audit["families"]]
     md = markdown(audit)
     assert md.index("| Directed sweep |") < md.index("| Run coverage |") < md.index("| Call shapes |") < md.index("| Quirk comments |")
@@ -926,6 +967,24 @@ def selftest_quirks(report: dict, ctx: Context) -> None:
     ran = Context(reader_table=ctx.reader_table_path, consumers={}, coverage=run_coverage.Coverage(
         [{"schema": run_coverage.COVERAGE_SCHEMA, "scripts": [{"path": "b.lua", "lines": [1]}]}]))
     assert quirk_family(unused, ran)["findings"][0]["file"] == "B.LUA"  # a run loaded it
+
+
+def selftest_telemetry() -> None:
+    doc = {"compat_issues": [{"kind": "script_runaway", "subject": "Loop", "severity": "warning", "source": "A.lua",
+                              "detail": "budget exceeded", "count": 2}],
+           "binding_gaps": [{"name": "Wrapper.Fire", "count": 8, "effect": "partial"}],
+           "binding_rejections": [{"name": "Find_Player", "count": 1, "reason": "expected string"}],
+           "perception_failures": [{"name": "Missing", "reason": "nil", "count": 3}]}
+    swept = {"command_rejections": [{"name": "SetUnitAbilityMode", "reason": "not allowed", "ability": "7", "count": 1}]}
+    ctx = Context(coverage=run_coverage.Coverage([doc, doc]), sweeps=sweep.Sweeps([swept]))
+    audit = build_audit({}, "live", ctx)
+    family = family_of(audit, "runtime_telemetry")
+    assert family["measured"] and len(family["findings"]) == 5, family
+    assert family["findings"][0]["kind"] == "script_runaway", family
+    assert next(x for x in family["findings"] if x["name"] == "Wrapper.Fire")["hits"] == 16
+    md = markdown(audit)
+    assert "## Runtime telemetry" in md and "expected string" in md and "not allowed" in md, md
+    assert not family_of(build_audit({}, "legacy", Context(coverage=run_coverage.Coverage([{}]))), "runtime_telemetry")["measured"]
 
 
 def selftest_coverage() -> None:

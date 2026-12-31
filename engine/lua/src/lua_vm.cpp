@@ -311,9 +311,15 @@ void fill_coverage(const ScriptCoverage& c, coverage::Tables& t) {
             if (executed[i]) to.insert(static_cast<uint32_t>(i));
     }
     auto& calls = t.counts[static_cast<size_t>(coverage::Table::Bindings)];
+    auto& gaps = t.counts[static_cast<size_t>(coverage::Table::BindingGaps)];
     const auto table = binding_table();
-    for (size_t i = 0; i < c.rows.size() && i < table.size(); ++i)
-        if (c.rows[i] != 0) calls[{binding_label(table[i]), "", ""}] += c.rows[i];
+    for (size_t i = 0; i < c.rows.size() && i < table.size(); ++i) {
+        if (!c.rows[i]) continue;
+        const auto& row = table[i];
+        const std::string label = binding_label(row);
+        calls[{label, "", ""}] += c.rows[i];
+        if (binding_effect_gap(row)) gaps[{label, to_string(row.effect), ""}] += c.rows[i];
+    }
     for (const auto& [label, n] : c.extra) calls[{label, "", ""}] += n;
 }
 
@@ -382,7 +388,7 @@ void log_slow_call(const SlowCallTimer& t, std::string_view what) {
 
 BudgetSave arm_script_budget(lua_State* L, LuaVm::Impl& vm) {
     const int budget = vm.options.script_budget;
-    ScriptCoverage* const coverage = vm.coverage.get();
+    ScriptCoverage* const coverage = vm.coverage_recorder && vm.coverage_recorder->lines_enabled() ? vm.coverage.get() : nullptr;
     BudgetSave saved{lua_gethook(L), lua_gethookmask(L), lua_gethookcount(L), false, t_coverage};
 #ifdef ALAMO_DEV_TOOLS
     if (debug::attached()) {
@@ -434,6 +440,19 @@ void LuaVm::Impl::error(std::string line) {
     if (errors.size() >= kMaxVmErrors)
         errors.erase(errors.begin(), errors.begin() + static_cast<std::ptrdiff_t>(kMaxVmErrors / 2));
     errors.push_back(std::move(line));
+}
+
+// Preserve the original Lua diagnostic. Its optional "path:line: " prefix links the failure to the audit inventory.
+void LuaVm::Impl::record_failure(std::string_view text) {
+    if (!coverage_recorder) return;
+    const auto kind = detail::is_runaway_error(text) ? IssueKind::ScriptRunaway : IssueKind::ScriptError;
+    std::string source;
+    if (const auto end = text.find(": "); end != std::string_view::npos && end > 0) {
+        const auto colon = text.rfind(':', end - 1);
+        if (colon != std::string_view::npos && text.find_first_not_of("0123456789", colon + 1) == end)
+            source = text.substr(0, colon);
+    }
+    coverage_recorder->issue({kind, IssueSeverity::Warning, false, std::string(text), source, kNoLayer, std::string(text)});
 }
 
 void LuaVm::Impl::kill_thread(int32_t id) {
@@ -645,6 +664,7 @@ bool LuaVm::run(std::string_view chunk, std::string_view chunk_name, std::string
     lua_State* L = impl_->L;
     const std::string name = "@" + std::string(chunk_name);
     int st = detail::load_chunk(L, chunk, name.c_str());
+    if (st != 0 && impl_->coverage_recorder && lua_type(L, -1) == LUA_TSTRING) impl_->record_failure(lua_tostring(L, -1));
     if (st == 0) st = protected_call(L, 0, 0);
     if (st != 0) {
         const char* m = lua_tostring(L, -1);
@@ -784,6 +804,7 @@ size_t LuaVm::service_threads() {
         if (st != 0) {
             const char* m = lua_tostring(t.co, -1);
             if (m && detail::is_runaway_error(m)) ++vm.runaways;
+            if (m) vm.record_failure(m);
             vm.error("thread " + std::to_string(id) + " (" + t.function + "): " + (m ? m : "error"));
             log::write(log::Level::Warn, "lua", vm.errors.back());
             t.killed = true;
@@ -928,6 +949,7 @@ int LuaVm::protected_call(lua_State* L, int nargs, int nresults) {
     if (st != 0) {
         const char* m = lua_tostring(L, -1);
         if (m && detail::is_runaway_error(m)) ++impl_->runaways;
+        if (m) impl_->record_failure(m);
     }
     return st;
 }
