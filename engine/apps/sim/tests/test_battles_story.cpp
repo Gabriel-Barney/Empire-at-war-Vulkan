@@ -1390,7 +1390,7 @@ void test_story_block_host(const Data& d) {
 
 // #815: one wiring of the battle script hooks. Wired with no battle (no hook runs; only the slots are set), each VM gets
 // exactly its column of battle_script_hook_table(), and the table keeps today's sets: 56 hooks for story and AI VMs alike,
-// 13 more for the story VMs, 7 more with object scripts (including opportunity_fire_changed and order_finished,
+// 14 more for the story VMs, 7 more with object scripts (including opportunity_fire_changed and order_finished,
 // which the AI VMs also get). The fog library adds 3 rows: 2 for both, 1 story-only.
 // The table records why each story or object-script hook missing from AI VMs is absent.
 void test_battle_script_hook_table() {
@@ -1445,7 +1445,7 @@ void test_battle_script_hook_table() {
             if (!listed) std::printf("  %s: wired, not in the table\n", q.c_str());
             CHECK(listed);
         }
-        const size_t want_count = vm == BattleVm::Story ? 72 : vm == BattleVm::ObjectScripts ? 79 : 64;
+        const size_t want_count = vm == BattleVm::Story ? 73 : vm == BattleVm::ObjectScripts ? 80 : 64;
         std::printf("  %s VMs: %zu hooks\n", vm == BattleVm::Story ? "story" : vm == BattleVm::ObjectScripts ? "object-script" : "AI", wired);
         CHECK(wired == want_count);
     }
@@ -1461,6 +1461,7 @@ void test_battle_script_hook_table() {
                                              "ObjectBridge.spawn_facing", "ScriptMovementHooks.resume_hyperspace_in",
                                              "ScriptMovementHooks.cancel_hyperspace", "ScriptMovementHooks.cinematic_hyperspace_in",
                                              "ScriptMovementHooks.cinematic_arrival",
+                                             "ScriptMovementHooks.request_retreat",  // #1880
                                              "ObjectBridge.spawn_from_pool",  // #1175
                                              "ObjectBridge.reinforce", "ObjectBridge.reinforcement_done"};  // #1174
     for (const std::string_view h : no_ai_caller) {
@@ -1478,7 +1479,7 @@ void test_battle_script_hook_table() {
         if (gap != !row.ai_unwired_reason.empty()) std::printf("  %.*s: reason %s\n", static_cast<int>(row.name.size()), row.name.data(), gap ? "missing" : "on a wired row");
         CHECK(gap == !row.ai_unwired_reason.empty());
     }
-    CHECK(story_not_ai == 15);  // the thirteen above, fog globals and the direct AI perception binding
+    CHECK(story_not_ai == 16);  // the fourteen above, fog globals and the direct AI perception binding
     CHECK(battle_script_hook_wire(BattleVm::Ai, "ScriptMovementHooks.move_to") == HookWire::host);
     CHECK(battle_script_hook_wire(BattleVm::Story, "ScriptMovementHooks.move_to") == HookWire::battle);
     CHECK(battle_script_hook_wire(BattleVm::Story, "ObjectBridge.no_such_hook") == HookWire::none);

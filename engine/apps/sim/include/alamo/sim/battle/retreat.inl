@@ -2,6 +2,11 @@
     // Retreat coordinator request (§3.4 vf9): false when not a participant, not yet allowed, already retreating or
     // prevented by an interdict / Retreat_Prevention entry.
     bool request_retreat(int32_t player);
+    // Lua PlayerWrapper.Retreat (0x603de0): the coordinator's check (slot 9: space 0x5334e0, land 0x5354d0) is the answer.
+    // Unlike retreat_block it accepts a player whose own retreat already runs, and refuses a skirmish (0x28afb0 [H], land by
+    // the game types of 0x28b060 / 0x28af80 [M]) and a faction that is not Is_Playable (+0x20a8). An accepted player other
+    // than the local one retreats (0x340920, request flag 0). The local player's call is answered true and starts nothing.
+    bool script_request_retreat(int32_t player);
     // the ability check of the request (AbilitySystem::retreat_block_kind, TACTICAL_GAPS §1.5); in space
     // also while the player owns a live TACTICAL_SUPER_WEAPON battle unit (legacy docs/re/CU8F_T01_T02_T07_RE.md §3.2).
     bool retreat_prevented(int32_t player) const;

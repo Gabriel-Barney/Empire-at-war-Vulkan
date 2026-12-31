@@ -113,6 +113,7 @@ int m_type_get_bribe_cost(Call& c);
 int m_type_is_obsolete(Call& c);
 int m_get_gamespy_stats_player_id(Call& c);
 int m_give_random_sliceable_tech(Call& c);
+int m_retreat(Call& c);
 
 }  // namespace remaining_bindings
 

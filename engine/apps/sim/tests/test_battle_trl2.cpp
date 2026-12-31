@@ -11,6 +11,7 @@
 //   * trl2 t05 (BT §3.4 vf11): at a land retreat's end a structure of the retreating player (the attacker's map-placed
 //     bunker) dies, its transport and its units retreat.
 #include "battle_test_fixture.hpp"
+#include "alamo/sim/battle_script_hooks.hpp"
 #include "alamo/sim/reinforcement.hpp"
 #include "alamo/sim/retreat.hpp"
 #include "tactical_battle_test_access.hpp"
@@ -322,6 +323,78 @@ void test_retreat_heading() {
     std::printf("  tru2 t02: requested %d at %u, %zu ships, turned %d, all done %d, yaw spread %.3f, star base kept %d (%zu)\n",
                 requested, req, movers.size(), turned, done, static_cast<double>(spread), still_kept, still.size());
     CHECK(requested && movers.size() >= 2 && turned && done && same && still_kept);
+}
+
+// #1880: PlayerWrapper.Retreat's hook on a running battle: the coordinator's check (slot 9: space 0x5334e0, land 0x5354d0)
+// is the answer, then the request 0x340920, which leaves the local player alone. Players: 0 local defender, 1 attacker.
+struct RetreatHook {
+    TacticalBattle* running = nullptr;
+    lua::ObjectBridge bridge;
+    lua::ScriptHooks hooks;
+
+    explicit RetreatHook(SimHost& host) {
+        BattleScriptHookSource source;
+        source.battle = [this] { return running; };
+        source.host = &host;
+        wire_battle_script_hooks(BattleVm::Story, std::move(source), {bridge, hooks});
+    }
+    int32_t operator()(int32_t player) const { return hooks.request_retreat(player); }
+};
+
+void test_script_retreat_space() {
+    g_temp_prefix = "alamo_sim_trl2_tests_script_retreat";
+    auto d = make_data();
+    bool early = false, checked = false;
+    space_battle(
+        *d, 3000,
+        [&](TacticalBattle& b, TacticalMode&, SimHost& host) {
+            RetreatHook retreat(host);
+            CHECK(retreat(1) == -1);  // no battle: no coordinator
+            retreat.running = &b;
+            if (b.retreat_block(1) == 2) {  // Space_Retreat_Allowed_Countdown_Seconds still runs
+                CHECK(retreat(1) == 0 && b.retreating_player() == -1);
+                early = true;
+                return true;
+            }
+            CHECK(retreat(2) == 0 && b.retreating_player() == -1);  // not a side of the battle
+            b.set_retreat_off(1, true);                             // DISABLE_RETREAT
+            CHECK(retreat(1) == 0 && b.retreating_player() == -1);
+            b.set_retreat_off(1, false);
+            CHECK(retreat(0) == 1 && b.retreating_player() == -1);  // the local player: true, no retreat
+            CHECK(retreat(1) == 1 && b.retreating_player() == 1);
+            CHECK(retreat(1) == 1 && b.retreating_player() == 1);  // its own retreat runs: still true
+            CHECK(retreat(0) == 0 && b.retreating_player() == 1);  // another player's retreat runs
+            checked = true;
+            return false;
+        },
+        60.0f);
+    CHECK(early && checked);
+}
+
+// The land attacker's retreat starts, but not in a skirmish and not for a faction that is not Is_Playable.
+void test_script_retreat_land() {
+    g_temp_prefix = "alamo_sim_trl2_tests_script_retreat_land";
+    struct Case {
+        bool skirmish, playable;
+        int32_t answer;
+    };
+    for (const Case c : {Case{false, true, 1}, Case{true, true, 0}, Case{false, false, 0}}) {
+        auto d = make_data({.landing = true}, {.constants_extra = " <Land_Retreat_Allowed_Countdown_Seconds>1.0</Land_Retreat_Allowed_Countdown_Seconds>\n"});
+        d->rules.factions[d->rules.find_faction("Underworld")].is_playable = c.playable;
+        bool checked = false;
+        land_battle(
+            *d, 3000,
+            [&](TacticalBattle& b, TacticalMode&, SimHost& host) {
+                if (b.retreat_block(1) != 0) return true;
+                RetreatHook retreat(host);
+                retreat.running = &b;
+                CHECK(retreat(1) == c.answer && b.retreating_player() == (c.answer ? 1 : -1));
+                checked = true;
+                return false;
+            },
+            c.skirmish);
+        CHECK(checked);
+    }
 }
 
 // ---- #88 ----
@@ -1563,6 +1636,8 @@ ALAMO_TEST_MAIN("alamo_sim_trl2_tests") {
     test_standalone_space_weapons();       // #725
     std::printf("tru2 t02: space retreat heading\n");
     test_retreat_heading();
+    test_script_retreat_space();
+    test_script_retreat_land();
     test_retreat_heading_fighters();  // #88
     std::printf("trl2 t04: retreat cancel\n");
     test_retreat_cancel();

@@ -73,7 +73,10 @@ void remove_prox(lua_State* L, int t, int i) {
     set_prox_field(L, t, "n", n - 1);
 }
 
+// Retail 0x575c50: true once the registration is added, else nothing. The dead wrapper is tested before the arguments.
+// Retail adds a registration without a filter for an argument 3 / 4 of another type; the port's error is [port].
 int m_event_object_in_range(Call& c) {
+    if (!store(c)->alive(self_object(c))) return 0;
     constexpr const char* kName = "GameObjectWrapper::Event_Object_In_Range";
     if (c.nargs < 2) return c.script_error_stop("%s -- Invalid number of params.", kName);
     if (lua_type(c.L, c.idx(1)) != LUA_TFUNCTION) return c.script_error_stop("%s -- Expected function object as parameter 1.", kName);
@@ -85,7 +88,6 @@ int m_event_object_in_range(Call& c) {
         else if (const Ud* t = c.userdata(i, detail::cls_type())) type = static_cast<int32_t>(t->value);
         else return c.script_error_stop("%s -- Expected player or object type as parameter %d.", kName, i);  // [port]
     }
-    if (!store(c)->alive(self_object(c))) return 0;  // a dead object: nothing
     lua_State* L = c.L;
     const int t = push_prox(L);
     const int i = prox_count(L, t) + 1;
@@ -106,7 +108,7 @@ int m_event_object_in_range(Call& c) {
     set_prox_field(L, t, "n", i);
     prox_changed(L, t);
     lua_settop(L, t - 1);
-    return 0;
+    return push_bool(c, true);
 }
 
 int m_cancel_event_object_in_range(Call& c) {
