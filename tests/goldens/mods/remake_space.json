@@ -8,7 +8,7 @@
     "--skirmish-ai",
     "skirmish",
     "--map",
-    "_MP_SPACE_GEONOSIS",
+    "_MP_SPACE_SCO_GEONOSIS",
     "--ticks",
     "600",
     "--quiet"

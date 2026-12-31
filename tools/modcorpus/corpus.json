@@ -39,8 +39,8 @@
     "3689306867": {
       "name": "EAW-Remake 5.0",
       "reference": true, "parity_scenario": "remake_space",
-      "space_map": "_MP_SPACE_GEONOSIS",
-      "land_map": "_MP_LAND_UTAPAU",
+      "space_map": "_MP_SPACE_SCO_GEONOSIS",
+      "land_map": "_MP_LAND_CONQUEST_UTAPAU",
       "campaign": "Campaign_Small_Empire",
       "smoke_env": {"ALAMO_SMOKE_CAMPAIGN_SET": "Small"},
       "blockers": []
