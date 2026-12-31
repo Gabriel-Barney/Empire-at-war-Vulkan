@@ -564,6 +564,25 @@ def filter_by_label_regexes(tests: dict[str, list[str]], patterns: list[str]) ->
     }
 
 
+def is_fast_skipped_lint(name: str) -> bool:
+    """Source-lint selftests and injected-failure fixtures skipped under --fast (dev.cmd check --quick)."""
+    return name.endswith("_selftest") or name.startswith("alamo_injected_")
+
+
+def default_ctest_parallel(suite: str, env: dict[str, str], cpu_count: int | None = None) -> str:
+    """Choose a sensible default CTEST_PARALLEL_LEVEL when unset so checkouts without dev.local.cmd never run -j 1."""
+    cores = max(1, cpu_count if cpu_count is not None else (os.cpu_count() or 8))
+    if suite == "retail":
+        if env.get("ALAMO_RETAIL_JOBS"):
+            return env["ALAMO_RETAIL_JOBS"]
+        if env.get("CTEST_PARALLEL_LEVEL"):
+            return env["CTEST_PARALLEL_LEVEL"]
+        return str(cores)
+    if env.get("CTEST_PARALLEL_LEVEL"):
+        return env["CTEST_PARALLEL_LEVEL"]
+    return str(max(4, min(12, cores)))
+
+
 def run_ctest(args: list[str], env: dict) -> int:
     args = [*args, *game_resources(args)]
     print("+ " + " ".join(args), flush=True)
@@ -710,8 +729,7 @@ def main(argv: list[str]) -> int:
     run_tag = f"shard-{shard_info[0]}" if shard_info is not None else suite
     junit = os.path.join(results_dir, f"{run_tag}.xml")
     env = dict(os.environ)
-    if suite == "retail" and env.get("ALAMO_RETAIL_JOBS"):
-        env["CTEST_PARALLEL_LEVEL"] = env["ALAMO_RETAIL_JOBS"]
+    env["CTEST_PARALLEL_LEVEL"] = default_ctest_parallel(suite, env)
     if require:
         env["ALAMO_TEST_REQUIRE"] = ",".join(sorted(set(require)))
     elif "ALAMO_TEST_REQUIRE" in env and suite == "synthetic":
@@ -720,8 +738,15 @@ def main(argv: list[str]) -> int:
     use_source_lints = (
         shard_info is None and suite in ("synthetic", "all") and not filtered and "--ctest-source-lints" not in opts
     )
-    selected_lints = sorted(n for n, lbls in selected.items() if "source_lint" in lbls) if use_source_lints else []
-    ctest_has_tests = bool(selected) and (any("source_lint" not in lbls for lbls in selected.values()) if selected_lints else True)
+    fast_skipped_lints = {
+        n for n, lbls in selected.items()
+        if "source_lint" in lbls and fast and is_fast_skipped_lint(n)
+    } if use_source_lints else set()
+    selected_lints = sorted(
+        n for n, lbls in selected.items()
+        if "source_lint" in lbls and n not in fast_skipped_lints
+    ) if use_source_lints else []
+    ctest_has_tests = bool(selected) and (any("source_lint" not in lbls for lbls in selected.values()) if use_source_lints else True)
 
     lint_proc = None
     lint_log_file = None
@@ -756,7 +781,7 @@ def main(argv: list[str]) -> int:
     results: dict[str, dict] = {}
     try:
         if ctest_has_tests:
-            ctest_filters = merge_label_exclude(filters, "^source_lint$") if selected_lints else filters
+            ctest_filters = merge_label_exclude(filters, "^source_lint$") if (selected_lints or (use_source_lints and fast)) else filters
             rc = run_ctest([ctest_exe(), "--test-dir", build, "--output-on-failure", "--no-tests=error",
                             "--output-junit", junit, *ctest_filters], env)
             results = parse_junit(junit)
@@ -818,7 +843,7 @@ def main(argv: list[str]) -> int:
         else:
             excluded = excluded_by_labels(show_tests(build, []), label_excludes) if label_excludes else set()
             missing = sorted(n for n, slow in required.items()
-                             if n not in results and not (fast and slow) and n not in excluded)
+                             if n not in results and not (fast and slow) and n not in fast_skipped_lints and n not in excluded)
 
     unexpected_skips = (
         sorted(n for n, r in results.items() if r["status"] == "skipped")
@@ -1303,6 +1328,18 @@ def selftest() -> int:
         write_shard(1, 2, passed=["t3"], skipped=["t_skip"], quarantined=["t_q"], exit_code=0)
         rc_skip, txt_skip = merge_shards(sdir, 2, exclude_file=exc_file, required_file=req_file)
         ok(rc_skip == 1 and "t_skip" in txt_skip, "merge_shards catches unexpected skip")
+
+    # Default CTEST_PARALLEL_LEVEL and --fast source-lint filtering.
+    ok(default_ctest_parallel("synthetic", {}, cpu_count=16) == "12", "synthetic defaults to capped 12 on 16-thread host")
+    ok(default_ctest_parallel("synthetic", {}, cpu_count=4) == "4", "synthetic defaults to 4 on 4-thread host")
+    ok(default_ctest_parallel("synthetic", {"CTEST_PARALLEL_LEVEL": "6"}, cpu_count=16) == "6",
+       "explicit CTEST_PARALLEL_LEVEL wins")
+    ok(default_ctest_parallel("retail", {}, cpu_count=16) == "16", "retail defaults to full core count")
+    ok(default_ctest_parallel("retail", {"ALAMO_RETAIL_JOBS": "10", "CTEST_PARALLEL_LEVEL": "8"}, cpu_count=16) == "10",
+       "ALAMO_RETAIL_JOBS wins for retail")
+    ok(is_fast_skipped_lint("alamo_dev_selftest") and is_fast_skipped_lint("alamo_injected_quarantine"),
+       "selftests and injected fixtures skipped in --fast")
+    ok(not is_fast_skipped_lint("alamo_core_maintainability_lint"), "real lints stay active in --fast")
 
     for b in bad:
         print("test_suite selftest FAIL: " + b)

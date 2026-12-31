@@ -24,6 +24,9 @@ _root_str_sep: str = _root_str + os.sep
 _root_norm: str = os.path.normcase(_root_str)
 _root_norm_sep: str = _root_norm + os.sep
 _build_norm_sep: str = _root_norm_sep + "build" + os.sep
+_raw_root_norm: str = _root_norm
+_raw_root_norm_sep: str = _root_norm_sep
+_raw_build_norm_sep: str = _build_norm_sep
 _engine_dir: Path = REPO_ROOT / "engine"
 _engine_norm: str = os.path.normcase(str(_engine_dir))
 _engine_norm_sep: str = _engine_norm + os.sep
@@ -46,9 +49,12 @@ _ENCODING_ALIASES = {
 def enable(root: Path | str | None = None) -> None:
     """Enable read-only caching for paths inside `root` (defaults to the repo root)."""
     global _enabled, _root, _root_str, _root_str_sep, _root_norm, _root_norm_sep
-    global _build_norm_sep, _engine_dir, _engine_norm, _engine_norm_sep
+    global _build_norm_sep, _raw_root_norm, _raw_root_norm_sep, _raw_build_norm_sep
+    global _engine_dir, _engine_norm, _engine_norm_sep
+    raw_root = os.path.abspath(os.fspath(root)) if root is not None else str(REPO_ROOT)
     new_root = Path(root).resolve() if root is not None else REPO_ROOT
-    if not _enabled or new_root != _root:
+    raw_norm = os.path.normcase(raw_root)
+    if not _enabled or new_root != _root or raw_norm != _raw_root_norm:
         clear()
         _root = new_root
         _root_str = str(_root)
@@ -56,6 +62,9 @@ def enable(root: Path | str | None = None) -> None:
         _root_norm = os.path.normcase(_root_str)
         _root_norm_sep = _root_norm if _root_norm.endswith(os.sep) else _root_norm + os.sep
         _build_norm_sep = _root_norm_sep + "build" + os.sep
+        _raw_root_norm = raw_norm
+        _raw_root_norm_sep = _raw_root_norm if _raw_root_norm.endswith(os.sep) else _raw_root_norm + os.sep
+        _raw_build_norm_sep = _raw_root_norm_sep + "build" + os.sep
         _engine_dir = _root / "engine"
         _engine_norm = os.path.normcase(str(_engine_dir))
         _engine_norm_sep = _engine_norm + os.sep
@@ -92,10 +101,14 @@ def _in_repo(path: Path | str) -> str | None:
         return None
     ap = os.path.abspath(os.fspath(path))
     nc = os.path.normcase(ap)
-    if nc.startswith(_build_norm_sep):
+    if nc.startswith(_build_norm_sep) or nc.startswith(_raw_build_norm_sep):
         return None
     if nc == _root_norm or nc.startswith(_root_norm_sep):
         return nc
+    if _raw_root_norm != _root_norm and (nc == _raw_root_norm or nc.startswith(_raw_root_norm_sep)):
+        # Normalize junctioned worktree paths onto the canonical resolved root key.
+        suffix = nc[len(_raw_root_norm):]
+        return _root_norm + suffix
     return None
 
 

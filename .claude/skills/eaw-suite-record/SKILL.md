@@ -20,10 +20,14 @@ on its completion criterion; the next step starts only once it holds.
    synthetic, and the list says which suites this change needs.
 2. **Run at the head.** Commit and push, so the run's commit is the pull request's head with a clean tree. Run
    `dev.cmd suite <name>` for each needed suite (`retail`, `vulkan`, `traces`); `retail` is a required suite there, so
-   missing game data fails the run instead of skipping. Done when each suite has finished and its
+   missing game data fails the run instead of skipping. When a change is confined to a single non-simulation subsystem
+   (`render`, `ui`, `audio`, `mods`, or `saves`) and touches no simulation, AI, or shared core paths, you may run the
+   matching subsystem-scoped suite instead (for example `dev.cmd suite retail -- -L render` and
+   `dev.cmd suite vulkan -- -L render`; see `docs/DEVELOPMENT.md` "Test suites"). Changes that touch simulation, AI,
+   or shared core paths still record the full `retail` / `vulkan` suite. Done when each run has finished and its
    `build\test-results\report-<suite>.md` names the head commit.
 3. **Record.** Add one row per suite to the pull request's Evidence table:
-   `` `dev.cmd suite <name>` | local, `<sha>` | <passed / failed / skipped / flaky counts>; <each skip reason> ``.
+   `` `dev.cmd suite <name> [filter]` | local, `<sha>` | <passed / failed / skipped / flaky counts>; <each skip reason> ``.
    A failed or flaky entry gets its name and first failing line under the table. Write the whole body to a file and
    update it with `gh pr edit <n> --body-file <file>`. Done when the pull request's body shows a row for every needed
    suite at its current head commit.

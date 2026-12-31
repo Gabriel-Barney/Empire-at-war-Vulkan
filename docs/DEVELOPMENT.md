@@ -15,8 +15,8 @@ Open PowerShell in the project root.
   license when installing MSVC.
 - **After a toolchain change.** `.\dev.cmd doctor` names what a checkout lacks. Run `.\toolchain\2_setup.cmd` again: it
   installs only what is missing. A linked worktree has no toolchain of its own. `dev.cmd worktree take` links it
-  ("Worktree pool"). For a worktree made another way, run the setup in the main checkout, then link each missing folder:
-  `New-Item -ItemType Junction -Path toolchain\llvm-22.1.8 -Target <main checkout>\toolchain\llvm-22.1.8`.
+  ("Worktree pool"), and `dev.cmd` also auto-links any missing `toolchain\` and `extracted\` junctions from the main
+  checkout and falls back to the main checkout's `dev.local.cmd` when the worktree lacks its own.
 - **One command.** `dev.cmd` is the one development command; `.\dev.cmd help` lists everything. It is a thin shim over
   `tools\dev.py`, which passes your arguments to CMake, CTest and the suite runner unchanged.
 - **Build trees** come from `CMakePresets.json`: `fast` is `build\` (the default) and `full` is `build-full\`.
@@ -28,14 +28,14 @@ Open PowerShell in the project root.
 | --- | --- |
 | `.\dev.cmd doctor` | Report the toolchain, SDK, dependencies and game-data settings, with the fix for anything missing |
 | `.\dev.cmd check` | Build with warnings as errors and run the synthetic suite: the check every change needs, and what CI runs |
-| `.\dev.cmd check --quick` | The same without tests labelled `slow` (the inner loop) |
+| `.\dev.cmd check --quick` | The same without tests labelled `slow` or source-lint selftests / injected fixtures (the inner loop) |
 | `.\dev.cmd check --target alamo_core_tests` | Build one target and run only the tests whose names start with it |
 | `.\dev.cmd check --preset debug` | Build with Debug assertions enabled in `build\debug\` and run the synthetic suite, each test with four times its time limit |
 | `.\dev.cmd check --preset package` | Build the configuration `dev.cmd package` ships in `build-package\` and run the synthetic suite on it. Then `.\dev.cmd suite retail --preset package` and `.\dev.cmd suite vulkan --preset package` run those suites on the same build |
 | `.\dev.cmd check --preset full` | Fresh configure and clean build in `build-full\`, then every suite |
 | `.\toolchain\2_setup.cmd --check` | Verify installed dependencies offline |
 | `.\dev.cmd configure` | Generate the Release build in `build\` |
-| `.\dev.cmd build` | Compile the engine, tools, and C++ tests |
+| `.\dev.cmd build` | Compile the engine, tools, and C++ tests (skips redundant CMake reconfigure when `build.ninja` is current; `--reconfigure` forces it) |
 | `.\dev.cmd build alamo_game` | Compile the game and its dependencies |
 | `.\dev.cmd suite synthetic` | Run the required synthetic suite and print the per-suite report |
 | `.\dev.cmd suite synthetic --fast` | The same without tests labelled `slow` (the inner loop) |
@@ -50,9 +50,9 @@ Open PowerShell in the project root.
 | `.\dev.cmd launcher` | Build `launcher\target\release\command-center.exe` and stage a copy in `build\bin\command-center.exe` |
 | `.\dev.cmd launcher-test` | Run the launcher tests |
 | `.\dev.cmd play` | Launch `build\bin\command-center.exe` against `build\bin\alamo_game.exe` (builds missing binaries first; `--build` forces a rebuild; extra args go to Command Center) |
-| `.\dev.cmd sync` | Fast-forward local `main` to `origin/main` and rebuild `build\bin\` (`alamo_game`, `alamo_mod_check`, `Play.exe`, `command-center.exe`; `--no-build` skips the rebuild) |
+| `.\dev.cmd sync` | Fast-forward local `main` to `origin/main` and rebuild only the changed `build\bin\` binaries (`alamo_game`, `alamo_mod_check`, `Play.exe`, `command-center.exe`; `--no-build` skips the rebuild) |
 | `.\dev.cmd worktree take <branch>` | Switch a pool worktree that is already built to a branch and print its path ("Worktree pool"; also `release`, `status` and `audit`) |
-| `.\dev.cmd land [PR]` | Wait for a pull request's `landing` run, squash-merge the head it checked and sync local `main` ("Automatic landing"; `--no-build` skips the rebuild) |
+| `.\dev.cmd land [PR]` | Wait for a pull request's `landing` run, squash-merge the head it checked and fast-forward local `main` ("Automatic landing"; releases the landing lock before any rebuild; `--no-build` or `ALAMO_LAND_NO_BUILD=1` skips the rebuild, `--build` forces it) |
 
 A failed step prints the first meaningful diagnostic, the toolchain and commit, a command that reproduces it, the elapsed time and the log path. Every run's log is in `build\logs\`, and `build\logs\dev-last.json` holds the last result.
 
@@ -403,8 +403,10 @@ let every PR's CI run at the same time.
   Put dependent tickets in one PR with one commit each. A simulation behaviour change still gets its own PR
   (`docs/SIMULATION.md` "Declared behaviour changes"), so work that needs it starts after it has merged.
 - **Push each PR when it is finished.** Its CI runs beside the others.
-- **Land in any order** with `dev.cmd land`. Several can wait for CI at once; they merge and sync one at a time, without
-  waiting for `main`'s run. Use `--no-build` for all but the last, since a rebuild holds the next one's turn.
+- **Land in any order** with `dev.cmd land`. Several can wait for CI at once; they merge and fast-forward `main`
+  one at a time without waiting for `main`'s run, and release the landing turn before any local rebuild. Set
+  `ALAMO_LAND_NO_BUILD=1` in `dev.local.cmd` (or pass `--no-build`) to skip local `main` rebuilds during rapid batches
+  (`dev.cmd play` and `dev.cmd sync` rebuild on demand).
   Each merge adds a line to `%ProgramData%\alamo-dev\test-slots\landing\landed.jsonl`, so a merged PR without a line
   there skipped the command.
 - **Group small related work.** One PR with several small related tickets needs one engine run. Put a docs change in
@@ -557,9 +559,9 @@ A known flaky, non-critical test can be quarantined in `tests\quarantine.txt`: t
 
 Tests write images and reports to `build\artifacts\<entry>\`, never to the source tree.
 
-**Fast iteration tier (`--fast`).** Pass `--fast` to `dev.cmd suite synthetic --fast`, `dev.cmd suite retail --fast`, or `dev.cmd suite vulkan --fast` to exclude entries labelled `slow` (long-running retail/Vulkan entries over ~20–30 s, and slow synthetic checks). Mixed tests can mark only their slow suite companion via `alamo_label_suite_slow` (`cmake\AlamoTestSuites.cmake`) so their `synthetic` and `vulkan` entries stay in the fast tier. Full `dev.cmd suite retail` and `dev.cmd suite vulkan` runs remain required for recorded PR evidence.
+**Fast iteration tier (`--fast`).** Pass `--fast` to `dev.cmd suite synthetic --fast`, `dev.cmd suite retail --fast`, or `dev.cmd suite vulkan --fast` to exclude entries labelled `slow` (long-running retail/Vulkan entries over ~20–30 s, and slow synthetic checks; `synthetic --fast` also skips source-lint selftests and injected-failure fixtures while keeping all repo lints). Mixed tests can mark only their slow suite companion via `alamo_label_suite_slow` (`cmake\AlamoTestSuites.cmake`) so their `synthetic` and `vulkan` entries stay in the fast tier.
 
-**Subsystem labels.** Non-lint tests and their suite companions also carry domain/subsystem CTest labels assigned in `cmake\AlamoTestSuites.cmake`: `render`, `ai`, `sim`, `saves`, `mods`, `smokes`, `outcomes`, `bench`, `ui`, and `audio`. Pass `-L` to `dev.cmd suite <suite> --` to intersect a suite with a subsystem (for example, `.\dev.cmd suite retail -- -L render`, `.\dev.cmd suite retail -- -L '"^ai$"'`, or `.\dev.cmd suite vulkan --fast -- -L render`), or to `dev.cmd test` across all suites. In `cmd`, plain `"^ai$"` is enough — `cmd` strips unquoted `^`, so keep double quotes around anchored patterns as noted under "Build and test". Always anchor `-L ^ai$`, because unanchored `ai` is a substring of the `retail` suite label and would select every retail test.
+**Subsystem labels.** Non-lint tests and their suite companions also carry domain/subsystem CTest labels assigned in `cmake\AlamoTestSuites.cmake`: `render`, `ai`, `sim`, `saves`, `mods`, `smokes`, `outcomes`, `bench`, `ui`, and `audio`. Pass `-L` to `dev.cmd suite <suite> --` to intersect a suite with a subsystem (for example, `.\dev.cmd suite retail -- -L render`, `.\dev.cmd suite retail -- -L '"^ai$"'`, or `.\dev.cmd suite vulkan --fast -- -L render`), or to `dev.cmd test` across all suites. In `cmd`, plain `"^ai$"` is enough — `cmd` strips unquoted `^`, so keep double quotes around anchored patterns as noted under "Build and test". Always anchor `-L ^ai$`, because unanchored `ai` is a substring of the `retail` suite label and would select every retail test. Changes confined to a single non-simulation subsystem (`render`, `ui`, `audio`, `mods`, `saves`) that do not touch simulation, AI, or shared core paths may record the matching subsystem-scoped suite run on the pull request (`eaw-suite-record`); changes touching simulation, AI, or shared core still record the full `retail` / `vulkan` suite.
 
 ### Validation suite
 
@@ -586,15 +588,21 @@ On the 8-core, 16-thread development machine, use these defaults in the checkout
 ```bat
 if not defined CTEST_PARALLEL_LEVEL set "CTEST_PARALLEL_LEVEL=12"
 if not defined ALAMO_RETAIL_JOBS set "ALAMO_RETAIL_JOBS=16"
+if not defined ALAMO_BUILD_SLOTS set "ALAMO_BUILD_SLOTS=1"
+if not defined ALAMO_LAND_NO_BUILD set "ALAMO_LAND_NO_BUILD=1"
+if not defined CCACHE_DIR set "CCACHE_DIR=E:\alamo-ccache"
+if not defined CCACHE_MAXSIZE set "CCACHE_MAXSIZE=20G"
 ```
 
-`CTEST_PARALLEL_LEVEL` controls simultaneous tests. `dev.cmd suite synthetic` runs `tools/source_lints.py`
+`CTEST_PARALLEL_LEVEL` controls simultaneous tests (defaulting automatically to `min(12, cpu_count)` when unset so
+worktrees without `dev.local.cmd` never run serially). `dev.cmd suite synthetic` runs `tools/source_lints.py`
 concurrently beside CTest (`-LE ^source_lint$`), so `12` keeps all 16 hardware threads busy without
 oversubscribing the concurrent lint workers (benchmarked at `23.2s` with 0 flakes vs `26.7s` at `8`; `16`
 can shave another ~1.5 s when the machine is otherwise idle). `dev.cmd suite retail` uses `ALAMO_RETAIL_JOBS`
-instead when set. At configure time the same positive integer limits the seed processes in each AI outcome test
-and its CTest processor reservation. The long Empire vs Underworld sweep can run all ten seeds at once.
-Shorter sweeps use up to four so one can run beside it. Without the override each sweep uses up to four.
+instead when set (defaulting to `cpu_count`). At configure time the same positive integer limits the seed processes in
+each AI outcome test and its CTest processor reservation. The two longest land sweeps (`foc_land_empire_underworld`, 10
+seeds, and `foc_land_full`, 6 seeds) can run all their seeds together (`10 + 6 = 16`).
+Shorter sweeps use up to four so one can run beside them. Without the override each sweep uses up to four.
 Use a smaller limit if other work competes for memory or CPU. Leave the machine-wide test slot count at one.
 
 `dev.cmd test` and `dev.cmd suite` reserve one CTest game slot per rendered smoke, validation scene
@@ -638,7 +646,13 @@ Neither command switches a worktree that has uncommitted changes, or commits tha
 
 `.\dev.cmd worktree audit` deletes nothing. It lists the other worktrees whose exact commit has merged and that have no uncommitted changes. Check that no session still uses one, then unlink the junctions it names with `[IO.Directory]::Delete("<junction>", $false)` before deleting the folder: a recursive delete can follow them into the main checkout's toolchain. Ignored files, such as logs and captures in `build\`, go with the folder.
 
-Local builds use no compiler cache. Between two worktrees `ccache` had 0 hits in 1,163 compiles, because it does not rewrite absolute paths when clang-cl uses a precompiled header, and it made a first build slower (224 s).
+Local builds automatically use `ccache` 4.14.4 (`toolchain\15_ccache.cmd`) across worktrees when installed (opt out
+with `ALAMO_NO_CCACHE=1`; skipped on `package`, `profile`, and hosted CI). Because `ccache` disables `base_dir` path
+rewriting whenever `clang-cl` uses a precompiled header, local `ccache` builds configure with `-DALAMO_PCH=OFF` and
+canonical `realpath` MSVC paths so every worktree shares one cache (`CCACHE_DIR`, default
+`%ProgramData%\alamo-dev\ccache`) with direct-mode hits. Hosted CI checks out to a single fixed path and keeps
+`ALAMO_PCH=ON`. With a warm local `ccache`, `ALAMO_BUILD_SLOTS=1` avoids core/RAM thrashing between concurrent large
+builds while incremental builds (at most 60 steps) still run immediately without waiting.
 
 ## Working with Claude Code or Codex
 
