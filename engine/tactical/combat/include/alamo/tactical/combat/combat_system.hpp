@@ -320,6 +320,7 @@ private:
         int32_t cooldown = 0;
         int32_t pulses = 0;
         uint8_t destroyed = 0, disabled = 0;
+        bool primary_in_range = false;  // +0x6d, rearmed by a failed primary Fire_At
         ObjectId target = kNoObject;
         int32_t target_hp = -1;
         // S9 opportunity fire (+0x50), hashed in hash_extended
@@ -705,6 +706,8 @@ private:
     // false = no table / ALT outside the table / empty entry.
     bool host_fire_bones(const Unit& host, std::vector<GarrisonFireBone>& out) const;
     bool fire_hardpoint(Unit& u, Hardpoint& h, uint32_t frame, SimRng& rng);
+    bool fire_primary_hardpoint(Unit& u, Hardpoint& h, uint32_t frame, SimRng& rng);
+    void emit_attack_event(const Unit& u, ObjectId target, bool hardpoint);
     void fire_unit_weapon(Unit& u, uint32_t frame, SimRng& rng);
     // S8 t08 (TACTICAL_COMBAT §3.1.1): Is_Deployed_Or_Deploying (0x39a390) and the deploy transition (0x39a400 / 0x39b2a0),
     // both for a Deploys type with a locomotor only; the own-weapon gate 0x54c910 and the hardpoint gate 0x384850 (`t`:
@@ -852,7 +855,7 @@ private:
     std::vector<ObjectId> cough_events_;  // #688 presentation only
     std::vector<ShotEvent> shot_events_;  // OI fog
     std::vector<LobEvent> lob_events_;    // S8 t30
-    std::vector<AttackStateEvent> attack_events_;  // s78f t08 (signal 0x1E)
+    std::vector<AttackStateEvent> attack_events_;  // signals 0x1E and 0x20
     // ---- OI abilities ----
     std::vector<SurvivorEvent> survivor_events_;
     std::vector<std::pair<int32_t, ObjectId>> base_power_;  // (player, source), insertion order

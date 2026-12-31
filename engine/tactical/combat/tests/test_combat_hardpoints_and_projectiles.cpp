@@ -781,7 +781,7 @@ void test_save_rejects() {
     bad = saved;
     put_u32_at(bad, 0, 99);
     CHECK(rejected(bad));
-    for (const uint32_t v : {21u, 23u}) {  // only the current version (22: #1841 the relation table) is read (cu6)
+    for (const uint32_t v : {22u, 24u}) {  // only the current version (23: #2555 primary fire flag) is read
         bad = saved;
         put_u32_at(bad, 0, v);
         CHECK(rejected(bad));
@@ -1000,7 +1000,7 @@ void test_stickiness_override() {
         std::vector<size_t> at;
         for (size_t i = 0; i + 4 <= img.size(); ++i)
             if (std::memcmp(&img[i], pat, 4) == 0) at.push_back(i);
-        CHECK(at.size() == 1u && img[0] == 22u);
+        CHECK(at.size() == 1u && img[0] == 23u);
         if (at.size() == 1u) {
             img.erase(img.begin() + static_cast<std::ptrdiff_t>(at[0]), img.begin() + static_cast<std::ptrdiff_t>(at[0]) + 4);
             img[0] = 13;
@@ -3136,6 +3136,66 @@ void test_targeting_states() {
 namespace bo3split {
 
 void test_targeting_t08() {
+    // #2555: both guns on the first team member report once on the container.
+    for (bool parallel : {false, true}) {
+        World w;
+        w.data.projectiles.emplace_back().max_speed = 10.0f;
+        HardpointDesc gun;
+        gun.kind = HardpointKind::WeaponLaser;
+        gun.health = 100.0f;
+        gun.projectile = 0;
+        gun.fire_range = 500.0f;
+        gun.min_recharge = gun.max_recharge = 0.2f;
+        w.data.hardpoints = {gun};
+        UnitDesc ship, enemy;
+        ship.tactical_health = enemy.tactical_health = 10000.0f;
+        ship.max_attack_distance = 100.0f;  // cannot acquire the nearby ship automatically
+        enemy.radius = 5.0f;
+        enemy.is_valid_target = true;
+        ship.hardpoints = {0, 0};
+        const auto source = push_unit(w.data, ship), dest = push_unit(w.data, enemy);
+        CombatConfig cfg;
+        cfg.parallel_units = parallel;
+        auto make = [&] { w.sys = std::make_unique<CombatSystem>(w.data, cfg, std::vector<PlayerInfo>(2)); };
+        make();
+        add_member(w, 1, source, 0, {}, 10);
+        add_member(w, 2, source, 0, {}, 10);
+        w.add(3, dest, 1, {800, 0, 0});
+        w.add(4, dest, 1, {350, 0, 0});  // opportunity target
+        auto run = [&](int frames) {
+            int events = 0, shots = 0;
+            for (int i = 0; i < frames; ++i) {
+                w.tick();
+                for (const auto& e : w.sys->attack_state_events()) {
+                    if (!e.hardpoint) continue;
+                    CHECK(e.unit == 10 && e.target == 3);
+                    ++events;
+                }
+                shots += static_cast<int>(w.sys->shot_events().size());
+            }
+            return std::pair{events, shots};
+        };
+        auto [idle, opportunistic] = run(30);
+        CHECK(idle == 0 && opportunistic > 0 && w.sys->current_target(1) == kNoObject);
+        w.sys->order_attack(1, 3);
+        w.sys->order_attack(2, 3);
+        CHECK(run(30).first == 0);
+        w.sys->set_position(3, {300, 0, 0});
+        auto [events, shots] = run(30);
+        CHECK(events == 2 && shots > 4);
+        ByteWriter save;
+        w.sys->write(save);
+        make();
+        ByteReader reader(save.bytes());
+        CHECK(w.sys->read(reader));
+        w.restore_ability_states();
+        auto [continued, more] = run(30);
+        CHECK(continued == 0 && more > 4);
+        w.sys->set_position(3, {800, 0, 0});
+        CHECK(run(30).first == 0);
+        w.sys->set_position(3, {300, 0, 0});
+        CHECK(run(30).first == 2);
+    }
     // s78f t08 (TACTICAL_COMBAT §3.1.1 "s78f t08 answers").
     {  // signal 0x1E: one AttackStateEvent on the first entry to 4 (cleared each tick, not raised again while it stays 4)
         OwnWorld o(OwnOpt{}, Vec3{100, 0, 0});

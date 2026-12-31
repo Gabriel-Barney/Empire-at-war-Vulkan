@@ -705,7 +705,7 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
     bool ambush_point(const StatusRec& s, int32_t player, Vec3f& out, bool* no_walk = nullptr) const;
     void ambush_plan(StatusRec& s, bool first);
     void opportunity_events(const std::vector<OpportunityTargetEvent>& events);  // STRATEGIC_GAPS §5.3
-    void target_in_range_events(const std::vector<AttackStateSignal>& events);   // signal 0x1E
+    void target_in_range_events(const std::vector<AttackStateSignal>& events);   // signals 0x1E, 0x20
     void unit_damaged_events(const std::vector<UnitDamagedSignal>& events);      // signal 0x18
     void service_statuses(int32_t player);
     bool step_status(StatusRec& s);

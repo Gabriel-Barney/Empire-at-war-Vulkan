@@ -2956,8 +2956,8 @@ std::string special_station_types(std::string t) {
 }
 }  // namespace
 
-// #2556: charge a special weapon held by a tactical plan. Only the callback can fire it again.
-void test_ai_weapon_online() {
+namespace {
+std::unique_ptr<Data> weapon_data(void (*plan)(const fs::path&)) {
     WorldPatches patches;
     patches.types = [](std::string xml) {
         xml.insert(xml.find("<CategoryMask>Frigate</CategoryMask>"), "<Has_Space_Evaluator>Yes</Has_Space_Evaluator>");
@@ -2969,7 +2969,108 @@ void test_ai_weapon_online() {
             <Special_Weapon_Valid_Targets>Frigate | Corvette</Special_Weapon_Valid_Targets>)");
         return xml;
     };
-    patches.data_extra = [](const fs::path& root) {
+    patches.data_extra = plan;
+    return make_data({}, patches);
+}
+
+std::shared_ptr<TacticalAiSetup> weapon_plan(const Data& d, ai::AiDefinitions& defs, ai::EquationSet& eqs) {
+    defs.add_goals(R"(<Goals><Shoot><AIGoalApplicationFlags>Enemy_Unit</AIGoalApplicationFlags>
+        <GameMode>Space</GameMode><Category>Tactical_Targeted</Category><Reachability>Any</Reachability></Shoot></Goals>)", "goals.xml");
+    defs.link();
+    defs.add_function_set("Weapons", "<FunctionSet><A><Goal>Shoot</Goal><Function>One</Function></A></FunctionSet>", "Weapons.xml");
+    defs.add_templates(R"(<AITemplates><Guns><Priority>1</Priority><Trigger>One</Trigger>
+        <Turn_On><Goals><Category>Tactical_Targeted</Category></Goals><Plans><Goal_Category>Tactical_Targeted</Goal_Category></Plans>
+        </Turn_On></Guns></AITemplates>)", "templates.xml");
+    defs.add_players(R"(<AIPlayerType><Name>Gunner</Name><GoalProposalFunctionSets>Weapons</GoalProposalFunctionSets>
+        <Templates><Space>Guns</Space></Templates></AIPlayerType>)", "player.xml");
+    eqs.add("One", "1.0");
+    eqs.link();
+    auto setup = std::make_shared<TacticalAiSetup>();
+    setup->defs = &defs;
+    setup->equations = &eqs;
+    setup->files = d.files.get();
+    setup->space_plans = {"Data\\Scripts\\AI\\SpaceMode\\Fire.lua"};
+    setup->ai_type = [](int32_t p, const auto&) { return p == 0 ? "Gunner" : ""; };
+    return setup;
+}
+}  // namespace
+
+// #2555: the bomber's hardpoint, on its first shot, calls in a special weapon.
+void test_ai_hardpoint_range() {
+    const auto d = weapon_data([](const fs::path& root) {
+        write_file(root / "Data/Scripts/AI/SpaceMode/Fire.lua", R"(
+function Base_Definitions()
+    Category = "Shoot"
+    IgnoreTarget = true
+    TaskForce = {{"BomberForce", "S10_Corvette = 1"}}
+end
+function BomberForce_Thread()
+    BomberForce.Set_As_Goal_System_Removable(false)
+    local build = BomberForce.Produce_Force()
+    while not build.IsFinished() do coroutine.yield(true) end
+    BomberForce.Attack_Target(AITarget)
+    while true do coroutine.yield(true) end
+end
+function BomberForce_Hardpoint_Target_In_Range(tf, unit, target, ...)
+    assert(tf == BomberForce and arg.n == 0 and unit == tf.Get_Unit_Table()[1] and target == AITarget.Get_Game_Object())
+    assert(not fired)
+    fired = true
+    tf.Fire_Special_Weapon("S10_Corvette", AITarget)
+end
+)");
+    });
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    SimHost host(d->types, js, campaign_sim_config());
+    auto* gs = host.start_galactic(d->rules, make_setup(*d, false));
+    CHECK(gs);
+    if (!gs) return;
+    ai::AiDefinitions defs;
+    ai::EquationSet eqs;
+    CampaignBattleOptions opt;
+    opt.tactical_ai = weapon_plan(*d, defs, eqs);
+    opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    opt.battle.order_interval = 0;
+    opt.battle.fog = false;
+    CampaignBattles battles(host, d->crules, *d->catalog, load_space_b, opt);
+    CHECK(battles.attach(nullptr));
+    const auto fleets = gs->fleets_at(2, 1);
+    CHECK(!fleets.empty());
+    if (fleets.empty()) return;
+    CHECK(gs->move_fleet(1, fleets.front(), 1) == commands::RejectReason::None);
+    uint32_t first_shot = 0, callback = 0;
+    int shots = 0;
+    objects::ObjectId bomber = objects::kNoObjectId;
+    for (int i = 0; i < 1500; ++i) {
+        host.tick_once();
+        auto* battle = battles.battle();
+        if (!battle) continue;
+        if (battle->frame() == 20) {
+            auto& mode = *host.tactical();
+            auto& st = mode.primary();
+            for (const auto h : st.all_objects())
+                if (st.type(h) == d->types.resolve_name("S10_Corvette") && st.owner(h) == 0) bomber = st.id(h);
+            const auto enemy = battle->combat().attack_goal(bomber);
+            CHECK(bomber != objects::kNoObjectId && enemy != objects::kNoObjectId);
+            if (bomber == objects::kNoObjectId || enemy == objects::kNoObjectId) return;
+            const Vec3 p = st.position(st.find(bomber));
+            CHECK(battle->teleport(mode, enemy, {p.x + 500, p.y, p.z}, {-1, 0, 0}));
+        }
+        for (const auto& shot : battle->combat().shot_events()) {
+            if (shot.shooter != bomber) continue;
+            if (++shots == 1) first_shot = battle->frame();
+        }
+        for (const auto& e : battle->records().special_weapon_events())
+            if (e.kind == ta::SwEventKind::Fired) callback = e.frame;
+        if (battle->frame() >= 130) break;
+    }
+    CHECK(battles.tactical_ai() && battles.tactical_ai()->world().lua_errors().empty());
+    CHECK(shots > 1 && first_shot > 20);
+    CHECK(callback == first_shot);
+}
+
+// #2556: charge a special weapon held by a tactical plan. Only the callback can fire it again.
+void test_ai_weapon_online() {
+    const auto d = weapon_data([](const fs::path& root) {
         write_file(root / "Data/Scripts/AI/SpaceMode/Fire.lua", R"(
 function Base_Definitions()
     Category = "Shoot"
@@ -2994,27 +3095,10 @@ function OtherForce_Special_Weapon_Online()
     error("wrong force")
 end
 )");
-    };
-    const auto d = make_data({}, patches);
+    });
     ai::AiDefinitions defs;
-    defs.add_goals(R"(<Goals><Shoot><AIGoalApplicationFlags>Enemy_Unit</AIGoalApplicationFlags>
-        <GameMode>Space</GameMode><Category>Tactical_Targeted</Category><Reachability>Any</Reachability></Shoot></Goals>)", "goals.xml");
-    defs.link();
-    defs.add_function_set("Weapons", "<FunctionSet><A><Goal>Shoot</Goal><Function>One</Function></A></FunctionSet>", "Weapons.xml");
-    defs.add_templates(R"(<AITemplates><Guns><Priority>1</Priority><Trigger>One</Trigger>
-        <Turn_On><Goals><Category>Tactical_Targeted</Category></Goals><Plans><Goal_Category>Tactical_Targeted</Goal_Category></Plans>
-        </Turn_On></Guns></AITemplates>)", "templates.xml");
-    defs.add_players(R"(<AIPlayerType><Name>Gunner</Name><GoalProposalFunctionSets>Weapons</GoalProposalFunctionSets>
-        <Templates><Space>Guns</Space></Templates></AIPlayerType>)", "player.xml");
     ai::EquationSet eqs;
-    eqs.add("One", "1.0");
-    eqs.link();
-    auto setup = std::make_shared<TacticalAiSetup>();
-    setup->defs = &defs;
-    setup->equations = &eqs;
-    setup->files = d->files.get();
-    setup->space_plans = {"Data\\Scripts\\AI\\SpaceMode\\Fire.lua"};
-    setup->ai_type = [](int32_t p, const auto&) { return p == 0 ? "Gunner" : ""; };
+    const auto setup = weapon_plan(*d, defs, eqs);
     enum class Scenario { Normal, Reload, Transfer, Lobbing };
     SaveFile save;
     for (Scenario scenario : {Scenario::Normal, Scenario::Reload, Scenario::Transfer, Scenario::Lobbing}) {

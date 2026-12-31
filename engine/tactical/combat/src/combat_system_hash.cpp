@@ -226,6 +226,7 @@ void CombatSystem::hash_extended(StateHasher& h) const {
             h.i32(hp.opp_target);
             h.i32(hp.opp_hp);
             h.u32(hp.opp_next_scan);
+            if (hp.primary_in_range) h.u8(0x5C);
             if (data_->hardpoints[hp.desc].turret && data_->hardpoints[hp.desc].turret_model) {  // r1b t10
                 h.f32(hp.turret_pitch);
                 h.f32(hp.turret_yaw);
