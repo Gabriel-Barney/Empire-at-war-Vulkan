@@ -36,8 +36,8 @@
                                           wall and CPU time, compile / link / archive, the costliest targets and
                                           files (tools\\build_report.py)
   dev.cmd launcher | launcher-test        build (and stage into build\\bin\\) or test the Rust Command Center launcher
-  dev.cmd retail-tr [OPTIONS]             launch or capture retail TR in its own session
-  dev.cmd port-tr [OPTIONS]               launch or capture the port with TR and a hidden console
+  dev.cmd ab COMMAND [OPTIONS]            start retail|port, status, snap, stop, list-monitors or refs (ab --help)
+  dev.cmd retail-tr | port-tr [OPTIONS]   A/B shortcuts, defaulting to Thrawn's Revenge
   dev.cmd play [--preset P] [--build] [-- COMMAND-CENTER ARGS]
                                           launch Command Center from <preset>\\bin\\ against its alamo_game.exe
                                           (builds missing game/launcher binaries first, or always with --build)
@@ -61,12 +61,29 @@ Arguments reach CMake, CTest and tools/test_suite.py as exact argument lists. cm
 does, so the double quotes around such an argument must reach cmd: in cmd, dev.cmd test -R "^(a|b)$"; in PowerShell,
 .\\dev.cmd test -R '"^(a|b)$"'.
 
-Every step's output goes to the console and to build\\logs\\dev-<time>-<pid>-<command>.log. A failed step prints the step,
+Build and test output goes to the console and to build\\logs\\dev-<time>-<pid>-<command>.log. A failed step prints the step,
 the first meaningful diagnostic, the toolchain and source identity, a reproduction command, the elapsed time and the
 log path; build\\logs\\dev-last.json holds the same for CI and agents. Standard library only.
 """
 
 from __future__ import annotations
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I omits the script's folder
+
+# Frequent A/B calls avoid loading the build and test runners or opening a dev log per frame.
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] in ("ab", "retail-tr", "port-tr"):
+    import ab
+    import dev_job
+
+    options = ab.parse(sys.argv[1:])
+    job = dev_job.start() if options.action == "start" else None
+    code = ab.main(options)
+    if job and code == 0:
+        dev_job.keep_launched_session(job)
+    sys.exit(code)
 
 import contextlib
 import datetime
@@ -76,16 +93,13 @@ import filecmp
 from functools import partial
 import hashlib
 import json
-import os
 import re
 import shutil
 import subprocess
-import sys
 import time
 import unittest
 import zipfile
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I leaves the script's folder off sys.path
 import dev_job  # noqa: E402
 import test_slots  # noqa: E402
 from test_suite import game_resources, parse_shard_spec  # noqa: E402
@@ -1459,11 +1473,6 @@ def cmd_launcher(r: Runner, args: list[str], verb: str, stage: bool = True) -> N
         r.log.write(line + "\n")
 
 
-def cmd_tr(r: Runner, args: list[str]) -> None:
-    script = os.path.join(ROOT, "tools", r.command.replace("-", "_") + ".ps1")
-    r.run(r.command, ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, *args])
-
-
 def cmd_play(r: Runner, args: list[str]) -> None:
     preset, force_build, cc_args = parse_play_args(args)
     bdir = build_dir(preset)
@@ -1950,14 +1959,8 @@ def cmd_package(r: Runner, args: list[str]) -> None:
     report_profile_match(r, bdir)
 
 
-SESSION_COMMANDS = {
-    "retail-tr": cmd_tr,
-    "port-tr": cmd_tr,
-    "play": cmd_play,
-}
-
 COMMANDS = {
-    **SESSION_COMMANDS,
+    "play": cmd_play,
     "doctor": cmd_doctor,
     "configure": cmd_configure,
     "build": cmd_build,
@@ -2870,6 +2873,6 @@ def selftest() -> int:
 if __name__ == "__main__":
     job = dev_job.start()
     code = main(sys.argv[1:])
-    if code == 0 and len(sys.argv) > 1 and sys.argv[1] in SESSION_COMMANDS:
+    if code == 0 and sys.argv[1:2] == ["play"]:
         dev_job.keep_launched_session(job)
     sys.exit(code)

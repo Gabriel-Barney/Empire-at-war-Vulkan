@@ -16,11 +16,11 @@ Run these commands from the checkout on a Windows desktop with Steam and the ins
    If retail is already open, use `-Attach` to place it. Bring the game to the foreground and reach the recorded state.
 3. Capture just retail with `dev.cmd retail-tr -Snap -SnapLabel menu`.
    Give each scenario a descriptive label. For motion add `-SnapEvery 1 -SnapCount 10`. Check the frames under
-   `build\ab\shots` and their timestamps in `snaps.jsonl`. Keep the visible window unobstructed.
+   `build\ab\<session>\shots` and their timestamps in `snaps.jsonl`. Keep the visible window unobstructed.
 4. End the retail run before starting the port. Use `-Stop` only for a session you launched and can close.
    Check `-Status`. Leave a user's existing session intact and coordinate its end before continuing.
 5. Repeat steps 2–4 with `dev.cmd port-tr` on the same monitor. Always keep the port console hidden.
-   This launcher logs to `build\ab\port-<timestamp>.log`. The default mod is Thrawn's Revenge.
-   For another mod pass the same `-ModId` on both launches. The port uses a copy of video settings under `build\ab`.
+   This launcher logs to `build\ab\<session>\port.log`. The default mod is Thrawn's Revenge.
+   For another mod pass the same `-ModId` on both launches. The port uses an isolated parity video profile under `build\ab`.
 6. Compare the separate captures at matching events. Report the first visible difference, the two filenames,
    any timing or settings differences, and which checks remain inconclusive. Keep local evidence under `build/`.

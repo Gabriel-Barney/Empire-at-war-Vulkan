@@ -1,0 +1,487 @@
+"""Launch and capture separate retail and port sessions on Windows."""
+import os
+import sys
+
+if __name__ == "__main__":
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+GAMES = {"retail": "starwarsg.exe", "port": "alamo_game.exe"}
+LEGACY_ACTIONS = {"-list": "list-monitors", "-status": "status", "-stop": "stop", "-snap": "snap"}
+RUNS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "build", "ab")
+ACTIVE = os.path.join(RUNS, "active.json")
+
+
+def selftest():
+    import unittest
+    tests = unittest.defaultTestLoader.discover(os.path.dirname(__file__), "test_ab*.py")
+    return int(not unittest.TextTestRunner().run(tests).wasSuccessful())
+
+
+def parse(argv):
+    from types import SimpleNamespace
+
+    command, *args = argv
+    game = None
+    if command != "ab":
+        game = command.removesuffix("-tr")
+        action = "start"
+        for i, arg in enumerate(args):
+            if arg.lower() in LEGACY_ACTIONS:
+                action = LEGACY_ACTIONS[arg.lower()]
+                del args[i]
+                break
+        args = [action, *([game] if action == "start" else []), *args]
+
+    # Avoid loading argparse and its help formatter on the three polling paths.
+    if len(args) == 1 and args[0] in ("status", "list-monitors", "stop"):
+        return SimpleNamespace(action=args[0], game=game, force=False)
+    import argparse
+    import math
+
+    cli = argparse.ArgumentParser(prog="dev.cmd ab", description=__doc__, allow_abbrev=False)
+    cli.set_defaults(game=game)
+    actions = cli.add_subparsers(dest="action", required=True)
+    actions.add_parser("list-monitors")
+    actions.add_parser("status")
+    actions.add_parser("selftest")
+    stop = actions.add_parser("stop")
+    stop.add_argument("--force", action="store_true", help="terminate an owned game if close times out")
+    start = actions.add_parser("start", allow_abbrev=False)
+    start.add_argument("game", choices=GAMES)
+    start.add_argument("--mod", "-ModId", action="append", help="vanilla, corpus alias, Workshop ID or folder (repeatable)")
+    start.add_argument("--foc-dir", "-FocDir", default=os.getenv("ALAMO_FOC_DATA"))
+    start.add_argument("--monitor", "-Monitor", type=int, default=1)
+    start.add_argument("--timeout-sec", "-TimeoutSec", type=int, default=180)
+    start.add_argument("--settle-sec", "-SettleSec", type=int, default=15)
+    start.add_argument("--wait", "-Wait", action="store_true")
+    mode = start.add_mutually_exclusive_group()
+    mode.add_argument("--restart", "-Restart", action="store_true")
+    mode.add_argument("--attach", "-Attach", action="store_true")
+    port = start.add_argument_group("port")
+    port.add_argument("--preset", choices=("fast", "package", "debug"), default="fast")
+    port.add_argument("--build", action="store_true")
+    port.add_argument("--port-exe", "-PortExe")
+    port.add_argument("--audio", "-PortAudio", choices=("off", "null", "device"))
+    port.add_argument("--sim-thread", choices=("inline", "dedicated"))
+    port.add_argument("--seed", type=int)
+    port.add_argument("--with-intro", action="store_true")
+    port.add_argument("--hidden", action="store_true")
+    port.add_argument("--ui-scale", "-UiScale", type=int)
+    video = port.add_mutually_exclusive_group()
+    video.add_argument("--parity-profile", action="store_true", help="use retail defaults (default)")
+    video.add_argument("--inherit-video-options", action="store_true")
+    start.add_argument("-ExtraArgs", "--extra-args", nargs=argparse.REMAINDER, default=[])
+    snap = actions.add_parser("snap")
+    snap.add_argument("--label", "-SnapLabel", default="")
+    snap.add_argument("--dir", "-SnapDir")
+    snap.add_argument("--every", "-SnapEvery", type=float, default=0)
+    snap.add_argument("--count", "-SnapCount", type=int, default=0)
+    snap.add_argument("--dedup", action="store_true")
+    snap.add_argument("--keep-cursor", action="store_true")
+    snap.add_argument("--bring-to-front", action="store_true")
+    refs = actions.add_parser("refs").add_subparsers(dest="operation", required=True)
+    refs.add_parser("list")
+    refs.add_parser("show").add_argument("scenario_id")
+    promote = refs.add_parser("promote")
+    promote.add_argument("session_dir")
+    promote.add_argument("scenario_id")
+    a = cli.parse_args(args)
+    if a.action == "snap" and (a.count < 0 or a.every < 0 or not math.isfinite(a.every)):
+        cli.error("provide a non-negative interval and count")
+    if a.action == "start":
+        if a.timeout_sec <= 0 or a.settle_sec < 0 or a.monitor <= 0:
+            cli.error("provide a positive monitor and timeout, and a non-negative settle cap")
+        if a.ui_scale is not None and not 100 <= a.ui_scale <= 500:
+            cli.error("UI scale must be between 100 and 500")
+        if a.seed is not None and not 0 <= a.seed < 2**32:
+            cli.error("seed must fit an unsigned 32-bit integer")
+        if a.port_exe and os.path.basename(a.port_exe).lower() != GAMES["port"]:
+            cli.error("--port-exe must point to alamo_game.exe so all worktrees can detect it")
+        reserved = {"steammod", "modpath", "fallbackpath", "screenwidth", "screenheight",
+                    "--game", "--video-options", "--width", "--height", "--sim-thread", "--seed"}
+        for arg in a.extra_args:
+            if arg.partition("=")[0].lower() in reserved:
+                cli.error(f"Use the A/B launch options for {arg}, so the session manifest matches the game")
+        if "--hidden" in a.extra_args:
+            a.extra_args.remove("--hidden")
+            a.hidden = True
+        if a.hidden and (a.game != "port" or a.attach or a.restart):
+            cli.error("only a new port session can run hidden")
+        if a.game == "retail" and (a.port_exe or a.audio or a.sim_thread or a.seed is not None or a.build
+                                  or a.ui_scale or a.with_intro or a.inherit_video_options or a.preset != "fast"):
+            cli.error("port options require start port")
+    return a
+
+
+def mods(values):
+    import json
+    from pathlib import Path
+
+    corpus = Path(__file__).with_name("modcorpus") / "corpus.json"
+    entries = json.loads(corpus.read_text(encoding="utf-8"))["mods"]
+    aliases = {m["parity_scenario"].removesuffix("_space"): key
+               for key, m in entries.items() if "parity_scenario" in m}
+    stack = []
+    for value in values or ["tr"]:
+        key = value.lower()
+        if key in ("none", "vanilla"):
+            if len(values) > 1:
+                raise ValueError("vanilla cannot be combined with other mods")
+            return []
+        if key.startswith("modpath=") and value[8:]:
+            stack.append("MODPATH=" + value[8:])
+        elif value and key not in aliases and not key.isdigit() and Path(value).is_dir():
+            stack.append("MODPATH=" + str(Path(value).absolute()))
+        else:
+            item = aliases.get(key, key.removeprefix("steammod="))
+            if not item.isascii() or not item.isdecimal():
+                raise ValueError(f"Unknown mod {value!r}. Use a Workshop ID, alias or MODPATH=folder.")
+            stack.append("STEAMMOD=" + item)
+    return stack
+
+
+def launch_args(a, foc, stack, monitor, profile):
+    if a.game == "retail":
+        return [*stack, "WINDOWED", f"SCREENWIDTH={monitor.width}", f"SCREENHEIGHT={monitor.height}", *a.extra_args]
+    args = ["--game", str(foc), *stack, "--video-options", str(profile)]
+    if not a.with_intro:
+        args.append("--no-intro")
+    if a.hidden:
+        args.append("--hidden")
+    for flag, value in (("--audio", a.audio), ("--sim-thread", a.sim_thread), ("--seed", a.seed)):
+        if value is not None:
+            args.extend([flag, str(value)])
+    return args + a.extra_args
+
+
+def live(desktop, session):
+    return bool(session) and desktop.identity(session["pid"]) == (session["exe"], session["created"])
+
+
+def main_window(desktop, pid, include_minimized=False):
+    def area(window):
+        x, y, right, bottom = window.rect
+        return (right - x) * (bottom - y)
+
+    return max((w for w in desktop.windows(include_minimized) if w.pid == pid and not w.owner),
+               key=area, default=None)
+
+
+def stop(desktop, session, force):
+    import time
+
+    if not session or not session["owned"] or not live(desktop, session):
+        raise ValueError("No matching owned session. Close a game started elsewhere manually.")
+    pid = session["pid"]
+    window = main_window(desktop, pid, True)
+    if window:
+        desktop.close(window.hwnd, pid)
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and live(desktop, session):
+            time.sleep(0.1)
+    if live(desktop, session):
+        if not force:
+            raise ValueError(f"Close PID {pid} manually or use dev.cmd ab stop --force (unsaved progress will be lost).")
+        desktop.terminate(pid, (session["exe"], session["created"]))
+        deadline = time.monotonic() + 5
+        while live(desktop, session):
+            if time.monotonic() >= deadline:
+                raise ValueError(f"PID {pid} did not terminate")
+            time.sleep(0.05)
+
+
+def relaunched(desktop, exe, marker):
+    """Never adopt an unrelated game that appeared while the Steam stub was exiting."""
+    for pid, name in desktop.processes().items():
+        if name == GAMES["retail"]:
+            identity = desktop.identity(pid)
+            if identity and os.path.normcase(identity[0]) == os.path.normcase(str(exe)):
+                if marker in (desktop.command_args(pid) or []):
+                    return pid, identity
+            raise ValueError(f"Cannot confirm Steam relaunch of PID {pid}. Use --attach.")
+    return None
+
+
+def port_ready(desktop, window, log):
+    if log:
+        with log.open("rb") as stream:
+            if b"saves: " in stream.read(1024 * 1024):
+                return True
+    if desktop.foreground() != window.hwnd:
+        return False
+    pixels = desktop.capture(window.rect)
+    return any(pixels[channel::256].strip(b"\0") for channel in range(3))
+
+
+def settle(desktop, session, monitor, timeout, cap, log=None, marker=None):
+    import time
+    from pathlib import Path
+
+    deadline = time.monotonic() + timeout
+    until = previous = None
+    while time.monotonic() < deadline:
+        if not live(desktop, session):
+            if not marker:
+                raise ValueError(f"{session['game']} exited during startup")
+            replacement = relaunched(desktop, Path(session["exe"]), marker)
+            if not replacement:
+                time.sleep(0.25)
+                continue
+            pid, (exe, created) = replacement
+            session.update(pid=pid, exe=exe, created=created)
+            until = previous = None
+        window = main_window(desktop, session["pid"], True)
+        if window:
+            moved = desktop.place(window.hwnd, monitor)
+            if until is None:
+                until = time.monotonic() + cap
+                desktop.focus(window.hwnd)
+            if not moved and previous == window.hwnd:
+                if session["game"] == "retail" or port_ready(desktop, window, log):
+                    return window.hwnd
+            if time.monotonic() >= until:
+                print("Settle limit reached. Check the game before capturing.", file=sys.stderr)
+                return window.hwnd
+            previous = None if moved else window.hwnd
+        else:
+            previous = None
+        time.sleep(0.25)
+    raise ValueError(f"Timed out waiting for {session['game']} window")
+
+
+def active(desktop, game):
+    try:
+        with open(ACTIVE, encoding="utf-8") as stream:
+            import json
+            session = json.load(stream)
+    except FileNotFoundError:
+        return None
+    if (game is None or session["game"] == game) and live(desktop, session):
+        return session
+    return None
+
+
+def status(desktop, game, session):
+    import json
+
+    processes = desktop.processes()
+    result = []
+    for target in [game] if game else GAMES:
+        pids = [pid for pid, name in processes.items() if name == GAMES[target]]
+        current = session if session and session["game"] == target else None
+        if current and current["pid"] not in pids:
+            pids.append(current["pid"])
+        result.append(dict(game=target, processes=pids, windows=[pid for pid in pids if main_window(desktop, pid)],
+                           launchedPid=current["pid"] if current and current["owned"] else None,
+                           session=current["dir"] if current else None))
+    print(json.dumps(result[0] if game else result))
+
+
+def run(a):
+    if a.action == "selftest":
+        return selftest()
+    if a.action == "refs":
+        from pathlib import Path
+        from ab_refs import refs
+        refs(a.operation, Path(a.session_dir) if a.operation == "promote" else None, getattr(a, "scenario_id", None))
+        return 0
+
+    import ab_win32 as desktop
+    if a.action == "list-monitors":
+        for m in desktop.monitors():
+            print(f"{m.index}  {m.name}  {m.width}x{m.height} at ({m.x},{m.y})  {m.dpi} DPI"
+                  + ("  primary" if m.primary else ""))
+        return 0
+    if a.action == "status":
+        status(desktop, a.game, active(desktop, a.game))
+        return 0
+    if a.action == "stop" and not active(desktop, a.game):
+        targets = [GAMES[a.game]] if a.game else GAMES.values()
+        for pid, name in desktop.processes().items():
+            if name in targets:
+                raise ValueError(f"PID {pid} was started elsewhere. Close it manually.")
+        return 0
+    return control(a, desktop)
+
+
+def main(options):
+    try:
+        return run(options)
+    except (ValueError, OSError, RuntimeError) as exc:
+        print(f"dev.cmd ab: {exc}", file=sys.stderr)
+        return 1
+
+
+def start_steam(desktop):
+    import time
+
+    if "steam.exe" in desktop.processes().values():
+        return
+    os.startfile("steam://open/main", show_cmd=0)
+    deadline = time.monotonic() + 60
+    while "steam.exe" not in desktop.processes().values():
+        if time.monotonic() >= deadline:
+            raise ValueError("Steam did not start within 60 seconds")
+        time.sleep(0.25)
+
+
+def spawn(desktop, exe, args, log):
+    import subprocess
+
+    if log is None:
+        start_steam(desktop)
+        return desktop.launch_retail(exe, args)
+    print(f"Port log: {log}", flush=True)
+    with log.open("wb") as stream:
+        return subprocess.Popen([exe, *args], cwd=exe.parent, stdin=subprocess.DEVNULL, stdout=stream,
+                                stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW).pid
+
+
+def session_target(a, desktop, current):
+    from pathlib import Path
+    from ab_guards import ensure_alone
+
+    processes = desktop.processes()
+    if a.attach:
+        candidates = [pid for pid, name in processes.items() if name == GAMES[a.game]]
+        if len(candidates) != 1:
+            raise ValueError(f"Expected one running {a.game} game, found {len(candidates)}")
+        pid = candidates[0]
+        ensure_alone(processes, pid)
+        identity = desktop.identity(pid)
+        if not identity:
+            raise ValueError(f"Cannot verify PID {pid}")
+        return Path(identity[0]), pid
+
+    if a.restart and current:
+        stop(desktop, current, False)
+        processes = desktop.processes()
+    ensure_alone(processes)
+    if not a.foc_dir or not Path(a.foc_dir).is_dir():
+        raise ValueError("Set ALAMO_FOC_DATA in dev.local.cmd or pass --foc-dir.")
+    if a.game == "retail":
+        exe = Path(a.foc_dir) / "StarWarsG.exe"
+    else:
+        import dev
+        if a.build and dev.main(["build", "--preset", a.preset, "alamo_game"]):
+            raise ValueError("Port build failed")
+        exe = Path(a.port_exe) if a.port_exe else Path(dev.build_dir(a.preset)) / "bin/alamo_game.exe"
+    if not exe.is_file():
+        raise ValueError(f"Missing {exe}. Use --build for the port or check --foc-dir for retail.")
+    return exe.resolve(), None
+
+
+def start(a, desktop, current, hold_session):
+    from datetime import datetime
+    from pathlib import Path
+    import json
+    import secrets
+    from ab_guards import ensure_alone
+    from ab_refs import video_profile, write_session
+
+    monitors = desktop.monitors()
+    if a.monitor > len(monitors):
+        raise ValueError("Invalid monitor. See dev.cmd ab list-monitors.")
+    monitor = monitors[a.monitor - 1]
+    stack = [] if a.attach else mods(a.mod)
+    exe, pid = session_target(a, desktop, current)
+    foc = Path(a.foc_dir).resolve() if a.foc_dir else exe.parent
+    run = Path(RUNS) / datetime.now().strftime(f"%Y%m%d-%H%M%S-%f-{a.game}")
+    run.mkdir(parents=True)
+    profile = log = marker = None
+    if not a.attach and a.game == "port":
+        profile = video_profile(run, monitor, a.inherit_video_options, a.ui_scale)
+        log = run / "port.log"
+        a.sim_thread = a.sim_thread or "inline"
+        if a.seed is None:
+            a.seed = secrets.randbits(32)
+    args = [] if a.attach else launch_args(a, foc, stack, monitor, profile)
+    if not a.attach and a.game == "retail":
+        marker = "ALAMO_AB=" + secrets.token_hex(12)
+        args.append(marker)
+    manifest = write_session(run, a.game, exe, foc, stack, monitor, a.sim_thread, a.seed, profile,
+                             attached=a.attach, args=args, hidden=a.hidden)
+    if not a.attach:
+        ensure_alone(desktop.processes())
+        pid = spawn(desktop, exe, args, log)
+    identity = desktop.identity(pid)
+    if not identity and not marker:
+        raise ValueError(f"PID {pid} exited before startup. Check {run}.")
+    if identity and os.path.normcase(identity[0]) != os.path.normcase(str(exe)):
+        raise ValueError(f"PID {pid} no longer points to {exe}")
+    owned = not a.attach or bool(current and current["owned"] and current["pid"] == pid and live(desktop, current))
+    session = dict(game=a.game, pid=pid, created=identity[1] if identity else None,
+                   exe=identity[0] if identity else str(exe), dir=str(run), owned=owned, hidden=a.hidden)
+    print(f"{a.game} PID {pid}, {monitor.width}x{monitor.height}. Session: {run}", flush=True)
+    try:
+        if not a.hidden:
+            session["hwnd"] = settle(desktop, session, monitor, a.timeout_sec, a.settle_sec, log, marker)
+            hold_session(session["pid"])
+    finally:
+        # Keep the identity for a later stop even if placement or readiness failed.
+        if live(desktop, session):
+            manifest.update(session)
+            (run / "session.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+            pending = run / "active.tmp"
+            pending.write_text(json.dumps(session), encoding="utf-8")
+            pending.replace(ACTIVE)
+    return session
+
+
+def snap(a, desktop, session):
+    import re
+    import time
+    from datetime import datetime
+    from pathlib import Path
+    from ab_guards import Burst, check_capture
+    from ab_refs import record_snap
+
+    if not session:
+        raise ValueError("No active session. Start a game here or use start retail|port --attach.")
+    run = Path(session["dir"])
+    folder = Path(a.dir).resolve() if a.dir else run / "shots"
+    folder.mkdir(parents=True, exist_ok=True)
+    label = re.sub(r"[^\w-]+", "-", a.label)
+    burst = Burst(a.dedup)
+    count = a.count or (None if a.every else 1)
+    taken = 0
+    while count is None or taken < count:
+        started = time.monotonic()
+        window = main_window(desktop, session["pid"])
+        if not window or not live(desktop, session):
+            raise ValueError("No visible game window for this session")
+        check_capture(desktop, window, a.bring_to_front, a.keep_cursor or taken > 0)
+        now = datetime.now().astimezone()
+        pixels = desktop.capture(window.rect)
+        if burst.changed(pixels):
+            name = now.strftime("%Y%m%d-%H%M%S-%f") + f"_{label}_{session['game']}.png"
+            path = folder / name
+            path.write_bytes(desktop.png(window.rect, pixels))
+            record_snap(run, path, now.isoformat(), a.label, window.rect)
+            print(path, flush=True)
+        taken += 1
+        if a.every and taken != count:
+            time.sleep(max(0, started + a.every - time.monotonic()))
+
+
+def control(a, desktop):
+    import time
+    from ab_guards import desktop_slot
+
+    with desktop_slot(hidden=a.action == "start" and a.hidden) as hold_session:
+        session = active(desktop, a.game)
+        if a.action == "stop":
+            stop(desktop, session, a.force)
+            os.remove(ACTIVE)
+        elif a.action == "snap":
+            snap(a, desktop, session)
+        else:
+            session = start(a, desktop, session, hold_session)
+    if a.action == "start" and a.wait:
+        while live(desktop, session):
+            time.sleep(0.25)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(parse(["ab", *sys.argv[1:]])))
