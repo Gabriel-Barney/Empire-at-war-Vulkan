@@ -970,7 +970,12 @@ void HeroClashManager::service_action(RunningAction& r, const ClashAction& a, in
         const Vec3 p = host.position(r.actor), q = host.position(r.target);
         host.face(r.actor, yaw360(q.x - p.x, q.y - p.y));
         const std::string_view anim = r.fallback_clip ? kFallbackAttackClip : std::string_view(a.attack_anim);
-        const int32_t state = host.clip_state(r.actor, anim);
+        int32_t state = host.clip_state(r.actor, anim);
+        if (state < 0) {
+            // [port] With no animation service, time a shot from the saved last-shot frame using the melee fallback.
+            const float elapsed = static_cast<float>(frame - r.last_shot) * a.attack_speedup;
+            state = r.shots_fired == 0 ? 0 : elapsed >= kClashFallbackClipFrames - 2 ? 2 : 1;
+        }
         if (state != 0) {
             if (state != 2) {
                 if (r.last_shot + 4 == frame) host.flash(r.actor, a.firing_bone, false);

@@ -31,6 +31,16 @@ public:
     }
     anim::AnimWorld* world() const { return world_; }
     uint64_t global_frame() const { return gframe_; }  // test_play_clip
+    // 0x71ef10, 0x54ade0. Sample the current pose using the same transform as hardpoint fire.
+    bool clash_muzzle(tc::ObjectId id, std::string_view name, int32_t& bone, tactical::Vec3& point) const {
+        const auto* model = world_ && world_->contains(id) ? world_->model(id) : nullptr;
+        if (!model || !model->has_skeleton) return false;
+        bone = std::max(0, model->skeleton.find(name));
+        anim::Float3 p;
+        if (!world_->bone_world_position(id, bone, object_to_world(id, object_type(id)), p)) return false;
+        point = {p.x, p.y, p.z};
+        return true;
+    }
     // --- R3 anim: behaviour hand-offs (SimAnimation: flinch on hits, death clip / corpse, death clones) ---
     void set_anim_mode(const GameMode* mode) { mode_ = mode; }
     void anim_hit(const tc::HitEvent& e, float weight) {

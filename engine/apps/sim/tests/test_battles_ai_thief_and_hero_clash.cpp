@@ -286,7 +286,60 @@ void test_thief_dies_same_tick(const Data& d) {
     CHECK(hit);
 }
 
+// #2552. Neither hero has a weapon. Only A has a clash attack, with no model for its requested muzzle.
+static void test_clash_shot(const Data& d, bool valid) {
+    auto data = hero_clash_data("S10_HeroA", "S10_HeroB");
+    tc::HeroClashEntry& e = data->entries.front();
+    e.clash_type = tc::kClashActionDriven;
+    tc::ClashAction& attack = e.actions.emplace_back();
+    attack.object_type = e.first_type;
+    attack.target_type = e.second_type;
+    attack.relevance_type = tc::kRelevanceConstant;
+    attack.relevance_constant = 1.0f;
+    attack.attack_anim = "ATTACK";
+    attack.firing_bone = "MISSING_MUZZLE";
+    attack.projectile_type = valid ? "S10_Laser_Proj" : "Unknown_Projectile";
+
+    CampaignBattleOptions opt;
+    opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    opt.hero_clash = data;
+    ClashSession s(d, 0, opt, {"S10_HeroA_Co"}, {"S10_HeroB_Co"}, true);
+    if (!s.gs) return;
+    const auto a = type_of(d, "S10_HeroA"), b = type_of(d, "S10_HeroB");
+    unsigned together = 0;
+    for (int tick = 0; tick < 8000 && together < 40; ++tick) {
+        TacticalBattle* battle = s.tick();
+        if (!battle || !s.host->tactical()) continue;
+        const auto shooter = s.find(*battle, a), target = s.find(*battle, b);
+        const tc::CombatSystem& cs = battle->combat();
+        if (!cs.alive(shooter) || !cs.alive(target)) continue;
+        ++together;
+        if (!valid) CHECK(battle->hero_clashes().empty());
+        if (!cs.projectile_count()) continue;
+        const auto shot = cs.projectile(0);
+        std::printf("  clash projectile: first shot on battle frame %u, global tick %llu\n", shot.spawn_frame,
+                    static_cast<unsigned long long>(s.host->frame()));
+        CHECK(valid && cs.projectile_count() == 1);
+        CHECK(shot.shooter == shooter && shot.target == target && shot.owner == cs.owner(shooter));
+        CHECK(cs.data().projectiles[shot.desc].name == "S10_Laser_Proj" && shot.damage == 150.0f);
+        CHECK(cs.health(target) == 500.0f);
+        CHECK(battle->hero_clashes().action_clashes().size() == 1);
+        // One impact before the next attack, with no additional melee exchange damage.
+        for (int f = 0; f < 90 && cs.projectile_count() > 0; ++f) {
+            if (s.tick() != battle) {
+                CHECK(false);
+                return;
+            }
+        }
+        CHECK(cs.projectile_count() == 0 && cs.health(target) == 350.0f);
+        return;
+    }
+    CHECK(!valid && together == 40);
+}
+
 void test_hero_clash_battle(const Data& d) {
+    test_clash_shot(d, true);
+    test_clash_shot(d, false);
     const HeroClashRun a = run_hero_clash_battle(d, 0, true);
     std::printf("  hero clash: start frame %u, end frame %u, %u exchanges, health A %.1f B %.1f; saved at %u, %u ticks after the "
                 "load %s\n",
