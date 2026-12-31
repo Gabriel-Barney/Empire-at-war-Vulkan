@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import ab
+import ab_compare
 import ab_refs
 from ab_win32 import png
 
@@ -142,3 +143,45 @@ class ComparisonTests(unittest.TestCase):
         self.snap(right, "menu")
         self.assertIn("video_options", self.compare(left, right, status=1))
         self.assertIn("fail-mae", self.compare(left, right, "--fail-mae", "nan", status=1))
+
+    def test_multi_section_uses_single_diff_batch_invocation(self):
+        retail = self.session("retail", "retail")
+        inline = self.session("inline", "port", sim_thread="inline")
+        dedicated = self.session("dedicated", "port", sim_thread="dedicated")
+        for label, retail_r, inline_r, dedicated_r in [("menu", 0, 0, 0), ("battle", 0, 60, 60)]:
+            self.snap(retail, label, retail_r)
+            self.snap(inline, label, inline_r)
+            self.snap(dedicated, label, dedicated_r)
+
+        calls = []
+        real_native = ab_compare._native
+
+        def spy_native(tool, *args, **kwargs):
+            calls.append(args[0])
+            return real_native(tool, *args, **kwargs)
+
+        options = ab.parse(["ab", "compare", str(retail), str(inline)])
+        tool = ab.video_tool("ab_tool")
+        comparisons = [
+            ("retail vs inline", retail, inline),
+            ("retail vs dedicated", retail, dedicated),
+            ("inline vs dedicated", inline, dedicated),
+        ]
+        log = io.StringIO()
+        with patch.object(ab_compare, "_native", side_effect=spy_native), redirect_stdout(log), redirect_stderr(log):
+            code = ab_compare.compare(options, tool, self.root / "reports", comparisons)
+        self.assertEqual(code, 0, log.getvalue())
+        self.assertEqual(calls.count("diff-batch"), 1)
+        self.assertEqual(calls.count("diff"), 0)
+        self.assertEqual(calls.count("sheet"), 3)
+        report, = (self.root / "reports").iterdir()
+        md = (report / "report.md").read_text(encoding="utf-8")
+        html = (report / "report.html").read_text(encoding="utf-8")
+        for heading in ("retail vs inline", "retail vs dedicated", "inline vs dedicated"):
+            self.assertIn(heading, md)
+            self.assertIn(heading, html)
+        self.assertEqual(len(list(report.rglob("overview.png"))), 6)
+        self.assertEqual(len(list(report.rglob("heatmap.png"))), 6)
+        self.assertEqual(len(list(report.rglob("composite.png"))), 6)
+        for index in (1, 2, 3):
+            self.assertTrue((report / f"{index}-sheet.png").is_file())
