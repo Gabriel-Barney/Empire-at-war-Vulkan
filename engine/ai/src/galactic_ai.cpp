@@ -257,6 +257,9 @@ void GalacticAiWorld::Impl::install_sim_hooks() {
     w.sim.set_production_service_hook([token, self](PlanetIndex p) {
         if (!token.expired()) self->market_planet(p);
     });
+    w.sim.set_space_conflict_hook([token, self](PlanetIndex p, int32_t attacker, int32_t defender, bool begin) {
+        if (!token.expired()) self->on_space_conflict(p, attacker, defender, begin);
+    });
     w.sim.set_retreat_hook([token, self](ObjectHandle sender) {
         if (!token.expired()) self->on_retreat(sender);
     });

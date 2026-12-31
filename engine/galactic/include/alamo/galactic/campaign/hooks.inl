@@ -116,6 +116,13 @@
     using ContestedCheckHook = std::function<bool(ObjectHandle shooter)>;
     void set_contested_check_hook(ContestedCheckHook hook) { hooks_.contested_check = std::move(hook); }
     bool checks_contested_space(ObjectHandle shooter) const { return !hooks_.contested_check || hooks_.contested_check(shooter); }
+    // Space combat can begin and end inside one conflict service. Signal both transitions
+    // synchronously so listeners see the participating fleets before losses are applied.
+    using SpaceConflictHook = std::function<void(PlanetIndex, int32_t, int32_t, bool)>;
+    void set_space_conflict_hook(SpaceConflictHook hook) { hooks_.space_conflict = std::move(hook); }
+    void notify_space_conflict(PlanetIndex planet, int32_t attacker, int32_t defender, bool begin) const {
+        if (hooks_.space_conflict) hooks_.space_conflict(planet, attacker, defender, begin);
+    }
     // Retreat signal 0x1b (legacy docs/re/A2M_T08_T10_T14_RE.md t10.3 [H]): raised only by the retreat functions 0x2ba6c0
     // (space: on each fleet that leaves) and 0x2ba850 (ground: on each unit that lifts off). The galactic AI's task-force
     // handler 0x6cf810 releases its forces when the sender is its elected FleetObject, or the member when it is one.

@@ -881,6 +881,7 @@ private:
         InstallmentHook installment;
         ScoringHooks scoring;              // storyb t14
         ContestedCheckHook contested_check;  // #65 t05
+        SpaceConflictHook space_conflict;   // signals 0x11 and 0x12
         RetreatHook retreat;                 // signal 0x1b
     };
     Hooks hooks_;

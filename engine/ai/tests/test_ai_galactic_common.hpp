@@ -567,6 +567,15 @@ end
 // The thread gathers the members, then waits for the test to detach one of them (#828).
 inline const char* kPlanA2mMoveTo = R"(
 require("SynAICommands")
+function Default_Space_Conflict_Begin()
+  GlobalValue.Set("fleet_events", (GlobalValue.Get("fleet_events") or 0) * 10 + 1)
+end
+function MainForce_Space_Conflict_End()
+  GlobalValue.Set("fleet_events", (GlobalValue.Get("fleet_events") or 0) * 10 + 2)
+end
+function Default_Space_Conflict_End()
+  GlobalValue.Set("fleet_events", 99)
+end
 function Definitions()
   Category = "Conquer_Planet"
   TaskForce = { { "MainForce", "DenyHeroAttach", "HeroShip = 1", "Frigate = 1" } }
@@ -1000,6 +1009,7 @@ void test_stage_and_setup_a();
 void test_null_stage_and_plain_produce();
 void test_plan_target_wrapper();
 void test_collect_all_free_units_galactic();  // #81
+void test_move_to_space_conflict();
 void test_move_to_fleet_object();
 void test_move_to_fleet_save();  // #432
 void test_fleet_object_reelection();

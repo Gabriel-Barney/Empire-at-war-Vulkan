@@ -593,6 +593,8 @@ void ConflictManager::pop_head(ConflictKind kind) {
     std::vector<ConflictInfo>& q = queue(kind);
     if (!q.empty()) {
         const PlanetIndex planet = q.front().planet;
+        if (kind == ConflictKind::Space && state_ != ConflictState::Idle)
+            sim_->notify_space_conflict(planet, q.front().attacker, q.front().defender, false);
         q.erase(q.begin());
         refresh_in_battle(planet);
     }
@@ -704,6 +706,8 @@ void ConflictManager::run(ConflictKind kind) {
             case ConflictState::Idle:
                 active_ = kind;
                 state_ = ConflictState::Decide;
+                // FoC 0x2b92e0: only a validated head signals participating fleets (0x11).
+                if (kind == ConflictKind::Space) sim_->notify_space_conflict(head.planet, head.attacker, head.defender, true);
                 continue;
             case ConflictState::Decide: {
                 if (kind == ConflictKind::Space && on_space_decide) {  // the story manager's orbit record

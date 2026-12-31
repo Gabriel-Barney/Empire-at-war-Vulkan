@@ -1025,7 +1025,8 @@ bool GalacticAiWorld::read(ByteReader& r) {
             s.id = r.i32();
             visit(rec, s);  // a kind, result or op past its last value fails the read
             if (s.mode > 5 || !valid_planet_or_none(s.dest, planets)) r.fail();
-            if (!r.ok() || (s.kind == StatusKind::MoveTo && s.dest >= planets) || (!statuses.empty() && statuses.rbegin()->first >= s.id))
+            const bool move = s.kind == StatusKind::MoveTo || s.kind == StatusKind::MoveInConflict;
+            if (!r.ok() || (move && s.dest >= planets) || (!statuses.empty() && statuses.rbegin()->first >= s.id))
                 return false;
             const int32_t id = s.id;
             statuses.emplace_hint(statuses.end(), id, s);
