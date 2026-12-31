@@ -163,7 +163,9 @@ def _accept(blockers: list[str], accepts: list[dict]) -> tuple[list[str], list[d
 
 def grade(result: dict, accepts: list[dict] | None = None) -> dict:
     """{grade, blocking (what keeps it from the next grade, first = first blocker), accepted, notes, cap}."""
-    accepts = accepts or []
+    # Parent settings reach submods. A reviewed stack must match even on a cache hit.
+    accepts = [a for a in accepts or [] if "fingerprint" not in a or
+               (result.get("fingerprint") and result["fingerprint"] == a["fingerprint"])]
     stages = result.get("stages") or list(DEFAULT_STAGES)
     cap = stage_cap(stages)
     report = result.get("report")
@@ -328,6 +330,13 @@ def selftest() -> int:
     res = _full()
     res["report"]["grade"] = {"grade": "G1", "g3_static": False, "blocking": ["honour_gap Foo.Bar"]}
     check("static open", grade(res)["blocking"], ["static: honour_gap Foo.Bar"])
+    pinned = [{"blocker": r"^static: honour_gap Foo\.Bar$", "fingerprint": "abc", "why": "reviewed stack", "ref": "fixture"}]
+    check("missing stack fingerprint", grade(res, pinned)["grade"], "G2")
+    check("different stack", grade(dict(res, fingerprint="def"), pinned)["grade"], "G2")
+    res["fingerprint"] = "abc"
+    check("reviewed stack", grade(res, pinned)["grade"], "G3")
+    res["report"]["grade"]["blocking"].append("honour_gap Foo.Baz")
+    check("new finding still blocks", grade(res, pinned)["blocking"], ["static: honour_gap Foo.Baz"])
     res = _full(asan_mode=True, asan={"space": _ok_run(sanitizer="heap-use-after-free")})
     check("asan report", grade(res)["blocking"], ["asan space: sanitizer report: heap-use-after-free"])
     # G4 (#705): only with the parity stage, and only when the mod's harness scenario passed

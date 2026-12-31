@@ -7,14 +7,17 @@
 #include <cstdlib>
 #include <exception>
 #include <fstream>
+#include <memory>
 #include <set>
 #include <sstream>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 
 #include "alamo/core/host_fs.hpp"
 #include "alamo/formats/ala.hpp"
 #include "alamo/formats/alo.hpp"
+#include "alamo/formats/chunk.hpp"
 #include "alamo/formats/common.hpp"
 #include "alamo/vfs/vfs.hpp"
 
@@ -66,6 +69,7 @@ struct RetailEquivalent {
     const char* citation;
 };
 constexpr RetailEquivalent kRetailEquivalent[] = {
+    {"standalone ALO effect 0x1500", "retail skips this chunk and creates no model or particle system (docs/re/REMAKE_ASSETS.md, 0x142170)"},
     {"no connections chunk 0x600", "retail does not draw a model without its connections chunk (legacy docs/re/MCX2_T02_ASSET_SALVAGE.md 3, run 2)"},
     {"DX10-header DDS", "retail's d3dx9_43 reads no DX10-header DDS (legacy docs/re/MCX2_T02_ASSET_SALVAGE.md 4)"},
     {"mesh without info chunk 0x402", "retail freezes when it creates a model whose mesh has no info chunk (legacy docs/re/MCX2_T02_ASSET_SALVAGE.md 3, runs 1-3)"},
@@ -140,11 +144,59 @@ int audit_animation(const std::vector<uint8_t>& b, bool strict, std::string* rul
     return state;
 }
 
+bool effect_name(ChunkCursor& fields) {
+    const auto name = fields.next();
+    return name && name->id == 0 && !name->has_children && name->data.size() > 1 && name->data.back() == 0;
+}
+
+// The five observed emitters nest at most four levels of property chunks under a part.
+bool effect_properties(ChunkCursor fields, unsigned levels) {
+    if (levels == 0 || fields.done()) return false;
+    while (auto field = fields.next()) {
+        if (field->id > 1) return false;
+        if (field->has_children && !effect_properties(field->children(), levels - 1)) return false;
+    }
+    return true;
+}
+
+// Only the standalone layout seen in Remake. A truncated child or a second top-level
+// chunk must still block the grade.
+bool standalone_effect(Bytes bytes) {
+    ChunkCursor file(bytes);
+    const auto root = file.next();
+    if (!root || root->id != 0x1500 || !root->has_children || !file.done()) return false;
+    auto fields = root->children();
+    if (!effect_name(fields)) return false;
+    for (uint32_t id : {1u, 2u}) {
+        const auto field = fields.next();
+        if (!field || field->id != id || field->has_children || field->data.size() != 1) return false;
+    }
+    const auto list = fields.next();
+    if (!list || list->id != 0x1520 || !list->has_children || list->data.empty() || !fields.done()) return false;
+    auto emitters = list->children();
+    while (auto emitter = emitters.next()) {
+        if (emitter->id != 0x1540 || !emitter->has_children) return false;
+        auto parts = emitter->children();
+        if (!effect_name(parts)) return false;
+        uint32_t expected = 1;
+        while (auto part = parts.next()) {
+            if (part->id != std::min(expected, 5u) || !part->has_children || !effect_properties(part->children(), 4)) return false;
+            ++expected;
+        }
+        if (expected <= 5) return false;
+    }
+    return true;
+}
+
 int audit_alo(const std::vector<uint8_t>& b, bool strict, std::string* family, std::string* rule) {
     const bool particle = b.size() >= 4 && b[0] == 0x00 && b[1] == 0x09 && b[2] == 0x00 && b[3] == 0x00;
     *family = particle ? "particle" : "model";
     std::vector<SalvageNote> notes;
     try {
+        if (b.size() >= 8 && b[0] == 0 && b[1] == 0x15 && standalone_effect(b)) {
+            *rule = "standalone ALO effect 0x1500";
+            return kRejected;
+        }
         // Particles load strictly at run time (no salvage rule is confirmed for them); models salvage (alo.hpp).
         const alo::AloFile f = alo::parse(b, ParseOptions{!particle && !strict, &notes});
         if (particle != (f.kind == alo::AloFile::Kind::ParticleSystem)) {
@@ -202,7 +254,18 @@ int audit_texture(const std::vector<uint8_t>& b, bool strict, std::string* rule)
 #endif
 }
 
+constexpr char kDdsMap[] = "DDS image in place of a TED";
+
 int audit_map(const std::vector<uint8_t>& b, std::string* rule) {
+#if ALAMO_GAME_HAVE_MATERIALS
+    if (b.size() >= 4 && ByteReader(b).u32() == 0x20534444) {
+        assets::TextureAsset image;
+        if (assets::decode_dds(b, image) && image.warnings.empty()) {
+            *rule = kDdsMap;
+            return kRejected;
+        }
+    }
+#endif
     terrain::MapData m;
     std::string err;
     if (!terrain::parse_ted(b, m, &err)) {
@@ -343,7 +406,7 @@ using Cache = std::unordered_map<CacheKey, CacheValue, CacheKeyHash>;  // looked
 #else
 #define ALAMO_AUDIT_V "1"
 #endif
-constexpr const char* kCacheHeader = "alamo asset audit cache v1 rules 7 decoders m" ALAMO_AUDIT_M " a" ALAMO_AUDIT_A " v" ALAMO_AUDIT_V;
+constexpr const char* kCacheHeader = "alamo asset audit cache v1 rules 8 decoders m" ALAMO_AUDIT_M " a" ALAMO_AUDIT_A " v" ALAMO_AUDIT_V;
 
 std::string cache_file(const std::string& dir) { return dir + "\\asset_audit_v1.txt"; }
 
@@ -415,6 +478,18 @@ std::set<std::string> data_identifiers(const vfs::Vfs& v) {
     for (const char* glob : {"Data\\XML\\**.XML", "Data\\Scripts\\**.LUA"}) {
         for (const auto& p : v.list(glob)) {
             if (!v.read(p, b)) continue;
+            // A quickmatch exclusion never loads a map (legacy docs/re/UI.md §9.4). Ignore only
+            // plain list text. Any other mention in the same file or a script still counts.
+            if (p == "DATA\\XML\\GAMECONSTANTS.XML") {
+                constexpr std::string_view tag = "<Quickmatch_Map_Exclusion_List>";
+                const std::string_view xml(reinterpret_cast<const char*>(b.data()), b.size());
+                if (const size_t at = xml.find(tag); at != xml.npos) {
+                    const size_t start = at + tag.size();
+                    const size_t end = xml.find('<', start);
+                    if (end != xml.npos && xml.substr(end).starts_with("</Quickmatch_Map_Exclusion_List>"))
+                        std::fill(b.data() + start, b.data() + end, ' ');
+                }
+            }
             std::string cur;
             for (uint8_t c : b) {
                 const char u = static_cast<char>(std::toupper(c));
@@ -431,14 +506,28 @@ std::set<std::string> data_identifiers(const vfs::Vfs& v) {
     return ids;
 }
 
-// A map the game never loads: not a skirmish map (_MP_LAND_ / _MP_SPACE_, the list's prefixes) and named by no XML or
-// Lua file.
-bool map_unreferenced(const std::string& path, const std::set<std::string>& ids) {
+// The cache knows only the bytes. Check path and references after every cache lookup.
+void check_map_rejection(const vfs::Vfs& v, const std::string& path, const std::set<std::string>& ids,
+                         std::unique_ptr<vfs::Vfs>& stock, CacheValue& val) {
     const size_t slash = path.find_last_of('\\');
     std::string base = path.substr(slash == std::string::npos ? 0 : slash + 1);
     if (const size_t dot = base.find('.'); dot != std::string::npos) base.resize(dot);
-    if (base.rfind("_MP_LAND_", 0) == 0 || base.rfind("_MP_SPACE_", 0) == 0) return false;
-    return ids.find(base) == ids.end();
+    if (ids.contains(base)) return;
+    if (base.starts_with("_MP_LAND_") || base.starts_with("_MP_SPACE_")) {
+        if (val.rule != kDdsMap) return;
+        // A mod can replace MegaFiles.xml, so the stock TED need not be in the active stack.
+        if (!stock) stock = vfs::mount_game(v.foc_root(), {}, nullptr, v.eaw_root());
+        std::vector<uint8_t> original;
+        terrain::MapData m;
+        terrain::ParseOptions opt;
+        opt.environments_only = true;
+        if (!stock || !stock->read(path, original) || !terrain::parse_ted(original, m, nullptr, opt) ||
+            !m.info.present || (m.info.map_type != 1 && m.info.map_type != 2) || m.info.counts[0] < 2) return;
+        val.rule += " [retail-equivalent: DDS masks a stock skirmish map (docs/re/REMAKE_ASSETS.md, 0x47bf40)]";
+    } else {
+        val.rule += " [retail-equivalent: never loaded - not a skirmish map and no XML or Lua names it]";
+    }
+    val.retail_equivalent = true;
 }
 
 }  // namespace
@@ -520,6 +609,7 @@ AssetAudit audit_mod_assets(const vfs::Vfs& v, const AssetAuditOptions& opt) {
     if (!opt.cache_dir.empty()) load_cache(opt.cache_dir, cache);
 
     std::vector<uint8_t> bytes;
+    std::unique_ptr<vfs::Vfs> stock;
     bool have_ids = false;
     std::set<std::string> ids;
     for (const auto& [path, family0] : files) {
@@ -552,10 +642,7 @@ AssetAudit audit_mod_assets(const vfs::Vfs& v, const AssetAuditOptions& opt) {
                 ids = data_identifiers(v);
                 have_ids = true;
             }
-            if (map_unreferenced(path, ids)) {
-                val.retail_equivalent = true;
-                val.rule += " [retail-equivalent: never loaded - not a skirmish map and no XML or Lua names it]";
-            }
+            check_map_rejection(v, path, ids, stock, val);
         }
         ++a.checked;
         AssetFamilyCount& fc = a.by_family[val.family];

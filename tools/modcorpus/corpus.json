@@ -6,7 +6,7 @@
     "the setup's own entry wins. Keys: name, reference, space_map, land_map, campaign, skirmish_args (extra",
     "alamo_headless arguments of the skirmish runs), galactic_args, smoke_env ({VAR: value} for the smokes), blockers (the",
     "last recorded sweep's open blockers, a note the runner does not read), accept",
-    "([{blocker: regex, why, ref}]: an explained, retail-equivalent or by-design blocker that does not lower the grade; never a parity one),",
+    "([{blocker: regex, why, ref, fingerprint?: stack fingerprint}]: an explained, retail-equivalent or by-design blocker that does not lower the grade; never a parity one),",
     "parity_scenario (the tools/parity/scenarios.json id the opt-in parity stage runs for G4, with the mod's mount as --port-arg; #704 adds them)."
   ],
   "mods": {
@@ -47,7 +47,12 @@
         "2026-12-30 (#1943, 3689306867): G2 at 894433188 (run_corpus.py --only, stages check, runs, smokes), G1 without the accepted entry below: the load has 0 errors, the runs pass (4-worker equal). Not G3: smoke_skirmish 74 of 108 (#2477), smoke_campaign 35 of 132 (#2478), 55 static findings, 48 of them the DDS image Maps.meg holds in place of the stock maps (#2347). The game-side Lua warnings are #2348"
       ],
       "accept": [
+        {"blocker": "^static: honour_gap (Faction\\.Space_Retreat_Off_Map_Dest_Pos|GameObjectType\\.SpaceAutoResolveHitRate|GameConstants\\.Battle_Pending_Message_Font(_Size)?)$",
+         "fingerprint": "f09f4df8fa95da4a",
+         "why": "Retail copies the retreat point, records the structure rate and creates the pending font. No subsequent use in movement, resolution or drawing was found. Keep all four findings in the raw report and ledger, and accept only the reviewed Remake stack for G3.",
+         "ref": "docs/re/REMAKE_ASSETS.md and docs/re/XML_READER_SITES.md (#1749, #2347)"},
         {"blocker": "^space: 400 Lua error\\(s\\)$",
+         "fingerprint": "f09f4df8fa95da4a",
          "why": "the mod's Data/Scripts/Library/Types/Space/Spacestation.lua names 20 station types (HomeWorld_Starbase to WAR1_Starbase) whose XML files its GameObjectFiles.xml does not list, and PGBase.lua's FindAllObjectsForTypes passes each to Find_All_Objects_Of_Type: 20 errors in each of 20 passes. Retail's function raises the same 'unknown filter parameter' error for a name that is no category, property or type (read in the decompile, not seen in a retail run). The count is exact so that any other error blocks again",
          "ref": "the 2026-12-30 corpus run's space_w0.txt (#1943); StarWarsG.exe 0x540b20; #2348"}
       ]
