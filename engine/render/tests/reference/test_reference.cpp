@@ -109,6 +109,43 @@ void test_readers() {
     const std::vector<uint8_t> file = render::encode_png_rgba(3, 2, rgba);
     Image img;
     CHECK(decode_png(file, img) && img.width == 3 && img.height == 2 && img.rgba == rgba);
+    // Round trip through compressed 24-bit RGB encoder (fixed-Huffman LZ77 + stored fallback + odd sizes).
+    {
+        auto check_rgb = [&](uint32_t w, uint32_t h, const std::vector<uint8_t>& src) {
+            const std::vector<uint8_t> rgb_file = render::encode_png_rgb_from_rgba(w, h, src);
+            Image dec;
+            std::string err;
+            CHECK(decode_png(rgb_file, dec, &err) && dec.width == w && dec.height == h);
+            CHECK(dec.rgba.size() == src.size());
+            for (size_t i = 0; i < static_cast<size_t>(w) * h; ++i) {
+                if (dec.rgba[i * 4 + 0] != src[i * 4 + 0] || dec.rgba[i * 4 + 1] != src[i * 4 + 1] ||
+                    dec.rgba[i * 4 + 2] != src[i * 4 + 2] || dec.rgba[i * 4 + 3] != 255) {
+                    CHECK(false);
+                    break;
+                }
+            }
+        };
+        check_rgb(1, 1, {11, 22, 33, 44});
+        std::vector<uint8_t> ui(64 * 37 * 4);
+        for (uint32_t y = 0; y < 37; ++y)
+            for (uint32_t x = 0; x < 64; ++x) {
+                const size_t idx = (static_cast<size_t>(y) * 64 + x) * 4;
+                ui[idx + 0] = static_cast<uint8_t>(x < 32 ? 20 : 180);
+                ui[idx + 1] = static_cast<uint8_t>(y * 5);
+                ui[idx + 2] = static_cast<uint8_t>((x / 8) * 30);
+                ui[idx + 3] = 123;
+            }
+        check_rgb(64, 37, ui);
+        std::vector<uint8_t> noise(53 * 29 * 4);
+        uint32_t rng = 0x51A7F00Du;
+        for (uint8_t& b : noise) {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            b = static_cast<uint8_t>(rng >> 24);
+        }
+        check_rgb(53, 29, noise);
+    }
     Json j;
     CHECK(parse_json("{\"a\":[1,2.5,{\"b\":true}],\"c\":\"x\\\"y\"}", j));
     CHECK(j.get("a") && j.get("a")->arr.size() == 3 && j.get("a")->arr[1].num == 2.5 && j.get("c")->str == "x\"y");
