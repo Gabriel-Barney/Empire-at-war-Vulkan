@@ -48,6 +48,7 @@
 
 #include "alamo/ai/galactic_perception.hpp"
 #include "alamo/ai/perception_equations.hpp"
+#include "alamo/ai/story_perception.hpp"
 #include "alamo/ai/pp_marshallers.hpp"  // PpContrastEntry and the shared contrast arithmetic
 #include "alamo/core/galaxy.hpp"
 #include "alamo/core/parallel.hpp"
@@ -283,6 +284,12 @@ public:
         // name the definitions lack or a player without a galactic AI.
         std::function<bool(int32_t player, std::string_view category, int32_t& out)> active_goals;
         bool story_campaign = false;                          // Game.IsStoryCampaign
+        // Only the sim thread calls the host. Worker-side leaf evaluation reads this frame's snapshot.
+        std::function<StoryPerception(uint32_t)> story_perception;
+        StoryPerception story;
+        void refresh_story(uint32_t frame) {
+            story = story_perception ? story_perception(frame) : StoryPerception::at(frame);
+        }
         // #244 Hints.X (HintPerceptualEvaluator 0x6dee80): false = `player`'s faction has no markup file, so the planet
         // evaluator 0x65f7b0 never registered Hints and the token fails [M]. Else true, with `out` = the value the file
         // gives `hint` (upper-cased) at `planet`, left at the Galactic_Hints default when it gives none. Null = defaults.
@@ -324,6 +331,7 @@ public:
     void refresh(int32_t frame, int64_t logic_frame = -1, const ParallelFor& pf = serial_for);
     void set_hooks(Hooks hooks) {
         hooks_ = std::move(hooks);
+        hooks_.refresh_story(static_cast<uint32_t>(logic_frame_));
         ++epoch_;
     }
     // The loaded GameObjectCategoryType enum for Parameter_Category masks and the Capital default (null = vanilla table).

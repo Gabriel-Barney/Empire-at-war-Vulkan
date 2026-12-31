@@ -517,6 +517,7 @@ uint64_t StoryHolocron::add(StoryHolocronEntry e) {
     e.id = next_id_++;
     const uint64_t id = e.id;
     entries_.insert(entries_.begin(), std::move(e));  // newest first, no de-duplication
+    last_add_frame_ = entries_.front().frame;  // 0x47ded0, independent of Story_Dialog_Popup
     return id;
 }
 
@@ -567,17 +568,19 @@ void StoryHolocron::clear() {
     entries_.clear();
     log_.clear();
     next_id_ = 1;
+    last_add_frame_ = 0;
 }
 
 namespace {
-constexpr uint32_t kHolocronVersion = 1;
+constexpr uint32_t kHolocronVersion = 2;  // #2521: last addition frame
 }  // namespace
 
-// Layout: u32 version, u64 next id, u32 count, per record (list order, newest first): id, dialog, var, tag, chapter, frame,
+// Layout: u32 version, u64 next id, u32 last add frame, u32 count, per record (newest first): id, dialog, var, tag, chapter, frame,
 // flags (completed, read, auto-tag), the reference (i32 set number, -1 = none; plot, event) and, without one, the lines.
 void StoryHolocron::write(ByteWriter& w, const std::function<int32_t(const StoryModel*)>& set_of) const {
     w.u32(kHolocronVersion);
     w.u64(next_id_);
+    w.u32(last_add_frame_);
     w.u32(static_cast<uint32_t>(entries_.size()));
     for (const StoryHolocronEntry& e : entries_) {
         w.u64(e.id);
@@ -598,8 +601,10 @@ void StoryHolocron::write(ByteWriter& w, const std::function<int32_t(const Story
 }
 
 bool StoryHolocron::read(ByteReader& r) {
-    if (r.u32() != kHolocronVersion || !r.ok()) return false;
+    const uint32_t version = r.u32();
+    if (!r.ok() || !save_version_current("story (StoryHolocron)", version, {kHolocronVersion})) return false;
     const uint64_t next = r.u64();
+    const uint32_t last_add_frame = r.u32();
     uint32_t n = 0;
     if (!get_count(r, n)) return false;
     std::vector<StoryHolocronEntry> entries(n);
@@ -620,6 +625,7 @@ bool StoryHolocron::read(ByteReader& r) {
     entries_ = std::move(entries);
     log_.clear();
     next_id_ = next;
+    last_add_frame_ = last_add_frame;
     return true;
 }
 

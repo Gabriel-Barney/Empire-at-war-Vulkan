@@ -516,6 +516,14 @@ static void test_tokens() {
     // ---- Game ----
     CHECK(f.val("Game.Age") == static_cast<double>(30.0f * (1.0f / 30.0f)));
     CHECK(f.val("Game.IsCampaignGame") == 0.0);
+    CHECK(f.val("Game.ActiveStoryGoalCount") == 0.0);
+    CHECK(f.val("Game.TimeSinceStoryPopup") == 0.0);
+    {
+        Fixture t;
+        t.w.story = alamo::ai::StoryPerception::at(110, 1, 20);
+        CHECK(t.val("Game.ActiveStoryGoalCount") == 1.0);
+        CHECK(t.val("Game.TimeSinceStoryPopup") == 90.0f * (1.0f / 30.0f));
+    }
     {  // #243: Game.Timeline (0x6e2140) = mode +0x9C, the highest tech level among the players (the era).
         Fixture t;
         for (size_t i = 0; i < t.w.players.size(); ++i) t.w.players[i].tech_level = static_cast<float>(i == 2 ? 4 : 1 + i % 2);

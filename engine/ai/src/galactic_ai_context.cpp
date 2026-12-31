@@ -67,6 +67,7 @@ bool GalacticAiWorld::Impl::hint_value(int32_t p, int32_t planet, std::string_vi
 GalacticSimTokenResolver::Hooks GalacticAiWorld::Impl::make_hooks() {
     GalacticSimTokenResolver::Hooks h;
     h.story_campaign = cfg.story_campaign;
+    h.story_perception = cfg.story_perception;
     // storyb t10 (legacy docs/re/STORYB_T10_TRIGGER_AI.md): StoryTrigger reads an AI story flag without clearing it.
     // the planet root passes the planet's object id as the flag's target (-1 = none on a player root).
     h.story_flag = [this](int32_t p, std::string_view name, int32_t location) {

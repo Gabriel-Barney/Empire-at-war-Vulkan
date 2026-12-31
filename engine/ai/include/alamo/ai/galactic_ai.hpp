@@ -86,6 +86,7 @@ struct GalacticAiConfig {
     std::vector<GalacticAiPlayerConfig> players;
     std::vector<GalacticAiDifficulty> difficulties;  // by DifficultyAdjustments name (lookup by player type's names)
     bool story_campaign = false;    // Game.IsStoryCampaign
+    std::function<StoryPerception(uint32_t)> story_perception;
     // #244: the campaign's Markup_Filename "Faction, File" pairs (CampaignDef raw values). Each AI player's Hints.X tokens
     // read its faction's Data\XML\AI\GalacticMarkup\<File>.xml (AI_GALACTIC_TOKENS §1); empty = every hint at its default.
     std::vector<std::string> markup_files;

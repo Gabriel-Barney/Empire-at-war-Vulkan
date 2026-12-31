@@ -200,6 +200,7 @@ void GalacticSimTokenResolver::refresh(int32_t frame, int64_t logic_frame, const
     ++epoch_;  // CachedProbe: entries may change here
     frame_ = frame;
     logic_frame_ = logic_frame >= 0 ? static_cast<int32_t>(logic_frame) : frame;
+    hooks_.refresh_story(static_cast<uint32_t>(logic_frame_));
     for (std::vector<int32_t>& s : player_stamps_)
         if (s.size() < sim_->players().size()) s.resize(sim_->players().size(), -1);
     const auto planets = sim_->planets();

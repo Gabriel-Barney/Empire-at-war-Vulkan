@@ -862,6 +862,25 @@ void test_mcx8_t07_tokens() {
         };
     };
     bool ok = false;
+    {  // #2521: no plot set is required for the Game leaves.
+        ParityWorld pw(false, {"HeroAttach"});
+        auto token = evaluator(pw);
+        CHECK(GalacticSimTokenResolver::path_registered(Root::Game, "ACTIVESTORYGOALCOUNT"));
+        CHECK(GalacticSimTokenResolver::path_registered(Root::Game, "TIMESINCESTORYPOPUP"));
+        CHECK(token("Game.ActiveStoryGoalCount", 0, -1, ok) == 0.0 && ok);
+        CHECK(token("Game.TimeSinceStoryPopup", 0, -1, ok) == 0.0 && ok);
+        pw.run(90);
+        CHECK(token("Game.TimeSinceStoryPopup", 0, -1, ok) == 90.0f * (1.0f / 30.0f) && ok);
+    }
+    {
+        ParityWorld pw(false, {"HeroAttach"}, {}, {}, {}, {}, [](GalacticAiConfig& c) {
+            c.story_perception = [](uint32_t frame) { return StoryPerception::at(frame, 1, 10); };
+        });
+        pw.run(100);
+        auto token = evaluator(pw);
+        CHECK(token("Game.ActiveStoryGoalCount", 0, -1, ok) == 1.0 && ok);
+        CHECK(token("Game.TimeSinceStoryPopup", 0, -1, ok) == 90.0f * (1.0f / 30.0f) && ok);
+    }
     {  // Target.StoryTrigger (0x65eb10): the flag keyed by (player, name, the planet's object); never cleared.
         ParityWorld pw(false, {"HeroAttach"});
         pw.run(2);

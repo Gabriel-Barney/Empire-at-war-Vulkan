@@ -624,6 +624,7 @@ bool GalacticSimTokenResolver::read(ByteReader& r) {
     last_surface_ = std::move(surface);
     frame_ = frame;
     logic_frame_ = logic_frame;
+    hooks_.refresh_story(static_cast<uint32_t>(logic_frame_));
     player_stamps_ = std::move(stamps);
     conflict_log_seen_ = log_seen;
     active_ = active;

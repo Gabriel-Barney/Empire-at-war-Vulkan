@@ -54,6 +54,10 @@ void StorySession::hash(StateHasher& h) const {
     h.u32(static_cast<uint32_t>(sets_.size()));
     for (const auto& s : sets_) hash_plot_set(h, *s);
     h.u32(triggers_.total());
+    if (const auto* goals = holocron(); goals && (goals->size() || goals->last_add_frame())) {
+        h.u32(static_cast<uint32_t>(goals->size()));
+        h.u32(goals->last_add_frame());
+    }
     lua_->players.hash(h);
     lua_->bridge.hash(h);
     // Wave 2a: only while a tactical plot set is attached (runs without one hash exactly as before).

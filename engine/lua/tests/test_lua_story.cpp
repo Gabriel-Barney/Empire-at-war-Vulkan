@@ -944,7 +944,7 @@ static void test_holocron() {
     CHECK(m.trigger_event(0, 4));  // REMOVE_STORY_GOAL Goal_B
     CHECK(h.size() == 2 && h.entries()[0].tag == "Dlg_A_2" && h.entries()[0].completed);
     CHECK(reward_hook.empty());  // both are the model's rewards, not the host's
-    // [port] the list is not in the per-tick CRC (no sim rule reads it): the digest moves only with the fires.
+    // The session hashes the shared AI inputs once. The UI read flag stays outside the model digest.
     StoryModel twin;
     CHECK(twin.add_plot("Holo.xml", kHoloPlot, true, {}, &err) == 0);
     for (const uint32_t e : {0u, 0u, 1u, 2u, 3u, 4u}) twin.trigger_event(0, e);
@@ -966,6 +966,10 @@ static void test_holocron() {
     ByteWriter w;
     h.write(w, [&](const StoryModel* p) { return p == &m ? 0 : p == &other ? 1 : -1; });
     StoryHolocron back;
+    std::vector<uint8_t> old = w.bytes();
+    old[0] = 1;
+    ByteReader v1(old);
+    CHECK(!back.read(v1));
     ByteReader r(w.bytes());
     CHECK(back.read(r) && r.ok() && r.done() && back.size() == 3);
     CHECK(back.lines(back.entries()[0]).empty());  // not linked yet
