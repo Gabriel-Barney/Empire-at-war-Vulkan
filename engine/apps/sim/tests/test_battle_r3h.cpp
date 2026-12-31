@@ -341,6 +341,75 @@ void test_pad_sell_start() {
     CHECK(offers[0] == 100 && offers[1] == -1 && offers[2] == -1);
 }
 
+// #2538: the loaded walk speed and raw scale drive clip 66 for both walkers and infantry.
+void test_walk_animation_speed() {
+    const auto run = [](const char* scale, const char* walk, bool clip, float expected) {
+        g_temp_prefix = "alamo_sim_r3h_tests_walk";
+        const auto patch = [=](std::string xml) {
+            const std::string tag = "<GroundInfantry Name=\"S10_Trooper\">";
+            xml.insert(xml.find(tag) + tag.size(), std::string("<Scale_Factor>") + scale + "</Scale_Factor>"
+                       "<Walk_Animation_Speed>" + walk + "</Walk_Animation_Speed>"
+                       "<Movement_Animation_Speed>3</Movement_Animation_Speed>"
+                       "<Deployed_Walk_Anim_Speed>2</Deployed_Walk_Anim_Speed>");
+            return xml;
+        };
+        auto d = make_data({.anim = true}, {.types = patch});
+        const auto trooper = type_of(*d, "S10_Trooper");
+        const auto model = clip ? synth_model("WALK", {{anim::kAnimIdle, 30u}, {anim::kAnimMove, 20u},
+                                                       {anim::kAnimWalkMove, 24u}, {anim::kAnimDeployedWalk, 16u}})
+                                : synth_model("MOVE", {{anim::kAnimIdle, 30u}, {anim::kAnimMove, 20u}});
+        SimAnimation animation(d->types, *d->files);
+        animation.set_model(trooper, objects::ModeKind::Land, model.get());
+        bool exercised = false;
+        land_battle(*d, &animation, 90, [&](TacticalBattle& b, TacticalMode& tm, SimHost& host) {
+            if (b.frame() < 30) return true;
+            const auto& st = tm.primary();
+            const auto* world = animation.find_world(tm);
+            for (const auto h : st.all_objects()) {
+                const auto id = st.id(h);
+                if (!st.alive(h) || st.type(h) != trooper || !world || !world->contains(id)) continue;
+                exercised = true;
+                anim::LocomotorInput in;
+                in.on_path = true;
+                in.max_speed = 2.0f;
+                uint64_t frame = host.frame();
+                const auto service = [&](float speed, int32_t want, float rate) {
+                    in.speed = speed;
+                    animation.service_locomotor(tm, id, in, 0.6f, 0.125f, host.random().synced(), ++frame);
+                    CHECK(world->current_type(id) == want);
+                    CHECK(world->slot(id).speed == rate);
+                };
+                const auto slow_clip = clip ? anim::kAnimWalkMove : anim::kAnimMove;
+                for (bool team : {false, true}) {
+                    in.team_member = team;
+                    service(2.0f, anim::kAnimMove, 3.0f);
+                    service(1.0f, slow_clip, expected);
+                    service(0.5f, slow_clip, expected * 0.5f);
+                    // Below the walker floor only team infantry's WALKMOVE uses the raw ratio.
+                    service(0.125f, slow_clip, expected * (clip && team ? 0.125f : 0.25f));
+                }
+                in.wt_clip = anim::kAnimMove;
+                in.wt_rate = 0.75f;
+                service(2.0f, anim::kAnimMove, 0.75f);
+                if (clip) {
+                    in.wt_clip = -1;
+                    in.deployed = true;
+                    service(1.0f, anim::kAnimDeployedWalk, 1.0f);
+                }
+                return false;
+            }
+            return false;
+        });
+        CHECK(exercised);
+    };
+    run("1", "4", true, 0.25f);
+    run("1", "2", true, 0.5f);
+    run("2", "4", true, 0.125f);
+    run("0", "4", true, 0.5f);
+    run("1", "0", true, 0.5f);
+    run("1", "4", false, 1.5f);
+}
+
 // ---- #504 (#263's acceptance, docs/re/WEAPON_CLIP_GATES.md §3): the weapon clip gates in a battle ----
 // The trooper model has ATTACKIDLE, so 0x54d090's pose gate holds its own weapon while it plays IDLE / MOVE / WALKMOVE, and
 // the crossfade gate holds it while it fades into ATTACK / ATTACKIDLE from another clip or into a flinch. The battle answers
@@ -1164,6 +1233,7 @@ ALAMO_TEST_MAIN("alamo_sim_r3h_tests") {
     test_command_kill_survivors(false);  // #402
     test_command_kill_survivors(true);   // #402
     test_hero_hold_garrison_lock(); // #115
+    test_walk_animation_speed();
     test_weapon_clip_gates(false);  // #504
     test_weapon_clip_gates(true);   // #504
     if (g_fail) {

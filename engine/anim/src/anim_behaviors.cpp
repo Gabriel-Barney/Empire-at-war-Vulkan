@@ -376,8 +376,11 @@ uint32_t AnimBehaviors::service_locomotor(AnimWorld& w, ObjectId id, const Locom
         else if (m->variant_count(kAnimWalkMove) > 0 && ratio < p.walk_speed_ratio) want = kAnimWalkMove;
         if (m->variant_count(want) == 0) want = kAnimMove;
         if (m->variant_count(want) == 0) return then_idle(0);
-        const float base = want == kAnimDeployedWalk ? p.deployed_walk_anim_speed : p.movement_anim_speed;
-        float speed = base * std::max(ratio, p.min_move_ratio);
+        float base = want == kAnimDeployedWalk ? p.deployed_walk_anim_speed : p.movement_anim_speed;
+        if (want == kAnimWalkMove) base = p.scaled_walk_speed == 0.0f ? 1.0f : in.max_speed / p.scaled_walk_speed;  // FoC 0x374bd0
+        // Walkers clamp the walk ratio at 0x61fa5d. Team infantry multiply by the raw ratio at 0x62c637.
+        const bool infantry_walk = want == kAnimWalkMove && in.team_member;
+        float speed = base * (infantry_walk ? ratio : std::max(ratio, p.min_move_ratio));
         // bkx1 t04 (MOVEMENT §3.5.2 C.1, BKX1_RENDER_RE §2.1): a Walk_Transition unit's MOVE clip is the locomotor's tracked
         // clip, at its rate f x V / S, so the end clip it picks from that phase starts from the pose on screen.
         if (want == kAnimMove && in.wt_clip == kAnimMove) speed = in.wt_rate;

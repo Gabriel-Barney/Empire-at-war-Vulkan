@@ -24,6 +24,7 @@ TypeAnimParams type_anim_params(const objects::GameObjectTypes& types, objects::
     if (types.get_string(t, objects::tags::Idle_Anim_00_Rate_Mod).empty()) p.idle_rate = 1.0f;
     else p.idle_rate = types.get(t, objects::tags::Idle_Anim_00_Rate_Mod);
     if (!types.get_string(t, objects::tags::Movement_Animation_Speed).empty()) p.movement_anim_speed = types.get(t, objects::tags::Movement_Animation_Speed);
+    p.scaled_walk_speed = types.get(t, objects::tags::Scale_Factor) * types.get(t, objects::tags::Walk_Animation_Speed);
     p.attack_overlay = types.get(t, objects::tags::Attack_Animation_Is_Overlay);
     const int32_t dt = find_anim_type(types.get(t, objects::tags::Specific_Death_Anim_Type));
     if (dt != kNoAnimType) p.death_type = dt;
