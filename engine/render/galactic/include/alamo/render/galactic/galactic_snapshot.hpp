@@ -259,6 +259,7 @@ struct GalacticSnapshot {
     std::vector<GalacticFleetSnap> fleets;    // ascending id
     std::shared_ptr<const GalacticPanelSnapshot> panels;  // #1935: per-panel UI snapshot
     const GalacticFleetSnap* find_fleet(objects::ObjectId id) const;  // binary search, null if absent
+    std::optional<Vec3> unit_container_position(uint32_t type) const;
     uint64_t digest() const;  // ordered digest of every field (thread-determinism tests)
 };
 

@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "alamo/core/file_provider.hpp"
+#include "alamo/game/battle_input.hpp"
 #include "alamo/game/battle_observers.hpp"
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/game/tactical_hud_state.hpp"
@@ -521,6 +522,20 @@ void test_published_pick_view_and_displayed_pose_1916() {
     CHECK(p_nonsel && p_nonsel->not_really_selectable && !pv.selectable_by_local(*p_nonsel));
     CHECK(pv.control_group(1).size() == 2 && pv.control_group(1)[0] == id_own && pv.control_group(1)[1] == id_hero);
 
+    // #2403: the special weapon cursor and confirmation use the same owner decision for this weapon and target.
+    battle.target_allowed = true;
+    auto armed = std::make_shared<const game::PublishedPickView>(
+        game::capture_pick_view(mode, &battle, types, spheres, 0, {}, 16, 2, 5, &cgroups, id_hero));
+    battle.target_allowed = false;
+    CHECK(armed->sw_can_target(id_hero, id_evis));
+    CHECK(!armed->sw_can_target(id_hero, id_efog) && !armed->sw_can_target(id_own, id_evis));
+    CHECK(!game::capture_pick_view(mode, &battle, types, spheres, 0, {}, 17, 2, 5, &cgroups, id_hero)
+               .sw_can_target(id_hero, id_evis));
+    game::BattleInputQueries reads;
+    ui::OrderContext orders;
+    game::populate_published_battle_input(armed, {}, {}, true, 0, {}, {}, orders, reads);
+    CHECK(reads.target.can_target && reads.target.can_target(mode.primary().id(h_hero), mode.primary().id(h_enemy_vis)));
+
     // Move live objects in mode far away after capture: displayed picking must use DisplayedPose, NOT live positions!
     mode.primary().set_position(h_own, {9000.0f, 0.0f, 0.0f});
     mode.primary().set_position(h_enemy_vis, {9500.0f, 0.0f, 0.0f});
@@ -705,7 +720,6 @@ void test_land_pick_squad_fog_and_targeting_1934() {
     battle.enemies.push_back({0, 1});
     battle.unit(oid(id_m1)).movable = true;
     battle.unit(oid(id_m1)).movement_mask = mv::kPassClear | mv::kPassInfantryOnly;
-    battle.unit(oid(id_m1)).can_attack = true;
     battle.unit(oid(id_m1)).container = 500;
     battle.unit(oid(id_m2)).movable = true;
     battle.unit(oid(id_m2)).container = 500;
@@ -736,7 +750,7 @@ void test_land_pick_squad_fog_and_targeting_1934() {
     const auto* pm1 = pv.find(id_m1);
     const auto* pbunk = pv.find(id_bunker);
     const auto* pefog = pv.find(id_efog);
-    CHECK(pm1 && pm1->has_movement && pm1->can_attack && pm1->can_be_garrisoned && !pm1->sellable);
+    CHECK(pm1 && pm1->has_movement && pm1->can_be_garrisoned && !pm1->sellable);
     CHECK(pbunk && pbunk->is_structure && pbunk->garrison_holder && !pbunk->sellable);
     CHECK(pv.can_garrison(id_m1, id_bunker) && pv.can_garrison(id_m2, id_bunker) && !pv.can_garrison(id_bunker, id_bunker));
     CHECK(pefog && !pv.pickable_target(*pefog));

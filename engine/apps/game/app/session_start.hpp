@@ -13,6 +13,10 @@
 #include "alamo/ui/camera.hpp"
 #include "alamo/ui/hud_buttons.hpp"
 
+namespace alamo::sim {
+class BattleReadView;
+}
+
 namespace alamo::game {
 
 struct GalacticStartInfo {
@@ -53,6 +57,9 @@ struct BattleStartInfo {
     int32_t local_player = 0;
     bool space = true;
     bool standalone = false;
+    bool linked = false;
+    objects::ObjectId entry_ship = objects::kNoObjectId;
+    void capture_entry_camera(const sim::BattleReadView& view);
     bool skirmish_rules = false;  // a campaign battle that starts under the story reward SKIRMISH_RULES (owner colours only)
     bool fleet_groups_option = false;
     uint32_t terrain_env_count = 0;

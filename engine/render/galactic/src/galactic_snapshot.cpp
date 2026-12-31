@@ -223,6 +223,18 @@ const GalacticFleetSnap* GalacticSnapshot::find_fleet(ObjectId id) const {
     return it != fleets.end() && it->id == id ? &*it : nullptr;
 }
 
+std::optional<Vec3> GalacticSnapshot::unit_container_position(uint32_t type) const {
+    if (!panels || type == galactic::kNoIndex) return std::nullopt;
+    // FLASH_FLEET_WITH_UNIT uses simulation order (panels), not the map's object id order.
+    const auto matches = [type](const auto& unit) { return unit.type == type; };
+    for (const auto& group : panels->fleets.fleets)
+        if (std::ranges::any_of(group.members, matches))
+            if (const auto* fleet = find_fleet(static_cast<ObjectId>(group.id))) return fleet->position;
+    for (const auto& planet : panels->planets.planets)
+        if (std::ranges::any_of(planet.surface, matches)) return planet.position;
+    return std::nullopt;
+}
+
 uint64_t GalacticSnapshot::digest() const {
     StateHasher h;
     h.u64(tick);

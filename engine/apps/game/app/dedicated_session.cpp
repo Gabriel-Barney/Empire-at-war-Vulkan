@@ -8,6 +8,7 @@
 #include "alamo/core/profile.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/game/galactic_panel_capture.hpp"
+#include "alamo/game/story_capture.hpp"
 #include "alamo/render/galactic/galactic_view_options.hpp"
 #include "alamo/sim/sim_host.hpp"
 
@@ -172,6 +173,19 @@ struct SharedCampaignCapture : LiveBattleCapture {
     GalacticStartInfo galactic_start;
     std::shared_ptr<const render::GalacticSnapshot> battle_galaxy;  // DedicatedCampaignRuntime::battle_galaxy
     uint32_t preview_kind = 0, preview_planet = 0;  // #2068 owner thread: the App's special-ability preview panel
+
+    // The story can mark a player on the very tick being published, before the App sees the reward.
+    void update_palette(const GameSession& session, render::SimplifiedColors colors) {
+        colors.on = use_simplified_colors(session.local_player(), colors.on, local_tutorial_player(session));
+        const auto* sim = session.galaxy();
+        if (!sim || colors.on == simplified_colors.on) return;
+        simplified_colors = colors;
+        const int32_t local = galactic_start.local_player;
+        galactic_start.palette = render::make_galactic_palette(*sim, faction_colors, local, colors);
+        galactic_start.view_options.simplified_colors = colors.on;
+        std::lock_guard<std::mutex> lk(palette_mu);
+        palette_update = GalacticPaletteUpdate{galactic_start.palette, colors, render::route_friendly_players(*sim, local)};
+    }
 };
 
 }  // namespace
@@ -283,6 +297,7 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
     lcfg.allow_different_data = cfg.allow_different_data;
 
     const auto capture_galaxy = [st](const GameSession& s, jobs::JobSystem& js) {
+        st->update_palette(s, st->simplified_colors);
         GalacticSessionCaptureInputs in;
         in.data = st->data;
         in.preview_kind = st->preview_kind;
@@ -294,6 +309,7 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
                                          st->simplified_colors, st->galactic_start.local_player, st->route_owners, in);
     };
     lcfg.on_battle_ready = [st, capture_galaxy, js = cfg.sim_js](GameSession& session, std::string& ready_err) -> bool {
+        st->simplified_colors.on = use_simplified_colors(session.local_player(), st->simplified_colors.on, local_tutorial_player(session));
         if (!capture_galactic_start_info(session, st->faction_colors, st->simplified_colors, st->corruption_path,
                                           st->default_start, st->galactic_start)) {
             ready_err = "DedicatedCampaign: failed to capture GalacticStartInfo";
@@ -359,18 +375,7 @@ bool set_dedicated_campaign_simplified_colors(LiveSessionHost& live, const rende
     SimOwner* owner = live.owner();
     if (!st || !owner) return false;
     if (std::exchange(st->simplified_requested, colors.on) == colors.on) return true;
-    return owner->enqueue_session_op([st, colors](GameSession& session) {
-        // Owner thread: the capture hooks read these on this thread too.
-        st->simplified_colors = colors;
-        const galactic::GalacticSim* sim = session.galaxy();
-        if (!sim) return;
-        std::lock_guard<std::mutex> lk(st->palette_mu);
-        const int32_t local = st->galactic_start.local_player;
-        st->galactic_start.palette = render::make_galactic_palette(*sim, st->faction_colors, local, colors);
-        st->galactic_start.view_options.simplified_colors = colors.on;
-        st->palette_update = GalacticPaletteUpdate{st->galactic_start.palette, colors,
-                                                   render::route_friendly_players(*sim, local)};
-    });
+    return owner->enqueue_session_op([st, colors](GameSession& session) { st->update_palette(session, colors); });
 }
 
 bool set_dedicated_campaign_preview(LiveSessionHost& live, uint32_t kind, uint32_t planet) {

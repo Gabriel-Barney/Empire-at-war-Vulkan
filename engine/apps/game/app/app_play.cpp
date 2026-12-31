@@ -128,7 +128,9 @@ bool App::start_dedicated_campaign(const DedicatedCampaignStart& start, std::str
 #endif
     dcfg.galactic_types = &gview_.types();
     dcfg.faction_colors = gview_.faction_colors();
-    dcfg.simplified_colors = simplified_colors();
+    // Start from the option, without carrying a tutorial mark over from the outgoing session.
+    dcfg.simplified_colors = simplified_colors_;
+    dcfg.simplified_colors.on = menu_.options.gameplay.simplified_colors;
     dcfg.corruption_path = gview_.corruption_path();
     const auto& sp = gview_.camera().constants().start_position;
     dcfg.default_galactic_start = {sp.x, sp.y, 0.0f};
@@ -558,15 +560,8 @@ void App::capture_galactic_view() {
 }
 
 bool App::simplified_colors_now() const {
-    if (!session_)  // #2045: dedicated play has the option only (the tutorial's marked player is the owner's story state)
-        return session_ui_.live_sim && local_player() >= 0 && menu_.options.gameplay.simplified_colors;
-    if (local_player() < 0) return false;  // 0x33e340 [H]: only with a local player
-    if (menu_.options.gameplay.simplified_colors) return true;
-    if (const sim::StorySession* story = session_->host().story()) {  // local_player+0x3c0 (SET_TUTORIAL_PLAYER 0x456970) [H]
-        const std::vector<int32_t>& marked = story->tutorial().marked_players;
-        return std::find(marked.begin(), marked.end(), local_player()) != marked.end();
-    }
-    return false;
+    return has_game() && game::use_simplified_colors(local_player(), menu_.options.gameplay.simplified_colors,
+                                                     session_ui_.live_story.state.tutorial_player);
 }
 
 void App::sync_game_palette(const render::SimplifiedColors& sc) {
@@ -991,15 +986,12 @@ void App::fill_cursor_hover(ui::CursorContext& c) {
         if (c.hover == H::Own && me >= 0) c.sellable = target->sellable;
         if (!c.selection) return;
         if (c.hover == H::Enemy) {
-            bool attack = false, range = false;
-            for (const uint32_t u : sel) {
-                const game::PublishedPickObject* po = pv->find(u);
-                if (!po || po->owner != me || !po->can_attack) continue;
-                attack = true;
-                if (po->has_movement) range = true;
-            }
-            c.can_attack = attack;
-            c.in_range = range || attack;
+            auto hud = published_hud_copy(*pub);
+            if (auto* live = session_ui_.live_sim.get(); live && live->hud_focus())
+                hud = live->hud_focus()->newest(std::move(hud));
+            const auto attack = hud ? hud->attack_cursor(sel, target->id) : game::AttackCursor{};
+            c.can_attack = attack.can_attack;
+            c.in_range = attack.in_range;
         } else {
             for (const uint32_t u : sel) {
                 if (u != hit->id && pv->can_garrison(u, static_cast<uint32_t>(hit->id))) {
@@ -1046,19 +1038,9 @@ void App::fill_cursor_hover(ui::CursorContext& c) {
         c.sellable = rv.sell_refund(tm->primary(), static_cast<uint8_t>(me), static_cast<objects::ObjectId>(hit->id)).has_value();
     if (!c.selection) return;
     if (c.hover == H::Enemy) {
-        bool attack = false, range = false;
-        for (const uint32_t u : sel) {
-            const auto uid = static_cast<tactical::combat::ObjectId>(u);
-            if (rv.combat_owner(uid) != me) continue;
-            const tactical::combat::CanHit r = rv.can_hit(uid, target);
-            if (r == tactical::combat::CanHit::NoTarget) continue;
-            attack = true;
-            if (r == tactical::combat::CanHit::Yes || r == tactical::combat::CanHit::LineBlocked ||
-                rv.has_movement(static_cast<objects::ObjectId>(u)))
-                range = true;
-        }
-        c.can_attack = attack;
-        c.in_range = range;
+        const auto attack = game::attack_cursor(rv, me, sel, hit->id);
+        c.can_attack = attack.can_attack;
+        c.in_range = attack.in_range;
     } else {
         for (const uint32_t u : sel)
             if (u != hit->id && rv.can_garrison(static_cast<objects::ObjectId>(u), static_cast<objects::ObjectId>(hit->id))) {
@@ -1110,8 +1092,15 @@ void App::target_cursor(ui::CursorContext& c) {
         c.targeting = ui::CursorContext::Targeting::SpecialWeapon;
         c.special_weapon = session_ui_.battle.targeting.picks().special_weapon_pointer();
         // #460 (0x491f80 / 0x386220 [H]): _INVALID unless the object under the cursor is a valid target.
-        const auto hovered = static_cast<objects::ObjectId>(bview_.hover());
-        c.target_valid = tm && tb && hovered != 0 && tb->sw_can_target(*tm, session_ui_.battle.targeting.picks().special_weapon(), hovered);
+        const auto weapon = session_ui_.battle.targeting.picks().special_weapon();
+        const uint32_t hovered = bview_.hover();
+        if (tm && tb) {
+            c.target_valid = hovered && tb->sw_can_target(*tm, weapon, static_cast<objects::ObjectId>(hovered));
+        } else {
+            const auto pub = bview_.latest_publication();
+            const auto pv = pub ? published_pick_view(*pub) : nullptr;
+            c.target_valid = hovered && pv && pv->sw_can_target(static_cast<uint32_t>(weapon), hovered);
+        }
     }
 }
 
@@ -1125,26 +1114,11 @@ void App::update_map_pause() {
 }
 
 void App::begin_entry_camera() {
-    const auto* live = session_ ? nullptr : session_ui_.live_sim.get();
     // #1490: play the letterboxed space battle entry fly-in before revealing the tactical HUD
     // (when In_Game_Cinematics is on and not suppressed by a linked story battle).
-    const auto b = sim::live_battle_view(battle());
-    const auto entered = live ? live->battle_enter() : std::nullopt;
-    const bool linked_battle = entered ? entered->linked : b && b->battle_request()->linked;
-    if (camera_.enabled && bview_.space() && !linked_battle && !story_hides_hud()) {
-        objects::ObjectId ship = objects::kNoObjectId;
-        if (b && session_->spec().kind == game::SessionKind::Campaign && b->battle_request()->info.attacker == local_player()) {
-            for (size_t i = 0; i < b->combat_unit_count(); ++i) {
-                const auto id = b->combat_unit_at(i);
-                if (b->combat_owner(id) != local_player()) continue;
-                const auto mover = b->movement(id);
-                if (!mover || mover->max_speed <= 0.0f || mover->locomotor == tactical::movement::LocomotorKind::Fighter) continue;
-                ship = id;
-                break;
-            }
-        }
-        cine().begin_entry(bview_.camera(), ship);
-    }
+    const auto& start = bview_.start_info();
+    if (camera_.enabled && bview_.space() && !start.linked && !story_hides_hud())
+        cine().begin_entry(bview_.camera(), start.entry_ship);
 }
 
 // ------------------------------------------------------------------------------------------------ presentation on/off check

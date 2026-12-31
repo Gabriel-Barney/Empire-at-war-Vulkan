@@ -99,10 +99,10 @@ struct PublishedPickObject {
     bool sellable = false;
     int32_t sell_refund = -1;
     bool has_abilities = false;
-    bool can_attack = false;
     bool can_repair_hardpoints = false;
     bool garrison_holder = false;
     bool can_be_garrisoned = false;
+    uint32_t special_weapon_source = 0;  // the local space weapon that can target this object
     float drop_half_x = 0.0f;
     float drop_half_y = 0.0f;
 };
@@ -191,6 +191,7 @@ struct PublishedPickView {
     // The units Select All takes, ascending; the squad or squadron decides for its members.
     std::vector<uint32_t> select_all_ids() const;
     bool can_garrison(uint32_t unit, uint32_t holder) const;
+    bool sw_can_target(uint32_t weapon, uint32_t target) const;
     bool setup_drop_clear(uint32_t unit, float x, float y) const;
     bool bombardment_target_valid(Vec3 target, const std::function<bool(float, float)>& fog_visible) const;
     bool bombing_run_target_valid(Vec3 target, const std::function<bool(float, float)>& fog_visible) const;
@@ -212,7 +213,8 @@ PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::Ba
                                     int32_t local_player,
                                     const std::function<bool(objects::ObjectId)>& script_hidden = {},
                                     uint64_t tick = 0, uint64_t generation = 0, uint64_t mode_instance = 0,
-                                    const std::array<std::vector<uint32_t>, 10>* control_groups = nullptr);
+                                    const std::array<std::vector<uint32_t>, 10>* control_groups = nullptr,
+                                    uint32_t space_weapon = 0);
 
 // Picks the nearest visible target in `view` using `displayed_poses` (the displayed interpolated frame!),
 // falling back to capture pose only for objects absent from `displayed_poses`. The rule is displayed_pick_tests': the mesh,
