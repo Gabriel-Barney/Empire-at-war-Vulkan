@@ -22,9 +22,14 @@ struct Blockers {
     std::vector<SpaceOccupancy::Covered> entries;
 
     // One that comes within `room` of `p`, or null.
-    const SpaceOccupancy::Covered* at(V2 p, float room) {
+    const SpaceOccupancy::Covered* at(V2 p, float room) { return first<&SpaceOccupancy::Covered::within>(p, room); }
+    const SpaceOccupancy::Covered* surely_at(V2 p, float room) { return first<&SpaceOccupancy::Covered::surely_within>(p, room); }
+
+private:
+    template <auto Hit>
+    const SpaceOccupancy::Covered* first(V2 p, float room) {
         for (size_t i = 0; i < entries.size(); ++i) {
-            if (entries[i].within(p, room)) {
+            if ((entries[i].*Hit)(p, room)) {
                 std::swap(entries[0], entries[i]);
                 return &entries[0];
             }
@@ -133,7 +138,8 @@ static std::vector<Ground> ground_near(SpaceOccupancy& occ, uint32_t now, V2 tar
     const float slack = rounding_slack(target, farthest);
     std::vector<Ground> out;
     for (const SpaceOccupancy::Covered& c : occ.covered_near(now, target, farthest + slack))
-        out.push_back({c, c.distance_to(target) - c.r - slack, std::max(distance(c.a, target), distance(c.b, target)) + c.r + slack});
+        out.push_back({c, c.distance_to(target) - c.hull.outer() - slack,
+                       std::max(distance(c.a, target), distance(c.b, target)) + c.hull.outer() + slack});
     return out;
 }
 
@@ -381,10 +387,10 @@ V2 find_space_destination(SpaceOccupancy& occ, const MovementConstants& k, V2 go
         const float limit = covered + slack + clear;
         for (const ReservedSpot& spot : reserved) {
             const SpaceOccupancy::Covered c{spot.pos, spot.pos, spot.radius};
-            if (c.within(goal, limit)) blockers.entries.push_back(c);
+            if (c.maybe_within(goal, limit)) blockers.entries.push_back(c);
         }
         for (const SpaceOccupancy::Covered& c : occ.covered_near(now, goal, limit))
-            if (c.within(goal, limit) && blocks_spot(c, layer, self, group, mask)) blockers.entries.push_back(c);
+            if (c.maybe_within(goal, limit) && blocks_spot(c, layer, self, group, mask)) blockers.entries.push_back(c);
     };
     cover(std::fabs(r));
     const auto is_free = [&](V2 p) { return occ.inside_box(p) && !blockers.at(p, clear); };
@@ -406,8 +412,8 @@ V2 find_space_destination(SpaceOccupancy& occ, const MovementConstants& k, V2 go
         for (uint32_t i = 0; i < count; ++i) {
             const float ec = static_cast<float>(c), es = static_cast<float>(s);
             const V2 estimate = goal + V2{fwd.x * ec - fwd.y * es, fwd.y * ec + fwd.x * es} * (r * (0.5f + 0.25f * (1.0f + ec)));
-            const SpaceOccupancy::Covered* in = blockers.at(estimate, clear - slack);
-            const double depth = in ? static_cast<double>(clear + in->r - in->distance_to(estimate) - 2.0f * slack) : 0.0;
+            const SpaceOccupancy::Covered* in = blockers.surely_at(estimate, clear - slack);
+            const double depth = in ? static_cast<double>(clear + in->hull.inner() - in->distance_to(estimate) - 2.0f * slack) : 0.0;
             if (const double settled = std::floor(depth / (static_cast<double>(std::fabs(r)) * step)); settled >= 1.0) {
                 if (settled >= static_cast<double>(count - i)) break;
                 i += static_cast<uint32_t>(settled);

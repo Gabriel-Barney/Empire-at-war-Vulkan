@@ -28,6 +28,7 @@ SpaceRequest MovementSystem::space_request(const Unit& u, uint32_t frame, const 
     q.speed = cruise_speed(u, u.lp.max_speed);
     q.turn_rate = u.lp.turn_rate;
     q.radius = u.d.radius;
+    q.hull = path_hull(u);
     q.layer = u.d.space_layer;
     q.mask = u.space_plan.avoid;
     q.now = frame;

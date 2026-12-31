@@ -190,8 +190,13 @@ struct Search {
         return static_cast<int32_t>(std::floor(norm_deg(h) * static_cast<float>(buckets + 1) / 360.0f));
     }
 
+    // mcx4 t11: 0x59a860 keeps SpaceStaticObstacleAvoidanceBonusDistance more from a static entry, to the side only.
+    SpaceHull hull_past_statics() const {
+        return {req.hull.ahead, req.hull.side + k.space_static_obstacle_avoidance_bonus_distance};
+    }
+
     // 0x599380 / 0x59a630: tests a motion and returns its obstacle cost multiplier (<= 0: rejected).
-    float motion_factor(V2 a, V2 b, float t0, float t1, uint8_t op) const {
+    float motion_factor(V2 a, V2 b, float t0, float t1, float heading, uint8_t op) const {
         float f = 1.0f;
         const bool outside = !occ.inside_box(b);
         const float dist_start_sq = length_sq(b - req.start);
@@ -203,20 +208,20 @@ struct Search {
         // Only what decides the result is looked for: a strict motion is rejected by a hit that is not a moving ship, any
         // other hit costs the same however many there are.
         const float obstacle = k.min_obstacle_cost_space / k.current_path_cost_coefficient_space;
+        const V2 facing = a == b ? dir(heading) : V2{};
         uint32_t bits = 0;
         const uint32_t soft = tp.soft_static ? (kSpaceAsteroid | kSpaceIonStorm | kSpaceNebula) & ~tp.mask : 0u;
         if (((tp.mask | soft) & 0x3Eu) != 0) {
             const uint32_t want = tp.mask | soft;
-            // mcx4 t11: the static test is offset by SpaceStaticObstacleAvoidanceBonusDistance
-            bits = occ.query_statics_only(a, b, req.radius + k.space_static_obstacle_avoidance_bonus_distance, req.self, want,
-                                          strict ? tp.mask & ~kSpaceMoving : want) & want;
+            bits = occ.query_statics_only(a, b, hull_past_statics(), req.self, want, strict ? tp.mask & ~kSpaceMoving : want, facing) &
+                   want;
             if (strict && (bits & tp.mask & ~kSpaceMoving) != 0) return -1.0f;
         }
         uint32_t want = tp.mask & (kSpaceStatic | kSpaceMoving);
         if (bits != 0) want = strict ? want & kSpaceStatic : 0u;
         if (want != 0)
-            bits |= occ.query_tracks_only(a, b, static_cast<float>(req.now) + t0, static_cast<float>(req.now) + t1, req.radius,
-                                          req.layer, req.self, req.now, want, strict ? want & kSpaceStatic : want) & tp.mask;
+            bits |= occ.query_tracks_only(a, b, static_cast<float>(req.now) + t0, static_cast<float>(req.now) + t1, req.hull,
+                                          req.layer, req.self, req.now, want, strict ? want & kSpaceStatic : want, facing) & tp.mask;
         if (strict && (bits & tp.mask & ~kSpaceMoving) != 0) return -1.0f;
         return bits != 0 ? f * obstacle : f;
     }
@@ -354,7 +359,7 @@ struct Search {
         const SpaceScratch::VisitTable::Probe pr = sc.visited.probe(key);
         SpaceScratch::Visit* const it = pr.visit;
         if (it && !reexpand_op(op) && (it->closed || parent.g + s.dt * s.cost * min_obs_factor > it->g)) return;
-        float mult = motion_factor(parent.pos, s.pos, parent.time, parent.time + s.dt, op);
+        float mult = motion_factor(parent.pos, s.pos, parent.time, parent.time + s.dt, s.heading, op);
         if (mult <= 0.0f) return;
         mult *= s.cost;
         if (compass_op(op)) mult *= tcost.factor(s.pos);
@@ -541,11 +546,10 @@ struct Search {
                 const float turn = side == 0 ? a : -a;
                 const float t0 = static_cast<float>(req.now) + (req.turn_rate > 0.0f ? a / req.turn_rate : 0.0f);
                 const V2 e = req.start + dir_from_deg(req.start_heading + turn) * reach;
-                uint32_t bits = occ.query_tracks_only(req.start, e, t0, t0 + reach / tp.speed, req.radius, req.layer, req.self,
+                uint32_t bits = occ.query_tracks_only(req.start, e, t0, t0 + reach / tp.speed, req.hull, req.layer, req.self,
                                                       req.now, tp.mask, tp.mask);
                 if ((tp.mask & 0x3Eu) != 0)
-                    bits |= occ.query_statics_only(req.start, e, req.radius + k.space_static_obstacle_avoidance_bonus_distance,
-                                                   req.self, tp.mask, tp.mask);
+                    bits |= occ.query_statics_only(req.start, e, hull_past_statics(), req.self, tp.mask, tp.mask);
                 if ((bits & tp.mask) != 0) continue;
                 if (a == 0.0f) return;
                 escape[side] = turn;

@@ -2,7 +2,7 @@
 //
 // SpaceOccupancy - the object-tracking system (§2.2): static entries (SpaceObstacleBehavior
 //   circles: asteroids, stations, the layer-8 static map) and per-ship tracks (the planned
-//   trajectory, timestamped in frames) per SpaceLayer. Queries OR the SpaceCollisionType bits of
+//   trajectory, timestamped in frames, with the ship's SpaceHull) per SpaceLayer. Queries OR the SpaceCollisionType bits of
 //   every hit, so the result does not depend on traversal order. The retail ring of 45 x 90-frame
 //   time slices is an acceleration structure only (a query ORs the same entries); this port tests
 //   tracks directly over the look-ahead window [now, now + count * interval] and keeps the ring
@@ -65,6 +65,7 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -101,6 +102,23 @@ struct SpaceWaypoint {
     float time = 0.0f;     // frames since the path start
 };
 
+// The room a ship takes for the path search: `ahead` along its way, `side` across it. 0x6b24f0 weights the two by the
+// bearing of what it may meet. They are the type's x and y (0x371be0). A type without hard extents takes its model's, and
+// there retail does not turn the axes: half the width is ahead and half the length to the side (the one-axis getter
+// 0x371f30 does turn them).
+struct SpaceHull {
+    float ahead = 0.0f, side = 0.0f;
+
+    SpaceHull() = default;
+    SpaceHull(float radius) : ahead(radius), side(radius) {}  // a circle
+    SpaceHull(float a, float s) : ahead(a), side(s) {}
+    bool round() const { return ahead == side; }
+    float inner() const { return std::min(ahead, side); }
+    float outer() const { return std::max(ahead, side); }
+    // How far it reaches in the direction `to` when it lies along `axis` (both of any length).
+    float reach(V2 axis, V2 to) const;
+};
+
 class SpaceOccupancy {
 public:
     void set_box(V2 min_xy, V2 max_xy);
@@ -124,37 +142,48 @@ public:
     // The static entry of `id` (centre, radius, SpaceCollisionType bits); false when there is none.
     bool static_entry(ObjectId id, V2& center, float& radius, uint32_t& bits) const;
     // Replaces the track of `id`. `start_frame` = absolute frame of waypoint time 0.
-    void set_track(ObjectId id, uint32_t layer, float radius, uint32_t start_frame, std::vector<SpaceWaypoint> wps);
-    // set_track(id, layer, radius, start_frame, {w}), refilling an existing track's storage (a parked unit's, every tick)
-    void set_track_point(ObjectId id, uint32_t layer, float radius, uint32_t start_frame, const SpaceWaypoint& w);
+    void set_track(ObjectId id, uint32_t layer, SpaceHull hull, uint32_t start_frame, std::vector<SpaceWaypoint> wps);
+    // set_track(id, layer, hull, start_frame, {w}), refilling an existing track's storage (a parked unit's, every tick)
+    void set_track_point(ObjectId id, uint32_t layer, SpaceHull hull, uint32_t start_frame, const SpaceWaypoint& w);
     void clear_track(ObjectId id);
 
-    // OR of the bits of every entry the circle (radius) swept a -> b over absolute frames [t0, t1]
-    // touches. `layer`: tracks of that layer are tested; statics are tested when `with_static`, with the circle's radius
-    // grown by `static_bonus` (SpaceStaticObstacleAvoidanceBonusDistance in the planner, MOVEMENT §2.2).
-    uint32_t query_segment(V2 a, V2 b, float t0, float t1, float radius, uint32_t layer, ObjectId self, bool with_static,
-                           uint32_t now, float static_bonus = 0.0f) const;
+    // OR of the bits of every entry the hull swept a -> b over absolute frames [t0, t1] touches. It lies along its way, or
+    // along `facing` where it does not move. `layer`: tracks of that layer are tested; statics are tested when
+    // `with_static`.
+    uint32_t query_segment(V2 a, V2 b, float t0, float t1, SpaceHull hull, uint32_t layer, ObjectId self, bool with_static,
+                           uint32_t now, V2 facing = {}) const;
     // The static bits of query_segment. Entries with no bit of `want` are skipped; the walk may end once it has a bit of
     // `stop` (the result then holds it, and maybe others).
-    uint32_t query_statics_only(V2 a, V2 b, float radius, ObjectId self, uint32_t want = ~0u, uint32_t stop = 0) const;
+    uint32_t query_statics_only(V2 a, V2 b, SpaceHull hull, ObjectId self, uint32_t want = ~0u, uint32_t stop = 0,
+                                V2 facing = {}) const;
     // The track bits of query_segment. `want`: only those bits are looked for (the rest of the result is 0); `stop`: the
     // walk may end once it has found one of these (the result then holds it, and maybe others of `want`).
-    uint32_t query_tracks_only(V2 a, V2 b, float t0, float t1, float radius, uint32_t layer, ObjectId self, uint32_t now,
-                               uint32_t want = kSpaceStatic | kSpaceMoving, uint32_t stop = 0) const;
+    uint32_t query_tracks_only(V2 a, V2 b, float t0, float t1, SpaceHull hull, uint32_t layer, ObjectId self, uint32_t now,
+                               uint32_t want = kSpaceStatic | kSpaceMoving, uint32_t stop = 0, V2 facing = {}) const;
     uint32_t query_point(V2 p, float t, float radius, uint32_t layer, ObjectId self, uint32_t now) const {
         return query_segment(p, p, t, t, radius, layer, self, true, now);
     }
     // What every entry covers from frame `now` on (0x59caa0 and 0x5d0d90 ask for the time from now to 2^32): a static
-    // entry, a parked ship or a leg still to be flown, each the ground within `r` of the line a - b. `layer` 0 = a static
+    // entry, a parked ship or a leg still to be flown, each the ground its hull sweeps from a to b. `layer` 0 = a static
     // entry, on every layer.
     struct Covered {
         V2 a, b;
-        float r = 0.0f;
+        SpaceHull hull;
         ObjectId id = 0;
         uint32_t layer = 0;
         uint32_t bits = 0;  // of a static entry
-        bool within(V2 p, float reach) const;  // the ground comes nearer to `p` than `reach`
-        float distance_to(V2 p) const;         // from `p` to the line
+        V2 axis{};          // of a hull that is not round; of a leg it is the way of one frame
+        float t0 = 0.0f, t1 = 0.0f;  // the frames of a leg
+        // The ground comes nearer to `p` than `reach`.
+        bool within(V2 p, float reach) const { return maybe_within(p, reach) && (hull.round() || hull_within(p, reach)); }
+        // The same with the hull taken for a circle, the larger one round it or the smaller one inside it.
+        bool maybe_within(V2 p, float reach) const { return line_within(p, reach + hull.outer()); }
+        bool surely_within(V2 p, float reach) const { return line_within(p, reach + hull.inner()); }
+        float distance_to(V2 p) const { return std::sqrt(seg_point_dist_sq(a, b, p)); }  // from `p` to the line
+
+    private:
+        bool line_within(V2 p, float reach) const { return reach > 0.0f && seg_point_dist_sq(a, b, p) < reach * reach; }
+        bool hull_within(V2 p, float reach) const;
     };
     // Returns every one with its edge within `reach` of `p`, and maybe others. The span is good until the next mutation or
     // call. Derived state: never saved or hashed.
@@ -196,12 +225,13 @@ private:
     struct Piece {
         float ps = 0.0f, pe = 0.0f;
         V2 p0, pv;
+        V2 axis;  // the hull's: the way, or the heading where the ship does not move
         uint32_t bit = 0;
         bool seg = false;  // a segment between two waypoints (the point moves); else before the first / after the last
     };
     struct Track {
         uint32_t layer;
-        float r;
+        SpaceHull hull;
         uint32_t start;
         std::vector<SpaceWaypoint> wps;
         std::vector<Piece> pieces;  // derived from the fields above (make_pieces), never saved or hashed
@@ -243,24 +273,25 @@ private:
         ObjectId id = 0;
         uint32_t layer = 0;
         uint32_t track_idx = 0;  // index into tracks_
-        float r = 0.0f;
+        float r = 0.0f;          // the outer one of the hull
         V2 lo, hi;
     };
-    // Stationary track piece (kSpaceStatic, pv == 0, lo == hi == p0): 32 bytes, stored inline per cell (no indirection).
+    // Stationary track piece (kSpaceStatic, pv == 0, lo == hi == p0): 44 bytes, stored inline per cell (no indirection).
     struct StaticPieceHot {
         float pe, ps;
         V2 p0;
-        float r;
+        SpaceHull hull;
+        V2 axis;
         ObjectId id;
         uint32_t c0;     // first cell: x | (y << 16)
         uint32_t layer;  // tested only in bucket 5
     };
-    // Moving track piece (kSpaceMoving, seg == true): 56 bytes, stored inline per cell (no indirection).
+    // Moving track piece (kSpaceMoving, seg == true): 60 bytes, stored inline per cell (no indirection).
     struct MovingPieceHot {
         float pe, ps;
-        V2 p0, pv;
+        V2 p0, pv;  // the hull lies along pv
         V2 lo, hi;
-        float r;
+        SpaceHull hull;
         ObjectId id;
         uint32_t c0;     // first cell: x | (y << 16)
         uint32_t layer;  // tested only in bucket 5
@@ -321,7 +352,8 @@ struct SpaceRequest {
     float start_heading = 0.0f;  // degrees
     float speed = 0.0f;          // units / frame
     float turn_rate = 0.0f;      // degrees / frame
-    float radius = 0.0f;
+    float radius = 0.0f;         // the room it keeps at its start and on the rescue route
+    SpaceHull hull;              // what the search tests its way with
     uint32_t layer = kLayerFrigate;
     uint32_t mask = kSpaceDefaultMask;
     uint32_t now = 0;            // absolute frame of the path start

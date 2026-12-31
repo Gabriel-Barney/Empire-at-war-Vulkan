@@ -190,6 +190,13 @@ reads the divisor (0x14059a979) before it takes over the new value (0x14059aa13)
 the fifth is the first that is. With a greedy fourth try ships flew into a pocket of an asteroid belt and out again, up to
 half as far again as the straight line.
 
+The planner takes a ship at its hard extents, not at its soft radius (#2217): 0x371be0 for the ship that plans, 0x6b3b00
+for the ways of the others, weighted by the bearing between the two (0x6b24f0). Thrawn's Revenge gives its ships extents
+of half a unit, so there only the ways of two ships matter, and hulls of one layer can overlap in passing. The base game
+gives them to almost no ship. Those take their model's box, and retail does not turn its axes: half the length to the side
+and half the width ahead. They pass beside each other as far apart as before, but closer before the bow and behind the
+stern. Places at the goal still go by the soft radius (0x59caa0).
+
 A new order does not send a waiting ship back to the end of the queue. In retail it throws the unfinished path away, so
 ships that get orders faster than paths never start; that is not copied.
 
