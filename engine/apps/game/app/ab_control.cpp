@@ -2,8 +2,13 @@
 #include "ab_revision.hpp"
 
 #include <winsock2.h>
+#include <cassert>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
+#include <deque>
+#include <mutex>
+#include <thread>
 
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/bytes.hpp"
@@ -139,22 +144,95 @@ struct NewFile {
     HANDLE handle;
     bool keep = false;
 };
-}  // namespace
-
-bool AbShot::write(const std::string& path, std::span<const uint8_t> rgba, bool exclusive) const {
+bool write_ab_shot(const std::string& path, uint32_t width, uint32_t height, std::span<const uint8_t> rgba,
+                   std::string_view state, bool exclusive) {
     const auto meta = host_path(path).replace_extension(".meta.json");
     if (!exclusive)
-        return alamo::render::write_png_rgba(path, width, height, rgba) && alamo::write_text_file(host_utf8(meta), json());
+        return alamo::render::write_png_rgb_from_rgba(path, width, height, rgba) && alamo::write_text_file(host_utf8(meta), state);
     NewFile png(host_path(path));
     if (png.handle == INVALID_HANDLE_VALUE) return false;
     NewFile sidecar(meta);
     if (sidecar.handle == INVALID_HANDLE_VALUE) return false;
-    const auto image = alamo::render::encode_png_rgba(width, height, rgba);
-    const auto state = json();
+    const auto image = alamo::render::encode_png_rgb_from_rgba(width, height, rgba);
     if (image.empty() || !png.write(image.data(), image.size()) || !sidecar.write(state.data(), state.size())) return false;
     png.keep = sidecar.keep = true;
     return true;
 }
+}  // namespace
+
+bool AbShot::write(const std::string& path, std::span<const uint8_t> rgba, bool exclusive) const {
+    return write_ab_shot(path, width, height, rgba, json(), exclusive);
+}
+
+struct AbControl::Writer {
+    static constexpr size_t kMaxPending = 4;
+    std::thread::id owner = std::this_thread::get_id();
+    std::mutex mutex;
+    std::condition_variable cv_work;
+    std::condition_variable cv_space;
+    std::condition_variable cv_idle;
+    std::deque<PendingAbShot> queue;
+    bool active = false;
+    bool stop = false;
+    bool failed = false;
+    std::thread worker;
+
+    Writer() : worker([this] { run(); }) {}
+    ~Writer() {
+        assert(std::this_thread::get_id() == owner);
+        {
+            std::lock_guard lock(mutex);
+            stop = true;
+        }
+        cv_work.notify_one();
+        if (worker.joinable()) worker.join();
+    }
+
+    void enqueue(PendingAbShot shot) {
+        assert(std::this_thread::get_id() == owner);
+        {
+            std::unique_lock lock(mutex);
+            cv_space.wait(lock, [&] { return queue.size() < kMaxPending; });
+            queue.push_back(std::move(shot));
+        }
+        cv_work.notify_one();
+    }
+
+    bool flush() {
+        assert(std::this_thread::get_id() == owner);
+        std::unique_lock lock(mutex);
+        cv_idle.wait(lock, [&] { return queue.empty() && !active; });
+        const bool ok = !failed;
+        failed = false;
+        return ok;
+    }
+
+    void run() {
+        for (;;) {
+            PendingAbShot job;
+            {
+                std::unique_lock lock(mutex);
+                cv_work.wait(lock, [&] { return stop || !queue.empty(); });
+                if (queue.empty()) return;
+                job = std::move(queue.front());
+                queue.pop_front();
+                active = true;
+            }
+            cv_space.notify_one();
+            const bool wrote = write_ab_shot(job.path, job.width, job.height, job.rgba, job.json, false);
+            if (!job.screen.empty()) {
+                std::printf("%s %s (%s: %u draws, %u instances)\n", wrote ? "wrote" : "FAILED", job.path.c_str(),
+                            job.screen.c_str(), job.draws, job.instances);
+            }
+            {
+                std::lock_guard lock(mutex);
+                if (!wrote) failed = true;
+                active = false;
+            }
+            cv_idle.notify_all();
+        }
+    }
+};
 
 struct AbControl::Server {
     SOCKET listener = INVALID_SOCKET, client = INVALID_SOCKET;
@@ -268,5 +346,14 @@ void AbControl::finish(bool success) {
     Server& s = *server_;
     s.reply = success ? "ok " + s.leaf.substr(0, s.leaf.size() - 4) + ".meta.json\n" : "error capture failed or file exists\n";
     s.flush();
+}
+
+void AbControl::enqueue_shot(PendingAbShot shot) {
+    if (!writer_) writer_ = std::make_unique<Writer>();
+    writer_->enqueue(std::move(shot));
+}
+
+bool AbControl::flush_shots() {
+    return writer_ ? writer_->flush() : true;
 }
 }  // namespace alamo_game_app

@@ -818,28 +818,27 @@ bool App::render_frame() {
     const auto& shot_path = local_path;
 #endif
     const bool readback = !shot_path.empty();  // a PNG of the frame, at its own size
-    rhi::RenderTarget shot;  // the PNG's 8-bit frame; lives until the wait_idle() below
     bool shot_ok = false;
     if (readback) {
         shown.before = shown.after;
-        rhi::RenderTargetDesc sd;
-        sd.color = rhi::Format::RGBA8;
-        sd.name = "game.shot";
-        shot.init(gpu_.alloc, sd, shown.extent);
-        rhi::CopyImage png = shown;
-        png.image = shot.color().handle;
-        png.format = rhi::to_vk(sd.color);
-        png.before = rhi::ImageState::Undefined;
-        png.after = rhi::ImageState::TransferSrc;
-        shot_ok = gpu_.renderer.draw_output(*f, cmd, shown, slot.color.view, png, shot.color().view, gamma);
-        VkBufferImageCopy copy{};
-        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        copy.imageExtent = {w, h, 1};
-        if (shot_ok) fn.vkCmdCopyImageToBuffer(cmd, png.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, targets_.readback.handle, 1, &copy);
-        const VkBufferMemoryBarrier2 hb = rhi::buffer_barrier(targets_.readback.handle, VK_PIPELINE_STAGE_2_COPY_BIT,
-                                                              VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
-                                                              VK_ACCESS_2_HOST_READ_BIT);
-        rhi::cmd_barrier(fn, cmd, {}, std::span<const VkBufferMemoryBarrier2>(&hb, 1));
+        if (targets_.ensure_shot(gpu_.alloc)) {
+            rhi::CopyImage png = shown;
+            png.image = targets_.shot.color().handle;
+            png.format = rhi::to_vk(rhi::Format::RGBA8);
+            png.before = rhi::ImageState::Undefined;
+            png.after = rhi::ImageState::TransferSrc;
+            shot_ok = gpu_.renderer.draw_output(*f, cmd, shown, slot.color.view, png, targets_.shot.color().view, gamma);
+            if (shot_ok) {
+                VkBufferImageCopy copy{};
+                copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                copy.imageExtent = {w, h, 1};
+                fn.vkCmdCopyImageToBuffer(cmd, png.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, targets_.readback.handle, 1, &copy);
+                const VkBufferMemoryBarrier2 hb = rhi::buffer_barrier(targets_.readback.handle, VK_PIPELINE_STAGE_2_COPY_BIT,
+                                                                      VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
+                                                                      VK_ACCESS_2_HOST_READ_BIT);
+                rhi::cmd_barrier(fn, cmd, {}, std::span<const VkBufferMemoryBarrier2>(&hb, 1));
+            }
+        }
     }
     VkSemaphoreSubmitInfo waits[2];
     uint32_t nw = 0;
@@ -886,7 +885,7 @@ bool App::render_frame() {
     ft_.wait_present += pres_ms;
     ft_.wait += pres_ms;
     if (rhi::swapchain_failed(ps)) {
-        gpu_.ring.wait_idle();  // `shot` goes with this frame
+        gpu_.ring.wait_idle();
         return false;
     }
     if (ps == rhi::SwapchainStatus::OutOfDate || ps == rhi::SwapchainStatus::Suboptimal || as == rhi::SwapchainStatus::Suboptimal) {
@@ -896,29 +895,52 @@ bool App::render_frame() {
         sc_.recreate(win_.width(), win_.height());
     }
     if (readback) {
-        const auto wait2 = Clock::now();
-        if (!gpu_.ring.wait_idle()) return false;
-        ft_.wait += static_cast<float>(ms_since(wait2));
-        gpu_.alloc.invalidate(targets_.readback.alloc);
-        const auto* px = static_cast<const uint8_t*>(targets_.readback.mapped());
-        std::vector<uint8_t> rgba(px, px + static_cast<size_t>(w) * h * 4);
-        for (size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 255;
+        std::vector<uint8_t> rgba;
+        if (shot_ok) {
+            const auto wait2 = Clock::now();
+            if (!gpu_.ring.wait_idle()) return false;
+            ft_.wait += static_cast<float>(ms_since(wait2));
+            gpu_.alloc.invalidate(targets_.readback.alloc);
+            const auto* px = static_cast<const uint8_t*>(targets_.readback.mapped());
+            rgba.assign(px, px + static_cast<size_t>(w) * h * 4);
+        }
+        const auto log_shot = [&](bool wrote) {
+            std::printf("%s %s (%s: %u draws, %u instances)\n", wrote ? "wrote" : "FAILED", shot_path.c_str(),
+                        screen_name(screen()), draw_stats_.draws, draw_stats_.instances);
+        };
 #ifdef ALAMO_DEV_TOOLS
-        auto state = ab_shot();
-        if (world_view) state.camera = debug_camera;
-        const bool wrote = shot_ok && state.write(shot_path, rgba, !remote_path.empty());
-#else
-        const bool wrote = shot_ok && render::write_png_rgba(shot_path, w, h, rgba);
-#endif
-        std::printf("%s %s (%s: %u draws, %u instances)\n", wrote ? "wrote" : "FAILED", shot_path.c_str(), screen_name(screen()), draw_stats_.draws,
-                    draw_stats_.instances);
-#ifdef ALAMO_DEV_TOOLS
+        auto capture_state = [&] {
+            auto state = ab_shot();
+            if (world_view) state.camera = debug_camera;
+            return state;
+        };
         if (!remote_path.empty()) {
+            // Loopback clients read both files immediately upon receiving the reply.
+            const bool wrote = shot_ok && capture_state().write(shot_path, rgba, true);
+            log_shot(wrote);
             tools_.ab_control.finish(wrote);
             return ok;
         }
-#endif
+        if (shot_ok) {
+            PendingAbShot job;
+            job.path = shot_path;
+            job.width = w;
+            job.height = h;
+            job.rgba = std::move(rgba);
+            job.json = capture_state().json();  // serialize borrowed pointers synchronously on the presentation thread
+            job.screen = screen_name(screen());
+            job.draws = draw_stats_.draws;
+            job.instances = draw_stats_.instances;
+            tools_.ab_control.enqueue_shot(std::move(job));
+        } else {
+            log_shot(false);
+            script_.control.smoke_ok = false;
+        }
+#else
+        const bool wrote = shot_ok && render::write_png_rgb_from_rgba(shot_path, w, h, rgba);
+        log_shot(wrote);
         if (!wrote) script_.control.smoke_ok = false;
+#endif
         script_.control.shot_path.clear();
         script_.control.shot_done = true;
     }

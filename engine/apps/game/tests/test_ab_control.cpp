@@ -1,8 +1,11 @@
 #include <winsock2.h>
 #include <chrono>
+#include <fstream>
 #include <thread>
+#include <vector>
 
 #include "../app/ab_control.hpp"
+#include "alamo/core/bytes.hpp"
 #include "alamo/core/json.hpp"
 #include "alamo/game/host_text.hpp"
 #include "alamo/test/runner.hpp"
@@ -14,6 +17,11 @@ using test::g_fail;
 
 namespace {
 namespace fs = std::filesystem;
+
+std::vector<uint8_t> read_bytes(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
 
 std::string request(AbControl& server, const std::string& command, const fs::path& dir) {
     const SOCKET client = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -63,7 +71,8 @@ void loopback() {
     fs::remove(png);
     fs::remove(meta);
     CHECK(request(server, "snap shot.png\r\n", dir) == "ok shot.meta.json\n");
-    CHECK(fs::exists(png) && fs::file_size(png) > 8);
+    CHECK(fs::exists(png) && fs::file_size(png) > 26);
+    CHECK(read_bytes(png).at(25) == 2);  // 24-bit RGB IHDR color type
     CHECK(fs::exists(meta) && fs::file_size(meta) > 0);
     std::ofstream(png) << "keep";
     CHECK(request(server, "snap shot.png\n", dir).starts_with("error "));
@@ -75,10 +84,102 @@ void loopback() {
     fs::remove(meta);
     CHECK(request(server, "snap " + game::host_utf8(png) + "\n", dir) == "ok shot.meta.json\n");
 }
+
+void deterministic_rgb_and_async_writer() {
+    const auto dir = fs::absolute(game::host_path(test::artifact_dir()) / "async_shots").lexically_normal();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    CHECK(!ec);
+
+    // Deterministic 24-bit RGB encoding: identical RGB bytes with different alpha produce byte-identical PNGs.
+    AbShot shot;
+    shot.width = 4;
+    shot.height = 2;
+    shot.screen = "Battle";
+    std::vector<uint8_t> rgba_a(4 * 2 * 4), rgba_b(4 * 2 * 4);
+    for (size_t i = 0; i < 8; ++i) {
+        const uint8_t r = static_cast<uint8_t>(i * 31);
+        const uint8_t g = static_cast<uint8_t>(255 - i * 17);
+        const uint8_t b = static_cast<uint8_t>(40 + i * 20);
+        rgba_a[i * 4 + 0] = rgba_b[i * 4 + 0] = r;
+        rgba_a[i * 4 + 1] = rgba_b[i * 4 + 1] = g;
+        rgba_a[i * 4 + 2] = rgba_b[i * 4 + 2] = b;
+        rgba_a[i * 4 + 3] = 255;
+        rgba_b[i * 4 + 3] = 17;
+    }
+    const fs::path det_a = dir / "det_a.png", det_b = dir / "det_b.png";
+    CHECK(shot.write(game::host_utf8(det_a), rgba_a, false));
+    CHECK(shot.write(game::host_utf8(det_b), rgba_b, true));
+    const auto bytes_a = read_bytes(det_a);
+    const auto bytes_b = read_bytes(det_b);
+    CHECK(bytes_a.size() > 26 && bytes_a == bytes_b);
+    CHECK(bytes_a[25] == 2);  // color type 2 = RGB
+    CHECK(!shot.write(game::host_utf8(det_b), rgba_b, true));  // exclusive refuses overwrite
+
+    // Async writer: empty flush succeeds, bounded queue > 4 items drains cleanly in FIFO order.
+    AbControl control;
+    CHECK(control.flush_shots());
+    for (int i = 0; i < 6; ++i) {
+        PendingAbShot job;
+        job.path = game::host_utf8(dir / ("batch_" + std::to_string(i) + ".png"));
+        job.width = 4;
+        job.height = 2;
+        job.rgba = rgba_a;
+        job.json = "{\"index\":" + std::to_string(i) + "}";
+        control.enqueue_shot(std::move(job));
+    }
+    // Two queued writes to the same path must finish in strict FIFO order (second wins).
+    const fs::path fifo_path = dir / "fifo.png";
+    for (int pass = 0; pass < 2; ++pass) {
+        PendingAbShot job;
+        job.path = game::host_utf8(fifo_path);
+        job.width = 4;
+        job.height = 2;
+        job.rgba = rgba_a;
+        job.rgba[0] = static_cast<uint8_t>(pass == 0 ? 10 : 220);
+        job.json = pass == 0 ? "{\"pass\":1}" : "{\"pass\":2}";
+        control.enqueue_shot(std::move(job));
+    }
+    CHECK(control.flush_shots());
+    for (int i = 0; i < 6; ++i) {
+        const fs::path p = dir / ("batch_" + std::to_string(i) + ".png");
+        CHECK(fs::exists(p) && read_bytes(p) == bytes_a);
+        std::string meta_text;
+        CHECK(read_text_file(game::host_utf8(fs::path(p).replace_extension(".meta.json")), meta_text));
+        CHECK(meta_text == "{\"index\":" + std::to_string(i) + "}");
+    }
+    std::string fifo_meta;
+    CHECK(read_text_file(game::host_utf8(fs::path(fifo_path).replace_extension(".meta.json")), fifo_meta));
+    CHECK(fifo_meta == "{\"pass\":2}");
+
+    // Error propagation: a failed write stays sticky even if a later queued write succeeds, then clears on flush.
+    {
+        PendingAbShot bad;
+        bad.path = game::host_utf8(dir / "no_such_dir" / "fail.png");
+        bad.width = 4;
+        bad.height = 2;
+        bad.rgba = rgba_a;
+        bad.json = "{}";
+        control.enqueue_shot(std::move(bad));
+
+        PendingAbShot after;
+        after.path = game::host_utf8(dir / "after_fail.png");
+        after.width = 4;
+        after.height = 2;
+        after.rgba = rgba_a;
+        after.json = "{\"ok\":true}";
+        control.enqueue_shot(std::move(after));
+    }
+    CHECK(!control.flush_shots());
+    CHECK(fs::exists(dir / "after_fail.png"));
+    CHECK(control.flush_shots());  // cleared after reporting the failed batch
+}
 }  // namespace
 
 ALAMO_TEST_MAIN("alamo_game_ab_control_tests") {
     loopback();
+    deterministic_rgb_and_async_writer();
     terrain::Environment env;
     env.name = "Night \"blue\"";
     env.ambient[1] = 0.25f;
