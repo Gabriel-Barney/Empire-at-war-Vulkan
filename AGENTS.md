@@ -11,6 +11,7 @@ By default, take implementation tasks and review fixes through commit, push, pul
 1. **Push when the work is verified.** Do not bring in `origin/main` first; `dev.cmd land` says when a branch needs it. For more than one PR, follow [Several pull requests at once](docs/DEVELOPMENT.md#several-pull-requests-at-once): one owner per module, no stacked PRs.
 2. **Merge with `dev.cmd land [PR]`.** It waits for `landing`, squash-merges only the head that passed and syncs local `main`, rebuilding the game and Command Center in `build\bin\` (`--no-build` when no local rebuild is needed). Run it in the background. When it refuses, do what its message says instead of merging another way. Never use `gh pr merge` or auto-merge.
 3. **Do not wait for `main`'s run before the next merge.** If `land` says `main` checks the tree in full, confirm that run before the task ends.
+4. **One session per ticket or batch.** Start the next ticket in a new session. A session that runs several tickets gives each one its own agent.
 
 ## Agent skills
 
@@ -28,4 +29,4 @@ The five default roles: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-
 
 ### Domain docs
 
-Single-context: `GLOSSARY.md` at the root (created when the first term is settled), decisions in `docs/DECISIONS.md` instead of `docs/adr/`. See `docs/agents/domain.md`.
+Single-context: `GLOSSARY.md` at the root (created when the first term is settled), decisions in `docs/decisions/<topic>.md`, indexed by `docs/DECISIONS.md`, instead of `docs/adr/`. Read only the topics your task touches. See `docs/agents/domain.md`.

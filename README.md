@@ -285,9 +285,10 @@ are recorded on the pull request.
 
 | Document | Holds |
 | --- | --- |
-| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Building, testing, continuous integration, packages, game data and agent setup |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Building, testing, landing, packages, game data and agent setup |
+| [docs/CI.md](docs/CI.md) | Continuous integration in detail: which jobs a change runs, caches, test shards, nightly checks |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The detail of each engine layer |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | Standing decisions: scope, platform, dependencies, port features, build policy |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | Index of the standing decisions in `docs/decisions/`: scope, platform, dependencies, port features, build policy |
 | [docs/SIMULATION.md](docs/SIMULATION.md) | Determinism, parity tiers, checksums, behaviour checks |
 | [docs/MODS.md](docs/MODS.md) | Mod loading and compatibility |
 

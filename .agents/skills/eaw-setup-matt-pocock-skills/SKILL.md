@@ -122,4 +122,4 @@ Tell the user the setup is complete and which engineering skills will now read f
 
 ## In this repository
 
-This repository is already set up: `docs/agents/issue-tracker.md` (GitHub Issues), `docs/agents/triage-labels.md` (the five default labels) and `docs/agents/domain.md` exist, and `AGENTS.md` has the `## Agent skills` block. Decisions are sections of `docs/DECISIONS.md`, not files under `docs/adr/` (`docs/DECISIONS.md` "Decisions live in DECISIONS.md"), so never create `docs/adr/`. Re-run this skill only to change the tracker or the label names, and edit the existing files in place.
+This repository is already set up: `docs/agents/issue-tracker.md` (GitHub Issues), `docs/agents/triage-labels.md` (the five default labels) and `docs/agents/domain.md` exist, and `AGENTS.md` has the `## Agent skills` block. Decisions are sections of `docs/decisions/<topic>.md`, not files under `docs/adr/` (`docs/DECISIONS.md` "Decisions live in DECISIONS.md"), so never create `docs/adr/`. Re-run this skill only to change the tracker or the label names, and edit the existing files in place.
