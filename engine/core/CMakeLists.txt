@@ -172,6 +172,10 @@ if(ALAMO_LINT_PYTHON)
   # docs/DEVELOPMENT.md "Internal packages").
   add_test(NAME alamo_package_smoke_selftest
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/package_smoke.py selftest)
+  # The worktree pool: unsaved work is never switched, the toolchain is joined, only merged worktrees are listed as
+  # deletable (tools/worktree_pool.py; docs/DEVELOPMENT.md "Worktree pool").
+  add_test(NAME alamo_worktree_pool_selftest
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/worktree_pool.py selftest)
   set_tests_properties(alamo_dev_selftest alamo_landing_gate_selftest alamo_land_selftest alamo_pr_cache_selftest alamo_prune_slim_selftest alamo_skills_check alamo_skills_selftest
                        alamo_claude_hooks_selftest
                        alamo_analyze_selftest alamo_nightly_record_selftest
@@ -183,7 +187,7 @@ if(ALAMO_LINT_PYTHON)
   # the other, and each keeps its own temp folder, report and log.
   add_test(NAME alamo_test_slots_concurrent
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/test_slots.py concurrent)
-  set_tests_properties(alamo_test_slots_selftest alamo_test_slots_concurrent PROPERTIES TIMEOUT 300)
+  set_tests_properties(alamo_test_slots_selftest alamo_test_slots_concurrent alamo_worktree_pool_selftest PROPERTIES TIMEOUT 300)
   set_tests_properties(alamo_test_slots_concurrent PROPERTIES COST 11)
   # The suite runner's own checks (suite labels, retry policy, skip reasons, the report table).
   add_test(NAME alamo_test_suite_selftest COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/test_suite.py --selftest)

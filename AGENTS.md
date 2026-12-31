@@ -2,6 +2,8 @@
 
 Build the C++20 engine for Windows x64 with the pinned clang-cl through `dev.cmd`, the one development command (`dev.cmd help`). Use `dev.cmd build [target]`, `dev.cmd check --target <target>` and `dev.cmd test -R <pattern>` from the root. Before finishing a change, run `dev.cmd check`: it builds with warnings as errors and runs the synthetic suite, which hosted CI requires. When a check fails, start from the first diagnostic and the log it names. A check that prints "waiting for a test slot" is queued behind another test run on this machine, which it names; it is not hung (docs/DEVELOPMENT.md "Test slots"). When a test gains a game-data or GPU part, list it in `tests/test_suites.txt` (docs/DEVELOPMENT.md "Test suites") and record the local `dev.cmd suite retail` or `vulkan` run on the pull request. For launcher changes, run `dev.cmd launcher` and `dev.cmd launcher-test`. Setup and game-data paths are in `docs/DEVELOPMENT.md`.
 
+When a task needs its own worktree, run `dev.cmd worktree take <branch>` and work in the path it prints, which is already built. Run `dev.cmd worktree release` there after the merge (docs/DEVELOPMENT.md "Worktree pool").
+
 Keep generated files in `build/` or `launcher/target/`. The one exception is the checked-in skill folders below.
 
 ## Automatic landing
