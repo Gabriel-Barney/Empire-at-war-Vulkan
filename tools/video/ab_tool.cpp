@@ -15,10 +15,12 @@ int main(int argc, char** argv) {
             const auto options = std::span<const std::string>(args).subspan(2);
             if (args[1] == "capture") return ab_capture(options);
             if (args[1] == "diff") return ab_diff(options);
+            if (args[1] == "diff-batch") return ab_diff_batch(options);
             if (args[1] == "sheet") return ab_sheet(options);
         }
         std::fprintf(stderr, "usage: ab_tool capture --hwnd N|--rect x,y,w,h --out DIR [options]\n"
                              "       ab_tool diff RETAIL.png PORT.png [--out DIR] [options]\n"
+                             "       ab_tool diff-batch [--manifest FILE]\n"
                              "       ab_tool sheet OUTPUT.png INPUT.png...\n");
         return 2;
     } catch (const std::exception& error) {

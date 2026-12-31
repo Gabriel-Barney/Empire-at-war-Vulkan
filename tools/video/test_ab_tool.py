@@ -1,5 +1,6 @@
 """Exercise ab_tool through its public CLI, without game data or a GPU."""
 import json
+import math
 from pathlib import Path
 import struct
 import subprocess
@@ -24,6 +25,19 @@ def fixture(path, w, h, pixels):
                      + png_chunk(b"IDAT", zlib.compress(rows)) + png_chunk(b"IEND", b""))
 
 
+def fast_fixture(path, w, h, default_rgba=(0, 0, 0, 255), patches=()):
+    """Fast PNG generator for larger test images (spanning parallel strips and tiles)."""
+    header = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    row = bytes([0]) + bytes(default_rgba) * w
+    raw = bytearray(row * h)
+    stride = 1 + w * 4
+    for x, y, rgba in patches:
+        off = y * stride + 1 + x * 4
+        raw[off:off + 4] = bytes(rgba)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header)
+                     + png_chunk(b"IDAT", zlib.compress(bytes(raw), 1)) + png_chunk(b"IEND", b""))
+
+
 def dimensions(path):
     return struct.unpack_from(">II", path.read_bytes(), 16)
 
@@ -37,8 +51,9 @@ class NativeDiff(unittest.TestCase):
         self.right = self.root / "port.png"
         self.out = self.root / "results"
 
-    def tool(self, *args, success=True):
-        result = subprocess.run([TOOL, *args], cwd=self.root, capture_output=True, encoding="utf-8", check=False)
+    def tool(self, *args, input_text=None, success=True):
+        result = subprocess.run([TOOL, *args], cwd=self.root, input=input_text,
+                                capture_output=True, encoding="utf-8", check=False)
         self.assertEqual(result.returncode == 0, success, result.stderr)
         return result
 
@@ -126,6 +141,216 @@ class NativeDiff(unittest.TestCase):
         self.assertEqual(full["pct_above"], 50)
         # Retail is constant black. Port has luma mean 5 and population variance 25.
         self.assertAlmostEqual(full["ssim"], (6.5025 / 31.5025) * (58.5225 / 83.5225))
+
+    def test_heatmap_downscales_by_default_and_honors_full_heatmap(self):
+        fixture(self.left, 60, 30, {})
+        fixture(self.right, 60, 30, {(10, 5): (40, 0, 0, 255), (12, 6): (0, 50, 0, 255)})
+        scaled = self.diff("--preview-width", "24")
+        self.assertEqual(dimensions(self.out / scaled["heatmap"]), (24, 12))
+        self.assertEqual(dimensions(self.out / scaled["overview"]), (24, 6))
+        self.assertEqual(dimensions(self.out / scaled["composite"]), (24, 4))
+        # Native crops always keep 1:1 source pixels even when heatmap.png is downscaled.
+        self.assertEqual(scaled["crops"], [dict(x=10, y=5, width=3, height=2, file="crop-1.png")])
+        self.assertEqual(dimensions(self.out / "crop-1.png"), (9, 2))
+
+        full_out = self.root / "full_heat"
+        full = json.loads(self.tool("diff", self.left, self.right, "--out", full_out,
+                                    "--preview-width", "24", "--full-heatmap").stdout)
+        self.assertEqual(dimensions(full_out / full["heatmap"]), (60, 30))
+        self.assertEqual(dimensions(full_out / full["overview"]), (24, 6))
+        self.assertEqual(dimensions(full_out / full["composite"]), (24, 4))
+        self.assertEqual(full["full"], scaled["full"])
+        self.assertEqual(full["crops"], scaled["crops"])
+
+    def test_identical_frame_fast_path(self):
+        # Alpha differs between inputs, but displayed RGB is identical.
+        fixture(self.left, 48, 24, {(10, 5): (12, 34, 56, 0)})
+        fixture(self.right, 48, 24, {(10, 5): (12, 34, 56, 255)})
+        result = self.diff("--preview-width", "24", "--roi", "hud:8,4,16,8", "--probe", "p:10,5")
+        zero = dict(mae=0, rmse=0, max_delta=0, pct_above=0, ssim=1)
+        self.assertEqual(result["full"], zero)
+        self.assertEqual(result["rois"]["hud"], zero)
+        self.assertEqual(result["crops"], [])
+        self.assertEqual(result["probes"], [
+            dict(label="p", x=10, y=5, retail=[12, 34, 56], port=[12, 34, 56], delta=[0, 0, 0])
+        ])
+        self.assertEqual(dimensions(self.out / result["heatmap"]), (24, 12))
+        self.assertEqual(dimensions(self.out / result["overview"]), (24, 6))
+        self.assertEqual(dimensions(self.out / result["composite"]), (24, 4))
+        # Heatmap for identical frames must be solid black.
+        black = self.root / "black.png"
+        fixture(black, 24, 12, {})
+        heat_check = json.loads(self.tool("diff", black, self.out / result["heatmap"],
+                                          "--out", self.root / "heat_check").stdout)
+        self.assertEqual(heat_check["full"]["max_delta"], 0)
+
+        full_out = self.root / "ident_full"
+        full = json.loads(self.tool("diff", self.left, self.right, "--out", full_out,
+                                    "--preview-width", "24", "--full-heatmap").stdout)
+        self.assertEqual(dimensions(full_out / full["heatmap"]), (48, 24))
+        self.assertEqual(full["full"], zero)
+
+    def test_parallel_fused_metrics_and_tile_tie_breaking_parity(self):
+        # 517x261 (> 65536 px) triggers strip parallelism, exercises partial edge 8x8 windows,
+        # and spans 3x2 192x192 tiles including equal-score tie breaking across rows/columns.
+        w, h = 517, 261
+        left_patches = [(5, 5, (10, 20, 30, 255)), (516, 260, (100, 100, 100, 255))]
+        right_patches = [
+            # Tile (0,0): score = 40 + 40 = 80, box (5,5)-(9,7)
+            (5, 5, (50, 20, 30, 255)),
+            (8, 6, (0, 40, 0, 255)),
+            # Tile (1,0): score = 80 (ties tile (0,0), must sort AFTER (0,0) in scan order)
+            (200, 10, (80, 0, 0, 255)),
+            # Tile (0,1): score = 95 (highest score, spans strip boundary y=192..205)
+            (20, 192, (0, 0, 45, 255)),
+            (22, 205, (50, 0, 0, 255)),
+            # Edge window pixel in tile (2,1): score = 60
+            (516, 260, (160, 100, 100, 255)),
+        ]
+        fast_fixture(self.left, w, h, (0, 0, 0, 255), left_patches)
+        fast_fixture(self.right, w, h, (0, 0, 0, 255), right_patches)
+
+        # Reference single-threaded 8x8 windowed luma SSIM and RGB metrics on affected windows.
+        left_map = {(x, y): rgba[:3] for x, y, rgba in left_patches}
+        right_map = {(x, y): rgba[:3] for x, y, rgba in right_patches}
+        c1, c2 = 2.55 * 2.55, 7.65 * 7.65
+
+        def ref_metrics(bx, by, bw, bh, threshold):
+            absolute = squared = changed = peak = 0
+            ssim_sum = 0.0
+            for wy in range(by, by + bh, 8):
+                for wx in range(bx, bx + bw, 8):
+                    h_end, w_end = min(by + bh, wy + 8), min(bx + bw, wx + 8)
+                    a = b = aa = bb = ab = 0.0
+                    n = (h_end - wy) * (w_end - wx)
+                    dirty = False
+                    for y in range(wy, h_end):
+                        for x in range(wx, w_end):
+                            if (x, y) in left_map or (x, y) in right_map:
+                                dirty = True
+                                break
+                        if dirty:
+                            break
+                    if not dirty:
+                        ssim_sum += n
+                        continue
+                    for y in range(wy, h_end):
+                        for x in range(wx, w_end):
+                            pa = left_map.get((x, y), (0, 0, 0))
+                            pb = right_map.get((x, y), (0, 0, 0))
+                            ds = [abs(pa[c] - pb[c]) for c in range(3)]
+                            delta = max(ds)
+                            absolute += sum(ds)
+                            squared += sum(d * d for d in ds)
+                            peak = max(peak, delta)
+                            if delta > threshold:
+                                changed += 1
+                            la = 0.299 * pa[0] + 0.587 * pa[1] + 0.114 * pa[2]
+                            lb = 0.299 * pb[0] + 0.587 * pb[1] + 0.114 * pb[2]
+                            a += la
+                            b += lb
+                            aa += la * la
+                            bb += lb * lb
+                            ab += la * lb
+                    xm, ym = a / n, b / n
+                    var = (aa / n - xm * xm) + (bb / n - ym * ym)
+                    cov = ab / n - xm * ym
+                    ssim_sum += (((2 * xm * ym + c1) / (xm * xm + ym * ym + c1))
+                                 * ((2 * cov + c2) / (var + c2))) * n
+            pixels = bw * bh
+            return dict(mae=absolute / (pixels * 3), rmse=math.sqrt(squared / (pixels * 3)),
+                        max_delta=peak, pct_above=100.0 * changed / pixels, ssim=ssim_sum / pixels)
+
+        result = self.diff("--threshold", "10", "--top", "4", "--roi", "band:0,0,517,220")
+        expected_full = ref_metrics(0, 0, w, h, 10)
+        expected_roi = ref_metrics(0, 0, 517, 220, 10)
+        for key in ("mae", "rmse", "pct_above", "ssim"):
+            self.assertAlmostEqual(result["full"][key], expected_full[key], places=12)
+            self.assertAlmostEqual(result["rois"]["band"][key], expected_roi[key], places=12)
+        self.assertEqual(result["full"]["max_delta"], expected_full["max_delta"])
+        self.assertEqual(result["rois"]["band"]["max_delta"], expected_roi["max_delta"])
+        self.assertEqual(result["crops"], [
+            dict(x=20, y=192, width=3, height=14, file="crop-1.png"),
+            dict(x=5, y=5, width=4, height=2, file="crop-2.png"),
+            dict(x=200, y=10, width=1, height=1, file="crop-3.png"),
+            dict(x=516, y=260, width=1, height=1, file="crop-4.png"),
+        ])
+
+    def test_diff_batch_shared_cache_and_per_pair_errors(self):
+        retail = self.root / "référence.png"
+        inline = self.root / "inline.png"
+        dedicated = self.root / "dedicated.png"
+        wide = self.root / "wide.png"
+        fixture(retail, 32, 16, {})
+        fixture(inline, 32, 16, {(4, 4): (40, 0, 0, 255)})
+        fixture(dedicated, 32, 16, {(4, 4): (40, 0, 0, 255)})
+        fixture(wide, 64, 16, {})
+
+        jobs = [
+            dict(left=str(retail), right=str(inline), out=str(self.root / "b1"),
+                 threshold=10, top=2, preview_width=16, rois=["hud:0,0,8,8"], probes=["p:4,4"]),
+            dict(left=str(retail), right=str(wide), out=str(self.root / "b2")),
+            dict(left=str(retail), right=str(dedicated), out=str(self.root / "b3"),
+                 threshold=10, top=2, preview_width=16, full_heatmap=True),
+            dict(left=str(self.root / "missing.png"), right=str(inline), out=str(self.root / "b4")),
+            dict(left=str(inline), right=str(dedicated), out=str(self.root / "b5"),
+                 threshold=10, preview_width=16),
+        ]
+        jsonl = "\n".join(json.dumps(job) for job in jobs) + "\n"
+        res = self.tool("diff-batch", input_text=jsonl)
+        records = [json.loads(line) for line in res.stdout.splitlines()]
+        self.assertEqual(len(records), 5)
+
+        # Job 0 matches single diff and downscales heatmap to preview_width=16.
+        single = json.loads(self.tool("diff", retail, inline, "--out", self.root / "single",
+                                      "--threshold", "10", "--top", "2", "--preview-width", "16",
+                                      "--roi", "hud:0,0,8,8", "--probe", "p:4,4").stdout)
+        self.assertEqual(records[0], single)
+        self.assertEqual(dimensions(self.root / "b1" / "heatmap.png"), (16, 8))
+
+        # Job 1 reports dimension mismatch without aborting the batch.
+        self.assertIn("error", records[1])
+        self.assertIn("32x16", records[1]["error"])
+
+        # Job 2 honors full_heatmap=True and shares cached retail decode.
+        self.assertEqual(records[2]["full"], single["full"])
+        self.assertEqual(dimensions(self.root / "b3" / "heatmap.png"), (32, 16))
+
+        # Job 3 reports unreadable file without aborting job 4.
+        self.assertIn("error", records[3])
+        self.assertIn("cannot read", records[3]["error"])
+
+        # Job 4 hits identical-frame fast path on cached inline & dedicated images.
+        self.assertEqual(records[4]["full"], dict(mae=0, rmse=0, max_delta=0, pct_above=0, ssim=1))
+        self.assertEqual(records[4]["crops"], [])
+        self.assertEqual(dimensions(self.root / "b5" / "overview.png"), (16, 4))
+
+        # Also test --manifest with a JSON array file (including producer->consumer ordering
+        # and early validation of bad job options before disk I/O).
+        manifest_file = self.root / "manifest.json"
+        prod_out = self.root / "prod"
+        manifest_file.write_text(json.dumps([
+            dict(left=str(retail), right=str(inline), out=str(prod_out), full_heatmap=True),
+            dict(left=str(retail), right=str(prod_out / "heatmap.png"), out=str(self.root / "cons")),
+            dict(left="référence.png", right=str(dedicated).upper(), out=str(self.root / "case_eq")),
+            dict(left=str(self.root / "no_such_a.png"), right=str(self.root / "no_such_b.png"),
+                 out=str(self.root / "bad_opt"), threshold=300),
+        ]), encoding="utf-8")
+        res_file = self.tool("diff-batch", "--manifest", manifest_file)
+        file_records = [json.loads(line) for line in res_file.stdout.splitlines()]
+        self.assertEqual(len(file_records), 4)
+        self.assertGreater(file_records[1]["full"]["max_delta"], 40)
+        self.assertEqual(file_records[2]["full"], single["full"])
+        self.assertIn("threshold", file_records[3]["error"])
+
+        # A 1-line JSONL object with an unknown "jobs" key yields a per-job error, not a manifest error.
+        single_bad = self.tool("diff-batch", input_text=json.dumps(
+            dict(left=str(inline), right=str(dedicated), jobs=1)) + "\n")
+        self.assertIn("unknown diff-batch field", json.loads(single_bad.stdout)["error"])
+
+        # Malformed manifest syntax fails cleanly with non-zero exit code.
+        self.tool("diff-batch", input_text="{not json", success=False)
+        self.tool("diff-batch", "--manifest", self.root / "nope.json", success=False)
 
 
 if __name__ == "__main__":

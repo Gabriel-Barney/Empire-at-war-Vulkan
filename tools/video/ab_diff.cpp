@@ -2,29 +2,124 @@
 #include "ab_diff.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
+#include <cstring>
+#include <exception>
 #include <filesystem>
+#include <functional>
+#include <future>
 #include <iomanip>
-#include <initializer_list>
 #include <iostream>
+#include <list>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
+#include <thread>
+#include <unordered_map>
 #include <utility>
 
 #include "alamo/assets/texture.hpp"
 #include "alamo/core/host_fs.hpp"
+#include "alamo/core/json.hpp"
+#include "alamo/core/json_text.hpp"
 #include "alamo/render/png.hpp"
 
 namespace {
+
+constexpr uint32_t kTileSide = 192;
+constexpr uint32_t kMaxWorkers = 8;
+constexpr uint64_t kParallelPixelThreshold = 65536;
+constexpr size_t kMaxBatchCacheBytes = 512ull << 20;
+
+struct HeatLut {
+    uint8_t rgb[256][3];
+    constexpr HeatLut() : rgb{} {
+        for (int d = 0; d < 256; ++d) {
+            // Black through red and yellow to white.
+            rgb[d][0] = static_cast<uint8_t>(std::clamp(12 * d, 0, 255));
+            rgb[d][1] = static_cast<uint8_t>(std::clamp(12 * d - 255, 0, 255));
+            rgb[d][2] = static_cast<uint8_t>(std::clamp(12 * d - 510, 0, 255));
+        }
+    }
+};
+
+constexpr HeatLut kHeatLut{};
+
+uint32_t default_workers() {
+    return std::min(kMaxWorkers, std::max(1u, std::thread::hardware_concurrency()));
+}
+
+// Execute `count` items split evenly across up to `max_workers` threads (calling thread runs strip 0).
+template <class Fn>
+void parallel_strips(uint32_t count, uint32_t max_workers, Fn&& fn) {
+    const uint32_t workers = std::min(count, std::max(1u, max_workers));
+    if (workers <= 1) {
+        fn(0u, 0u, count);
+        return;
+    }
+    std::mutex error_mutex;
+    std::exception_ptr first_error;
+    auto record_error = [&] {
+        std::lock_guard<std::mutex> lock(error_mutex);
+        if (!first_error) first_error = std::current_exception();
+    };
+    {
+        std::vector<std::jthread> threads;
+        threads.reserve(workers - 1);
+        for (uint32_t w = 1; w < workers; ++w) {
+            const uint32_t begin = static_cast<uint32_t>(uint64_t(w) * count / workers);
+            const uint32_t end = static_cast<uint32_t>(uint64_t(w + 1) * count / workers);
+            threads.emplace_back([&, w, begin, end] {
+                try {
+                    fn(w, begin, end);
+                } catch (...) {
+                    record_error();
+                }
+            });
+        }
+        try {
+            const uint32_t end0 = static_cast<uint32_t>(uint64_t(count) / workers);
+            fn(0u, 0u, end0);
+        } catch (...) {
+            record_error();
+        }
+    }
+    if (first_error) std::rethrow_exception(first_error);
+}
+
+void run_tasks(std::vector<std::function<void()>>& tasks) {
+    if (tasks.empty()) return;
+    if (tasks.size() == 1) {
+        tasks[0]();
+        return;
+    }
+    const uint32_t count = static_cast<uint32_t>(tasks.size());
+    parallel_strips(count, std::min(count, default_workers()), [&](uint32_t, uint32_t begin, uint32_t end) {
+        for (uint32_t i = begin; i < end; ++i) tasks[i]();
+    });
+}
 
 AbImage canvas(uint32_t w, uint32_t h) {
     return {w, h, std::vector<uint8_t>(size_t(w) * h * 4, 255)};
 }
 
-void save(const std::string& path, const AbImage& image, std::span<const std::string> inputs) {
+// Output-only black image (write_png_rgb_from_rgba and ab_preview read RGB only, ignoring alpha).
+AbImage black_canvas(uint32_t w, uint32_t h) {
+    return {w, h, std::vector<uint8_t>(size_t(w) * h * 4, 0)};
+}
+
+std::pair<uint32_t, uint32_t> preview_dims(uint32_t width, uint32_t height, uint32_t target_width) {
+    if (width <= target_width) return {width, height};
+    const uint32_t rows = std::max(1u, static_cast<uint32_t>((uint64_t(height) * target_width + width / 2) / width));
+    return {target_width, rows};
+}
+
+void check_no_overwrite(const std::string& path, std::span<const std::string> inputs) {
     const auto output = alamo::long_path(alamo::path_from_utf8(path));
     if (std::filesystem::exists(output)) {
         for (const auto& input : inputs) {
@@ -32,8 +127,16 @@ void save(const std::string& path, const AbImage& image, std::span<const std::st
                 throw std::invalid_argument("refusing to overwrite input " + input);
         }
     }
-    if (!alamo::render::write_png_rgba(path, image.width, image.height, image.rgba))
+}
+
+void write_png_checked(const std::string& path, const AbImage& image) {
+    if (!alamo::render::write_png_rgb_from_rgba(path, image.width, image.height, image.rgba))
         throw std::runtime_error("cannot write " + path);
+}
+
+void save(const std::string& path, const AbImage& image, std::span<const std::string> inputs) {
+    check_no_overwrite(path, inputs);
+    write_png_checked(path, image);
 }
 
 AbImage load(const std::string& path) {
@@ -41,13 +144,15 @@ AbImage load(const std::string& path) {
     if (!alamo::read_host_file(path, file)) throw std::runtime_error("cannot read " + path);
     alamo::assets::TextureAsset texture;
     std::string error;
-    if (!alamo::assets::decode_png(std::move(file), texture, &error))
+    if (!alamo::assets::decode_png_no_mips(std::move(file), texture, &error))
         throw std::runtime_error(path + ": " + error);
-    // Only mip zero. The texture decoder returns BGRA. Captures compare displayed RGB, ignoring alpha.
-    texture.data.resize(size_t(texture.width) * texture.height * 4);
-    for (size_t i = 0; i < texture.data.size(); i += 4) {
-        std::swap(texture.data[i], texture.data[i + 2]);
-        texture.data[i + 3] = 255;
+    // The texture decoder returns BGRA. Captures compare displayed RGB, ignoring alpha.
+    const size_t bytes = size_t(texture.width) * texture.height * 4;
+    texture.data.resize(bytes);
+    uint8_t* p = texture.data.data();
+    for (size_t i = 0; i < bytes; i += 4) {
+        std::swap(p[i], p[i + 2]);
+        p[i + 3] = 255;
     }
     return {texture.width, texture.height, std::move(texture.data)};
 }
@@ -82,6 +187,30 @@ struct Window {
     }
 };
 
+struct Metrics {
+    uint64_t absolute = 0;
+    uint64_t squared = 0;
+    uint32_t changed = 0;
+    uint32_t peak = 0;
+    double ssim_sum = 0;
+    uint64_t pixels = 0;
+};
+
+Metrics zero_metrics(uint64_t pixels) {
+    Metrics m;
+    m.ssim_sum = static_cast<double>(pixels);
+    m.pixels = pixels;
+    return m;
+}
+
+void write_metrics(std::ostream& out, const Metrics& m) {
+    const double pixels = static_cast<double>(m.pixels);
+    out << "{\"mae\":" << static_cast<double>(m.absolute) / (pixels * 3)
+        << ",\"rmse\":" << std::sqrt(static_cast<double>(m.squared) / (pixels * 3))
+        << ",\"max_delta\":" << m.peak << ",\"pct_above\":" << 100.0 * m.changed / pixels
+        << ",\"ssim\":" << m.ssim_sum / pixels << '}';
+}
+
 struct Tile {
     uint32_t x0 = UINT32_MAX, y0 = UINT32_MAX, x1 = 0, y1 = 0;
     int score = 0;
@@ -94,67 +223,146 @@ struct Tile {
         score += delta;
     }
 
+    void merge(const Tile& other) {
+        if (!other.score) return;
+        x0 = std::min(x0, other.x0);
+        x1 = std::max(x1, other.x1);
+        y0 = std::min(y0, other.y0);
+        y1 = std::max(y1, other.y1);
+        score += other.score;
+    }
+
     Rect bounds() const { return {x0, y0, x1 - x0, y1 - y0}; }
 };
 
-// Bound crop costs even when the entire frame changes. Keep a tight box per tile and break ties in scan order.
-std::vector<Tile> heatmap(const AbImage& left, const AbImage& right, AbImage& heat, uint32_t threshold) {
-    constexpr uint32_t side = 192;
-    const uint32_t columns = (left.width + side - 1) / side;
-    std::vector<Tile> tiles(columns * ((left.height + side - 1) / side));
-    for (uint32_t y = 0; y < left.height; ++y) {
-        for (uint32_t x = 0; x < left.width; ++x) {
-            const size_t i = (size_t(y) * left.width + x) * 4;
-            int delta = 0;
-            for (size_t c = i; c < i + 3; ++c)
-                delta = std::max(delta, std::abs(left.rgba[c] - right.rgba[c]));
-            // Black through red and yellow to white.
-            for (int c = 0; c < 3; ++c)
-                heat.rgba[i + size_t(c)] = static_cast<uint8_t>(std::clamp(12 * delta - 255 * c, 0, 255));
-            if (uint32_t(delta) > threshold) tiles[y / side * columns + x / side].include(x, y, delta);
-        }
+bool window_identical(const AbImage& left, const AbImage& right, uint32_t wx, uint32_t wy, uint32_t w_cols,
+                      uint32_t h_end) {
+    const size_t row_bytes = size_t(w_cols) * 4;
+    for (uint32_t y = wy; y < h_end; ++y) {
+        const size_t off = (size_t(y) * left.width + wx) * 4;
+        if (std::memcmp(left.rgba.data() + off, right.rgba.data() + off, row_bytes) != 0) return false;
     }
-    std::erase_if(tiles, [](const Tile& t) { return !t.score; });
-    std::stable_sort(tiles.begin(), tiles.end(), [](const Tile& a, const Tile& b) { return a.score > b.score; });
-    return tiles;
+    return true;
 }
 
-void metrics(std::ostream& out, const AbImage& left, const AbImage& right, Rect box, uint32_t threshold) {
-    uint64_t absolute = 0, squared = 0;
-    uint32_t changed = 0, peak = 0;
-    double ssim = 0;
-    const uint32_t end_x = box.x + box.width, end_y = box.y + box.height;
-    for (uint32_t wy = box.y; wy < end_y; wy += 8) {
-        for (uint32_t wx = box.x; wx < end_x; wx += 8) {
-            Window window;
-            for (uint32_t y = wy; y < std::min(end_y, wy + 8); ++y) {
-                for (uint32_t x = wx; x < std::min(end_x, wx + 8); ++x) {
-                    const size_t i = (size_t(y) * left.width + x) * 4;
-                    const auto* a = left.rgba.data() + i;
-                    const auto* b = right.rgba.data() + i;
-                    uint32_t delta = 0;
-                    for (int c = 0; c < 3; ++c) {
-                        const auto d = static_cast<uint32_t>(std::abs(a[c] - b[c]));
-                        absolute += d;
-                        squared += d * d;
-                        delta = std::max(delta, d);
-                    }
-                    peak = std::max(peak, delta);
-                    if (delta > threshold) ++changed;
-                    window.add(luma(a), luma(b));
+// Strip-parallel 8x8 windowed scan over `box`. When `WithHeatmap` is true (`box` is the full frame),
+// fuses amplified heatmap generation and 192x192 tile scoring into the same pass. Window SSIMs and
+// tile merges are reduced in deterministic scan order so output is bit-for-bit independent of thread count.
+template <bool WithHeatmap>
+Metrics scan_box(const AbImage& left, const AbImage& right, Rect box, uint32_t threshold,
+                 AbImage* heat = nullptr, std::vector<Tile>* tiles_out = nullptr) {
+    const uint32_t end_x = box.x + box.width;
+    const uint32_t end_y = box.y + box.height;
+    const uint32_t win_rows = (box.height + 7) / 8;
+    const uint32_t win_cols = (box.width + 7) / 8;
+    const uint32_t tile_cols = WithHeatmap ? (left.width + kTileSide - 1) / kTileSide : 0u;
+    const uint32_t tile_rows = WithHeatmap ? (left.height + kTileSide - 1) / kTileSide : 0u;
+
+    std::vector<double> window_ssims(size_t(win_rows) * win_cols);
+    const uint64_t total_pixels = uint64_t(box.width) * box.height;
+    const uint32_t workers = (total_pixels >= kParallelPixelThreshold && win_rows >= 4)
+                                 ? std::min(win_rows, default_workers())
+                                 : 1u;
+
+    struct StripResult {
+        uint64_t absolute = 0;
+        uint64_t squared = 0;
+        uint32_t changed = 0;
+        uint32_t peak = 0;
+        uint32_t tile_row_begin = 0;
+        uint32_t tile_row_end = 0;
+        std::vector<Tile> tiles;
+    };
+    std::vector<StripResult> strips(workers);
+
+    parallel_strips(win_rows, workers, [&](uint32_t w, uint32_t wr0, uint32_t wr1) {
+        auto& strip = strips[w];
+        if constexpr (WithHeatmap) {
+            const uint32_t y_begin = box.y + wr0 * 8;
+            const uint32_t y_end = std::min(end_y, box.y + wr1 * 8);
+            strip.tile_row_begin = y_begin / kTileSide;
+            strip.tile_row_end = (y_end - 1) / kTileSide + 1;
+            strip.tiles.resize(size_t(strip.tile_row_end - strip.tile_row_begin) * tile_cols);
+        }
+
+        for (uint32_t wr = wr0; wr < wr1; ++wr) {
+            const uint32_t wy = box.y + wr * 8;
+            const uint32_t h_end = std::min(end_y, wy + 8);
+            const uint32_t h_rows = h_end - wy;
+            for (uint32_t wc = 0; wc < win_cols; ++wc) {
+                const uint32_t wx = box.x + wc * 8;
+                const uint32_t w_end = std::min(end_x, wx + 8);
+                const uint32_t w_cols = w_end - wx;
+                if (window_identical(left, right, wx, wy, w_cols, h_end)) {
+                    window_ssims[size_t(wr) * win_cols + wc] = static_cast<double>(h_rows * w_cols);
+                    continue;
                 }
+                Window window;
+                for (uint32_t y = wy; y < h_end; ++y) {
+                    const size_t row_base = (size_t(y) * left.width + wx) * 4;
+                    const uint8_t* a = left.rgba.data() + row_base;
+                    const uint8_t* b = right.rgba.data() + row_base;
+                    uint8_t* h = WithHeatmap ? heat->rgba.data() + row_base : nullptr;
+                    Tile* tile_row = WithHeatmap
+                                         ? strip.tiles.data() + size_t(y / kTileSide - strip.tile_row_begin) * tile_cols
+                                         : nullptr;
+                    for (uint32_t x = wx; x < w_end; ++x, a += 4, b += 4) {
+                        const uint32_t d0 = static_cast<uint32_t>(std::abs(int(a[0]) - int(b[0])));
+                        const uint32_t d1 = static_cast<uint32_t>(std::abs(int(a[1]) - int(b[1])));
+                        const uint32_t d2 = static_cast<uint32_t>(std::abs(int(a[2]) - int(b[2])));
+                        const uint32_t delta = std::max({d0, d1, d2});
+                        if (delta) {
+                            strip.absolute += d0 + d1 + d2;
+                            strip.squared += d0 * d0 + d1 * d1 + d2 * d2;
+                            if (delta > strip.peak) strip.peak = delta;
+                            if constexpr (WithHeatmap) {
+                                h[0] = kHeatLut.rgb[delta][0];
+                                h[1] = kHeatLut.rgb[delta][1];
+                                h[2] = kHeatLut.rgb[delta][2];
+                            }
+                            if (delta > threshold) {
+                                ++strip.changed;
+                                if constexpr (WithHeatmap)
+                                    tile_row[x / kTileSide].include(x, y, static_cast<int>(delta));
+                            }
+                        }
+                        if constexpr (WithHeatmap) h += 4;
+                        window.add(luma(a), luma(b));
+                    }
+                }
+                window_ssims[size_t(wr) * win_cols + wc] = window.ssim() * window.n;
             }
-            ssim += window.ssim() * window.n;
+        }
+    });
+
+    Metrics m;
+    m.pixels = total_pixels;
+    std::vector<Tile> tiles;
+    if constexpr (WithHeatmap) tiles.resize(size_t(tile_rows) * tile_cols);
+    for (const auto& strip : strips) {
+        m.absolute += strip.absolute;
+        m.squared += strip.squared;
+        m.changed += strip.changed;
+        m.peak = std::max(m.peak, strip.peak);
+        if constexpr (WithHeatmap) {
+            for (uint32_t tr = strip.tile_row_begin; tr < strip.tile_row_end; ++tr) {
+                const size_t src = size_t(tr - strip.tile_row_begin) * tile_cols;
+                const size_t dst = size_t(tr) * tile_cols;
+                for (uint32_t tc = 0; tc < tile_cols; ++tc) tiles[dst + tc].merge(strip.tiles[src + tc]);
+            }
         }
     }
-    const double pixels = double(box.width) * box.height;
-    out << "{\"mae\":" << double(absolute) / (pixels * 3)
-        << ",\"rmse\":" << std::sqrt(double(squared) / (pixels * 3))
-        << ",\"max_delta\":" << peak << ",\"pct_above\":" << 100.0 * changed / pixels
-        << ",\"ssim\":" << ssim / pixels << '}';
+    for (double value : window_ssims) m.ssim_sum += value;
+    if constexpr (WithHeatmap) {
+        // Bound crop costs even when the entire frame changes. Keep a tight box per tile and break ties in scan order.
+        std::erase_if(tiles, [](const Tile& t) { return !t.score; });
+        std::stable_sort(tiles.begin(), tiles.end(), [](const Tile& a, const Tile& b) { return a.score > b.score; });
+        *tiles_out = std::move(tiles);
+    }
+    return m;
 }
 
-template<class T>
+template <class T>
 T number(std::string_view value) {
     T n{};
     const auto end = value.data() + value.size();
@@ -199,45 +407,76 @@ uint32_t coordinate(std::string_view value, uint32_t extent, bool normalized) {
     return pixel;
 }
 
-void probe(std::ostream& out, std::string_view spec, const AbImage& left, const AbImage& right) {
-    const auto name = label(spec);
+struct ParsedProbe {
+    std::string name;
+    uint32_t x;
+    uint32_t y;
+};
+
+ParsedProbe parse_probe(std::string_view spec, const AbImage& image) {
+    auto name = label(spec);
     const bool normalized = spec.find('.') != spec.npos;
-    const auto x = coordinate(take(spec, ','), left.width, normalized);
-    const auto y = coordinate(spec, left.height, normalized);
-    const size_t i = (size_t(y) * left.width + x) * 4;
+    const auto x = coordinate(take(spec, ','), image.width, normalized);
+    const auto y = coordinate(spec, image.height, normalized);
+    return {std::move(name), x, y};
+}
+
+void write_probe(std::ostream& out, const ParsedProbe& p, const AbImage& left, const AbImage& right) {
+    const size_t i = (size_t(p.y) * left.width + p.x) * 4;
     const auto* a = left.rgba.data() + i;
     const auto* b = right.rgba.data() + i;
-    out << "{\"label\":" << std::quoted(name) << ",\"x\":" << x << ",\"y\":" << y
+    out << "{\"label\":" << std::quoted(p.name) << ",\"x\":" << p.x << ",\"y\":" << p.y
         << ",\"retail\":[" << int(a[0]) << ',' << int(a[1]) << ',' << int(a[2])
         << "],\"port\":[" << int(b[0]) << ',' << int(b[1]) << ',' << int(b[2])
         << "],\"delta\":[" << b[0] - a[0] << ',' << b[1] - a[1] << ',' << b[2] - a[2] << "]}";
+}
+
+AbImage ab_preview_with_workers(const AbImage& image, uint32_t target_width, uint32_t max_workers) {
+    const auto& [width, height, rgba] = image;
+    if (width <= target_width) return image;
+    const auto [out_w, rows] = preview_dims(width, height, target_width);
+    AbImage result = canvas(out_w, rows);
+    std::vector<uint32_t> x_bounds(size_t(out_w) + 1);
+    for (uint32_t x = 0; x <= out_w; ++x)
+        x_bounds[x] = static_cast<uint32_t>(uint64_t(x) * width / out_w);
+
+    const uint32_t workers = (uint64_t(width) * height >= kParallelPixelThreshold && rows >= 8)
+                                 ? std::min(rows, max_workers)
+                                 : 1u;
+    parallel_strips(rows, workers, [&](uint32_t, uint32_t y_begin, uint32_t y_end) {
+        for (uint32_t y = y_begin; y < y_end; ++y) {
+            const uint32_t y0 = static_cast<uint32_t>(uint64_t(y) * height / rows);
+            const uint32_t y1 = static_cast<uint32_t>(uint64_t(y + 1) * height / rows);
+            const uint32_t dy = y1 - y0;
+            uint8_t* dst = result.rgba.data() + size_t(y) * out_w * 4;
+            for (uint32_t x = 0; x < out_w; ++x, dst += 4) {
+                const uint32_t x0 = x_bounds[x];
+                const uint32_t x1 = x_bounds[x + 1];
+                uint64_t s0 = 0, s1 = 0, s2 = 0;
+                for (uint32_t sy = y0; sy < y1; ++sy) {
+                    const uint8_t* src = rgba.data() + (size_t(sy) * width + x0) * 4;
+                    for (uint32_t sx = x0; sx < x1; ++sx, src += 4) {
+                        s0 += src[0];
+                        s1 += src[1];
+                        s2 += src[2];
+                    }
+                }
+                const uint32_t n = (x1 - x0) * dy;
+                const uint32_t half = n / 2;
+                dst[0] = static_cast<uint8_t>((s0 + half) / n);
+                dst[1] = static_cast<uint8_t>((s1 + half) / n);
+                dst[2] = static_cast<uint8_t>((s2 + half) / n);
+            }
+        }
+    });
+    return result;
 }
 
 }  // namespace
 
 // Average whole source pixel bins so fine UI lines survive downsampling.
 AbImage ab_preview(const AbImage& image, uint32_t target_width) {
-    const auto& [width, height, rgba] = image;
-    if (width <= target_width) return image;
-    const uint32_t rows = std::max(1u, (height * target_width + width / 2) / width);
-    AbImage result = canvas(target_width, rows);
-    for (uint32_t y = 0; y < rows; ++y) {
-        const uint32_t y0 = y * height / rows, y1 = (y + 1) * height / rows;
-        for (uint32_t x = 0; x < target_width; ++x) {
-            const uint32_t x0 = x * width / target_width, x1 = (x + 1) * width / target_width;
-            uint64_t sum[3]{};
-            for (uint32_t sy = y0; sy < y1; ++sy) {
-                for (uint32_t sx = x0; sx < x1; ++sx) {
-                    const size_t i = (size_t(sy) * width + sx) * 4;
-                    for (size_t c = 0; c < 3; ++c) sum[c] += rgba[i + c];
-                }
-            }
-            const uint32_t n = (x1 - x0) * (y1 - y0);
-            const size_t start = (size_t(y) * target_width + x) * 4;
-            for (size_t c = 0; c < 3; ++c) result.rgba[start + c] = static_cast<uint8_t>((sum[c] + n / 2) / n);
-        }
-    }
-    return result;
+    return ab_preview_with_workers(image, target_width, default_workers());
 }
 
 namespace {
@@ -250,91 +489,543 @@ void blit(AbImage& dest, uint32_t x, uint32_t y, const AbImage& source, Rect box
     }
 }
 
-AbImage panels(uint32_t width, std::initializer_list<const AbImage*> sources) {
-    const uint32_t count = static_cast<uint32_t>(sources.size());
-    const uint32_t cell = width / count;
-    AbImage row{};
+AbImage pack_row(std::initializer_list<const AbImage*> panes) {
+    const uint32_t count = static_cast<uint32_t>(panes.size());
+    const AbImage& first = **panes.begin();
+    AbImage row = canvas(first.width * count, first.height);
     uint32_t x = 0;
-    for (const AbImage* image : sources) {
-        const auto pane = ab_preview(*image, cell);
-        if (x == 0) row = canvas(count * pane.width, pane.height);
-        blit(row, x, 0, pane, {0, 0, pane.width, pane.height});
-        x += pane.width;
+    for (const AbImage* pane : panes) {
+        blit(row, x, 0, *pane, {0, 0, pane->width, pane->height});
+        x += pane->width;
     }
     return row;
 }
 
-}  // namespace
+struct DiffJob {
+    std::string left_path;
+    std::string right_path;
+    std::string out_dir = ".";
+    uint32_t preview_width = 1280;
+    uint32_t top = 3;
+    uint32_t threshold = 10;
+    bool full_heatmap = false;
+    std::vector<std::string> roi_specs;
+    std::vector<std::string> probe_specs;
+};
 
-int ab_diff(std::span<const std::string> args) {
-    if (args.size() < 2 || args.size() % 2 != 0)
-        throw std::invalid_argument("diff RETAIL.png PORT.png [--out DIR] [--threshold N] [--top N] "
-                                    "[--preview-width W] [--roi NAME:x,y,w,h] [--probe NAME:u,v]");
-    const AbImage left = load(args[0]), right = load(args[1]);
+void validate_job_options(const DiffJob& job) {
+    if (job.out_dir.empty()) throw std::invalid_argument("missing output directory");
+    if (job.preview_width < 3) throw std::invalid_argument("preview width must be at least 3");
+    if (job.threshold > 255) throw std::invalid_argument("threshold must be in [0,255]");
+}
+
+struct LoadedImage {
+    std::shared_ptr<const AbImage> image;
+    std::string error;
+    size_t bytes() const { return image ? image->rgba.size() : 0; }
+};
+
+LoadedImage try_load(const std::string& path) {
+    try {
+        return {std::make_shared<const AbImage>(load(path)), {}};
+    } catch (const std::exception& e) {
+        return {{}, e.what()};
+    }
+}
+
+std::string normalize_key(const std::string& path) {
+    std::error_code ec;
+    auto p = std::filesystem::weakly_canonical(alamo::path_from_utf8(path), ec);
+    if (ec) {
+        ec.clear();
+        p = std::filesystem::absolute(alamo::path_from_utf8(path), ec).lexically_normal();
+    }
+    if (p.filename() == ".") p = p.parent_path();
+    std::string key = alamo::path_to_utf8(p);
+    while (key.size() > 3 && (key.back() == '\\' || key.back() == '/')) key.pop_back();
+    for (char& c : key) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return key;
+}
+
+std::string parent_key(const std::string& normalized_file_key) {
+    const auto slash = normalized_file_key.find_last_of("\\/");
+    return slash == std::string::npos ? std::string{} : normalized_file_key.substr(0, slash);
+}
+
+std::pair<LoadedImage, LoadedImage> load_pair_uncached(const std::string& left_path, const std::string& left_key,
+                                                       const std::string& right_path, const std::string& right_key) {
+    if (left_key == right_key) {
+        auto img = try_load(left_path);
+        return {img, img};
+    }
+    auto right_future = std::async(std::launch::async, try_load, right_path);
+    auto left_img = try_load(left_path);
+    return {std::move(left_img), right_future.get()};
+}
+
+std::string execute_diff(const DiffJob& job, const LoadedImage& left_loaded, const LoadedImage& right_loaded) {
+    validate_job_options(job);
+    if (!left_loaded.error.empty()) throw std::runtime_error(left_loaded.error);
+    if (!right_loaded.error.empty()) throw std::runtime_error(right_loaded.error);
+
+    const AbImage& left = *left_loaded.image;
+    const AbImage& right = *right_loaded.image;
     if (left.width != right.width || left.height != right.height)
         throw std::invalid_argument("image dimensions differ: " + std::to_string(left.width) + "x" +
             std::to_string(left.height) + " vs " + std::to_string(right.width) + "x" + std::to_string(right.height));
-    uint32_t preview = 1280, top = 3;
-    uint32_t threshold = 10;
+
     std::map<std::string, Rect> zones;
-    std::vector<std::string_view> probes;
-    std::string dir = ".";
-    for (size_t i = 2; i < args.size(); i += 2) {
-        const auto& option = args[i];
-        const auto& value = args[i + 1];
-        if (option == "--out") dir = value;
-        else if (option == "--top") top = number<uint32_t>(value);
-        else if (option == "--preview-width") preview = number<uint32_t>(value);
-        else if (option == "--threshold") threshold = number<uint32_t>(value);
-        else if (option == "--probe") probes.push_back(value);
-        else if (option == "--roi") {
-            std::string_view spec = value;
-            const auto name = label(spec);
-            if (!zones.emplace(name, roi(spec, left)).second) throw std::invalid_argument("duplicate ROI " + name);
-        } else throw std::invalid_argument("unknown diff option: " + option);
+    for (const auto& spec_str : job.roi_specs) {
+        std::string_view spec = spec_str;
+        const auto name = label(spec);
+        if (!zones.emplace(name, roi(spec, left)).second) throw std::invalid_argument("duplicate ROI " + name);
     }
-    if (dir.empty()) throw std::invalid_argument("missing output directory");
-    if (preview < 3) throw std::invalid_argument("preview width must be at least 3");
-    if (threshold > 255) throw std::invalid_argument("threshold must be in [0,255]");
+    std::vector<ParsedProbe> probes;
+    probes.reserve(job.probe_specs.size());
+    for (const auto& spec : job.probe_specs) probes.push_back(parse_probe(spec, left));
+
+    const bool identical = (&left == &right) ||
+                           (left.rgba.size() == right.rgba.size() &&
+                            (left.rgba.empty() || std::memcmp(left.rgba.data(), right.rgba.data(), left.rgba.size()) == 0));
+
+    AbImage heat;
+    std::vector<Tile> tiles;
+    Metrics full;
+    if (identical) {
+        full = zero_metrics(uint64_t(left.width) * left.height);
+    } else {
+        heat = black_canvas(left.width, left.height);
+        full = scan_box<true>(left, right, {0, 0, left.width, left.height}, job.threshold, &heat, &tiles);
+    }
+
     std::ostringstream json;
     json << std::setprecision(15) << "{\"schema\":\"alamo.ab_diff\",\"version\":1,\"width\":" << left.width
          << ",\"height\":" << left.height << ",\"full\":";
-    metrics(json, left, right, {0, 0, left.width, left.height}, threshold);
+    write_metrics(json, full);
     json << ",\"rois\":{";
     for (const auto& [name, box] : zones) {
         if (name != zones.begin()->first) json << ',';
         json << std::quoted(name) << ':';
-        metrics(json, left, right, box, threshold);
+        write_metrics(json, identical ? zero_metrics(uint64_t(box.width) * box.height)
+                                      : scan_box<false>(left, right, box, job.threshold));
     }
     json << "},\"probes\":[";
     for (size_t i = 0; i < probes.size(); ++i) {
         if (i) json << ',';
-        probe(json, probes[i], left, right);
+        write_probe(json, probes[i], left, right);
     }
     json << ']';
-    std::filesystem::create_directories(alamo::long_path(alamo::path_from_utf8(dir)));
-    const auto inputs = args.first(2);
-    AbImage heat = canvas(left.width, left.height);
-    const auto tiles = heatmap(left, right, heat, threshold);
+
+    std::filesystem::create_directories(alamo::long_path(alamo::path_from_utf8(job.out_dir)));
+    const std::array<std::string, 2> inputs{job.left_path, job.right_path};
+    const std::string heat_path = job.out_dir + "/heatmap.png";
+    const std::string overview_path = job.out_dir + "/overview.png";
+    const std::string composite_path = job.out_dir + "/composite.png";
+
+    const size_t crop_count = std::min<size_t>(job.top, tiles.size());
+    std::vector<std::string> crop_paths(crop_count);
     json << ",\"crops\":[";
-    for (size_t i = 0; i < top && i < tiles.size(); ++i) {
+    for (size_t i = 0; i < crop_count; ++i) {
         const Rect box = tiles[i].bounds();
-        auto crop = canvas(box.width * 3, box.height);
-        blit(crop, 0, 0, left, box);
-        blit(crop, box.width, 0, right, box);
-        blit(crop, box.width * 2, 0, heat, box);
         const std::string file = "crop-" + std::to_string(i + 1) + ".png";
-        save(dir + "/" + file, crop, inputs);
+        crop_paths[i] = job.out_dir + "/" + file;
+        check_no_overwrite(crop_paths[i], inputs);
         if (i) json << ',';
         json << "{\"x\":" << box.x << ",\"y\":" << box.y << ",\"width\":" << box.width
              << ",\"height\":" << box.height << ",\"file\":" << std::quoted(file) << '}';
     }
     json << ']';
-    save(dir + "/heatmap.png", heat, inputs);
-    save(dir + "/overview.png", panels(preview, {&left, &right}), inputs);
-    save(dir + "/composite.png", panels(preview, {&left, &right, &heat}), inputs);
-    json << ",\"heatmap\":\"heatmap.png\",\"overview\":\"overview.png\",\"composite\":\"composite.png\"";
-    std::cout << json.str() << "}\n";
+    check_no_overwrite(heat_path, inputs);
+    check_no_overwrite(overview_path, inputs);
+    check_no_overwrite(composite_path, inputs);
+
+    const uint32_t overview_cell = job.preview_width / 2;
+    const uint32_t composite_cell = job.preview_width / 3;
+
+    if (identical) {
+        const auto [heat_w, heat_h] = job.full_heatmap ? std::pair{left.width, left.height}
+                                                       : preview_dims(left.width, left.height, job.preview_width);
+        std::vector<std::function<void()>> write_tasks;
+        write_tasks.reserve(3);
+        write_tasks.emplace_back([&] { write_png_checked(heat_path, black_canvas(heat_w, heat_h)); });
+        write_tasks.emplace_back([&] {
+            const auto pane = ab_preview_with_workers(left, overview_cell, 1);
+            write_png_checked(overview_path, pack_row({&pane, &pane}));
+        });
+        write_tasks.emplace_back([&] {
+            const auto pane = ab_preview_with_workers(left, composite_cell, 1);
+            auto row = black_canvas(pane.width * 3, pane.height);
+            blit(row, 0, 0, pane, {0, 0, pane.width, pane.height});
+            blit(row, pane.width, 0, pane, {0, 0, pane.width, pane.height});
+            write_png_checked(composite_path, row);
+        });
+        run_tasks(write_tasks);
+    } else {
+        const bool downscale_heat = !job.full_heatmap && left.width > job.preview_width;
+        AbImage left_p2, right_p2, left_p3, right_p3, heat_p3, heat_p1;
+        std::vector<std::function<void()>> scale_tasks;
+        scale_tasks.reserve(6);
+        scale_tasks.emplace_back([&] { left_p2 = ab_preview_with_workers(left, overview_cell, 1); });
+        scale_tasks.emplace_back([&] { right_p2 = ab_preview_with_workers(right, overview_cell, 1); });
+        scale_tasks.emplace_back([&] { left_p3 = ab_preview_with_workers(left, composite_cell, 1); });
+        scale_tasks.emplace_back([&] { right_p3 = ab_preview_with_workers(right, composite_cell, 1); });
+        scale_tasks.emplace_back([&] { heat_p3 = ab_preview_with_workers(heat, composite_cell, 1); });
+        if (downscale_heat)
+            scale_tasks.emplace_back([&] { heat_p1 = ab_preview_with_workers(heat, job.preview_width, 1); });
+        run_tasks(scale_tasks);
+
+        std::vector<std::function<void()>> write_tasks;
+        write_tasks.reserve(3 + crop_count);
+        for (size_t i = 0; i < crop_count; ++i) {
+            write_tasks.emplace_back([&, i] {
+                const Rect box = tiles[i].bounds();
+                auto crop = canvas(box.width * 3, box.height);
+                blit(crop, 0, 0, left, box);
+                blit(crop, box.width, 0, right, box);
+                blit(crop, box.width * 2, 0, heat, box);
+                write_png_checked(crop_paths[i], crop);
+            });
+        }
+        write_tasks.emplace_back([&] { write_png_checked(heat_path, downscale_heat ? heat_p1 : heat); });
+        write_tasks.emplace_back([&] { write_png_checked(overview_path, pack_row({&left_p2, &right_p2})); });
+        write_tasks.emplace_back([&] { write_png_checked(composite_path, pack_row({&left_p3, &right_p3, &heat_p3})); });
+        run_tasks(write_tasks);
+    }
+
+    json << ",\"heatmap\":\"heatmap.png\",\"overview\":\"overview.png\",\"composite\":\"composite.png\"}";
+    return json.str();
+}
+
+std::string error_record(std::string_view message) {
+    std::string out = "{\"schema\":\"alamo.ab_diff\",\"version\":1,\"error\":";
+    alamo::json_text::json_str(out, message);
+    out.push_back('}');
+    return out;
+}
+
+uint32_t json_u32(const alamo::json::Json& value, std::string_view field) {
+    if (value.type() != alamo::json::Json::Type::Number)
+        throw std::invalid_argument("field '" + std::string(field) + "' must be a non-negative integer");
+    const double d = value.as_number();
+    if (!std::isfinite(d) || d < 0 || d > static_cast<double>(UINT32_MAX) || std::floor(d) != d)
+        throw std::invalid_argument("invalid integer for '" + std::string(field) + "'");
+    return static_cast<uint32_t>(d);
+}
+
+std::vector<std::string> read_string_array(const alamo::json::Json& value, std::string_view field) {
+    if (value.type() != alamo::json::Json::Type::Array)
+        throw std::invalid_argument("field '" + std::string(field) + "' must be an array of strings");
+    std::vector<std::string> out;
+    out.reserve(value.items().size());
+    for (const auto& item : value.items()) {
+        if (item.type() != alamo::json::Json::Type::String)
+            throw std::invalid_argument("field '" + std::string(field) + "' entries must be strings");
+        out.push_back(item.as_string());
+    }
+    return out;
+}
+
+DiffJob parse_batch_job(const alamo::json::Json& obj) {
+    if (obj.type() != alamo::json::Json::Type::Object)
+        throw std::invalid_argument("batch job must be a JSON object");
+    DiffJob job;
+    bool has_left = false, has_right = false;
+    for (const auto& [key, val] : obj.members()) {
+        if (key == "left") {
+            if (val.type() != alamo::json::Json::Type::String || val.as_string().empty())
+                throw std::invalid_argument("field 'left' must be a non-empty string");
+            job.left_path = val.as_string();
+            has_left = true;
+        } else if (key == "right") {
+            if (val.type() != alamo::json::Json::Type::String || val.as_string().empty())
+                throw std::invalid_argument("field 'right' must be a non-empty string");
+            job.right_path = val.as_string();
+            has_right = true;
+        } else if (key == "out") {
+            if (val.type() != alamo::json::Json::Type::String)
+                throw std::invalid_argument("field 'out' must be a string");
+            job.out_dir = val.as_string();
+        } else if (key == "threshold") {
+            job.threshold = json_u32(val, "threshold");
+        } else if (key == "top") {
+            job.top = json_u32(val, "top");
+        } else if (key == "preview_width") {
+            job.preview_width = json_u32(val, "preview_width");
+        } else if (key == "full_heatmap") {
+            if (val.type() != alamo::json::Json::Type::Bool)
+                throw std::invalid_argument("field 'full_heatmap' must be a boolean");
+            job.full_heatmap = val.as_bool();
+        } else if (key == "rois") {
+            job.roi_specs = read_string_array(val, "rois");
+        } else if (key == "probes") {
+            job.probe_specs = read_string_array(val, "probes");
+        } else {
+            throw std::invalid_argument("unknown diff-batch field: " + key);
+        }
+    }
+    if (!has_left || !has_right) throw std::invalid_argument("batch job requires 'left' and 'right' paths");
+    validate_job_options(job);
+    return job;
+}
+
+std::vector<alamo::json::Json> parse_manifest(std::string_view text) {
+    const auto first = text.find_first_not_of(" \t\r\n");
+    if (first == text.npos) return {};
+    const auto last = text.find_last_not_of(" \t\r\n");
+    const std::string_view trimmed = text.substr(first, last - first + 1);
+
+    // Accept a JSON array of job objects or newline-delimited JSONL (one job object per line).
+    if (trimmed.front() == '[') {
+        alamo::json::Json whole;
+        std::string err;
+        if (!alamo::json::Json::parse(trimmed, whole, &err))
+            throw std::invalid_argument("manifest: " + err);
+        return whole.items();
+    }
+
+    std::vector<alamo::json::Json> items;
+    size_t pos = 0;
+    size_t line_no = 0;
+    while (pos < text.size()) {
+        ++line_no;
+        const size_t nl = text.find('\n', pos);
+        const std::string_view line = text.substr(pos, nl == text.npos ? text.size() - pos : nl - pos);
+        pos = nl == text.npos ? text.size() : nl + 1;
+        const auto ls = line.find_first_not_of(" \t\r");
+        if (ls == line.npos) continue;
+        alamo::json::Json entry;
+        std::string err;
+        if (!alamo::json::Json::parse(line.substr(ls), entry, &err))
+            throw std::invalid_argument("manifest line " + std::to_string(line_no) + ": " + err);
+        items.push_back(std::move(entry));
+    }
+    return items;
+}
+
+class ImageCache {
+public:
+    void add_use(const std::string& key) { ++remaining_uses_[key]; }
+
+    bool contains(const std::string& key) const { return entries_.find(key) != entries_.end(); }
+
+    std::pair<LoadedImage, LoadedImage> acquire_pair(const std::string& left_path, const std::string& left_key,
+                                                     const std::string& right_path, const std::string& right_key) {
+        if (left_key == right_key) {
+            auto img = get_or_load(left_path, left_key);
+            return {img, img};
+        }
+        if (!contains(left_key) && !contains(right_key)) {
+            auto [left_img, right_img] = load_pair_uncached(left_path, left_key, right_path, right_key);
+            maybe_store(left_key, left_img);
+            maybe_store(right_key, right_img);
+            return {std::move(left_img), std::move(right_img)};
+        }
+        return {get_or_load(left_path, left_key), get_or_load(right_path, right_key)};
+    }
+
+    void release_pair(const std::string& left_key, const std::string& right_key) {
+        release_one(left_key);
+        if (right_key != left_key) release_one(right_key);
+    }
+
+private:
+    struct Entry {
+        LoadedImage value;
+        std::list<std::string>::iterator lru_it;
+    };
+
+    LoadedImage get_or_load(const std::string& path, const std::string& key) {
+        if (auto it = entries_.find(key); it != entries_.end()) {
+            lru_.splice(lru_.begin(), lru_, it->second.lru_it);
+            return it->second.value;
+        }
+        auto img = try_load(path);
+        maybe_store(key, img);
+        return img;
+    }
+
+    void maybe_store(const std::string& key, const LoadedImage& value) {
+        const auto use_it = remaining_uses_.find(key);
+        if (use_it == remaining_uses_.end() || use_it->second <= 1) return;
+        const size_t bytes = value.bytes();
+        if (bytes > kMaxBatchCacheBytes) return;
+        while (!lru_.empty() && cached_bytes_ + bytes > kMaxBatchCacheBytes) evict_back();
+        lru_.push_front(key);
+        entries_.emplace(key, Entry{value, lru_.begin()});
+        cached_bytes_ += bytes;
+    }
+
+    void evict_back() {
+        const std::string victim = lru_.back();
+        lru_.pop_back();
+        if (auto it = entries_.find(victim); it != entries_.end()) {
+            cached_bytes_ -= it->second.value.bytes();
+            entries_.erase(it);
+        }
+    }
+
+    void release_one(const std::string& key) {
+        auto use_it = remaining_uses_.find(key);
+        if (use_it == remaining_uses_.end()) return;
+        if (--use_it->second == 0) {
+            remaining_uses_.erase(use_it);
+            if (auto it = entries_.find(key); it != entries_.end()) {
+                cached_bytes_ -= it->second.value.bytes();
+                lru_.erase(it->second.lru_it);
+                entries_.erase(it);
+            }
+        }
+    }
+
+    std::unordered_map<std::string, size_t> remaining_uses_;
+    std::unordered_map<std::string, Entry> entries_;
+    std::list<std::string> lru_;
+    size_t cached_bytes_ = 0;
+};
+
+}  // namespace
+
+int ab_diff(std::span<const std::string> args) {
+    if (args.size() < 2)
+        throw std::invalid_argument("diff RETAIL.png PORT.png [--out DIR] [--threshold N] [--top N] "
+                                    "[--preview-width W] [--full-heatmap] [--roi NAME:x,y,w,h] [--probe NAME:u,v]");
+    DiffJob job;
+    job.left_path = args[0];
+    job.right_path = args[1];
+    for (size_t i = 2; i < args.size();) {
+        const auto& option = args[i];
+        if (option == "--full-heatmap") {
+            job.full_heatmap = true;
+            ++i;
+            continue;
+        }
+        const bool known = option == "--out" || option == "--top" || option == "--preview-width" ||
+                           option == "--threshold" || option == "--probe" || option == "--roi";
+        if (!known) throw std::invalid_argument("unknown diff option: " + option);
+        if (i + 1 >= args.size()) throw std::invalid_argument("missing value for " + option);
+        const auto& value = args[i + 1];
+        i += 2;
+        if (option == "--out") job.out_dir = value;
+        else if (option == "--top") job.top = number<uint32_t>(value);
+        else if (option == "--preview-width") job.preview_width = number<uint32_t>(value);
+        else if (option == "--threshold") job.threshold = number<uint32_t>(value);
+        else if (option == "--probe") job.probe_specs.push_back(value);
+        else if (option == "--roi") job.roi_specs.push_back(value);
+    }
+    validate_job_options(job);
+
+    auto [left_loaded, right_loaded] = load_pair_uncached(job.left_path, normalize_key(job.left_path),
+                                                          job.right_path, normalize_key(job.right_path));
+    std::cout << execute_diff(job, left_loaded, right_loaded) << '\n';
+    return 0;
+}
+
+int ab_diff_batch(std::span<const std::string> args) {
+    std::string manifest_path;
+    for (size_t i = 0; i < args.size();) {
+        if (args[i] == "--manifest") {
+            if (i + 1 >= args.size()) throw std::invalid_argument("missing value for --manifest");
+            manifest_path = args[i + 1];
+            i += 2;
+        } else {
+            throw std::invalid_argument("unknown diff-batch option: " + args[i]);
+        }
+    }
+
+    std::string input;
+    if (!manifest_path.empty()) {
+        std::vector<uint8_t> raw;
+        if (!alamo::read_host_file(manifest_path, raw))
+            throw std::runtime_error("cannot read " + manifest_path);
+        input.assign(reinterpret_cast<const char*>(raw.data()), raw.size());
+    } else {
+        std::ostringstream buf;
+        buf << std::cin.rdbuf();
+        input = buf.str();
+    }
+
+    const auto raw_items = parse_manifest(input);
+    const size_t count = raw_items.size();
+    struct ScheduledJob {
+        DiffJob job;
+        std::string left_key;
+        std::string right_key;
+        std::string left_dir;
+        std::string right_dir;
+        std::string out_key;
+        std::string parse_error;
+        bool done = false;
+    };
+
+    std::vector<ScheduledJob> jobs(count);
+    ImageCache cache;
+    for (size_t i = 0; i < count; ++i) {
+        try {
+            jobs[i].job = parse_batch_job(raw_items[i]);
+            jobs[i].left_key = normalize_key(jobs[i].job.left_path);
+            jobs[i].right_key = normalize_key(jobs[i].job.right_path);
+            jobs[i].left_dir = parent_key(jobs[i].left_key);
+            jobs[i].right_dir = parent_key(jobs[i].right_key);
+            jobs[i].out_key = normalize_key(jobs[i].job.out_dir);
+            cache.add_use(jobs[i].left_key);
+            if (jobs[i].right_key != jobs[i].left_key) cache.add_use(jobs[i].right_key);
+        } catch (const std::exception& e) {
+            jobs[i].parse_error = e.what();
+        }
+    }
+
+    // Execute jobs in a cache-friendly order (preferring jobs whose inputs are already decoded, while preserving
+    // relative order across shared output directories or producer->consumer dependencies), then emit in input order.
+    std::vector<std::string> results(count);
+    size_t remaining = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (!jobs[i].parse_error.empty()) {
+            results[i] = error_record(jobs[i].parse_error);
+            jobs[i].done = true;
+        } else {
+            ++remaining;
+        }
+    }
+
+    while (remaining > 0) {
+        size_t best = count;
+        int best_hits = -1;
+        for (size_t i = 0; i < count; ++i) {
+            if (jobs[i].done) continue;
+            bool blocked = false;
+            for (size_t prev = 0; prev < i; ++prev) {
+                if (!jobs[prev].done &&
+                    (jobs[prev].out_key == jobs[i].out_key || jobs[prev].out_key == jobs[i].left_dir ||
+                     jobs[prev].out_key == jobs[i].right_dir)) {
+                    blocked = true;
+                    break;
+                }
+            }
+            if (blocked) continue;
+            int hits = cache.contains(jobs[i].left_key) ? 1 : 0;
+            if (jobs[i].right_key != jobs[i].left_key && cache.contains(jobs[i].right_key)) ++hits;
+            if (hits > best_hits) {
+                best_hits = hits;
+                best = i;
+                if (best_hits == 2) break;
+            }
+        }
+        auto& item = jobs[best];
+        auto [left_loaded, right_loaded] =
+            cache.acquire_pair(item.job.left_path, item.left_key, item.job.right_path, item.right_key);
+        try {
+            results[best] = execute_diff(item.job, left_loaded, right_loaded);
+        } catch (const std::exception& e) {
+            results[best] = error_record(e.what());
+        }
+        cache.release_pair(item.left_key, item.right_key);
+        item.done = true;
+        --remaining;
+    }
+
+    for (const auto& line : results) std::cout << line << '\n';
     return 0;
 }
 

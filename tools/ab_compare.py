@@ -120,24 +120,28 @@ def _metadata(image, run):
     return run | _load(sidecar) if sidecar.exists() else run
 
 
-def _native(tool, *args):
-    result = subprocess.run([tool, *args], capture_output=True, encoding="utf-8",
+def _native(tool, *args, stdin=None):
+    result = subprocess.run([tool, *args], input=stdin, capture_output=True, encoding="utf-8",
                             creationflags=subprocess.CREATE_NO_WINDOW)
     if result.returncode:
         raise RuntimeError(result.stderr.strip() or f"ab_tool exited {result.returncode}")
     return result.stdout
 
 
-def _diff(tool, a, left, right, out):
-    options = ["--threshold", str(a.threshold), "--top", str(a.top)]
-    for roi in a.roi:
-        options.extend(["--roi", roi])
-    for probe in a.probe:
-        options.extend(["--probe", probe])
-    result = json.loads(_native(tool, "diff", left, right, "--out", out, *options))
-    if result.get("schema") != "alamo.ab_diff" or result.get("version") != 1:
+def _diff_batch(tool, jobs):
+    if not jobs:
+        return []
+    manifest = "\n".join(json.dumps(job) for job in jobs) + "\n"
+    lines = _native(tool, "diff-batch", stdin=manifest).splitlines()
+    if len(lines) != len(jobs):
         raise RuntimeError("Unexpected diff format. Rebuild with dev.cmd build ab_tool.")
-    return result
+    results = []
+    for line in lines:
+        result = json.loads(line)
+        if result.get("schema") != "alamo.ab_diff" or result.get("version") != 1:
+            raise RuntimeError("Unexpected diff format. Rebuild with dev.cmd build ab_tool.")
+        results.append(result)
+    return results
 
 
 _HEADER = """<!doctype html><html lang="en"><meta charset="utf-8">
@@ -200,12 +204,33 @@ def compare(a, tool: Path, reports: Path, comparisons=None) -> int:
     html = [_HEADER, f"<p>Changed pixels have a channel difference above {a.threshold}.</p>"]
     md = ["## A/B comparison", ""]
     failed = False
+    planned = []
+    batch_jobs = []
     for index, (title, baseline, port) in enumerate(comparisons, 1):
+        prefix = f"{index}-" if title else ""
+        left_session, right_session = session(baseline), session(port)
+        first, second = left_session[1], right_session[1]
+        entries = [(key, report / f"{prefix}{pair_index:04d}")
+                   for pair_index, key in enumerate((k for k in first if k in second), 1)]
+        start = len(batch_jobs)
+        for key, folder in entries:
+            batch_jobs.append({
+                "left": str(first[key]),
+                "right": str(second[key]),
+                "out": str(folder),
+                "threshold": a.threshold,
+                "top": a.top,
+                "rois": list(a.roi),
+                "probes": list(a.probe),
+            })
+        planned.append((title, prefix, left_session, right_session, entries, slice(start, len(batch_jobs))))
+    batch_results = _diff_batch(tool, batch_jobs)
+    for title, prefix, left_session, right_session, entries, result_slice in planned:
         if title:
             html.append(f"<h2>{escape(title)}</h2>")
             md.extend(["", f"### {_md(title)}", ""])
-        prefix = f"{index}-" if title else ""
-        failed |= _section(a, tool, report, prefix, session(baseline), session(port), html, md)
+        failed |= _section(a, tool, report, prefix, left_session, right_session,
+                           zip(entries, batch_results[result_slice]), bool(entries), html, md)
     for name, lines in (("report.html", html), ("report.md", md)):
         path = report / name
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -213,7 +238,7 @@ def compare(a, tool: Path, reports: Path, comparisons=None) -> int:
     return int(failed)
 
 
-def _section(a, tool, report, prefix, baseline, port, html, md):
+def _section(a, tool, report, prefix, baseline, port, pair_results, has_pairs, html, md):
     left, first = baseline
     right, second = port
     session_notes = list(_settings(left, right))
@@ -222,13 +247,11 @@ def _section(a, tool, report, prefix, baseline, port, html, md):
         for key in shots:
             if key not in other:
                 notes.append(f"Unmatched {name}: {_label(key)} ({shots[key].name})")
-    pairs = [key for key in first if key in second]
-    if not pairs:
+    if not has_pairs:
         notes.append("No matching labels")
     gallery, table, previews = [], [], []
-    failed = not pairs or (a.action == "verify" and any(key not in first for key in second))
-    for index, key in enumerate(pairs, 1):
-        folder = report / f"{prefix}{index:04d}"
+    failed = not has_pairs or (a.action == "verify" and any(key not in first for key in second))
+    for (key, folder), result in pair_results:
         label = _label(key)
         before, after = _metadata(first[key], left), _metadata(second[key], right)
         for run, shot in ((left, before), (right, after)):
@@ -236,10 +259,8 @@ def _section(a, tool, report, prefix, baseline, port, html, md):
                 notes.append(f"{label}: captured with {shot['git_sha']}, checkout {run['git_sha']}")
         settings = _settings(before, after)
         notes.extend(f"{label}: {note}" for note in settings if note not in session_notes)
-        try:
-            result = _diff(tool, a, first[key], second[key], folder)
-        except RuntimeError as exc:
-            notes.append(f"{label}: {exc}")
+        if "error" in result:
+            notes.append(f"{label}: {result['error']}")
             failed = True
             continue
         previews.append(folder / result["overview"])
