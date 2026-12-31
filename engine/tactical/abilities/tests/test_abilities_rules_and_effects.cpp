@@ -219,6 +219,20 @@ void test_parse() {
         CHECK(ad.specials[idx[1]].service_interval == -1 && special_service_interval(ad.specials[idx[1]].cls, 30) == 0);
         CHECK(special_service_interval(s.cls, 30) == 1 && special_service_interval(SpecialClass::Earthquake, 30) == 3);
     }
+
+    const auto melee = data::XmlDocument::parse(
+        "<Indigenous_Unit Name=\"Beast\"><Abilities SubObjectList=\"Yes\">"
+        "<Arc_Sweep_Attack_Ability Name=\"Swat\"/>"
+        "<Generic_Attack_Ability Name=\"Pound\"/>"
+        "<Generic_Attack_Ability Name=\"Manual\"><Activation_Style>User_Input</Activation_Style></Generic_Attack_Ability>"
+        "</Abilities></Indigenous_Unit>", "melee.xml");
+    const auto attacks = parse_special_abilities(melee.root(), ad, r, &diag);
+    CHECK(attacks.size() == 3 && diag.empty());
+    if (attacks.size() == 3) {
+        CHECK(ad.specials[attacks[0]].style == ActivationStyle::SpecialAttack);
+        CHECK(ad.specials[attacks[1]].style == ActivationStyle::SpecialAttack);
+        CHECK(ad.specials[attacks[2]].style == ActivationStyle::UserInput);
+    }
 }
 }  // namespace bo3split
 
