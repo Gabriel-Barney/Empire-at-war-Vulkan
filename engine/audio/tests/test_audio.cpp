@@ -1200,8 +1200,10 @@ void test_decode_backend() {
     }
     VoiceParams vp;
     vp.gain = 0.5f;
+    CHECK(be->last_error().empty());
     CHECK(be->start(1, SampleRef{Bus::Sfx2D, "tone.wav"}, vp));
     CHECK(!be->start(2, SampleRef{Bus::Sfx2D, "none.wav"}, vp));
+    CHECK(be->last_error() == "missing sample none.wav");
     CHECK(be->playing(1) && be->cached_samples() == 1);
     std::vector<float> mix(4410 * 2);
     CHECK(be->read_mix(mix.data(), 4410) == 4410);
@@ -1227,6 +1229,7 @@ void test_decode_backend() {
     for (const Bus bus : {Bus::Music, Bus::Speech}) {
         for (const char* name : {"hang_cb.wav", "hang_size.wav", "empty.wav"}) {
             CHECK(!be->start(3, SampleRef{bus, name}, vp));
+            CHECK(be->last_error() == std::string("cannot decode ") + name);
             CHECK(!be->playing(3));
         }
     }
