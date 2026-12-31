@@ -70,7 +70,17 @@ void AbilitySystem::unit_after_targeting(ObjectId id, uint32_t frame, SimRng& rn
 
 bool AbilitySystem::shot_allowed(ObjectId shooter, ObjectId target, int32_t target_hp, int32_t& projectile) {
     const Obj* u = obj(shooter);
-    return !u || aimed_shot_allowed(*this, *u, target, target_hp, projectile);
+    if (!u) return true;
+    if (u->active[kIonCannonShot] || u->active[kLuckyShot])
+        return aimed_shot_allowed(*this, *u, target, target_hp, projectile);
+
+    // 0x397e00 queries slot zero on an object-target shot. No search of the remaining slots or projectile list.
+    const auto& slots = desc(*u).unit_abilities;
+    if (target == kNoObject || slots.empty()) return true;
+    const UnitAbilityRecord& first = slots.front();
+    if (first.type == kIonCannonShot || first.type == kLuckyShot || first.projectile_override.empty()) return true;
+    if (first.projectile_override.front() >= 0 && active_state(*u, first.type)) projectile = first.projectile_override.front();
+    return true;
 }
 
 void AbilitySystem::shot_fired(ObjectId shooter, ObjectId target, int32_t /*target_hp*/, int32_t projectile, uint32_t frame) {
