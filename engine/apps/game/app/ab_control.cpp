@@ -82,6 +82,10 @@ std::string AbShot::json() const {
     draw_stats.set("draws", Json::number(draws));
     draw_stats.set("instances", Json::number(instances));
     doc.set("draw_stats", std::move(draw_stats));
+    doc.set("settled", Json::boolean(settled));
+    doc.set("pending_pipelines", Json::number(pending_pipelines));
+    doc.set("translation_pending", Json::number(translation_pending));
+    doc.set("pending_assets", Json::number(pending_assets));
     doc.set("git_sha", Json::string(ALAMO_AB_GIT_SHA));
     Json stack = Json::array();
     for (const auto& mod : mods) {
@@ -104,11 +108,23 @@ using alamo::game::host_path;
 using alamo::game::host_utf8;
 using Clock = std::chrono::steady_clock;
 
+struct SnapCommand {
+    std::string leaf;
+    bool wait_settled = false;
+};
+
 // Never query the filesystem for the request's directory. Even stat() on an arbitrary UNC
 // path could make a network request. Only append a checked leaf to the configured directory.
-std::string snap_leaf(std::string_view line, const fs::path& dir) {
+SnapCommand parse_snap_command(std::string_view line, const fs::path& dir) {
     if (!line.starts_with("snap ") || line.find('\0') != line.npos) return {};
-    const auto path = host_path(line.substr(5));
+    std::string_view rest = line.substr(5);
+    bool wait_settled = false;
+    if (rest.starts_with("--settled ")) {
+        wait_settled = true;
+        rest.remove_prefix(10);
+    }
+    if (rest.empty()) return {};
+    const auto path = host_path(rest);
     if (path.has_parent_path() && (!path.is_absolute() || path.parent_path() != dir)) return {};
     const auto leaf = host_utf8(path.filename());
     if (!leaf.ends_with(".png") || leaf.size() <= 4 || leaf.size() > 132) return {};
@@ -117,7 +133,7 @@ std::string snap_leaf(std::string_view line, const fs::path& dir) {
     if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL") return {};
     if (stem.size() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) &&
         stem[3] >= '0' && stem[3] <= '9') return {};
-    return leaf;
+    return {leaf, wait_settled};
 }
 
 // CREATE_NEW protects both names against collisions and links, even if created between
@@ -239,6 +255,7 @@ struct AbControl::Server {
     uint16_t port = 0;
     fs::path dir;
     Clock::time_point deadline;
+    bool waiting_settled = false;
     std::string request, leaf, reply;
 
     ~Server() {
@@ -249,6 +266,7 @@ struct AbControl::Server {
     void disconnect() {
         if (client != INVALID_SOCKET) ::closesocket(client);
         client = INVALID_SOCKET;
+        waiting_settled = false;
         request.clear();
         leaf.clear();
         reply.clear();
@@ -264,6 +282,7 @@ struct AbControl::Server {
 AbControl::AbControl() = default;
 AbControl::~AbControl() = default;
 uint16_t AbControl::port() const { return server_ ? server_->port : 0; }
+void AbControl::set_settle_timeout_ms(uint32_t ms) { settle_timeout_ms_ = ms; }
 
 bool AbControl::open(uint16_t number, const std::string& png_dir) {
     std::error_code ec;
@@ -305,13 +324,20 @@ bool AbControl::open(uint16_t number, const std::string& png_dir) {
     return true;
 }
 
-std::string AbControl::poll() {
+std::string AbControl::poll(bool settled) {
     if (!server_) return {};
     Server& s = *server_;
     if (s.client == INVALID_SOCKET) {
         s.client = ::accept(s.listener, nullptr, nullptr);  // inherits nonblocking mode
         if (s.client == INVALID_SOCKET) return {};
         s.deadline = Clock::now() + std::chrono::seconds(5);
+    }
+    if (s.waiting_settled) {
+        if (settled || Clock::now() >= s.deadline) {
+            s.waiting_settled = false;
+            return host_utf8(s.dir / host_path(s.leaf));
+        }
+        return {};
     }
     if (Clock::now() >= s.deadline) {
         s.disconnect();
@@ -334,16 +360,25 @@ std::string AbControl::poll() {
     if (eol < 4096 && eol + 1 == s.request.size()) {
         s.request.resize(eol);
         if (s.request.ends_with('\r')) s.request.pop_back();
-        s.leaf = snap_leaf(s.request, s.dir);
-        if (!s.leaf.empty()) return host_utf8(s.dir / host_path(s.leaf));
+        auto cmd = parse_snap_command(s.request, s.dir);
+        if (!cmd.leaf.empty()) {
+            s.leaf = std::move(cmd.leaf);
+            if (cmd.wait_settled && !settled) {
+                s.waiting_settled = true;
+                s.deadline = Clock::now() + std::chrono::milliseconds(settle_timeout_ms_);
+                return {};
+            }
+            return host_utf8(s.dir / host_path(s.leaf));
+        }
     }
-    s.reply = "error expected snap <name>.png under --png-dir\n";
+    s.reply = "error expected snap [--settled] <name>.png under --png-dir\n";
     s.flush();
     return {};
 }
 
 void AbControl::finish(bool success) {
     Server& s = *server_;
+    s.deadline = Clock::now() + std::chrono::seconds(5);
     s.reply = success ? "ok " + s.leaf.substr(0, s.leaf.size() - 4) + ".meta.json\n" : "error capture failed or file exists\n";
     s.flush();
 }

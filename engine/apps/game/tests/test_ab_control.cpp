@@ -83,6 +83,86 @@ void loopback() {
     CHECK(!fs::exists(png) && fs::file_size(meta) == 4);
     fs::remove(meta);
     CHECK(request(server, "snap " + game::host_utf8(png) + "\n", dir) == "ok shot.meta.json\n");
+    for (const char* bad_settled : {"snap --settled\n", "snap --settled \n", "snap --settled ../bad.png\n"})
+        CHECK(request(server, bad_settled, dir).starts_with("error "));
+
+    auto send_async = [&](const std::string& cmd) {
+        const SOCKET client = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = htons(server.port());
+        CHECK(::connect(client, reinterpret_cast<const sockaddr*>(&addr), sizeof addr) == 0);
+        CHECK(::send(client, cmd.data(), static_cast<int>(cmd.size()), 0) == static_cast<int>(cmd.size()));
+        u_long mode = 1;
+        CHECK(::ioctlsocket(client, static_cast<long>(FIONBIO), &mode) == 0);
+        return client;
+    };
+    auto recv_reply = [&](SOCKET client, bool settled_flag) {
+        std::string reply;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < deadline && !reply.ends_with('\n')) {
+            server.poll(settled_flag);
+            char buf[128];
+            const int n = ::recv(client, buf, sizeof buf, 0);
+            if (n > 0) reply.append(buf, static_cast<size_t>(n));
+            if (n == 0) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        ::closesocket(client);
+        return reply;
+    };
+
+    // snap --settled waits until poll(true) is called.
+    {
+        const fs::path settled_png = dir / "settled.png", settled_meta = dir / "settled.meta.json";
+        fs::remove(settled_png);
+        fs::remove(settled_meta);
+        const SOCKET client = send_async("snap --settled settled.png\n");
+        CHECK(::shutdown(client, SD_SEND) == 0);  // half-closed peer still awaits reply while settling
+        for (int i = 0; i < 10; ++i) {
+            CHECK(server.poll(false).empty());
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        const std::string path = server.poll(true);
+        CHECK(!path.empty() && game::host_path(path) == settled_png);
+        AbShot frame;
+        frame.width = frame.height = 1;
+        frame.settled = true;
+        const uint8_t pixel[] = {10, 20, 30, 255};
+        server.finish(frame.write(path, pixel, true));
+        CHECK(recv_reply(client, true) == "ok settled.meta.json\n");
+        CHECK(fs::exists(settled_png) && fs::exists(settled_meta));
+    }
+
+    // snap --settled respects the settle timeout cap so an unsettled scene never hangs forever.
+    {
+        server.set_settle_timeout_ms(40);
+        const fs::path timeout_png = dir / "timeout.png", timeout_meta = dir / "timeout.meta.json";
+        fs::remove(timeout_png);
+        fs::remove(timeout_meta);
+        const SOCKET client = send_async("snap --settled timeout.png\n");
+        std::string path;
+        const auto cap_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < cap_deadline && path.empty()) {
+            path = server.poll(false);
+            if (path.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        CHECK(!path.empty() && game::host_path(path) == timeout_png);
+        AbShot frame;
+        frame.width = frame.height = 1;
+        frame.settled = false;
+        frame.pending_pipelines = 2;
+        const uint8_t pixel[] = {10, 20, 30, 255};
+        server.finish(frame.write(path, pixel, true));
+        CHECK(recv_reply(client, false) == "ok timeout.meta.json\n");
+        std::string meta_text;
+        CHECK(read_text_file(game::host_utf8(timeout_meta), meta_text));
+        json::Json meta_doc;
+        CHECK(json::Json::parse(meta_text, meta_doc));
+        CHECK(meta_doc.at("settled") && !meta_doc.at("settled")->as_bool());
+        CHECK(meta_doc.at("pending_pipelines") && meta_doc.at("pending_pipelines")->as_number() == 2);
+    }
 }
 
 void deterministic_rgb_and_async_writer() {
@@ -197,6 +277,10 @@ ALAMO_TEST_MAIN("alamo_game_ab_control_tests") {
     shot.width = 1280;
     shot.video.gamma = 68;
     shot.instances = 73;
+    shot.settled = false;
+    shot.pending_pipelines = 4;
+    shot.translation_pending = 2;
+    shot.pending_assets = 7;
     json::Json doc;
     CHECK(json::Json::parse(shot.json(), doc));
     CHECK(doc.at("schema") && doc.at("schema")->as_string() == "alamo.ab_shot");
@@ -206,7 +290,8 @@ ALAMO_TEST_MAIN("alamo_game_ab_control_tests") {
                             "environment.ambient_rgb", "weather", "fog_of_war", "camera.position", "camera.target",
                             "camera.yaw", "camera.pitch", "camera.distance", "camera.fov", "resolution.width",
                             "resolution.height", "ui_scale", "active_dialogs", "selection_count", "draw_stats.draws",
-                            "draw_stats.instances", "git_sha", "mods", "video_options.gamma"}) {
+                            "draw_stats.instances", "settled", "pending_pipelines", "translation_pending",
+                            "pending_assets", "git_sha", "mods", "video_options.gamma"}) {
         CHECK(doc.at(key));
         if (!doc.at(key)) return 1;
     }
@@ -216,6 +301,10 @@ ALAMO_TEST_MAIN("alamo_game_ab_control_tests") {
     CHECK(doc.at("weather")->as_string() == "Storm");
     CHECK(doc.at("camera.position")->items().at(2).as_number() == 210);
     CHECK(doc.at("draw_stats.instances")->as_number() == 73);
+    CHECK(!doc.at("settled")->as_bool());
+    CHECK(doc.at("pending_pipelines")->as_number() == 4);
+    CHECK(doc.at("translation_pending")->as_number() == 2);
+    CHECK(doc.at("pending_assets")->as_number() == 7);
     CHECK(doc.at("video_options.gamma")->as_string() == "68");
     return g_fail ? 1 : 0;
 }

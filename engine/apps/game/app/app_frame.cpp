@@ -290,6 +290,14 @@ AbShot App::ab_shot() const {
     shot.selection_count = selection().size();
     shot.draws = draw_stats_.draws;
     shot.instances = draw_stats_.instances;
+    shot.settled = present_settled();
+    shot.pending_pipelines = draw_stats_.pending_pipeline + draw_stats_.post_pending;
+    shot.translation_pending = draw_stats_.translation_pending;
+    if (screen() == Screen::Galactic) {
+        shot.pending_assets = gview_.profile_stats().pending_assets;
+    } else if (bview_.active()) {
+        shot.pending_assets = bview_.profile_stats().pending_assets;
+    }
     shot.mods = data_.mods;
     shot.ui_scale = display_.ui_scale;
     shot.detail_options = display_.detail_options;
@@ -812,7 +820,7 @@ bool App::render_frame() {
     present_gpu_scope.close();
     const auto& local_path = script_.control.shot_path;
 #ifdef ALAMO_DEV_TOOLS
-    const auto remote_path = local_path.empty() ? tools_.ab_control.poll() : std::string();
+    const auto remote_path = local_path.empty() ? tools_.ab_control.poll(present_settled()) : std::string();
     const auto& shot_path = remote_path.empty() ? local_path : remote_path;
 #else
     const auto& shot_path = local_path;

@@ -185,3 +185,108 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(len(list(report.rglob("composite.png"))), 6)
         for index in (1, 2, 3):
             self.assertTrue((report / f"{index}-sheet.png").is_file())
+
+    def test_ignore_roi_fail_tile_mae_and_localized_report_columns(self):
+        # 200x16 spans two tiles: (0,0) = 192x16, (1,0) = 8x16.
+        # Put a bright red patch solely inside the edge tile (1,0):
+        # full-frame MAE = (8*16*90)/(200*16*3) = 1.2, while edge tile MAE = 90/3 = 30.
+        retail = self.session("retail", "retail")
+        port = self.session("port")
+        rect = (0, 0, 200, 16)
+        black = bytes([0, 0, 0, 0]) * 200 * 16
+        patched = bytearray(black)
+        for y in range(16):
+            for x in range(192, 200):
+                patched[(y * 200 + x) * 4 + 2] = 90  # BGRA -> R=90
+        p_left = retail / "edge.png"
+        p_right = port / "edge.png"
+        p_left.write_bytes(png(rect, black))
+        p_right.write_bytes(png(rect, bytes(patched)))
+        ab_refs.record_snap(retail, p_left, "time", "edge", rect)
+        ab_refs.record_snap(port, p_right, "time", "edge", rect)
+
+        # Full MAE passes --fail-mae 5, while --fail-tile-mae 20 catches the localized edge tile diff.
+        self.compare(retail, port, "--fail-mae", "5")
+        fail_out = self.compare(retail, port, "--fail-mae", "5", "--fail-tile-mae", "20", status=1)
+        self.assertIn("worst tile MAE", fail_out)
+        reports = sorted((self.root / "reports").iterdir())
+        md = (reports[-1] / "report.md").read_text(encoding="utf-8")
+        html = (reports[-1] / "report.html").read_text(encoding="utf-8")
+        for token in ("Tile MAE", "P99", "Bias RGB", "30", "+3.60"):
+            self.assertIn(token, md)
+            self.assertIn(token, html)
+
+        # Excluding the edge tile via --ignore-roi makes --fail-tile-mae 0 pass.
+        self.compare(retail, port, "--ignore-roi", "edge_mask:192,0,8,16", "--fail-tile-mae", "0")
+        self.assertIn("fail-tile-mae", self.compare(retail, port, "--fail-tile-mae", "nan", status=1))
+        self.assertIn("fail-thread-mae", self.compare(retail, port, "--fail-thread-mae", "-1", status=1))
+        # A stale ab_tool omitting worst_tile_mae must fail loudly instead of silently passing --fail-tile-mae.
+        stale = [dict(schema="alamo.ab_diff", version=1, width=200, height=16,
+                      full=dict(mae=0, rmse=0, max_delta=0, pct_above=0, ssim=1),
+                      rois={}, probes=[], crops=[], heatmap="heatmap.png",
+                      overview="overview.png", composite="composite.png")]
+        with patch.object(ab_compare, "_diff_batch", return_value=stale):
+            stale_out = self.compare(retail, port, "--fail-tile-mae", "0", status=1)
+        self.assertIn("worst_tile_mae", stale_out)
+
+    def test_thread_parity_threshold_and_nonzero_warning(self):
+        retail = self.session("retail", "retail")
+        inline = self.session("inline", "port", sim_thread="inline")
+        dedicated = self.session("dedicated", "port", sim_thread="dedicated")
+        self.snap(retail, "battle", 0)
+        self.snap(inline, "battle", 60)
+        self.snap(dedicated, "battle", 66)  # small diff vs inline (MAE = 2), large vs retail (MAE = 22)
+
+        tool = ab.video_tool("ab_tool")
+        comparisons = [
+            ("retail vs inline", retail, inline),
+            ("retail vs dedicated", retail, dedicated),
+            ("inline vs dedicated", inline, dedicated),
+        ]
+
+        # Without --fail-thread-mae, retail --fail-mae 25 passes, but inline-vs-dedicated emits a warning.
+        opts_warn = ab.parse(["ab", "compare", str(retail), str(inline), "--fail-mae", "25"])
+        log_warn = io.StringIO()
+        with redirect_stdout(log_warn), redirect_stderr(log_warn):
+            code = ab_compare.compare(opts_warn, tool, self.root / "reports", comparisons)
+        self.assertEqual(code, 0, log_warn.getvalue())
+        self.assertIn("thread parity MAE", log_warn.getvalue())
+
+        # With --fail-mae 25 --fail-thread-mae 0, retail passes but inline-vs-dedicated fails.
+        opts_fail = ab.parse(["ab", "compare", str(retail), str(inline),
+                              "--fail-mae", "25", "--fail-thread-mae", "0"])
+        log_fail = io.StringIO()
+        with redirect_stdout(log_fail), redirect_stderr(log_fail):
+            code = ab_compare.compare(opts_fail, tool, self.root / "reports", comparisons)
+        self.assertEqual(code, 1, log_fail.getvalue())
+        self.assertIn("thread parity MAE", log_fail.getvalue())
+
+        # Direct port-to-port compare with distinct sim_thread uses --fail-thread-mae independently of --fail-mae.
+        self.compare(inline, dedicated, "--fail-mae", "0", "--fail-thread-mae", "5", status=0)
+        self.compare(inline, dedicated, "--fail-mae", "25", "--fail-thread-mae", "1", status=1)
+
+    def test_unsettled_sidecar_warnings(self):
+        retail = self.session("retail", "retail")
+        port = self.session("port")
+        self.snap(retail, "menu")
+        self.snap(port, "menu").with_suffix(".meta.json").write_text(json.dumps(dict(
+            settled=False, pending_pipelines=2, translation_pending=1, pending_assets=3,
+        )))
+        out = self.compare(retail, port)
+        report, = (self.root / "reports").iterdir()
+        md = (report / "report.md").read_text(encoding="utf-8")
+        html = (report / "report.html").read_text(encoding="utf-8")
+        for text in (out, md, html):
+            for token in ("unsettled", "settled=false", "pending_pipelines=2",
+                          "translation_pending=1", "pending_assets=3"):
+                self.assertIn(token, text)
+
+        # Clean settled sidecar produces no unsettled warning.
+        retail2 = self.session("retail2", "retail")
+        port2 = self.session("port2")
+        self.snap(retail2, "menu")
+        self.snap(port2, "menu").with_suffix(".meta.json").write_text(json.dumps(dict(
+            settled=True, pending_pipelines=0, translation_pending=0, pending_assets=0,
+        )))
+        clean_out = self.compare(retail2, port2)
+        self.assertNotIn("unsettled", clean_out)
