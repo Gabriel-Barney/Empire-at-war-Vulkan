@@ -626,8 +626,8 @@ if(_alamo_sim)
   # foc_land_empire_underworld also checks, with --report-fielded, that Empire walkers and Destroyer droids
   # are fielded and walk in enough seeds (the pinned seed2 / seed4 tests of bkm2 checked only the end).
   if(ALAMO_PYTHON)
-    # The longest sweep can run all ten seeds together. Keep shorter sweeps
-    # small so CTest can fit one alongside it on a 16-thread machine.
+    # The two longest land sweeps (10 + 6 = 16 seeds) can run all their seeds together on a 16-thread host.
+    # Keep shorter sweeps at 4 so CTest can pack them alongside.
     set(_retail_jobs "$ENV{ALAMO_RETAIL_JOBS}")
     if(_retail_jobs STREQUAL "")
       set(_retail_jobs 4)
@@ -639,7 +639,7 @@ if(_alamo_sim)
     file(READ "${_scenarios}" _outcomes)
     foreach(_oc foc_space foc_station foc_land_campaign foc_land_full foc_land_empire_underworld)
       string(JSON _jobs GET "${_outcomes}" ${_oc} seeds)
-      if(NOT _oc STREQUAL "foc_land_empire_underworld" AND _jobs GREATER 4)
+      if(NOT _oc STREQUAL "foc_land_empire_underworld" AND NOT _oc STREQUAL "foc_land_full" AND _jobs GREATER 4)
         set(_jobs 4)
       endif()
       if(_jobs GREATER _retail_jobs)

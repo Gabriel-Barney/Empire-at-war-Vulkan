@@ -13,13 +13,13 @@ Call the Skill tool with "eaw-tdd" where possible, at pre-agreed seams.
 
 Build and test as you go with `dev.cmd check --target <target> --quick`.
 
-**Verify before review.** For code changes, call the Skill tool with "eaw-deslop" on this task's changes. Run the affected tests, `dev.cmd check` and any launcher checks required by `AGENTS.md`.
+**Clean up before review.** For code changes, call the Skill tool with "eaw-deslop" on this task's changes and confirm the affected targeted tests pass.
 
 Call the Skill tool with "eaw-code-review" on the task diff. Supply the implementation brief, the task's starting commit as the fixed point and any unrelated changes to exclude.
 
-If review leads to edits, repeat the verification step above on the revised work, including cleanup for code changes. Commit only after the final edits pass. Reuse passing results when review led to no edits.
+If review leads to edits, apply the fixes and repeat cleanup for code changes. Then run the full verification once (`dev.cmd check` and any launcher checks required by `AGENTS.md`). Commit only after the final verification passes.
 
-Commit only the verified task changes to the task branch. At the final PR head, run `dev.cmd suite <name>` for each required local suite (`retail`, `vulkan`, `traces`). After a review fix moves the head, rerun affected suites and update the PR evidence with the new SHA, counts and skip reasons (`docs/DECISIONS.md` "Retail and GPU evidence is a recorded local run").
+Commit only the verified task changes to the task branch. At the final PR head, run `dev.cmd suite <name>` for each required local suite (`retail`, `vulkan`, `traces`), or the matching subsystem-scoped suite when `eaw-suite-record` allows it. After a review fix moves the head, rerun affected suites and update the PR evidence with the new SHA, counts and skip reasons (`docs/DECISIONS.md` "Retail and GPU evidence is a recorded local run").
 
 ## In this repository
 

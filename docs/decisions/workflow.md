@@ -31,6 +31,11 @@ the suite, and the counts and skip reasons from `build\test-results\report-<suit
 Why: a self-hosted runner on a public repository would run untrusted pull-request code on the machine that holds the
 game install, and the retail data may not be copied to hosted runners.
 
+Amended 2026-12-30 (Gabriel): changes confined to a single non-simulation subsystem (`render`, `ui`, `audio`, `mods`, or
+`saves`) that touch no simulation, AI, or shared core paths may record the matching subsystem-scoped run
+(`dev.cmd suite retail -- -L <subsystem>` / `dev.cmd suite vulkan -- -L <subsystem>`) on the pull request instead of
+the full suite (`eaw-suite-record`). Changes to simulation, AI, or shared core still record the full suite.
+
 ## Separate capture runs
 
 Gabriel, 2026-12-12.
