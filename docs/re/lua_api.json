@@ -9386,7 +9386,8 @@
     "LandTaskForceClass": "0x6ec2b0",
     "SpaceTaskForceClass": "0x6e77e0"
    },
-   "returns": 0
+   "returns": 1,
+   "returns_note": "Base 0x5fdd50 returns nothing. Land 0x6ec2b0 and space 0x6e77e0 each push one boolean, true on a retreat request and false on refusal."
   },
   {
    "kind": "method",

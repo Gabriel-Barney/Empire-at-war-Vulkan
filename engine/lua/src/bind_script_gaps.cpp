@@ -364,7 +364,7 @@ int g_start_cinematic_space_retreat(Call& c) {
         units.push_back({h, (ty && t < ty->size()) ? ty->get(t, objects::tags::Max_Speed) : 0.0f, 0.0});
     }
     // 2. Sort by speed, descending (0x3727a0 [M]: Max_Speed), stable.
-    std::stable_sort(units.begin(), units.end(), [](const Entry& a, const Entry& b) { return a.speed > b.speed; });
+    std::ranges::stable_sort(units, std::ranges::greater{}, &Entry::speed);
     ObjectHandle marker;
     for (const ObjectHandle h : detail::script_objects(*st))
         if (st->active(h) && ascii_iequals(type_name(c, st->type(h)), "Attacker Entry Position")) {
@@ -404,7 +404,7 @@ int g_start_cinematic_space_retreat(Call& c) {
             const double dx = p.x - px, dy = p.y - py, dz = p.z - pz;
             e.dist = dx * dx + dy * dy + dz * dz;
         }
-        std::stable_sort(units.begin(), units.end(), [](const Entry& a, const Entry& b) { return a.dist < b.dist; });
+        std::ranges::stable_sort(units, {}, &Entry::dist);
     } else {
         c.script_warning("%s -- no ATTACKER ENTRY POSITION marker: units are not lined up", kName);  // [port]
     }

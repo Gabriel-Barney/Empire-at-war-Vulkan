@@ -39,6 +39,10 @@ ALAMO_TEST_MAIN("alamo_lua_binding_arity_tests") {
     size_t compared = 0;
     std::vector<std::string_view> used;
     for (const BindingInfo& b : binding_table()) {
+        if (b.traced && b.retail_returns == 0) {
+            if (b.returns) std::printf("%s: port returns a value, retail returns none\n", key_of(b).c_str());
+            CHECK(!b.returns);
+        }
         if (!b.retail_known || !binding_implemented(b)) continue;
         ++compared;
         const std::string k = key_of(b);

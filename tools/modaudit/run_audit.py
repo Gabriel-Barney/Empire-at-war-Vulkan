@@ -849,8 +849,7 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
         assert checks is not None
         found = family_of(build_audit(checks, default_name(checks), no_tables), "call_shapes")["findings"]
         assert [(x["kind"], x["binding"], x["line"]) for x in found] == [
-            ("no_result", "GameObjectWrapper.Event_Object_In_Range", 19), ("rejected", "Add_Objective", 17),
-            ("extra_result", "GameObjectWrapper.Stop", 20)], found
+            ("no_result", "GameObjectWrapper.Event_Object_In_Range", 19), ("rejected", "Add_Objective", 17)], found
         assert not by_name["sweep"]["measured"] and "no sweep document" in by_name["sweep"]["summary"], by_name["sweep"]
         assert "functions run 1 / 2" in md and "unit types fielded 1 / 2" in md and "## Run coverage" in md, md
     print("run_audit selftest: OK")
