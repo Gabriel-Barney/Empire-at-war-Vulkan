@@ -33,10 +33,13 @@ void BattleAi::follow_add(const std::vector<objects::ObjectId>& units, objects::
     f.target = target;
     f.gx = x;
     f.gy = y;
-    // R = half the lead member's max attack range (0x3749d0 / 2); cmb1 t04 (FIGHTER_FLYING §4.11 G 1 [H]): a land guard top
-    // caps it at Land_Guard_Range (GC +0x11ec4, 150)
+    // 0x4192b0: the displacement threshold is half the lead's base range, capped for a guard in either mode.
     f.r = lead ? 0.5f * lead->range : 0.0f;
-    if (kind == FollowKind::Guard && !b_->is_space()) f.r = std::min(f.r, b_->movement_system()->constants().land_guard_range);
+    if (kind == FollowKind::Guard) {
+        const auto& c = b_->movement().constants();
+        if (b_->is_space() && lead) f.r = 0.5f * b_->combat().base_attack_range_of(lead->id);
+        f.r = std::min(f.r, b_->is_space() ? c.space_guard_range : c.land_guard_range);
+    }
     f.threat = threat;
     f.kind = kind;
     f.next = b_->frame() + 30;  // the formation update runs at most once per FPS frames
@@ -82,7 +85,18 @@ void BattleAi::follow_service() {
         if (ships) {
             b_->plan_space_attack(*mode_, f.units, f.target, host_->random().synced(), TacticalBattle::SpaceAttackPlan::Follow);
             continue;
-        } else if (dx * dx + dy * dy <= f.r * f.r) {
+        }
+        if (f.kind == FollowKind::Guard) {
+            using Plan = TacticalBattle::SpaceGuardPlan;
+            const bool moving = b_->movement().view(f.units.front()).has_goal;
+            const Plan plan = moving && dx * dx + dy * dy > f.r * f.r ? Plan::Follow : Plan::Recheck;
+            if (b_->plan_space_guard(*mode_, f.units, f.target, tp, host_->random().synced(), plan)) {
+                f.gx = tp.x;
+                f.gy = tp.y;
+            }
+            continue;
+        }
+        if (dx * dx + dy * dy <= f.r * f.r) {
             continue;
         }
         // mcx6 t06 (legacy docs/re/LUA_API.md "Readers of UnitAI +0x38" 2, FIGHTER_FLYING §4.11 E): members[0]'s UNIT_AI vetoes the

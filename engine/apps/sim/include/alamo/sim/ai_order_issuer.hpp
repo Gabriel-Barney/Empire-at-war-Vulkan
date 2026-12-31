@@ -10,8 +10,8 @@
 namespace alamo::sim {
 
 enum class FollowKind : uint8_t {
-    Default = 0,      // Attack_Move / space Guard object follow
-    Guard = 1,        // s78n t25.4: land Guard_Target on an object (re-plan guard block)
+    Default = 0,      // ordinary object follow
+    Guard = 1,        // Guard_Target on an object, excluding fighter formations
     SpaceAttack = 2,  // #1529 [port]: space non-fighter Attack_Target range-aware pursuit
 };
 

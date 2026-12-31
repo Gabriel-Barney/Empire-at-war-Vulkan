@@ -39,6 +39,9 @@ public:
     bool ai_fighter(objects::ObjectId id) const;  // a space unit on the fighter locomotor
     // the AI's object follow re-path (A1_READINGS §33.4): the units to the object's position tp, no destination check
     void ai_follow_move(TacticalMode& mode, const std::vector<objects::ObjectId>& units, Vec3 tp, float threat, SimRng& rng);
+    enum class SpaceGuardPlan { Order, Follow, Recheck };
+    bool plan_space_guard(TacticalMode& mode, std::span<const objects::ObjectId> ships, objects::ObjectId target,
+                          Vec3 point, SimRng& rng, SpaceGuardPlan plan);
     // #1776: keep one reservation pass for a group of attacking ships.
     enum class SpaceAttackPlan { Order, AttackMove, Follow, HumanFollow };
     void plan_space_attack(TacticalMode& mode, std::span<const objects::ObjectId> ships, objects::ObjectId block,
