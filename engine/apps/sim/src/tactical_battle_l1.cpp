@@ -218,6 +218,7 @@ uint32_t TacticalBattle::l1_desc_of(int32_t type) {
     d.requires_base_power = types.get(ti, objects::tags::Requires_Base_Power);
     d.target_action_index = types.get(ti, objects::tags::Special_Weapon_Target_Action_Index);
     d.max_speed = ti < types.columns().max_speed.size() ? types.columns().max_speed[ti] : 0.0f;
+    d.max_thrust = types.get(ti, objects::tags::Max_Thrust);
     d.tsw_start_distance = types.get(ti, objects::tags::TSW_Start_Distance_From_Target);
     d.tsw_attack_distance = types.get(ti, objects::tags::TSW_Attack_Distance_From_Target);
     d.tsw_match_target_z = types.get(ti, objects::tags::TSW_Start_Pos_Match_Targets_Z);
