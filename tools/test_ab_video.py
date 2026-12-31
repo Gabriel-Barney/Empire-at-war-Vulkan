@@ -155,3 +155,25 @@ class VideoTests(unittest.TestCase):
             self.assertEqual(snap["time"], "1970-01-01T00:00:01.234+00:00")
             self.assertEqual(snap["roi_mae"], 12.8)
             self.assertEqual(Path(snap["preview"]), Path("shots/small.png"))
+
+    def test_single_shot_native_snap_omits_burst_flags(self):
+        from unittest.mock import MagicMock
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            run = Path(tmp)
+            window = SimpleNamespace(hwnd=21, pid=42)
+            output = dict(schema="alamo.ab_capture", version=1, epoch_ms=2500, path="capture_2500_42_0.png",
+                          rect=[0, 0, 16, 12], backend="dxgi")
+            process = MagicMock()
+            process.__enter__.return_value = process
+            process.stdout = [json.dumps(output)]
+            process.wait.return_value = 0
+            args = ab.parse(["ab", "snap", "--label", "hero"])
+            with patch("subprocess.Popen", return_value=process) as launch:
+                ab.native_snap(args, Path("ab_tool.exe"), window, run, run / "shots")
+            cmd = launch.call_args.args[0]
+            self.assertEqual(cmd, [Path("ab_tool.exe"), "capture", "--hwnd", "21", "--pid", "42",
+                                   "--guard", "--out", run / "shots"])
+            snap = json.loads((run / "snaps.jsonl").read_text())
+            self.assertEqual((snap["label"], snap["backend"]), ("hero", "dxgi"))
+            self.assertEqual(snap["time"], "1970-01-01T00:00:02.500+00:00")
