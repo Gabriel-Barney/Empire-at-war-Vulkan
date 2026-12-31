@@ -47,7 +47,6 @@ engine/apps/game/app/app_play.cpp	App::route_battle_orders	direct_host	const sim
 engine/apps/game/app/app_play.cpp	App::route_battle_orders	indirect_helper	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_play.cpp	App::route_battle_orders	indirect_helper	if (const sim::TacticalBattle* tb = session_->battle())	1
 engine/apps/game/app/app_play.cpp	App::set_group_hotkeys	indirect_helper	const sim::CampaignBattles* cb = session_ ? session_->battles() : nullptr;	1
-engine/apps/game/app/app_play.cpp	App::simplified_colors_now	direct_host	if (const sim::StorySession* story = session_->host().story()) {	1
 engine/apps/game/app/app_play.cpp	App::sync_game_palette	indirect_helper	const galactic::GalacticSim* g = session_->galaxy();	1
 engine/apps/game/app/app_play.cpp	App::target_cursor	direct_host	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_play.cpp	App::target_cursor	indirect_helper	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1

@@ -330,6 +330,42 @@ void published_hud_abilities() {
     CHECK(!frame.order_buttons.can_attack && !frame.command_buttons.reinforce_enabled && frame.bombing_run.disabled);
 }
 
+void published_attack_cursor() {
+    using alamo::tactical::combat::CanHit;
+    Scene s;
+    for (const auto id : s.selection) {
+        auto& u = s.view.unit(static_cast<int32_t>(id));
+        u.combat = true;
+        u.owner = id == 20 ? kEnemy : kMe;
+    }
+    s.view.unit(20).hit = CanHit::Yes;  // a selected enemy cannot contribute
+    s.objects.push_back({21, 0, kEnemy, {950, 0, 0}});
+    s.v.objects = s.objects;
+    game::TacticalHudExtra extra;
+    extra.capture_attack_cursors = true;
+    const auto capture = [&](CanHit fixed, CanHit mobile) {
+        s.view.unit(10).hit = fixed;
+        s.view.unit(11).hit = mobile;
+        CHECK(s.copy.capture(++s.tick, s.view, nullptr, s.v, {}, &extra));
+        return s.copy.clone_immutable()->attack_cursor(s.selection, 20);
+    };
+    CHECK(!capture(CanHit::NoTarget, CanHit::NoTarget).can_attack);
+    const auto far = capture(CanHit::OutOfMaxRange, CanHit::NoTarget);
+    CHECK(far.can_attack && !far.in_range);
+    CHECK(capture(CanHit::LineBlocked, CanHit::NoTarget).in_range);
+    CHECK(capture(CanHit::InsideMinRange, CanHit::OutOfMaxRange).in_range);
+    // Moving straight onto a second enemy needs no owner round trip, even while paused.
+    const auto published = s.copy.clone_immutable();
+    CHECK(published->attack_cursor(s.selection, 21).in_range);
+    CHECK(!published->attack_cursor(s.selection, 12).can_attack);
+    CHECK(!s.copy.attack_cursor(s.v.selection.first(1), 20).can_attack);
+    s.v.selection = s.v.selection.first(1);  // only the stationary unit remains
+    CHECK(s.copy.capture(s.tick, s.view, nullptr, s.v, {}, &extra));
+    const auto close = s.copy.attack_cursor(s.v.selection, 21);
+    CHECK(close.can_attack && !close.in_range);
+    CHECK(published->attack_cursor(s.selection, 21).in_range);
+}
+
 void battle_observers() {
     Scene s;
     game::BattleObservers state;
@@ -1361,6 +1397,7 @@ ALAMO_TEST_MAIN("alamo_game_tactical_hud_feed_tests") {
     hud_group_digits();
     hud_hover();
     published_hud_hover();
+    published_attack_cursor();
     published_hud_abilities();
     hud_frame_in_overview();
     battle_observers();

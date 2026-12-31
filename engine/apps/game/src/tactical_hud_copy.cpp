@@ -67,6 +67,11 @@ struct UnitAbility {
     std::string icon, name, description;
 };
 
+struct AttackTarget {
+    uint32_t id;
+    AttackCursor cursor;
+};
+
 struct FullData {
     bool present = false;
     bool show_path_lines = false;
@@ -101,6 +106,8 @@ struct FullData {
     uint32_t bribe_target = 0;
     std::vector<uint32_t> bribe_users;
     float bribe_cost = 0.0f;
+    bool capture_attack_cursors = false;
+    std::vector<AttackTarget> attacks;  // ascending target id
 };
 
 const HudObject* find_object(std::span<const HudObject> objects, uint32_t id) {
@@ -223,6 +230,7 @@ void capture_wings(const sim::BattleReadView& b, const TacticalHudView& v, std::
 size_t full_data_bytes(const FullData& f) {
     if (!f.present) return 0;
     size_t n = sizeof(FullData);
+    n += f.attacks.size() * sizeof(AttackTarget);
     n += f.bribe_users.size() * sizeof(uint32_t);
     n += f.heroes.size() * sizeof(HudHero);
     n += f.sidebar_completed.size() * sizeof(int32_t);
@@ -307,6 +315,31 @@ float TacticalHudCopy::bribe_cost(uint32_t target) const {
     return data_ && data_->full.present && target != 0 && target == data_->full.bribe_target ? std::max(0.0f, data_->full.bribe_cost) : 0.0f;
 }
 
+AttackCursor attack_cursor(const sim::BattleReadView& battle, int32_t player, std::span<const uint32_t> selection, uint32_t target) {
+    using tactical::combat::CanHit;
+    AttackCursor cursor;
+    if (!target) return cursor;
+    for (const uint32_t u : selection) {
+        const auto id = static_cast<objects::ObjectId>(u);
+        if (battle.combat_owner(id) != player) continue;
+        const CanHit hit = battle.can_hit(id, static_cast<objects::ObjectId>(target));
+        if (hit == CanHit::NoTarget) continue;
+        cursor.can_attack = true;
+        if (hit == CanHit::Yes || hit == CanHit::LineBlocked || battle.has_movement(id)) {
+            cursor.in_range = true;
+            break;
+        }
+    }
+    return cursor;
+}
+
+AttackCursor TacticalHudCopy::attack_cursor(std::span<const uint32_t> selection, uint32_t target) const {
+    if (!has_full_data() || !std::ranges::equal(data_->selection, selection)) return {};
+    const auto& targets = data_->full.attacks;
+    const auto it = std::ranges::lower_bound(targets, target, {}, &AttackTarget::id);
+    return it != targets.end() && it->id == target ? it->cursor : AttackCursor{};
+}
+
 bool HudControlGroups::empty() const {
     return std::ranges::all_of(groups_, [](auto ids) { return ids.empty(); });
 }
@@ -357,6 +390,11 @@ std::span<const ui::HudFleetGroup> TacticalHudCopy::fleet_groups() const {
 std::span<const HudHero> TacticalHudCopy::heroes() const {
     if (!data_ || !data_->full.present) return {};
     return data_->full.heroes;
+}
+
+std::span<const ui::UnitIconLink> TacticalHudCopy::icon_links() const {
+    if (!data_) return {};
+    return data_->icons;
 }
 
 TacticalHudMeta TacticalHudCopy::meta() const {
@@ -519,10 +557,12 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
         const bool same_extra = !extra ? !data_->full.present
                                        : (data_->full.present &&
                                           data_->full.show_path_lines == view.show_path_lines &&
+                                          data_->full.capture_attack_cursors == extra->capture_attack_cursors &&
                                           data_->full.bribe_target == extra->bribe_target &&
                                           std::ranges::equal(data_->full.bribe_users, extra->bribe_users) &&
                                           data_->full.meta.controls_locked == source.controls_locked &&
                                           data_->full.meta.paused == extra->paused &&
+                                          data_->full.meta.tutorial_player == extra->tutorial_player &&
                                           data_->full.meta.fast_forward == extra->fast_forward &&
                                           data_->full.meta.end_hold_active == extra->end_hold_active &&
                                           data_->full.meta.end_hold_frames_left == extra->end_hold_frames_left);
@@ -829,6 +869,14 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
     if (store && b.production_enabled()) f.build_list = tactical_build_list(b, *store, view);
     f.build_queue = tactical_build_queue(b, d.me, view.hud_types);
     f.abilities = capture_abilities(b, view);
+    // #2403: publish one result per enemy for this selection. A new hover must work before the next owner refresh.
+    f.capture_attack_cursors = extra->capture_attack_cursors;
+    f.attacks.clear();
+    if (f.capture_attack_cursors && !d.selection.empty()) {
+        f.attacks.reserve(view.objects.size());
+        for (const auto& o : view.objects)
+            if (is_enemy(o.owner)) f.attacks.push_back({o.id, game::attack_cursor(b, d.me, d.selection, o.id)});
+    }
     f.bribe_target = extra->bribe_target;
     f.bribe_users.assign(extra->bribe_users.begin(), extra->bribe_users.end());
     f.bribe_cost = f.bribe_target ? b.bribe_cost(f.bribe_users, static_cast<objects::ObjectId>(f.bribe_target)) : 0.0f;

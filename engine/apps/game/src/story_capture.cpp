@@ -22,6 +22,13 @@ void append_unread(const std::vector<T>& log, size_t& cursor, std::vector<T>& ou
 }
 }  // namespace
 
+bool local_tutorial_player(const GameSession& session) {
+    const auto* story = session.host().story();
+    if (!story || session.local_player() < 0) return false;
+    const auto& marked = story->tutorial().marked_players;
+    return std::find(marked.begin(), marked.end(), session.local_player()) != marked.end();
+}
+
 void StoryCapture::append_messages(const GameSession& session, LiveStoryBatch& batch) {
     const auto* story = session.host().story();
     if (!story) return;
@@ -92,6 +99,7 @@ LiveStoryBatch StoryCapture::capture(const GameSession& session, const StoryText
     const sim::StorySession* story = session.host().story();
     if (!story) return out_batch;
     out_state.story_running = true;
+    out_state.tutorial_player = local_tutorial_player(session);
     const lua::StoryModel* tac = story->tactical_model();
     out_state.has_tactical_story = tac != nullptr;
     out_state.esc_goes_to_story = story->esc_goes_to_story();

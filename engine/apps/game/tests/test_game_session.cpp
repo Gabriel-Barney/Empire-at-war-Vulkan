@@ -3183,6 +3183,15 @@ void tactical_hud_feed_test(const game::GameData& data, const game::SessionSpec&
         if (hf.providers.reinforcements) hf.providers.reinforcements(pad);
         CHECK(pad.size() == 1 && pad[0].count >= 1);
     }
+    {  // #2403: SET_TUTORIAL_PLAYER can switch on simplified colours on a paused tick.
+        const auto before = copy.clone_immutable();
+        extra.tutorial_player = true;
+        frame(b);
+        CHECK(!before->meta().tutorial_player && copy.clone_immutable()->meta().tutorial_player);
+        extra.tutorial_player = false;
+        frame(b);
+        CHECK(!copy.meta().tutorial_player);
+    }
     {  // an enemy-only selection enables nothing; the story lock disables everything
         const uint32_t only_enemy[] = {enemy};
         v.selection = only_enemy;

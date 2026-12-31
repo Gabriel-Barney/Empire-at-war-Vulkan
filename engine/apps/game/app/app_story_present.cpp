@@ -364,24 +364,13 @@ bool App::story_type_position(std::string_view type, ui::Vec3& out) const {
 }
 
 bool App::story_container_position(std::string_view type, ui::Vec3& out) const {
-    const uint32_t t = data_.rules.find_type(type);
-    const galactic::GalacticSim* g = screen() == Screen::Galactic ? galaxy() : nullptr;
-    if (t == galactic::kNoIndex || !g) return false;
-    for (const galactic::FleetState& f : g->fleets()) {
-        if (!f.alive) continue;
-        for (const objects::ObjectHandle h : f.contents)
-            if (static_cast<uint32_t>(g->store().type(h)) == t) {
-                out = {f.position.x, f.position.y, f.position.z};
-                return true;
-            }
-    }
-    for (const galactic::PlanetState& p : g->planets())
-        for (const objects::ObjectHandle h : p.surface)
-            if (static_cast<uint32_t>(g->store().type(h)) == t) {
-                out = {p.position.x, p.position.y, p.position.z};
-                return true;
-            }
-    return false;
+    if (screen() != Screen::Galactic) return false;
+    const auto snap = gview_.latest_snapshot();
+    if (!snap) return false;
+    const auto p = snap->unit_container_position(data_.rules.find_type(type));
+    if (!p) return false;
+    out = {p->x, p->y, p->z};
+    return true;
 }
 
 bool App::story_object_position(int32_t object, ui::Vec3& out) const {

@@ -7,10 +7,18 @@
 
 namespace alamo::game {
 
+bool local_tutorial_player(const GameSession& session);
+
+// #468 (0x33e340 [H]): the option or SET_TUTORIAL_PLAYER, only with a local player.
+inline bool use_simplified_colors(int32_t local_player, bool option, bool tutorial_player) {
+    return local_player >= 0 && (option || tutorial_player);
+}
+
 // Immutable story/presentation state snapshot captured on the thread running the session.
 struct LiveStoryState {
     bool in_battle = false;
     bool story_running = false;
+    bool tutorial_player = false;
     bool has_tactical_story = false;
     bool esc_goes_to_story = false;
     bool zoom_gate_allowed = true;

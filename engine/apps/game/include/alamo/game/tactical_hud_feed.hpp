@@ -135,6 +135,12 @@ struct AutofireCandidate {
     std::vector<uint8_t> abilities;
 };
 
+struct AttackCursor {
+    bool can_attack = false;
+    bool in_range = false;
+};
+AttackCursor attack_cursor(const sim::BattleReadView& battle, int32_t player, std::span<const uint32_t> selection, uint32_t target);
+
 // Input for the next HUD copy, including a refresh on a paused tick. The battle selection follows
 // a tick later, and not at all while paused.
 struct HudFocus {
@@ -178,6 +184,7 @@ std::vector<HudHero> tactical_heroes(const sim::BattleReadView& battle, const ob
                                      std::span<const ui::HudTypeInfo> hud_types, const galactic::GalacticSim* galaxy);
 
 struct TacticalHudExtra {
+    bool capture_attack_cursors = false;  // dedicated play, where the cursor cannot query the battle
     uint32_t bribe_target = 0;
     std::span<const uint32_t> bribe_users;
     bool reward_locked = false;
@@ -248,7 +255,9 @@ public:
     uint32_t container_of(uint32_t id) const;
     uint32_t contained_by(uint32_t id) const;
     TacticalHudMeta meta() const;
+    std::span<const ui::UnitIconLink> icon_links() const;  // ascending unit id
     float bribe_cost(uint32_t target) const;  // by the ability users, zero on refusal or a different target
+    AttackCursor attack_cursor(std::span<const uint32_t> selection, uint32_t target) const;
     // #2069: the local units that may autofire, sorted by id (full data only)
     std::span<const AutofireCandidate> autofire() const;
     // #2069: the local player's fleet groups (fleet_groups_on: the option and the battle allow them)

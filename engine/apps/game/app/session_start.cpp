@@ -35,6 +35,7 @@ bool capture_battle_start(const GameSession& session, BattleStartInfo& out, std:
     out.local_player = session.local_player();
     out.space = tm->kind() == objects::ModeKind::Space;
     out.standalone = session.spec().kind == SessionKind::Skirmish;
+    out.capture_entry_camera(view);
     const sim::StorySession* story = session.host().story();
     out.skirmish_rules = !out.standalone && story && story->tutorial().skirmish_rules;
     out.fleet_groups_option = session.spec().fleet_groups;
@@ -113,6 +114,21 @@ bool capture_battle_start(const GameSession& session, BattleStartInfo& out, std:
     out.bounds = tm->bounds();
     out.start_look_at = view.start_look_at(*tm, out.local_player);
     return true;
+}
+
+void BattleStartInfo::capture_entry_camera(const sim::BattleReadView& view) {
+    const auto* request = view.battle_request();
+    linked = request && request->linked;
+    entry_ship = objects::kNoObjectId;
+    if (!space || standalone || linked || !request || request->info.attacker != local_player) return;
+    for (size_t i = 0; i < view.combat_unit_count(); ++i) {
+        const auto id = view.combat_unit_at(i);
+        if (view.combat_owner(id) != local_player) continue;
+        const auto mover = view.movement(id);
+        if (!mover || mover->max_speed <= 0.0f || mover->locomotor == tactical::movement::LocomotorKind::Fighter) continue;
+        entry_ship = id;
+        break;
+    }
 }
 
 }  // namespace alamo::game

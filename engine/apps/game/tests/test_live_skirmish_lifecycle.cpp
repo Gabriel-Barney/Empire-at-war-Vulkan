@@ -46,6 +46,10 @@
 #include "alamo/test/heap_leak.hpp"
 #include "alamo/test/support.hpp"
 #ifdef ALAMO_TEST_DEDICATED
+#include "alamo/game/galactic_panel_capture.hpp"
+#include "alamo/render/galactic/galactic_snapshot.hpp"
+#include "alamo/ui/orders.hpp"
+#include "alamo/test/stub_battle_view.hpp"
 #include "../app/dedicated_session.hpp"
 #endif
 
@@ -134,7 +138,22 @@ struct Fixture {
         write_file(x / "FactionFiles.xml", "<FactionFiles><File>GSFactions.xml</File></FactionFiles>\n");
         write_file(x / "GSFactions.xml", kFactions);
         write_file(x / "TradeRouteFiles.xml", "<TradeRouteFiles></TradeRouteFiles>\n");
-        write_file(x / "CampaignFiles.xml", "<CampaignFiles></CampaignFiles>\n");
+        write_file(x / "CampaignFiles.xml", "<CampaignFiles><File>GSCampaigns.xml</File></CampaignFiles>\n");
+        write_file(x / "GSCampaigns.xml", R"(<Campaigns><Campaign Name="GS_Panels">
+            <Locations>GS_Planet</Locations>
+            <Starting_Active_Player>Empire</Starting_Active_Player>
+            <AI_Player_Control>Empire, None</AI_Player_Control>
+            <Starting_Forces>Empire, GS_Planet, GS_Frigate</Starting_Forces>
+        </Campaign><Campaign Name="GS_Tutorial">
+            <Locations>GS_Planet</Locations>
+            <Starting_Active_Player>Empire</Starting_Active_Player>
+            <Story_Name>Empire, GS_Plots.xml</Story_Name>
+            <Starting_Forces>Empire, GS_Planet, GS_Frigate</Starting_Forces>
+        </Campaign></Campaigns>)");
+        write_file(x / "GS_Plots.xml", "<Story_Mode_Plots><Active_Plot>GS_Tutorial.xml</Active_Plot></Story_Mode_Plots>");
+        write_file(x / "GS_Tutorial.xml",
+                   "<Story><Event Name=\"Mark\"><Event_Type>STORY_ELAPSED</Event_Type><Event_Param1>0</Event_Param1>"
+                   "<Reward_Type>TUTORIAL_PLAYER</Reward_Type><Reward_Param1>Empire</Reward_Param1></Event></Story>");
         write_file(x / "GameConstants.xml",
                    "<GameConstants><Damage_Types>Damage_Default</Damage_Types>"
                    "<Armor_Types>Armor_Default, Armor_Ship</Armor_Types></GameConstants>\n");
@@ -1157,6 +1176,80 @@ void test_gate_hold_and_paused_idle_2063(const Fixture& f) {
 }
 
 #ifdef ALAMO_TEST_DEDICATED
+// FLASH_FLEET_WITH_UNIT follows the first fleet in simulation order, even in transit.
+void test_story_container_position() {
+    render::GalacticSnapshot snap;
+    CHECK(!snap.unit_container_position(7));
+    auto panels = std::make_shared<render::GalacticPanelSnapshot>();
+    for (const uint32_t id : {30u, 10u}) {
+        auto& group = panels->fleets.fleets.emplace_back();
+        group.id = id;
+        group.moving = true;
+        group.members.emplace_back().type = 7;
+    }
+    auto& planet = panels->planets.planets.emplace_back();
+    planet.position = {12, 13, 14};
+    planet.surface = {{.type = 7}, {.type = 8}};
+    snap.panels = std::move(panels);
+    snap.fleets = {{.id = 10, .position = {1, 2, 3}}, {.id = 30, .position = {4, 5, 6}}};
+
+    const auto fleet = snap.unit_container_position(7);
+    CHECK(fleet && fleet->x == 4 && fleet->y == 5 && fleet->z == 6);
+    const auto surface = snap.unit_container_position(8);
+    CHECK(surface && surface->x == 12 && surface->y == 13 && surface->z == 14);
+    CHECK(!snap.unit_container_position(9));
+}
+
+void test_unit_cycle_candidates() {
+    test::StubBattleView view;
+    view.icons = {{.unit = 10, .squad = 10}, {.unit = 11, .squad = 10}, {.unit = 12, .squad = 12},
+                  {.unit = 13, .squad = 13}, {.unit = 14, .squad = 14}};
+    game::TacticalHudView input;
+    input.local_player = 1;
+    game::TacticalHudCopy hud;
+    CHECK(hud.capture(1, view, nullptr, input, {}));
+    const auto published = hud.clone_immutable();
+    view.icons.clear();
+    // Both squad members, an enemy, an absent icon, a stationary local unit and an object without an icon.
+    std::vector<render::SnapshotObject> frame;
+    for (int id : {10, 11, 12, 14, 15}) {
+        auto& object = frame.emplace_back();
+        object.id = id;
+        object.owner = id == 12 ? 0 : 1;
+    }
+    const std::vector<uint32_t> expected{10, 11, 14};
+    CHECK(game::unit_cycle_candidates(*published, frame, 1) == expected);
+}
+
+void test_entry_camera_ship() {
+    test::StubBattleView view;
+    galactic::BattleRequest request;
+    view.request = &request;
+    request.info.attacker = 1;
+    for (int id = 1; id <= 5; ++id) {
+        auto& unit = view.unit(id);
+        unit.combat = unit.movable = true;
+        unit.owner = id == 1 ? 0 : 1;
+        unit.movement.max_speed = id == 2 ? 0.0f : 2.0f;
+    }
+    view.unit(3).movement.locomotor = tactical::movement::LocomotorKind::Fighter;
+    game::BattleStartInfo start;
+    start.local_player = 1;
+    start.capture_entry_camera(view);
+    CHECK(start.entry_ship == 4);
+    request.info.attacker = 0;
+    start.capture_entry_camera(view);
+    CHECK(start.entry_ship == objects::kNoObjectId);
+    request.info.attacker = 1;
+    start.standalone = true;
+    start.capture_entry_camera(view);
+    CHECK(start.entry_ship == objects::kNoObjectId);
+    start.standalone = false;
+    request.linked = true;
+    start.capture_entry_camera(view);
+    CHECK(start.linked && start.entry_ship == objects::kNoObjectId);
+}
+
 // Use the player's assembly, including the owner-side full HUD, pick view and startup hold.
 // The initial snapshot and three ticks fit in the owner's queue even if this thread is descheduled.
 void test_dedicated_publications(const Fixture& f, const game::SessionSpec& spec) {
@@ -1237,6 +1330,85 @@ void test_dedicated_publications(const Fixture& f, const game::SessionSpec& spec
             for (size_t i = 0; i < picks->objects.size(); ++i) CHECK(picks->objects[i].id == ref_picks->objects[i].id);
         }
     }
+    host.stop_and_join();
+}
+
+void test_dedicated_campaign_panels(const Fixture& f, bool tutorial) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    render::GalacticTypeTable types;
+    types.build(f.data.types);
+    game::CommandAdmissionQueue queue;
+    game::DedicatedCampaignConfig cfg;
+    cfg.data = &f.data;
+    cfg.sim_js = &js;
+    cfg.spec.kind = game::SessionKind::Campaign;
+    cfg.spec.campaign = tutorial ? "GS_Tutorial" : "GS_Panels";
+    cfg.spec.faction = "Empire";
+    cfg.admission_queue = &queue;
+    cfg.galactic_types = &types;
+    cfg.faction_colors.push_back({"Empire", false, true, {1, 0, 0, 1}});
+    cfg.simplified_colors.player = {0, 1, 0, 1};
+    cfg.simplified_colors.on = !tutorial;
+#ifdef ALAMO_DEV_TOOLS
+    uint64_t captures = game::galactic_panel_capture_count();
+#endif
+    game::DedicatedCampaignRuntime runtime;
+    std::string err;
+    CHECK(game::start_dedicated_live_campaign(cfg, runtime, &err));
+    if (!runtime.host) {
+        std::fprintf(stderr, "campaign startup failed: %s\n", err.c_str());
+        return;
+    }
+    auto& host = *runtime.host;
+    const render::GalacticRgba8 faction{255, 0, 0, 255}, simplified{0, 255, 0, 255};
+    std::shared_ptr<const render::GalacticPanelSnapshot> previous;
+    const auto check_panels = [&](const std::shared_ptr<const game::SimOwnerPublication>& pub, bool simple) {
+#ifdef ALAMO_DEV_TOOLS
+        ++captures;
+        CHECK(game::galactic_panel_capture_count() == captures);
+#endif
+        CHECK(pub && !pub->in_battle && pub->payload);
+        if (!pub || pub->in_battle || !pub->payload) return;
+        const auto galaxy = std::static_pointer_cast<const render::GalacticSnapshot>(pub->payload);
+        const auto panels = host.latest_galactic_panels();
+        CHECK(panels && panels == galaxy->panels && panels != previous);
+        if (!panels) return;
+        previous = panels;
+        CHECK(panels->tick == pub->timing.sim_frame);
+        CHECK(panels->diplomacy.simplified_colors == simple);
+        CHECK(panels->diplomacy.map_color_of(panels->local_player) == (simple ? simplified : faction));
+        CHECK(panels->diplomacy.text_color_of(panels->local_player) == faction);
+    };
+    check_panels(host.owner()->latest_publication(), !tutorial);
+    if (tutorial) {
+        host.begin_run();
+        for (uint32_t frame = 1; frame <= 2; ++frame) {
+            CHECK(host.post_campaign_begin(frame, 1000 + frame * 40));
+            CHECK(host.post_campaign_after_present(frame, 1016 + frame * 40));
+            check_panels(host.owner()->wait_publication(frame, 3000), frame == 2);
+        }
+        CHECK(host.story_state().tutorial_player);
+        host.stop_and_join();
+        return;
+    }
+    // A galaxy pause still ticks. Stop ticks explicitly to exercise the between-tick publication.
+    CHECK(queue.enqueue_command(host.session_generation(), host.mode_instance(), ui::pause_event(true)).accepted());
+    CHECK(host.wake_controls());
+    const auto replies = wait_replies(queue, 1);
+    CHECK(replies.size() == 1 && replies.front().scheduled());
+    host.begin_run();
+    for (uint32_t frame = 1; frame <= 2 && !host.story_state().session_paused; ++frame) {
+        CHECK(host.post_campaign_begin(frame, 1000 + frame * 40));
+        CHECK(host.post_campaign_after_present(frame, 1016 + frame * 40));
+        const auto pub = host.owner()->wait_publication(frame, 3000);
+        CHECK(pub && pub->timing.sequence == frame);
+        check_panels(pub, true);
+    }
+    CHECK(host.story_state().session_paused);
+    cfg.simplified_colors.on = false;
+    CHECK(game::set_dedicated_campaign_simplified_colors(host, cfg.simplified_colors));
+    host.publish_if_paused();
+    check_panels(wait_opt([&] { return host.take_step_publication(); }, 3000), false);
     host.stop_and_join();
 }
 
@@ -1431,8 +1603,13 @@ int main(int argc, char** argv) {
 
 #ifdef ALAMO_TEST_DEDICATED
     if (argc > 1 && std::string_view(argv[1]) == "--dedicated") {
+        test_story_container_position();
+        test_entry_camera_ship();
+        test_unit_cycle_candidates();
         test_dedicated_publications(f, f.make_skirmish_spec());
         test_dedicated_publications(f, f.make_land_skirmish_spec());
+        test_dedicated_campaign_panels(f, false);
+        test_dedicated_campaign_panels(f, true);
         test_battle_capture_autofire_pruning_and_reset_2409(f);
     } else
 #endif

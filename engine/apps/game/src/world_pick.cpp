@@ -78,6 +78,11 @@ bool PublishedPickView::is_enemy(int32_t player) const {
     return std::binary_search(hostile_players.begin(), hostile_players.end(), player);
 }
 
+bool PublishedPickView::sw_can_target(uint32_t weapon, uint32_t target) const {
+    const auto* object = find(target);
+    return weapon != 0 && object && object->special_weapon_source == weapon;
+}
+
 bool PublishedPickView::pickable_target(const PublishedPickObject& o) const {
     if (!o.alive || !o.active || o.contained || o.script_hidden || o.marker || o.is_corpse || o.is_death_clone) return false;
     // Hidden/stealthed enemy objects are not pickable targets.
@@ -284,7 +289,7 @@ PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::Ba
                                     int32_t local_player,
                                     const std::function<bool(objects::ObjectId)>& script_hidden,
                                     uint64_t tick, uint64_t generation, uint64_t mode_instance,
-                                    const std::array<std::vector<uint32_t>, 10>* control_groups) {
+                                    const std::array<std::vector<uint32_t>, 10>* control_groups, uint32_t space_weapon) {
     PublishedPickView out;
     out.tick = tick;
     out.generation = generation;
@@ -432,7 +437,9 @@ PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::Ba
             if (team != objects::kNoObjectId && team != tactical::abilities::kNoObject) po.squad_container = team;
             po.has_movement = battle->has_movement(oid);
             if (po.has_movement) po.movement_mask = battle->movement_mask(oid);
-            po.can_attack = battle->can_attack(oid);
+            if (space_weapon && out.pickable_target(po) &&
+                battle->sw_can_target(mode, static_cast<objects::ObjectId>(space_weapon), oid))
+                po.special_weapon_source = space_weapon;
             po.can_repair_hardpoints = battle->can_repair_hardpoints(oid);
             if (local_player >= 0 && po.alive) {
                 if (const auto refund = battle->sell_refund(st, static_cast<uint8_t>(local_player), oid)) {

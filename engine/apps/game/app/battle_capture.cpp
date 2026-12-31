@@ -10,6 +10,7 @@
 #include "alamo/core/ascii.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/game/hud_feeds.hpp"
+#include "alamo/game/story_capture.hpp"
 #include "alamo/lua/presentation.hpp"
 #include "alamo/render/map_scene.hpp"
 #include "alamo/render/reinforce_mask.hpp"
@@ -28,6 +29,18 @@
 #include "alamo/ui/gui_script_lua.hpp"
 
 namespace alamo::game {
+
+std::vector<uint32_t> unit_cycle_candidates(const TacticalHudCopy& hud, std::span<const render::SnapshotObject> frame,
+                                             int32_t local_player) {
+    std::vector<uint32_t> ids;
+    auto object = frame.begin();
+    for (const auto& link : hud.icon_links()) {
+        while (object != frame.end() && static_cast<uint32_t>(object->id) < link.unit) ++object;
+        if (object == frame.end()) break;
+        if (static_cast<uint32_t>(object->id) == link.unit && object->owner == local_player) ids.push_back(link.unit);
+    }
+    return ids;
+}
 
 namespace {
 // SnapshotEffect::percent of a lobbing charge-up particle [port: one free key next to kEffectJamming].
@@ -345,6 +358,7 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
     }
 
     TacticalHudExtra extra;
+    extra.capture_attack_cursors = input.hud_focus != nullptr;
     if (focus) {
         extra.bribe_target = focus->bribe_target;
         extra.bribe_users = focus->bribe_users;
@@ -356,8 +370,7 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
     extra.end_hold_active = view->end_hold_active();
     extra.end_hold_frames_left = view->end_hold_frames_left();
     if (const sim::StorySession* story = host.story()) {
-        const auto& marked = story->tutorial().marked_players;
-        extra.tutorial_player = std::find(marked.begin(), marked.end(), local_player_) != marked.end();
+        extra.tutorial_player = local_tutorial_player(session);
         if (const lua::PresentationLog* log = const_cast<sim::StorySession*>(story)->presentation()) {
             // The Lua camera alone, as App::presentation_cinematic: Start_Cinematic_Mode keeps the tactical camera's audio.
             extra.presentation_cinematic = log->state().camera == lua::CameraMode::Cinematic;
@@ -537,11 +550,14 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
     }
 
     size_t hud_bytes = 0;
+    uint32_t space_weapon = 0;
     std::shared_ptr<const void> hud_payload;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     if (view && (input.hud_view || input.capture_full_hud)) {
         if (capture_hud(session, *snap, input, out)) hud_bytes = last_hud_->retained_bytes();
         hud_payload = last_hud_;
+        // update_world checks the button's current weapon, including a planetary gun with no space model.
+        if (input.hud_focus && space_ && last_hud_) space_weapon = last_hud_->meta().weapons.space.id;
     }
 #endif
 
@@ -576,7 +592,7 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
             auto pv = std::make_shared<PublishedPickView>(capture_pick_view(
                 *tm, view ? &*view : nullptr, *types_, pick_spheres_, local_player_,
                 [&session](objects::ObjectId id) { return session.script_hidden(id); }, snap->tick, generation_,
-                mode_instance_, &cgroups));
+                mode_instance_, &cgroups, space_weapon));
             pick_view_bytes = pv->retained_bytes();
             pick_view = std::move(pv);
 #endif

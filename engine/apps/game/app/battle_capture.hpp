@@ -191,6 +191,10 @@ void deterministic_transient_summary(const render::SimSnapshot& snap, uint32_t& 
 void deterministic_transient_summary_from_events(uint64_t sim_tick, std::span<const render::SnapshotEvent> events,
                                                uint32_t& count, uint64_t& digest);
 
+// NextUnit and PreviousUnit use the battle's icon links intersected with the displayed frame.
+std::vector<uint32_t> unit_cycle_candidates(const TacticalHudCopy& hud, std::span<const render::SnapshotObject> frame,
+                                             int32_t local_player);
+
 // Typed accessor for the copied HUD values published inside PublishedSnapshot::hud_payload.
 inline std::shared_ptr<const TacticalHudCopy> published_hud_copy(const render::PublishedSnapshot& pub) {
     return std::static_pointer_cast<const TacticalHudCopy>(pub.hud_payload);

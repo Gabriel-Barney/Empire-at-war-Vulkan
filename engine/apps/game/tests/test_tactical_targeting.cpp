@@ -490,6 +490,18 @@ void drop_beacon_and_aim() {
     t.toggle_aim(ctx, q.aim(), false);
     r = update(1, PickClick::Cancel);
     CHECK(!r.click_used && r.commands.empty() && !t.picks().any());
+
+    // A station taking over the button cancels the hotkey aim before its weapon can be used.
+    t.toggle_aim(ctx, q.aim(), true);
+    CHECK(t.picks().is(WorldPick::SpecialWeapon));
+    q.aim = [] { return game::SpaceAim{13, 1.0f, 2, true}; };
+    r = update(1, PickClick::Confirm);
+    CHECK(!t.picks().any() && r.commands.empty());
+    t.toggle_aim(ctx, q.aim(), false);
+    CHECK(t.picks().is(WorldPick::SpecialWeapon));
+    q.aim = [] { return game::SpaceAim{13, 0.9f, 2, true}; };
+    r = update(1, PickClick::Confirm);
+    CHECK(!t.picks().any() && r.commands.empty());
 }
 
 }  // namespace

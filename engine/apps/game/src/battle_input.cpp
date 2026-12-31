@@ -210,6 +210,9 @@ void populate_published_battle_input(std::shared_ptr<const PublishedPickView> pv
         const auto hit = pick_at(cursor_ray);
         return hit ? hit->id : commands::kNoObject;
     };
+    reads.target.can_target = [pv](objects::ObjectId weapon, objects::ObjectId target) {
+        return pv->sw_can_target(static_cast<uint32_t>(weapon), static_cast<uint32_t>(target));
+    };
     reads.target.drop_ok = [pv, fog_visible, passable_at](objects::ObjectId key, float x, float y) {
         return pv->land_drop_valid(key, x, y, fog_visible, passable_at);
     };
