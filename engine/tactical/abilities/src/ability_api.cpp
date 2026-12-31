@@ -410,8 +410,16 @@ void AbilitySystem::set_ion_storm(ObjectId id, uint32_t frame) {
     if (Obj* o = obj(id)) o->ion_storm_frame = frame;
 }
 // ---- L1 systems: space fields (legacy docs/re/L1_S4_REMAINING.md §3.3) ----
-void AbilitySystem::clear_nebula(ObjectId id) {
-    if (Obj* o = obj(id)) o->nebula_frame = kNever;
+void AbilitySystem::clear_nebula(ObjectId id, uint32_t frame) {
+    Obj* o = obj(id);
+    if (!o || o->nebula_frame == kNever) return;
+    o->nebula_frame = kNever;
+    // 0x39fb40 checks just the first two descriptor slots after clearing the lockout.
+    const auto& slots = desc(*o).unit_abilities;
+    for (size_t i = 0; i < 2 && i < slots.size(); ++i) {
+        const auto t = slots[i].type;
+        if (t && can(*o, t, true, true, frame)) event(AbilityEventKind::Ready, t, id, kNoObject, frame);
+    }
 }
 void AbilitySystem::clear_ion_storm(ObjectId id) {
     if (Obj* o = obj(id)) o->ion_storm_frame = kNever;
@@ -433,8 +441,11 @@ uint32_t AbilitySystem::cancel_active_abilities(ObjectId id, uint32_t frame) {
     Obj* o = obj(id);
     if (!o) return 0;
     uint32_t n = 0;
-    for (uint32_t t = 0; t < kAbilitySlots; ++t)
-        if (has(*o, t) && active_state(*o, t) && set_active(*o, t, false, frame, kNoObject)) ++n;
+    for (uint32_t t = 0; t < kAbilitySlots; ++t) {
+        if (!has(*o, t) || !active_state(*o, t) || !set_active(*o, t, false, frame, kNoObject)) continue;
+        event(AbilityEventKind::Cancelled, static_cast<uint8_t>(t), id, kNoObject, frame);
+        ++n;
+    }
     return n;
 }
 bool AbilitySystem::ion_storm_shields_down(ObjectId victim, uint32_t frame) const { return ion_storm_lockout(victim, frame); }

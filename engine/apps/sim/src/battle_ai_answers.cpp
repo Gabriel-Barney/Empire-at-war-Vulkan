@@ -10,6 +10,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/game_modes.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/movement/land_path.hpp"    // line_passable (attack position terrain check)
 #include "alamo/tactical/movement/unit_params.hpp"
@@ -926,6 +927,11 @@ void BattleAi::frame_events(uint32_t kinds, at::FrameEvents& out) {
     if (kinds & at::FrameEvents::kAttackStates) out.attack_states = attack_state_signals();
     if (kinds & at::FrameEvents::kDamaged) out.damaged = unit_damaged_signals();
     if (kinds & at::FrameEvents::kAbilityFinished) out.ability_finished = ability_finished();
+    if (kinds & at::FrameEvents::kAbilityAvailability) {
+        out.ability_availability.clear();
+        for (const auto& e : b_->records().ability_availability())
+            out.ability_availability.push_back({e.id, tactical::abilities::ability_type_info(e.type).name, e.cancelled});
+    }
     if (kinds & at::FrameEvents::kUnloaded) out.unloaded = reinforcements_unloaded();
     if (kinds & at::FrameEvents::kProduced) out.produced = production_completed();
     if (kinds & at::FrameEvents::kWeaponsOnline) {

@@ -199,7 +199,7 @@ public:
     bool has_force_ability(ObjectId id) const;
     void set_ion_storm(ObjectId id, uint32_t frame);      // CD +0x100
     // ---- L1 systems: space fields (legacy docs/re/L1_S4_REMAINING.md §3.3) ----
-    void clear_nebula(ObjectId id);     // stamp CD +0x104 := -1 (left the nebula)
+    void clear_nebula(ObjectId id, uint32_t frame);  // clear the stamp and signal usable abilities
     void clear_ion_storm(ObjectId id);  // stamp CD +0x100 := -1
     bool nebula_stamped(ObjectId id) const;  // stamp set (in a nebula, or its lockout running)
     bool nebula_lockout(ObjectId id, uint32_t frame) const;     // 0x380bb0

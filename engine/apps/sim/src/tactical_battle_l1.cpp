@@ -125,7 +125,7 @@ void TacticalBattle::l1_fields(uint32_t frame, SimRng& rng) {
                 if (!abilities_->nebula_stamped(u.id)) abilities_->cancel_active_abilities(u.id, frame);
                 abilities_->set_nebula(u.id, frame);
             } else if (abilities_->nebula_stamped(u.id)) {
-                abilities_->clear_nebula(u.id);
+                abilities_->clear_nebula(u.id, frame);
             }
         }
         // SHIELDED (0x5495e0): ion-storm stamp refreshed every service while inside.

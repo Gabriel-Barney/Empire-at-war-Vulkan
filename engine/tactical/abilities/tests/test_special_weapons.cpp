@@ -656,6 +656,7 @@ void test_field_stamps() {
     c.sys = std::make_unique<CombatSystem>(c.cd, CombatConfig{}, std::vector<PlayerInfo>{PlayerInfo{}, PlayerInfo{}});
     AbilityData ad;
     ad.objects.resize(1);
+    for (const auto type : {kSpoilerLock, kPowerToWeapons, kTurbo}) ad.objects[0].unit_abilities.emplace_back().type = type;
     AbilitySystem ab(*c.sys, ad, AbilityConfig{});
     UnitSpawn s;
     s.id = 5;
@@ -674,9 +675,28 @@ void test_field_stamps() {
     CHECK(!ab.nebula_stamped(5));
     ab.set_nebula(5, 10);
     CHECK(ab.nebula_stamped(5) && ab.nebula_lockout(5, 159) && !ab.nebula_lockout(5, 160));
-    ab.clear_nebula(5);
+    ab.clear_events();
+    ab.clear_nebula(5, 160);
+    ab.clear_nebula(5, 161);
     CHECK(!ab.nebula_stamped(5) && !ab.nebula_lockout(5, 11));
-    CHECK_EQ(ab.cancel_active_abilities(5, 12), 0);
+    // Only the first two slots signal, even when there is no recharge timer.
+    const auto ready = ab.events();
+    CHECK(ready.size() == 2);
+    if (ready.size() == 2) {
+        CHECK(ready[0].kind == AbilityEventKind::Ready && ready[0].type == kSpoilerLock && ready[0].frame == 160);
+        CHECK(ready[1].kind == AbilityEventKind::Ready && ready[1].type == kPowerToWeapons && ready[1].frame == 160);
+    }
+    const ObjectId ids[]{5};
+    CHECK_EQ(ab.set_unit_ability_mode(ids, kSpoilerLock, true, 162), 1);
+    ab.clear_events();
+    CHECK_EQ(ab.set_unit_ability_mode(ids, kSpoilerLock, false, 163), 1);
+    CHECK_EQ(ab.cancel_active_abilities(5, 164), 0);
+    for (const auto& e : ab.events()) CHECK(e.kind != AbilityEventKind::Cancelled);
+    ab.clear_events();
+    ab.set_nebula(5, 170);
+    ab.set_locomotor_busy(5, true);
+    ab.clear_nebula(5, 320);
+    CHECK(ab.events().empty());
 }
 
 // ---- N1 stage 2: save / load mid-battle (SpecialWeaponSystem, SpaceFieldIndex write / read) ----

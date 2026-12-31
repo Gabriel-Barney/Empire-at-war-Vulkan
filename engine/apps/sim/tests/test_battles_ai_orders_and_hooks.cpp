@@ -3152,6 +3152,108 @@ end
     CHECK(callback == first_shot);
 }
 
+// #2568: an interrupted ability is retried on recharge by the force still holding its owner.
+void test_ai_ability_recovery() {
+    const auto d = weapon_data([](const fs::path& root) {
+        write_file(root / "Data/Scripts/AI/SpaceMode/Fire.lua", R"(
+function Base_Definitions()
+    Category = "Shoot"
+    IgnoreTarget = true
+    TaskForce = {{"MainForce", "S10_Corvette = 1"}, {"OtherForce", "TaskForceRequired"}}
+end
+function MainForce_Thread()
+    MainForce.Set_As_Goal_System_Removable(false)
+    local build = MainForce.Produce_Force()
+    while not build.IsFinished() do coroutine.yield(true) end
+    ship = MainForce.Get_Unit_Table()[1]
+    ship.Activate_Ability("POWER_TO_WEAPONS", true)
+    while true do coroutine.yield(true) end
+end
+function OtherForce_Thread()
+    while true do coroutine.yield(true) end
+end
+function MainForce_Unit_Ability_Cancelled(tf, unit, ability, ...)
+    assert(tf == MainForce and unit == ship and ability == "POWER_TO_WEAPONS" and arg.n == 0)
+    assert(not cancelled and not unit.Is_Ability_Active(ability))
+    cancelled = ability
+end
+function Default_Unit_Ability_Ready(tf, unit, ability, ...)
+    assert(tf == MainForce and unit == ship and cancelled == ability and arg.n == 0)
+    cancelled = nil
+    unit.Activate_Ability(ability, true)
+end
+function Default_Unit_Ability_Finished()
+    error("interruption reported as a normal finish")
+end
+function OtherForce_Unit_Ability_Cancelled()
+    error("wrong force")
+end
+)");
+    });
+    ai::AiDefinitions defs;
+    ai::EquationSet eqs;
+    const auto setup = weapon_plan(*d, defs, eqs);
+    enum class Scenario { Serial, Workers, Reload, Transfer };
+    SaveFile save;
+    objects::ObjectId ship = objects::kNoObjectId;
+    uint32_t resumed = 0;
+    for (Scenario scenario : {Scenario::Serial, Scenario::Workers, Scenario::Reload, Scenario::Transfer}) {
+        jobs::JobSystem js(jobs::JobSystemConfig{scenario == Scenario::Serial ? 0 : 2});
+        SimHost host(d->types, js, campaign_sim_config());
+        auto* gs = host.start_galactic(d->rules, make_setup(*d, false));
+        CHECK(gs);
+        if (!gs) return;
+        CampaignBattleOptions opt;
+        opt.tactical_ai = setup;
+        opt.conflict.human_choice = galactic::BattleChoice::Fight;
+        opt.battle.order_interval = 0;
+        opt.battle.fog = false;
+        CampaignBattles battles(host, d->crules, *d->catalog, load_space_b, opt);
+        CHECK(battles.attach(nullptr));
+        std::string why;
+        if (scenario == Scenario::Reload) {
+            CHECK(host.load(save, &why));
+        } else {
+            const auto fleets = gs->fleets_at(2, 1);
+            CHECK(!fleets.empty());
+            if (fleets.empty()) return;
+            CHECK(gs->move_fleet(1, fleets.front(), 1) == commands::RejectReason::None);
+        }
+        uint32_t recovered = 0;
+        for (int i = 0; i < 1500; ++i) {
+            host.tick_once();
+            auto* battle = battles.battle();
+            if (!battle) continue;
+            const auto frame = battle->frame();
+            auto& abilities = TacticalBattleTestAccess::abilities(*battle);
+            if (frame == 20) {
+                const auto& st = host.tactical()->primary();
+                ship = objects::kNoObjectId;
+                for (const auto h : st.all_objects())
+                    if (st.owner(h) == 0 && abilities.is_active(st.id(h), ta::kPowerToWeapons)) ship = st.id(h);
+                CHECK(ship != objects::kNoObjectId);
+                CHECK(abilities.cancel_active_abilities(ship, frame) == 1);
+                CHECK(abilities.cancel_active_abilities(ship, frame) == 0);
+            }
+            if (frame == 25) {
+                if (scenario == Scenario::Serial) CHECK(host.save(save, &why));
+                if (scenario == Scenario::Transfer) {
+                    auto& mode = *host.tactical();
+                    CHECK(battle->script_change_owner(mode, mode.primary().find(ship), 1));
+                }
+            }
+            if (!recovered && frame > 20 && abilities.is_active(ship, ta::kPowerToWeapons)) recovered = frame;
+            if (frame >= 110) break;
+        }
+        CHECK(battles.tactical_ai() && battles.tactical_ai()->world().lua_errors().empty());
+        if (scenario == Scenario::Serial) {
+            CHECK(recovered > 25);
+            resumed = recovered;
+        }
+        CHECK(recovered == (scenario == Scenario::Transfer ? 0 : resumed));
+    }
+}
+
 // #2556: charge a special weapon held by a tactical plan. Only the callback can fire it again.
 void test_ai_weapon_online() {
     const auto d = weapon_data([](const fs::path& root) {

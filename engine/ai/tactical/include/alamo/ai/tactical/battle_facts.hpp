@@ -21,6 +21,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -128,6 +129,12 @@ struct FrameEvents {
     // scripts' object bridge (blocking GameObjectWrapper.Activate_Ability), finishes the task-force AbilityBlockStatus
     // counts and raises plan event 19 <TF>_Unit_Ability_Finished(tf, unit) for task-force members that are not dying.
     std::vector<int32_t> ability_finished;
+    struct AbilityAvailability {
+        int32_t unit;
+        std::string name;
+        bool cancelled;
+    };
+    std::vector<AbilityAvailability> ability_availability;
     // the signal 0x19 records of the tick just run, in the order they were sent.
     std::vector<ReinforcementsUnloaded> unloaded;
     // Land and skirmish builds completed in the tick just run, in completion order.
@@ -143,7 +150,8 @@ struct FrameEvents {
         kUnloaded = 16u,
         kProduced = 32u,
         kWeaponsOnline = 64u,
-        kAll = 127u
+        kAbilityAvailability = 128u,
+        kAll = 255u
     };
 };
 
