@@ -2020,53 +2020,106 @@ void test_mod_category_enum() {
     std::printf("mod category enum: OK\n");
 }
 
-// the PotentialPlan space layer (rec +0x90 / +0x91) from the loaded converter: the single-bit entries below
-// INFANTRY except TRANSPORT, plus SPACEHERO. Vanilla = the stock names; Thrawn's Revenge adds Gunship and SuperCapital
-// (before, both were ground records, so TR space plans read the land Contrast rows).
+// #2408: tactical PotentialPlan contrast layer classification (0x5f1d00, 0x6bf840) never uses
+// GameObjectCategoryType enum ordering relative to INFANTRY. Space categories declared above INFANTRY (including high
+// 64-bit bits) and ground categories declared below INFANTRY are classified from the battle mode / contrast entries.
 void test_space_layer_categories() {
-    const TacticalPerception stock;
-    const auto& cm = stock.config().category_mask;
-    const uint64_t stock_space = cm("Fighter") | cm("Bomber") | cm("Corvette") | cm("Frigate") | cm("Capital") | cm("Super") | cm("SpaceHero");
-    const objects::GameObjectTypes vanilla;  // built-in converters (the vanilla table)
-    CHECK(tactical_space_categories(&vanilla) == stock_space && stock_space == 0x200007Bu);
-    CHECK(tactical_space_categories(nullptr) == 0);
-    objects::EnumConverter tr;
-    tr.enum_name = "GameObjectCategoryType";
-    tr.bitfield = tr.valid = true;
-    const std::pair<const char*, int64_t> rows[] = {
-        {"Fighter", 0x1},      {"Bomber", 0x2},       {"Transport", 0x4},  {"Gunship", 0x8},      {"Corvette", 0x10},
-        {"Frigate", 0x20},     {"Capital", 0x40},     {"SuperCapital", 0x80}, {"Infantry", 0x100}, {"Vehicle", 0x200},
-        {"Structure", 0x1000}, {"SpaceHero", 0x20000000}, {"All", -1},     {"None", 0}};
-    for (const auto& [n, v] : rows) CHECK(tr.add(n, v));
-    CHECK(tactical_space_categories(tr) == 0x200000FBu);
-    objects::EnumConverter bad = tr;
-    bad.valid = false;
-    CHECK(tactical_space_categories(bad) == 0);
-    // The solve: a Gunship (TR 0x8, a ground name in the stock table) is a space record with the loaded set.
-    std::vector<PerceptionType> pts(1);
-    pts[0].name = "TR_Gunship";
-    pts[0].category = 0x8;
-    pts[0].combat_power = 100.0f;
-    TaskForceDef d;
-    CHECK(parse_task_force({"MainForce", "TR_Gunship = 1"}, d) && d.teams.size() == 1);
-    PlanDefinition def;
-    def.name = "TR_SPACE";
-    def.task_forces.push_back(d);
-    SimRng rng{5u};
-    TacticalPpInput in;
-    in.mode = TacticalMode::Space;
-    in.def = &def;
-    in.player = 0;
-    in.faction = "Empire";
-    in.types = &pts;
-    in.category_mask = cm;
-    in.space_categories = tactical_space_categories(tr);
-    in.rng = &rng;
-    in.free_units = {{31, 0, {}, 1.0f, false}};
-    TacticalPpResult r;
-    CHECK(solve_tactical_pp(in, r) && r.picks.size() == 1 && r.picks[0].ref == 31);
-    std::printf("space layer categories: vanilla %llx, TR %llx\n", static_cast<unsigned long long>(stock_space),
-                static_cast<unsigned long long>(in.space_categories));
+    MemoryFiles tf;
+    tf.add("Data\\XML\\Enum\\GameObjectCategoryType.xml",
+           "<EnumDefinition>"
+           "<Droid>0x10</Droid>"
+           "<Infantry>0x100</Infantry>"
+           "<Vehicle>0x200</Vehicle>"
+           "<Gunship>0x10000</Gunship>"
+           "<SpaceStructure>0x800000</SpaceStructure>"
+           "<Destroyer>0x1000000000000</Destroyer>"
+           "<All>0xFFFFFFFFFFFFFFFF</All><None>0</None>"
+           "</EnumDefinition>");
+    tf.add("Data\\XML\\GameObjectFiles.xml", "<L><File>ModTypes.xml</File></L>");
+    tf.add("Data\\XML\\ModTypes.xml",
+           "<Types>"
+           "<SpaceUnit Name=\"Mod_Gunship\"><CategoryMask>Gunship</CategoryMask></SpaceUnit>"
+           "<SpaceUnit Name=\"Mod_Destroyer\"><CategoryMask>Destroyer</CategoryMask></SpaceUnit>"
+           "<GroundInfantry Name=\"Mod_Droid\"><CategoryMask>Droid</CategoryMask></GroundInfantry>"
+           "</Types>");
+    objects::ObjectTypeDatabase raw;
+    objects::GameObjectTypes types;
+    CHECK(raw.load(tf) && types.build(raw, &tf) && types.size() == 3);
+    const auto mod = tactical_category_resolver(&types);
+    CHECK(mod != nullptr);
+    if (!mod) return;
+    CHECK(mod("Droid") == 0x10ull && mod("Infantry") == 0x100ull && mod("Gunship") == 0x10000ull &&
+          mod("SpaceStructure") == 0x800000ull && mod("Destroyer") == 0x1000000000000ull);
+
+    std::vector<PerceptionType> pts(types.size());
+    for (objects::TypeIndex t = 0; t < types.size(); ++t) {
+        pts[t].name = std::string(types.raw().types().name[t]);
+        pts[t].category = types.get_mask(t, "CategoryMask");
+        pts[t].combat_power = 1000.0f;
+    }
+
+    // Pick 1 meets the typed row, pick 2 is allowed by the open layer total and subtracts from that total, and pick 3
+    // is vetoed once both are met. Retest (without Setup C) verifies both typed pick 0 and untyped pick 1 subtract
+    // from the mode's total, and that dropping pick 1 leaves 1000 / 2000 > tolerance (1/3) and fails retest.
+    auto run_case = [&](TacticalMode mode, const char* plan_name, const char* team_spec, const char* enemy_cat,
+                        std::initializer_list<const char*> friendly_cats, std::vector<PpFreeUnit> units, uint32_t seed) {
+        galactic::ContrastTable ct;
+        galactic::ContrastRow row;
+        row.enemy = enemy_cat;
+        row.enemy_mask = mod(enemy_cat);
+        for (const char* fc : friendly_cats) row.friendly.push_back({fc, mod(fc), 1.5f});
+        ct.rows.push_back(row);
+
+        TaskForceDef d;
+        CHECK(parse_task_force({"MainForce", team_spec}, d) && d.teams.size() == 1);
+        PlanDefinition def;
+        def.name = plan_name;
+        def.task_forces.push_back(d);
+        SimRng rng{seed};
+        const uint64_t enemy_row = mod(enemy_cat);
+        TacticalPpInput in;
+        in.mode = mode;
+        in.def = &def;
+        in.player = 0;
+        in.faction = "Empire";
+        in.has_target = true;
+        in.target_object = mode == TacticalMode::Space ? 900 : 901;
+        in.types = &pts;
+        in.category_mask = mod;
+        in.contrast = &ct;
+        in.enemy_strength = [enemy_row](uint64_t m) { return m == enemy_row ? 400.0 : 2000.0; };
+        in.rng = &rng;
+        in.free_units = std::move(units);
+        TacticalPpResult r;
+        CHECK(solve_tactical_pp(in, r));
+        const bool is_space = mode == TacticalMode::Space;
+        CHECK(r.picks.size() == 2 && r.layer_space == is_space && r.layer_ground == !is_space);
+        if (r.picks.size() != 2) return;
+        CHECK(r.picks[0].contrast_entry >= 0 && r.picks[1].contrast_entry == -1);
+        std::vector<PpRetestPick> retest;
+        for (const TacticalPpPick& p : r.picks) retest.push_back({p.type, p.tf, p.team, p.contrast_entry, 1.0f});
+        CHECK(retest_tactical_pp(in, retest, r.layer_space, r.layer_ground));
+        std::vector<PpRetestPick> one = {retest[0]};
+        CHECK(!retest_tactical_pp(in, one, r.layer_space, r.layer_ground));
+    };
+
+    // 1. Space mode with space categories declared AFTER INFANTRY (Gunship 0x10000, SpaceStructure 0x800000,
+    //    Destroyer 0x1000000000000).
+    run_case(TacticalMode::Space, "MOD_SPACE_REORDERED", "Gunship | Destroyer = 1, 3", "SpaceStructure",
+             {"Gunship", "Destroyer"},
+             {{31, 0, {100.0f, 0.0f, 0.0f}, 1.0f, false},
+              {32, 1, {200.0f, 0.0f, 0.0f}, 1.0f, false},
+              {33, 1, {300.0f, 0.0f, 0.0f}, 1.0f, false}},
+             5u);
+
+    // 2. Land mode with a ground category declared BEFORE INFANTRY (Droid 0x10 < Infantry 0x100).
+    run_case(TacticalMode::Land, "MOD_LAND_REORDERED", "Droid = 1, 3", "Vehicle", {"Droid"},
+             {{51, 2, {100.0f, 0.0f, 0.0f}, 1.0f, false},
+              {52, 2, {200.0f, 0.0f, 0.0f}, 1.0f, false},
+              {53, 2, {300.0f, 0.0f, 0.0f}, 1.0f, false}},
+             7u);
+
+    std::printf("space layer categories (reordered enum): OK\n");
 }
 
 void test_potential_plan() {

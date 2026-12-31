@@ -192,7 +192,6 @@ void TacticalAiWorld::Impl::pp_input(PlayerAi& p, uint32_t plan, const Goal& g, 
     }
     in.types = &w.types;
     in.category_mask = perc.config().category_mask;
-    in.space_categories = space_categories;  // q6 t03
     // FreeStore Setup A stages (A1_READINGS §25.3), land with a target: per TF the flood slot 6 pick around the goal
     // target's zone at the goal type's Reachability (link mask: TF +0x94 is not parsed [port: -1]; RequireUniqueStage
     // excludes / RequireMatchingStage restricts to the stages so far), else the goal target itself.

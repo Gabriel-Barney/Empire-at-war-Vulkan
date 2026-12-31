@@ -84,8 +84,6 @@ struct TacticalPpInput {
     std::function<uint64_t(std::string_view)> category_mask;
     // Optional pre-expanded team type lists in (tf, team) slot order; avoids re-scanning all object types per solve.
     std::vector<const std::vector<int32_t>*> cached_slot_types;
-    // the space-layer category bits (tactical_space_categories); 0 = the stock names through category_mask.
-    uint64_t space_categories = 0;
     // Sources.
     std::vector<PpFreeUnit> free_units;
     std::vector<PpPoolEntry> pool;

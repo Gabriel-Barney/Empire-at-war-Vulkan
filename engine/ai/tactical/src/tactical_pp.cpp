@@ -38,7 +38,6 @@ struct PpRec {  // rec[i]
     std::vector<std::pair<int32_t, float>> pairs;
     bool is_hero = false;
     bool non_escort = false, escort = false;
-    bool space = false, ground = false;
 };
 
 struct PpSlot {
@@ -55,11 +54,6 @@ struct FsUnit {
     double key = 0.0;
     bool consumed = false;
 };
-
-bool space_category(uint64_t m, const std::function<uint64_t(std::string_view)>& cm) {
-    if (!cm) return false;
-    return (m & (cm("Fighter") | cm("Bomber") | cm("Corvette") | cm("Frigate") | cm("Capital") | cm("Super") | cm("SpaceHero"))) != 0;
-}
 
 struct TacPp {
     const TacticalPpInput& in;
@@ -119,9 +113,7 @@ struct TacPp {
             if (iequal(f, in.faction)) return true;
         return false;
     }
-    bool is_space_type(int32_t t) const {
-        return in.space_categories ? (mask_of(t) & in.space_categories) != 0 : space_category(mask_of(t), in.category_mask);
-    }
+    bool space_mode() const { return in.mode == TacticalMode::Space; }
     const TaskForceDef& tf_def(uint32_t tf) const { return def.task_forces[tf]; }
     const TeamDef& team_def(const PpSlot& s) const { return def.task_forces[s.tf].teams[s.team]; }
 
@@ -162,8 +154,6 @@ struct TacPp {
         const auto i = static_cast<uint32_t>(recs.size());
         PpRec r;
         r.type = type;
-        r.space = is_space_type(type);
-        r.ground = !r.space;
         recs.push_back(std::move(r));
         rec_of_type.emplace(type, i);
         return i;
@@ -231,13 +221,15 @@ struct TacPp {
         else if (i < sel_health.size() && sel_health[i] >= 0.0f) h = static_cast<double>(sel_health[i]);
         const double P = static_cast<double>(power_of(r.type)) * h;
         const int32_t e = entry_in(sel_entry[i], escort);
-        if (e >= 0 && entries[static_cast<size_t>(e)].row >= 0)
+        const bool typed = e >= 0 && entries[static_cast<size_t>(e)].row >= 0;
+        if (typed)
             remaining[static_cast<size_t>(e)] -= static_cast<double>(weight(r.type, entries[static_cast<size_t>(e)].row)) * P;
-        const size_t base = escort ? esc_base : 0;
-        if (entries.size() > base) {
-            if (r.space) remaining[base] -= P;
-            if (r.ground && entries.size() > base + 1) remaining[base + 1] -= P;
-        }
+        // 0x6bf840 (0x6bfa60-0x6bfa8c): typed picks subtract P from their contrast entry's layer total (without reading
+        // rec+0x90/+0x91); [port] untyped picks (and retest_tactical_pp picks without a typed entry) use the battle
+        // mode's layer (parity tier 2, docs/SIMULATION.md "Parity tiers": golden-neutral on base FoC).
+        const bool space = typed ? entries[static_cast<size_t>(e)].space : space_mode();
+        const size_t total_idx = (escort ? esc_base : 0) + (space ? 0 : 1);
+        if (total_idx < entries.size()) remaining[total_idx] -= P;
     }
     // 0x6c4b20 (AI_GALACTIC_TOKENS §9.10): remaining lists from scratch, then the flags. No escort list: every selection
     // subtracts from the main list (selection order) and the escort flag is set (empty escort remaining list). With an
@@ -468,7 +460,7 @@ public:
         p_.tolerance = 1.0f - (fp + p_.def.min_contrast_scale) / (fp + p_.def.max_contrast_scale);
         // ref5 t05 (AI_GALACTIC_TOKENS §9.8a, 0x5f1d00): both terms widened before the add, as galactic (§9.8 item 3).
         const double scale = pp_contrast_scale(p_.def.max_contrast_scale, fp, p_.in.contrast_multiplier);
-        const bool space_mode = p_.in.mode == TacticalMode::Space;
+        const bool space_mode = p_.space_mode();
         // [M] tactical layers: the mode's own layer holds every enemy; the other layer is empty.
         const double total = p_.in.enemy_strength(~uint64_t{0});
         const double space_total = space_mode ? total : 0.0;
@@ -550,8 +542,13 @@ public:
         if (!((p_.main_met && r.non_escort) || (p_.escort_met && r.escort))) return kVeto;
         if (p_.def.minimum_cost + p_.def.additional_cost > p_.gross) return 0.0f;
         // Untyped totals by their layer: the main list's with 0x528 && rec+0xB0, the escort list's with 0x525 && 0x529 && rec+0xB1.
-        if (p_.main_met && r.non_escort && p_.total_open(false, r.space, r.ground)) return 0.0f;
-        if (p_.has_escort_list && p_.escort_met && r.escort && p_.total_open(true, r.space, r.ground)) return 0.0f;
+        // Setup A (0x5f1d00) puts all tactical enemy strength in the battle mode's layer, never using
+        // GameObjectCategoryType order. [port] Retail 0x6c1fb0 zeroes rec+0x90/+0x91 and Contrast Setup C (0x72b240)
+        // sets them on wgt > 0; testing the battle mode's layer directly keeps wgt == 0 candidates under total_open
+        // unchanged for base FoC and synthetic suites (parity tier 2, docs/SIMULATION.md "Parity tiers") (#2408).
+        const bool sm = p_.space_mode();
+        if (p_.main_met && r.non_escort && p_.total_open(false, sm, !sm)) return 0.0f;
+        if (p_.has_escort_list && p_.escort_met && r.escort && p_.total_open(true, sm, !sm)) return 0.0f;
         if (pp_contrast_still_needed(p_, r, p_.mask_of(r.type))) return 0.0f;  // shared with galactic
         return kVeto;
     }

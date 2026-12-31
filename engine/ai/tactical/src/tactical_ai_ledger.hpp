@@ -16,7 +16,6 @@
     REBUILT(eqs, "session data") \
     REBUILT(host, "session callbacks and relink source") \
     SAVED(cfg, hashed) \
-    REBUILT(space_categories, "loaded category enum") \
     SAVED(w, unhashed) \
     SAVED(facts, unhashed) \
     DERIVED(lane_in, "events from the current publication") \
