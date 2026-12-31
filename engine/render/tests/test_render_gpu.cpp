@@ -6,6 +6,8 @@
 #include "renderer_core.hpp"  // RendererCore inspection points (src/, target alamo_render_internal)
 #include "alamo/core/host_fs.hpp"
 
+#include <latch>
+
 namespace test_render_t {
 
 // Inject a failure at each layout creation before any recording threads use the device.
@@ -209,6 +211,27 @@ void test_ambient_occlusion_corner(Gpu& g, render::Renderer& r) {
     even.destroy(g);
     scaled.destroy(g);
     r.destroy_model(gm);
+}
+
+// #2162: the process-wide allocation counter also sees late worker startup (CPU pinning and scratch arena).
+// Hold one job on each foreground worker before sending jobs that only the background workers can then take.
+static void warm_render_workers(jobs::JobSystem& js) {
+    std::latch foreground(js.worker_count()), background(js.background_worker_count()), release(1);
+    jobs::JobCounter pending;
+    try {
+        for (uint32_t i = 0; i < js.worker_count(); ++i)
+            js.spawn(pending, [&] { foreground.count_down(); release.wait(); });
+        foreground.wait();
+        for (uint32_t i = 0; i < js.background_worker_count(); ++i)
+            js.spawn(pending, [&] { background.count_down(); release.wait(); }, jobs::Priority::Background);
+        background.wait();
+    } catch (...) {
+        release.count_down();
+        js.wait(pending);
+        throw;
+    }
+    release.count_down();
+    js.wait(pending);
 }
 
 int run_gpu(const std::string& src_dir) {
@@ -1119,6 +1142,7 @@ int run_gpu(const std::string& src_dir) {
         // ---- C5: multithreaded recording must equal single-threaded recording (draw list and pixels).
         {
             jobs::JobSystem js;
+            warm_render_workers(js);
             render::EffectCache effects(nullptr);
             effects.add("TestBump.fx", make_effect("TESTBUMP", "MeshBumpColorize", materials::CompareOp::Always, 0));
             effects.add("TestTree.fx", make_effect("TESTTREE", "Tree", materials::CompareOp::Greater, 128));
@@ -1257,6 +1281,7 @@ int run_gpu(const std::string& src_dir) {
             render::EffectCache effects(files.get());
             assets::AssetCache cache(*files, effects.model_load_options());  // effect vertex-type overrides (D.2)
             jobs::JobSystem js;
+            warm_render_workers(js);
             render::Renderer rr;
             render::RendererDesc rrd;
             rrd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
