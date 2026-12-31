@@ -719,16 +719,17 @@ void TacticalAiWorld::Impl::diversion_signals() {
     const bool land = cfg.mode == TacticalMode::Land;
     std::vector<ObjectHandle> done, active_teams;
     for (const auto& lock : bridge.script_lock_facts()) {
-        if (!lock.diverted) continue;
+        if (lock.diversion == lua::Diversion::None) continue;
         const ObjectHandle unit = store.find(lock.id);
         if (!store.alive(unit) || store.dying(unit)) continue;
         const ObjectHandle team = land ? store.container(unit) : ObjectHandle{};
         Vec3 goal;
-        if (bridge.script_hooks->move_goal(unit, goal) && goal.x == lock.goal.x && goal.y == lock.goal.y && goal.z == lock.goal.z) {
+        if (lock.diversion == lua::Diversion::Pending ||  // the AI lane has yet to apply it
+            (bridge.script_hooks->move_goal(unit, goal) && goal.x == lock.goal.x && goal.y == lock.goal.y && goal.z == lock.goal.z)) {
             if (team) active_teams.push_back(team);
             continue;
         }
-        bridge.remaining_state(lock.id).diverted = false;
+        bridge.remaining_state(lock.id).diversion = lua::Diversion::None;
         const ObjectHandle holder = team ? team : unit;
         if (std::find(done.begin(), done.end(), holder) == done.end()) done.push_back(holder);
     }

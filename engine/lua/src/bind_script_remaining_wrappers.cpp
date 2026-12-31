@@ -210,27 +210,29 @@ int m_divert(Call& c) {
         c.script_warning("%s -- unable to divert - object %s is between moves", kName, object_name(c, self).c_str());
         return push_bool(c, false);
     }
-    if (RemainingObjectState* s = edit_state(c, c.self->id)) {
+    if (RemainingObjectState* s = edit_state(c, c.self->id); s && s->diversion != Diversion::Pending) {
         Vec3 g{};
-        s->diverted = !hk->move_goal || hk->move_goal(self, g);
-        s->divert_goal = s->diverted && hk->move_goal ? g : p;
+        const bool moving = !hk->move_goal || hk->move_goal(self, g);
+        s->diversion = moving ? Diversion::Active : Diversion::None;
+        s->divert_goal = moving && hk->move_goal ? g : p;
     }
     return push_bool(c, true);
 }
 // Is_On_Diversion(): the current (last) move carries the diversion flag 0x40 - this port: the goal recorded by Divert
-// is still the unit's current goal.
+// is still the unit's current goal, or the host has not applied the order yet.
 int m_is_on_diversion(Call& c) {
     const ObjectHandle self = self_object(c);
     if (!has_locomotor(c, self)) return c.script_error_stop("GameObjectWrapper::Is_On_Diversion -- this object cannot move");
     ObjectBridge* b = bridge(c);
     const RemainingObjectState* s = b ? b->find_remaining_state(c.self->id) : nullptr;
-    if (!s || !s->diverted) return push_bool(c, false);
+    if (!s || s->diversion == Diversion::None) return push_bool(c, false);
+    if (s->diversion == Diversion::Pending) return push_bool(c, true);
     ScriptHooks* hk = hooks(c);
     Vec3 g{};
     const bool on = hk && hk->move_goal && hk->move_goal(self, g) && g.x == s->divert_goal.x && g.y == s->divert_goal.y &&
                     g.z == s->divert_goal.z;
     if (!on)
-        if (RemainingObjectState* e = edit_state(c, c.self->id)) e->diverted = false;  // replaced or finished
+        if (RemainingObjectState* e = edit_state(c, c.self->id)) e->diversion = Diversion::None;  // replaced or finished
     return push_bool(c, on);
 }
 

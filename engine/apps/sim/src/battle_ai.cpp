@@ -703,8 +703,18 @@ std::span<const std::string> BattleAi::hidden_sub_objects(objects::ObjectId id) 
 }
 
 
+void BattleAi::divert_applied(objects::ObjectId id, bool moving, Vec3 goal) {
+    const auto it = std::lower_bound(lane_locks_.begin(), lane_locks_.end(), id,
+                                     [](const lua::ScriptLockFact& f, objects::ObjectId v) { return f.id < v; });
+    if (it != lane_locks_.end() && it->id == id) {  // later orders of this batch and the players' find the unit locked
+        it->diversion = moving ? lua::Diversion::Active : lua::Diversion::None;
+        it->goal = goal;
+    }
+    lane_pushes_.push_back({LanePushKind::DivertApplied, static_cast<int32_t>(id), 0, moving, goal.x, goal.y});
+}
+
 void BattleAi::lane_deliver_pushes() {
-    bool difficulty = false;
+    bool difficulty = false, diverted = false;
     for (const LanePush& p : lane_pushes_) {
         switch (p.kind) {
             case LanePushKind::OrderReplaced: world_->order_replaced(p.id); break;
@@ -716,10 +726,21 @@ void BattleAi::lane_deliver_pushes() {
                 if (world_->set_difficulty(p.id, p.owner)) difficulty = true;
                 else count_mismatch();
                 break;
+            case LanePushKind::DivertApplied: {
+                const lua::RemainingObjectState* s = world_->object_bridge().find_remaining_state(p.id);
+                if (!s || s->diversion != lua::Diversion::Pending) break;  // the object is gone
+                auto& state = world_->object_bridge().remaining_state(p.id);
+                state.diversion = p.on ? lua::Diversion::Active : lua::Diversion::None;
+                state.divert_goal = {p.x, p.y, 0.0f};
+                diverted = true;
+                break;
+            }
             default: break;  // a loaded save's unknown kind
         }
     }
     lane_pushes_.clear();
+    // The collected job's facts are older than the apply.
+    if (diverted) lane_locks_ = world_->object_bridge().script_lock_facts();
     if (difficulty) set_build_time_multipliers();
 }
 

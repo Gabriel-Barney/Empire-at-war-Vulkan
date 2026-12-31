@@ -67,6 +67,13 @@ uint32_t parse_space_field_mask(std::string_view text);
 // BlockingStatus kind of a started bombing run (Ud::reserved; Ud::id = the player; vm_internal.hpp kinds 0..4 taken).
 inline constexpr int32_t kBlockBombingRun = 5;
 
+// Divert (§2.3): the unit's current move carries move flag 0x40. The values are bytes of the saves.
+enum class Diversion : uint8_t {
+    None = 0,
+    Active = 1,   // the unit's move to RemainingObjectState::divert_goal
+    Pending = 2,  // the host queued the order (AI lane): a diversion for the scripts, no move of the unit yet
+};
+
 // Per-object script state of the family (ObjectBridge::remaining_state, ordered by id).
 struct RemainingObjectState {
     bool dynamic_lod = true;              // Enable_Dynamic_LOD (model +0x198, default on: legacy docs/re/RENDER.md)
@@ -75,8 +82,8 @@ struct RemainingObjectState {
     float stickiness = -1.0f;             // last Set_Targeting_Stickiness_Time_Threshold value; record only (the live
                                           // threshold is the combat system's, spawn 0.0)
     std::map<int32_t, bool> behaviors;    // Enable_Behavior calls (behaviour id -> last state; the effect is the store's counter)
-    bool diverted = false;                // Divert: move flag 0x40 on the current move (§2.3)
-    Vec3 divert_goal{};                   // the goal reported right after the diversion move
+    Diversion diversion = Diversion::None;
+    Vec3 divert_goal{};                   // the goal reported right after the diversion move (Active)
     objects::ObjectId pad_uc = objects::kNoObjectId;     // Build without a host: the pad's under-construction object
 };
 

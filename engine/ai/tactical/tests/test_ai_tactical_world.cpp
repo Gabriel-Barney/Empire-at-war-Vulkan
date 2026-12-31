@@ -4332,14 +4332,15 @@ void test_diversion_events() {
                     host.weapons_online.clear();
                     if (end == End::Replacement && ship && frame == start + 3) host.weapons_online.push_back(store.id(ship));
                     if (ship && end == End::Team && !last) {
-                        bridge.remaining_state(store.id(ship)).diverted = false;
+                        bridge.remaining_state(store.id(ship)).diversion = lua::Diversion::None;
                         last = host.team_member(ship);
                         for (auto member : {host.team_member(ship), last}) {
                             auto& state = bridge.remaining_state(store.id(member));
-                            state.diverted = true;
+                            state.diversion = member == last ? lua::Diversion::Pending : lua::Diversion::Active;  // #2585
                             state.divert_goal = goal;
                         }
                     }
+                    if (last && frame == start + 6) bridge.remaining_state(store.id(last)).diversion = lua::Diversion::Active;
                 });
             for (const auto& line : r.errors) std::printf("  %s\n", line.c_str());
             CHECK(r.errors.empty());

@@ -629,13 +629,13 @@ private:
     // #633 (docs/SIMULATION.md "AI lane"): what the critical lane pushes into the AI (order replaced, a fog refog,
     // Prevent_AI_Usage) is queued in order and delivered at the next AI slot, before the job starts; movement's threat
     // mode and Prevent_AI_Usage's answer read copies published as of the last collected job. Saved and hashed.
-    enum class LanePushKind : uint8_t { OrderReplaced = 1, Refog = 2, PreventAi = 3, SetDifficulty = 4 };  // 4: #634
+    enum class LanePushKind : uint8_t { OrderReplaced = 1, Refog = 2, PreventAi = 3, SetDifficulty = 4, DivertApplied = 5 };  // 4: #634
     struct LanePush {
         LanePushKind kind = LanePushKind::OrderReplaced;
-        int32_t id = 0;     // OrderReplaced / PreventAi: the object; Refog / SetDifficulty: the player
+        int32_t id = 0;     // OrderReplaced / PreventAi / DivertApplied: the object; Refog / SetDifficulty: the player
         int32_t owner = 0;  // PreventAi; SetDifficulty: the difficulty
-        bool on = false;    // PreventAi
-        float x = 0.0f;     // Refog: the point
+        bool on = false;    // PreventAi; DivertApplied: the unit took the move
+        float x = 0.0f;     // Refog: the point; DivertApplied: the move's goal
         float y = 0.0f;
     };
     std::vector<LanePush> lane_pushes_;
@@ -651,6 +651,8 @@ private:
     void lane_rebuild_difficulty();
     void lane_publish_copies();
     void lane_deliver_pushes();
+    // #2585: what became of a queued Divert, for the movement lock at once and for the scripts at the next AI slot.
+    void divert_applied(objects::ObjectId id, bool moving, Vec3 goal);
     // #632: a lane write's command header (player, AI source, the job's sequence and frames), appended to the job's batch
     // by the caller. Outside an open job it counts a live read (lane code must not stamp from the live battle).
     commands::Command lane_command(uint16_t player);

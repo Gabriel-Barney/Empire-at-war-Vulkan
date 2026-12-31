@@ -424,10 +424,10 @@ std::vector<ScriptLockFact> ObjectBridge::script_lock_facts() const {
     std::vector<ScriptLockFact> out;
     for (const auto& [id, e] : objects_) {  // id order
         const bool locked = e.has_object && e.object.orders_locked;
-        const bool diverted = e.has_remaining && e.remaining.diverted;
-        if (locked || diverted)
-            out.push_back(ScriptLockFact{id, static_cast<uint8_t>(locked ? 1 : 0), static_cast<uint8_t>(diverted ? 1 : 0),
-                                         diverted ? e.remaining.divert_goal : Vec3{}});
+        const Diversion diversion = e.has_remaining ? e.remaining.diversion : Diversion::None;
+        if (locked || diversion != Diversion::None)
+            out.push_back(ScriptLockFact{id, static_cast<uint8_t>(locked ? 1 : 0), diversion,
+                                         diversion == Diversion::Active ? e.remaining.divert_goal : Vec3{}});
     }
     return out;
 }
@@ -481,7 +481,7 @@ void ObjectBridge::hash(StateHasher& h) const {
             h.i32(id);
             h.boolean(s.dynamic_lod);
             h.boolean(s.build_pad_locked);
-            h.boolean(s.diverted);
+            h.u8(static_cast<uint8_t>(s.diversion));
             h.f32(s.divert_goal.x);
             h.f32(s.divert_goal.y);
             h.f32(s.divert_goal.z);
@@ -539,7 +539,7 @@ void ObjectBridge::write(ByteWriter& w) const {
         w.i32(id).boolean(s.dynamic_lod).boolean(s.build_pad_locked).u8(static_cast<uint8_t>(s.prefer_ground));
         w.f32(s.stickiness).u32(static_cast<uint32_t>(s.behaviors.size()));
         for (const auto& [b, on] : s.behaviors) w.i32(b).boolean(on);
-        w.boolean(s.diverted).f32(s.divert_goal.x).f32(s.divert_goal.y).f32(s.divert_goal.z).i32(s.pad_uc);
+        w.u8(static_cast<uint8_t>(s.diversion)).f32(s.divert_goal.x).f32(s.divert_goal.y).f32(s.divert_goal.z).i32(s.pad_uc);
     }
     w.u32(next_reinforcement_).u32(static_cast<uint32_t>(reinforcements_.size()));
     for (const auto& [id, rs] : reinforcements_) {
@@ -621,7 +621,9 @@ bool ObjectBridge::read(ByteReader& r) {
             if (!r.ok() || (!s.behaviors.empty() && b <= s.behaviors.rbegin()->first)) return false;
             s.behaviors.emplace(b, on);
         }
-        s.diverted = r.boolean();
+        const uint8_t diversion = r.u8();
+        if (diversion > static_cast<uint8_t>(Diversion::Pending)) return false;
+        s.diversion = static_cast<Diversion>(diversion);
         s.divert_goal.x = r.f32();
         s.divert_goal.y = r.f32();
         s.divert_goal.z = r.f32();

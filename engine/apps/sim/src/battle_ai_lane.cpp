@@ -182,10 +182,17 @@ void BattleAi::wrap_lane_hooks() {
     host_writes_.bind(HostOp::Divert, k.move_to, [this, vid, owner_of](auto queue, objects::ObjectHandle u, Vec3 p) {
         const objects::ObjectId id = vid(u);
         const LaneView::Unit* v = view_unit(id);
+        if (!v || !v->live || !v->movable) return false;
         queue({.owner = owner_of(id), .p = p, .ids = {id}});
-        return v && v->live && v->movable;
-    }, [](auto& live, const lua::LaneWrite& w, objects::ObjectHandle h, const objects::ObjectStore&) {
-        live(h, w.p);
+        // One per unit: the scripts see the unit as locked until divert_applied's report is delivered.
+        world_->object_bridge().remaining_state(id).diversion = lua::Diversion::Pending;
+        return true;
+    }, [this](auto& live, const lua::LaneWrite& w, objects::ObjectHandle h, const objects::ObjectStore&) {
+        const objects::ObjectId id = w.ids.empty() ? objects::kNoObjectId : w.ids.front();
+        // The live move answers true for a locked unit, which keeps its order.
+        Vec3 goal{};
+        const bool moving = !b_->movement_locked(id) && live(h, w.p) && script_hooks_.move_goal(h, goal);
+        divert_applied(id, moving, goal);
     });
     host_writes_.bind(HostOp::Build, k.build, [this, vid, owner_of](auto queue, objects::ObjectHandle pad, objects::TypeIndex t, bool check) {
         const objects::ObjectId id = vid(pad);

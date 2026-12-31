@@ -17,11 +17,12 @@ namespace {
 // + the AI lane's queued orders; 6 (lane on, sp3 slice 4e): + the movement-lock facts (published, job); 7 (lane off) /
 // 8 (lane on): + the UnitAI attack-positioning stamps (unit_ai_second_) after the follow records; 9 (lane on, #633): + the
 // queued pushes, the published danger copy and Prevent_AI_Usage answers; 10 (lane on, #634): + the published
-// attack-positioning copy; 8 (lane off) / 11 (lane on, #1529): ObjectFollow::kind (FollowKind) replaces bool guard.
+// attack-positioning copy; 8 (lane off) / 11 (lane on, #1529): ObjectFollow::kind (FollowKind) replaces bool guard;
+// 12 (lane on, #2585): lua::Diversion::Pending in the bridge and the lock facts, the DivertApplied push.
 // Only the current lane-off / lane-on pair is read (docs/DECISIONS.md "Save versions: only the current one until 1.0";
 // #960); both are current writes.
 constexpr uint32_t kBattleAiSaveVersion = 8;
-constexpr uint32_t kBattleAiLaneSaveVersion = 11;
+constexpr uint32_t kBattleAiLaneSaveVersion = 12;
 bool get_locks(ByteReader& r, std::vector<lua::ScriptLockFact>& v) {
     uint32_t n = 0;
     if (!r.count(n, 18)) return false;
@@ -29,7 +30,9 @@ bool get_locks(ByteReader& r, std::vector<lua::ScriptLockFact>& v) {
     for (lua::ScriptLockFact& f : v) {
         f.id = r.i32();
         f.locked = r.u8();
-        f.diverted = r.u8();
+        const uint8_t diversion = r.u8();
+        if (diversion > static_cast<uint8_t>(lua::Diversion::Pending)) return false;
+        f.diversion = static_cast<lua::Diversion>(diversion);
         f.goal = Vec3{r.f32(), 0.0f, 0.0f};
         f.goal.y = r.f32();
         f.goal.z = r.f32();
@@ -58,7 +61,7 @@ void BattleAi::visit_saved(A& a) const {
     if (!world_->ai_lane()) return;
     // the host waited for the running job (lane_sync); a finished job not yet collected is saved as it is
     const auto command = [](A& x, const cmd::Command& c) { x.blob(cmd::encode_command(c)); };
-    const auto lock = [](A& x, const lua::ScriptLockFact& f) { x(f.id, f.locked, f.diverted, f.goal); };
+    const auto lock = [](A& x, const lua::ScriptLockFact& f) { x(f.id, f.locked, f.diversion, f.goal); };
     a.save_only(lane_digest_);  // hash() takes it in the world's place
     a(lane_seq_);
     a.seq(lane_batch_, command);
