@@ -74,6 +74,7 @@
     void set_scatters_fn(ScattersFn fn) { scatters_ = std::move(fn); }
     // The squad flees (0x39a5b0): the container's current path is a crush-flee push (kind 7). False: not a team container.
     bool team_fleeing(ObjectId container) const;
+    float infantry_flee_factor(ObjectId member) const;
     // The collision steering vector 0x509810 of steering member `member` for the unnormalised heading `dir` (FIGHTER_FLYING
     // §7 step 6), from the current positions and its container's collision objects in list order: per object the weight
     // (MovingVsMoving 1, MovingVsStopped 2, StoppedVsStopped 3) and the vector - s78n t18 (§7.5 corrections): a

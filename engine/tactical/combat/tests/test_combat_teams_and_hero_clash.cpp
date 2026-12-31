@@ -1,5 +1,9 @@
 #include "test_combat_common.hpp"
 
+#ifdef ALAMO_COMBAT_TESTS_HAVE_MOVEMENT
+#include "alamo/tactical/movement/movement_system.hpp"
+#endif
+
 namespace bo3split {
 
 void test_team_handover_and_damage() {
@@ -245,6 +249,100 @@ void test_team_targeting_copy() {
             }
         }
     };
+#ifdef ALAMO_COMBAT_TESTS_HAVE_MOVEMENT
+    // #2522: a stopped squad has no order goal even while a crusher pushes it aside (kind 7).
+    const auto crush_turn = [](float bonus, bool anchored) {
+        namespace mv = tactical::movement;
+        struct Facing final : CombatHooks {
+            explicit Facing(mv::MovementConfig config) : movement(config) {}
+            mv::MovementSystem movement;
+            mutable int requests = 0;
+            float infantry_turn_multiplier(ObjectId id) const override {
+                if (id == 11) ++requests;
+                return movement.infantry_flee_factor(id);
+            }
+        };
+        mv::MovementConfig config;
+        config.constants.fleeing_infantry_speed_bonus = bonus;
+        Facing hooks(config);
+        auto& ms = hooks.movement;
+        mv::PassabilityGrid grid;
+        grid.init(100, 100);
+        ms.set_grid(std::move(grid));
+        mv::UnitDesc body;
+        body.id = 10;
+        body.owner = 1;
+        body.team_container = true;
+        body.squashable = true;
+        body.pos = mv::cell_center(25, 20);
+        body.movement_class = 2;
+        body.collision_class = mv::kUccInfantry;
+        body.max_speed = 2.0f;
+        body.turn_rate = 6.0f;
+        body.radius = 12.0f;
+        body.movement_prediction_interval = 4.0f;
+        if (anchored) CHECK(ms.add_unit(body));
+        body.id = 11;
+        body.radius = 3.0f;
+        body.team_container = false;
+        CHECK(ms.add_unit(body));
+        if (anchored) {
+            CHECK(ms.set_team_member_shape(11, 3, 3, 3, 3));
+            const mv::ObjectId ids[] = {11};
+            const mv::V2 slots[] = {{0, 0}};
+            CHECK(ms.set_land_team(10, ids, slots));
+            CHECK(ms.set_team(10, 10, 1.0f));
+        }
+        CHECK(ms.set_team(11, 10, 1.0f));
+        const auto request = [&](float sign, float expected) {
+            Team t({200, 10 + sign * 115.47f, 0}, {1, 0, 0});
+            t.w.data.units[0].turn_rate = 2.0f;
+            t.w.sys->set_hooks(&hooks);
+            t.w.sys->set_flag(10, kUnitMoving, ms.view(10).has_goal);
+            t.w.tick();
+            CHECK(t.w.sys->targeting_state(11) == 3);
+            const Vec3 facing = t.w.sys->facing(11);
+            const float yaw = dmath::atan2(facing.y, facing.x) * (180.0f / dmath::kPiF);
+            CHECK(std::abs(yaw - sign * expected) < 0.001f);
+        };
+        request(1, 2);
+        body.id = 60;
+        body.owner = 2;
+        body.pos = mv::cell_center(8, 20);
+        body.crusher = true;
+        body.squashable = false;
+        body.collision_class = mv::kUccVehicle;
+        body.radius = 10.0f;
+        body.max_speed = 1.0f;
+        CHECK(ms.add_unit(body));
+        SimRng rng(22);
+        mv::MoveOrder order;
+        order.units = {60};
+        order.destination = mv::cell_center(60, 20);
+        ms.move(order, rng, 1);
+        const auto pushed = anchored ? 10 : 11;
+        for (uint32_t f = 1; f <= 1000 && !ms.view(pushed).push_flee; ++f) ms.tick(f, rng, serial_for);
+        CHECK(ms.view(pushed).push_flee && !ms.view(pushed).has_goal);
+        CHECK(ms.infantry_flee_factor(10) == 1.0f && ms.infantry_flee_factor(60) == 1.0f);
+        request(1, 2 * bonus);
+        request(-1, 2 * bonus);
+        // A 1.5-degree error exceeds the base tolerance of one degree even on a flee path.
+        for (const float error : {0.5f, 1.5f}) {
+            const float a = -error * (dmath::kPiF / 180.0f);
+            Team t({200, 10, 0}, {dmath::cos(a), dmath::sin(a), 0});
+            t.w.data.units[0].turn_rate = 2.0f;
+            t.w.sys->set_position(10, {0, 10, 0});
+            t.w.sys->set_hooks(&hooks);
+            hooks.requests = 0;
+            t.w.tick();
+            CHECK(hooks.requests == (error > 1 ? 1 : 0));
+            CHECK(t.w.sys->targeting_state(11) == 4 && t.w.sys->facing(11).y == 0.0f);
+        }
+    };
+    crush_turn(2.0f, true);
+    crush_turn(3.0f, true);
+    crush_turn(3.0f, false);
+#endif
     {  // every member on the target: the head's scan target, state 4 copied, both fire, one slot 47 per member
         Team t(Vec3{200, 5, 0}, Vec3{1, 0, 0});
         t.w.tick();
