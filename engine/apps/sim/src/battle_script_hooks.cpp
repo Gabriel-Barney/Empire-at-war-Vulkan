@@ -36,7 +36,7 @@ constexpr BattleScriptHookRow kTable[] = {
     {"ObjectBridge.raise_order_replaced",               B, N, B},
     {"ObjectBridge.container_of",                       B, N, B},  // #816 (lane: the captured garrisons)
     {"ObjectBridge.contents_of",                        B, N, B},  // #816 (lane: the captured garrisons)
-    {"ObjectBridge.order_finished",                     N, N, B},
+    {"ObjectBridge.order_finished",                     N, B, B},
     {"ObjectBridge.invulnerable_changed",               N, B, N, kR},
     {"ObjectBridge.opportunity_fire_changed",           N, B, B},
     {"ObjectBridge.prevent_ai_usage",                   N, H, N, kR},

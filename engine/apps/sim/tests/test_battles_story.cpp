@@ -1,11 +1,15 @@
 // alamo_sim_battle_story_tests: S10 battle transitions, host side (legacy docs/re/BATTLE_TRANSITIONS.md): story battles (L1/S4 wave 2a), linked battles, story victory rewards, Invade() of scripted fleets, S4 story battles.
 // Split out of test_battles.cpp; the fixture (synthetic data, maps, run_campaign) is battle_test_fixture.hpp.
 
+#include <limits>
+
 #include "battle_test_fixture.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/lua/bindings.hpp"
+#include "alamo/lua/script_remaining.hpp"
+#include "alamo/ai/tactical/group_order.hpp"
 #include "alamo/lua/players.hpp"
 #include "alamo/sim/battle_script_hooks.hpp"
 #include "alamo/sim/campaign_missions.hpp"
@@ -973,6 +977,109 @@ void test_relation_change(const Data& d) {
     CHECK(!first_divergence(a, run_relation_change(d, 4)).diverged);
 }
 
+// #2550: a game-object script orders the human defender with no tactical AI installed.
+void test_object_script_orders(int32_t workers) {
+    WorldPatches patches;
+    patches.types = [](std::string xml) {
+        const std::string tag = "<SpaceUnit Name=\"S10_Frigate\">";
+        xml.insert(xml.find(tag) + tag.size(), "<Lua_Script>Orders</Lua_Script>");
+        return xml;
+    };
+    patches.data_extra = [](const std::filesystem::path& root) {
+        write_file(root / "Data/Scripts/GameObject/Orders.lua", R"(
+function Base_Definitions() ServiceRate = 0 end
+function main()
+    if Get_Game_Mode() ~= "Space" or Object.Get_Owner() ~= Find_Player("Empire") then return end
+    for i=1,60 do coroutine.yield(true) end
+    local block = Object.Attack_Move(Create_Position(0, 0, 0))
+    if block.IsFinished() then return end
+    GlobalValue.Set("OrderPhase", "moving")
+    for i=1,20 do coroutine.yield(true) end
+    Object.Stop()
+    if block.IsFinished() then GlobalValue.Set("OrderPhase", "stopped") end
+end
+)");
+    };
+    const char* const prefix = g_temp_prefix;
+    g_temp_prefix = "alamo_sim_battle_story_tests_orders";
+    const auto dp = make_data({}, patches);
+    g_temp_prefix = prefix;
+    const Data& d = *dp;
+    jobs::JobSystem js(jobs::JobSystemConfig{workers});
+    SimConfig cfg;
+    cfg.players = 4;
+    cfg.object_scripts = true;
+    SimHost host(d.types, js, cfg);
+    host.set_object_script_files(d.files.get());
+    auto* gs = host.start_galactic(d.rules, make_setup(d, false));
+    CHECK(gs);
+    if (!gs) return;
+    CampaignBattleOptions opt;
+    opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    CampaignBattles battles(host, d.crules, *d.catalog, [](const std::string&, terrain::MapData& m) {
+        m = space_map();
+        return true;
+    }, opt);
+    CHECK(battles.attach(nullptr));
+    for (const auto f : gs->fleets_at(2, 1)) CHECK(gs->move_fleet(1, f, 1) == commands::RejectReason::None);
+    const auto phase = [&] { return host.global_values()->get("OrderPhase").text; };
+    using R = commands::RejectReason;
+    using Source = commands::CommandSource;
+    using Order = lua::LuaOrder;
+    const auto order = [](Order kind, objects::ObjectId id, objects::ObjectId target = objects::kNoObjectId,
+                          float x = 0.0f, uint32_t arg = 0) {
+        const uint32_t wire[] = {static_cast<uint32_t>(id)};
+        return *ai::tactical::tf_group_order_event(lua::kLuaOrderSubtype + static_cast<uint32_t>(kind), wire,
+                                                   target, x, 0.0f, 0.0f, arg);
+    };
+    CHECK(host.execute_direct(0, Source::Script, order(Order::Stop, 1)) == R::Unhandled);
+    for (int i = 0; i < 2500 && (!battles.battle() || battles.battle()->frame() < 90) && phase().empty(); ++i)
+        host.tick_once();
+    auto* b = battles.battle();
+    CHECK(b && host.tactical() && !battles.tactical_ai());
+    CHECK(phase() == "moving");
+    if (!b || !host.tactical() || phase() != "moving") return;
+    const auto& st = host.tactical()->primary();
+    objects::ObjectId ship = objects::kNoObjectId, base = objects::kNoObjectId;
+    for (const auto& u : b->units()) {
+        if (!u.alive || st.owner(u.h) != 0) continue;
+        if (u.type == type_of(d, "S10_Frigate")) ship = u.id;
+        if (!u.movable) base = u.id;
+    }
+    CHECK(base != objects::kNoObjectId);
+    CHECK(b->movement().has_unit(ship));
+    if (!b->movement().has_unit(ship)) return;
+    CHECK(b->movement().view(ship).has_goal);
+    const auto stop = order(Order::Stop, ship);
+    for (const Source source : {Source::Player, Source::Network, Source::AI})
+        CHECK(host.execute_direct(0, source, stop) == R::Unhandled);
+    CHECK(host.execute_direct(1, Source::Script, stop) == R::InvalidUnit);
+    const auto issue = [&](const commands::EventData& ev) { return host.execute_direct(0, Source::Script, ev); };
+    CHECK(issue(order(Order::Guard, ship)) == R::Unhandled);
+    CHECK(issue(order(Order::Stop, ship, base)) == R::Malformed);
+    CHECK(issue(order(Order::Stop, objects::kNoObjectId)) == R::InvalidUnit);
+    CHECK(issue(order(Order::Stop, base)) == R::InvalidUnit);
+    CHECK(issue(order(Order::AttackMove, base)) == R::InvalidUnit);
+    CHECK(issue(order(Order::AttackMove, ship, 0x7FFFFFFF)) == R::InvalidTarget);
+    CHECK(issue(order(Order::AttackMove, ship, objects::kNoObjectId, std::numeric_limits<float>::infinity())) == R::InvalidPosition);
+    CHECK(issue(order(Order::AttackMove, ship, objects::kNoObjectId, 0.0f, 1)) == R::Malformed);
+    auto bad = stop;
+    bad.set_bytes("data", {});
+    CHECK(issue(bad) == R::Malformed);
+    const std::vector<uint8_t> group(lua::kLuaOrderPayloadBytes + 4);
+    bad.set_bytes("data", group);
+    CHECK(issue(bad) == R::Malformed);
+    CHECK(b->movement().view(ship).has_goal);
+    const auto before = st.position(st.find(ship));
+    for (int i = 0; i < 15; ++i) host.tick_once();
+    const auto after = st.position(st.find(ship));
+    CHECK(before.x != after.x || before.y != after.y);
+    CHECK(b->movement().view(ship).has_goal);
+    for (int i = 0; i < 10 && phase() != "stopped"; ++i) host.tick_once();
+    CHECK(phase() == "stopped");
+    CHECK(!b->movement().view(ship).has_goal);
+}
+
 // #1778: the TR object script cancels the original flight, reads its destination synchronously,
 // changes layer and starts a cinematic flight even on a defender which had no arrival.
 void test_scripted_arrival(int32_t workers) {
@@ -1151,6 +1258,8 @@ void test_story_victory_rewards(const Data& d) {
     CHECK(r.log.find("Unable to find faction Nobody to force victory") != std::string::npos);
     CHECK(r.plots == std::vector<TacticalPlots>({{2, "Story_Plots_VOther_Tac.xml"}, {0, "Story_Plots_VTac.xml"}}));
     test_arrival_hold();
+    test_object_script_orders(0);
+    test_object_script_orders(4);
     test_scripted_arrival(0);
     test_scripted_arrival(4);
 }
@@ -1281,8 +1390,8 @@ void test_story_block_host(const Data& d) {
 
 // #815: one wiring of the battle script hooks. Wired with no battle (no hook runs; only the slots are set), each VM gets
 // exactly its column of battle_script_hook_table(), and the table keeps today's sets: 56 hooks for story and AI VMs alike,
-// 13 more for the story VMs, 6 more with object scripts (opportunity_fire_changed among them, which the AI VMs also get),
-// order_finished for the AI VMs only (the fog library adds 3 rows: 2 for both, 1 story-only).
+// 13 more for the story VMs, 7 more with object scripts (including opportunity_fire_changed and order_finished,
+// which the AI VMs also get). The fog library adds 3 rows: 2 for both, 1 story-only.
 // The table records why each story or object-script hook missing from AI VMs is absent.
 void test_battle_script_hook_table() {
     const std::span<const BattleScriptHookRow> table = battle_script_hook_table();
@@ -1336,7 +1445,7 @@ void test_battle_script_hook_table() {
             if (!listed) std::printf("  %s: wired, not in the table\n", q.c_str());
             CHECK(listed);
         }
-        const size_t want_count = vm == BattleVm::Story ? 72 : vm == BattleVm::ObjectScripts ? 78 : 64;
+        const size_t want_count = vm == BattleVm::Story ? 72 : vm == BattleVm::ObjectScripts ? 79 : 64;
         std::printf("  %s VMs: %zu hooks\n", vm == BattleVm::Story ? "story" : vm == BattleVm::ObjectScripts ? "object-script" : "AI", wired);
         CHECK(wired == want_count);
     }

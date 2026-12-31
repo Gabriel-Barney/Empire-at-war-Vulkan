@@ -3,7 +3,7 @@
     // 57 TacticalSpecialAbilityWithDummyTarget (spawns a Dummy_Barrage_Target), 58 SetAbilityAutofire on the
     // issuing player's objects (missing / foreign ids skipped). Other events: Unhandled.
     commands::RejectReason handle_command(TacticalMode& mode, uint8_t player, const commands::EventData& ev, SimRng& rng);
-    // the one validate-and-apply order entry of the battle, for every issuer (the human order hook through
+    // Validate and apply player and AI orders (the human order hook through
     // apps/game route_battle_order, the tactical AI through BattleAi::execute_order). #147: with an `ai` issuer the AI's
     // order rules run first (ai_order: its move / attack / Lua MoveTo, AttackMove, Guard, Stop rules, Reinforce with the
     // population cap, Production, TacticalBuild, Retreat); every other AI event takes the path below as a human's. Unit orders go
@@ -14,6 +14,13 @@
     // (garrisons, sell, build, abilities, special weapons, setup phase); Unhandled only when no battle system takes it.
     commands::RejectReason apply_order(TacticalMode& mode, uint8_t player, const commands::EventData& ev,
                                        std::span<const objects::ObjectId> selection, SimRng& rng, AiOrderIssuer* ai = nullptr);
+    // Single-object Lua Attack_Move and Stop. The optional issuer tracks follows, even for human-owned units.
+    commands::RejectReason script_order(TacticalMode& mode, uint8_t player, const commands::EventData& ev, SimRng& rng,
+                                        AiOrderIssuer* ai = nullptr);
+private:
+    commands::RejectReason lua_order(TacticalMode& mode, uint8_t player, const commands::EventData& ev,
+                                     const std::vector<objects::ObjectId>& ids, SimRng& rng, AiOrderIssuer* ai);
+public:
     // #147: the tactical AI's order rules (tactical_battle_ai_orders.cpp; A1_READINGS §33, MOVEMENT §4.3 / §6.3,
     // TACTICAL_COMBAT §2.8 / §2.10, BKT1_ATTACK_RE §3): unit orders resolve through team_units (a unit, or a TEAM
     // container's live members). The AI's follow records, population cap and statistics are the issuer's.
