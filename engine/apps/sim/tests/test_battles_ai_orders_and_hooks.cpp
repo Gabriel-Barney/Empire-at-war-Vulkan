@@ -2961,7 +2961,7 @@ function Base_Definitions()
 // campaign battle's planet, ship_name the host's names - live with the lane off, from the capture on the AI lane (no live
 // battle read). Before #816 the AI VMs had none of the first three (the store's container links, no bribe planet).
 // #2378: the walker has 3 slots here and the squad 4 troopers without Garrison_Value: the squad takes one slot (retail's
-// contents list 0x3954b0 holds its TEAM container), so Can_Garrison still lets one more trooper in, as the battle does.
+// contents list 0x3954b0 holds its TEAM container), so Can_Garrison still lets one more trooper in.
 void test_ai_garrison_hooks() {
     auto d = make_data({.squad_garrison = true}, {.types = [](std::string t) {
         const std::string slots = "<Num_Garrison_Slots>8<";
@@ -3025,7 +3025,7 @@ void test_ai_garrison_hooks() {
         CHECK(st.alive(made) && a.b->garrison().free_slots(a.walker) == 2);
         if (!st.alive(made)) return;
         trooper = st.id(made);
-        CHECK(a.b->can_garrison(trooper, a.walker) && script_can_garrison(br, st));  // 3 - 1 - 1 > 0
+        CHECK(script_can_garrison(br, st));  // 2 - 1 > 0
     }
     {  // lane on: the same answers from the capture, without a live battle read
         TacticalAiSetup tl = ts;

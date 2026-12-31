@@ -73,18 +73,6 @@ bool garrison_host_behavior(Call& c, ObjectHandle h) {
     return false;
 }
 
-// What retail's contents list (0x3954b0) holds for an occupant: a squad member's TEAM container, else the unit. The bridge's
-// contents_of names the members, and battle members carry no store container link, so the ability system answers.
-ObjectHandle garrison_entry([[maybe_unused]] Call& c, ObjectHandle occupant) {
-#if ALAMO_LUA_HAVE_ABILITIES
-    const objects::ObjectStore* st = store(c);
-    const ObjectId id = st->id(occupant);
-    if (const AbilityAccess a = ability_system(c, id))
-        if (const ObjectHandle team = st->find(a->container_of(id)); st->alive(team)) return team;
-#endif
-    return occupant;
-}
-
 // Can_Garrison(target) (legacy docs/re/MCX8_BINDINGS_OBJECTS.md §Can_Garrison, L1_S4_REMAINING §2.5 / §3.5) [H], in order: a
 // dead wrapper returns nothing (the dispatcher); false when this object has no GARRISON_UNIT or is already garrisoned /
 // in limbo (before the argument checks); exactly 1 argument; a game object or an AI target with an object (else the type
@@ -131,7 +119,13 @@ int m_can_garrison(Call& c) {
     int64_t slots = ty->get(st->type(target), objects::tags::Num_Garrison_Slots);
     std::vector<ObjectHandle> counted;
     for (const ObjectHandle o : contents_of(c, target)) {
-        const ObjectHandle entry = garrison_entry(c, o);
+        // 0x3954b0 sums retail's contents list, which holds a squad's TEAM container; contents_of names the squad's members,
+        // and battle members carry no store container link, so the ability system knows their team.
+        ObjectHandle entry = o;
+#if ALAMO_LUA_HAVE_ABILITIES
+        if (const AbilityAccess a = ability_system(c, st->id(o)))
+            if (const ObjectHandle team = st->find(a->container_of(st->id(o))); st->alive(team)) entry = team;
+#endif
         if (std::find(counted.begin(), counted.end(), entry) != counted.end()) continue;
         counted.push_back(entry);
         if (kDummyUpgrade == objects::kNoBehavior || !st->has_behavior(entry, kDummyUpgrade)) slots -= ty->get(st->type(entry), objects::tags::Garrison_Value);
