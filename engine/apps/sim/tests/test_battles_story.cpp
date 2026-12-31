@@ -17,6 +17,41 @@
 
 namespace {
 
+void test_raid_after_battle_host_teardown(const Data& d) {
+    const fs::path x = d.root / "Data/XML";
+    write_file(x / "Story_Plots_Raid.xml", "<Story_Mode_Plots><Active_Plot>Story_Raid.xml</Active_Plot></Story_Mode_Plots>");
+    write_file(x / "Story_Raid.xml", R"(<Story>
+        <Event Name="Arrival"><Event_Type>STORY_ENTER</Event_Type><Event_Param1>S10_B</Event_Param1></Event>
+        <Event Name="Raid"><Event_Type>STORY_ENTER</Event_Type><Event_Param1>S10_B</Event_Param1><Event_Param7>1</Event_Param7></Event>
+    </Story>)");
+    DirectoryProvider files(path_to_utf8(d.root));
+    // The Empire fleet at S10_B has one frigate and one corvette.
+    auto rules = d.crules;
+    rules.raid_limited_mask = rules.type(type_of(d, "S10_Frigate")).categories;
+    rules.raid_free_mask = rules.type(type_of(d, "S10_Corvette")).categories;
+    rules.raid_max_limited = 1;
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    for (const bool detach : {false, true}) {
+        SimHost host(d.types, js, SimConfig{});
+        auto* gs = host.start_galactic(d.rules, make_setup(d, false));
+        CHECK(gs);
+        if (!gs) return;
+        CHECK(host.start_story({.files = &files, .plot_sets = {{0, "Story_Plots_Raid.xml"}}}));
+        if (!host.story()) return;
+        auto battles = std::make_unique<CampaignBattles>(host, rules, *d.catalog, CampaignBattles::MapLoader{});
+        CHECK(battles->attach());
+        host.tick_once();  // install the story hooks
+        if (detach) battles.reset();
+
+        gs->post_event({.kind = galactic::GalacticEventKind::FleetArrived, .player = 0, .planet = 1, .value = galactic::kArriveFinal});
+        // Only the story session can run after teardown. Host ticks also capture the battle CRCs.
+        host.story()->service(host.frame(), StorySession::t9_seconds(host.galactic_mode()->frame()), true);
+        const auto& log = host.story()->log();
+        CHECK(std::ranges::any_of(log, [](const auto& e) { return e.event == "Arrival"; }));
+        CHECK(std::ranges::any_of(log, [](const auto& e) { return e.event == "Raid"; }) == !detach);
+    }
+}
+
 // L1/S4 wave 2a story hookup: a galactic plot whose STORY_SPACE_TACTICAL names tactical plots; CampaignBattles
 // attaches them at the push (StorySession::begin_battle with the battle's bridge), feeds deaths, ends with
 // VICTORY. The tactical script activates POWER_TO_WEAPONS through the battle's AbilitySystem (no command 43 is
@@ -2014,6 +2049,7 @@ ALAMO_TEST_MAIN_ARGS("alamo_sim_battle_story_tests") {
     for (int i = 1; i < argc; ++i)
         if (std::string(argv[i]) == "--regen") g_regen = true;
     auto d = make_data();
+    test_raid_after_battle_host_teardown(*d);
     std::printf("story block freezes the conflict state machines and the galactic frame (a1j t05)\n");
     test_story_block_host(*d);
     std::printf("battle script hooks: one wiring, the table's sets per VM (#815)\n");
