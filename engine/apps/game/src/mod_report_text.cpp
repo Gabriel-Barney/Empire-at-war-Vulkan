@@ -243,8 +243,9 @@ std::string format_mod_report(const ModCheckReport& r, bool verbose) {
         append(s, "    value census: %zu findings outside base usage\n", r.audit.value_census.size());
         for (size_t i = 0; i < r.audit.value_census.size() && i < limit; ++i) {
             const ValueCensusFinding& v = r.audit.value_census[i];
-            append(s, "    %-11s %s.%s = %.60s (%s, %s(%u))\n", v.kind.c_str(), v.cls.c_str(), v.tag.c_str(), v.mod_value.c_str(),
-                   v.type.c_str(), v.file.c_str(), v.line);
+            const std::string in = ascii_iequals(v.element, v.cls) ? "" : "in <" + v.element + ">, ";
+            append(s, "    %-11s %s.%s = %.60s (%s%s, %s(%u))\n", v.kind.c_str(), v.cls.c_str(), v.tag.c_str(), v.mod_value.c_str(),
+                   in.c_str(), v.type.c_str(), v.file.c_str(), v.line);
         }
         if (r.audit.value_census.size() > limit)
             append(s, "    ... %zu more (--verbose lists all)\n", r.audit.value_census.size() - limit);

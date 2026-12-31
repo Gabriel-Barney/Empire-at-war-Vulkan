@@ -277,7 +277,7 @@ struct QuirkComment {
 };
 // One finding per (class, tag, kind) outside base usage (docs/MODS.md "Audit", value census).
 struct ValueCensusFinding {
-    std::string cls;              // the descriptor segment owner: "GameObjectType", "Unit_Ability", ...
+    std::string cls;              // the descriptor segment owner (the grouping key): "GameObjectType", "Unit_Ability", ...
     std::string tag;              // as the descriptor table writes it
     std::string kind;             // "base_unused", "base_unused_token", "overflow", "shape", "sign", "zero", "list_length" or "range"
     std::string state;            // the tag ledger's state ("" without a row)
@@ -290,6 +290,9 @@ struct ValueCensusFinding {
     std::string mod_value;        // the example value as written (cut after 80 characters)
     uint32_t mod_items = 0;       // its list tokens
     double factor = 0;            // range: how far outside the base range; list_length: mod_items / base_max_items; else 0
+    // The XML element holding mod_value: the ability below Abilities, else the direct parent. Classes share descriptor
+    // rows, so it can differ from `cls`. Object types give the data's first spelling of the name.
+    std::string element;
     std::string type, file;       // the type that sets mod_value, and its file (game-relative)
     uint32_t line = 0;
     bool operator==(const ValueCensusFinding&) const = default;

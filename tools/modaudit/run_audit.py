@@ -171,7 +171,10 @@ def census_weight(v: dict) -> int:
 
 
 def census_text(v: dict) -> str:
-    where = f'{v["class"]}.{v["tag"]} = {v["mod_value"]} on {v["type"]}'
+    # The class owns the shared descriptor row. Name the element holding this example when it is another one.
+    element = v.get("element") or v["class"]  # a saved report can predate the key
+    holder = f' in <{element}>' if element.lower() != v["class"].lower() else ""
+    where = f'{v["class"]}.{v["tag"]} = {v["mod_value"]}{holder} on {v["type"]}'
     if v["kind"] == "base_unused":
         base = "the base game never sets it"
     elif v["kind"] == "base_unused_token":
@@ -194,7 +197,7 @@ def census_family(report: dict, ctx: Context | None = None) -> dict:
         return {"family": "value_census", "title": "Value census", "measured": False,
                 "summary": "not measured: the report has no value census for a mounted mod", "findings": []}
     findings = [{"weight": census_weight(v), "file": v["file"], "line": v["line"], "kind": v["kind"], "text": census_text(v),
-                 "class": v["class"], "tag": v["tag"], "state": v["state"], "factor": v["factor"],
+                 "class": v["class"], "tag": v["tag"], "element": v.get("element", ""), "state": v["state"], "factor": v["factor"],
                  "type": v["type"], "values": v["values"]}
                 for v in audit["value_census"]]
     findings.sort(key=lambda f: (-f["weight"], -f["factor"]))  # stable: the report's class and tag order last
@@ -742,6 +745,12 @@ def census_selftest() -> dict:
     expanded = census_family(report)["findings"]
     assert expanded[1]["kind"] == "base_unused_token" and "UNIT_AI" in expanded[1]["text"], expanded
     assert [(v["kind"], v["values"]) for v in expanded if v["class"] == "HardPoint"] == [("shape", 1), ("sign", 4)]
+    held = dict(row("Damage_Range", "range", "consumed", 2, 9), **{"class": "Absorb_Blaster_Ability"})
+    before, after, same = census_family({"audit": {"ran": True, "value_census": [
+        held, dict(held, element="Force_Whirlwind_Ability"), dict(held, element="absorb_blaster_ability")]}})["findings"]
+    assert "= 40 in <Force_Whirlwind_Ability> on U on U" in after["text"] and after["element"] == "Force_Whirlwind_Ability", after
+    assert before["text"] == same["text"] and "<" not in before["text"], before  # no second name for the owner itself
+    assert len({(signature("value_census", x), finding_subject("value_census", x)) for x in (before, after, same)}) == 1
     assert not census_family({"audit": {"ran": True}})["measured"]  # a report from before the family
     return family
 
@@ -825,7 +834,8 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
         found = by_name["quirk_comments"]["findings"]
         assert [x["kind"] for x in found] == ["workaround", "constraint"], found  # the fixture's two, heaviest first
         census = by_name["value_census"]["findings"]
-        assert [(x["tag"], x["kind"]) for x in census] == [("Walker_Acceleration_Magic_Number", "base_unused")], census
+        assert [(x["tag"], x["kind"], x["element"]) for x in census] == [
+            ("Walker_Acceleration_Magic_Number", "base_unused", "SpaceUnit")], census
         # the fixture's test table: Tactical_Health read in 3 retail functions and 1 port site, Walker_Acceleration_Magic_Number
         # (stored) in none; Build_Cost_Credits not attributable.
         readers = {x["tag"]: x["kind"] for x in by_name["reader_sites"]["findings"]}

@@ -489,7 +489,7 @@ without raising `version`. Paths are game-relative and upper case unless noted.
 | `limits` | `limit`, `value`, `needed`: data that hits a guard or a cited retail limit |
 | `assets` | Only with a mod mounted and data loaded: `checked`, `decoded`, `salvaged_count`, `rejected_count`, `retail_equivalent`, `salvaged`, `rejected`, `by_family` |
 | `grade` | `grade` (`"G0"` / `"G1"`), `g3_static`, `blocking`, `check_errors` |
-| `audit` | `ran` (a mod is mounted and `--no-audit` was not given), `files_scanned`, `quirk_comments` [{`file`, `line`, `kind`, `phrase`, `text`}], `value_census` [{`class`, `tag`, `kind`, `state`, `values`, `base_values`, `base_numbers`, `base_min`, `base_max`, `base_shapes`, `base_max_items`, `mod_value`, `mod_items`, `factor`, `type`, `file`, `line`}], `tags_set` [{`class`, `tag`, `state`, `uses`, `entries`, `first_file`}], `call_shapes` {`ran`, `scripts`, `engine_calls`, `findings` [{`file`, `line`, `kind`, `binding`, `args`, `retail`, `use`, `text`}]}, `run_inventory` {`ran`, `scripts` [{`file`, `functions` [{`line`, `name`, `lines`}]}], `calls` [{`name`, `method`, `sites`, `file`, `line`}], `types` [{`name`, `element`, `kind`, `file`, `line`, `refs`, `abilities`, `hardpoints`}], `story_events` [{`plot`, `event`, `file`, `line`}]}, `check_errors` (an audit family that threw): see "Audit" |
+| `audit` | `ran` (a mod is mounted and `--no-audit` was not given), `files_scanned`, `quirk_comments` [{`file`, `line`, `kind`, `phrase`, `text`}], `value_census` [{`class`, `tag`, `kind`, `state`, `values`, `base_values`, `base_numbers`, `base_min`, `base_max`, `base_shapes`, `base_max_items`, `mod_value`, `mod_items`, `factor`, `element`, `type`, `file`, `line`}], `tags_set` [{`class`, `tag`, `state`, `uses`, `entries`, `first_file`}], `call_shapes` {`ran`, `scripts`, `engine_calls`, `findings` [{`file`, `line`, `kind`, `binding`, `args`, `retail`, `use`, `text`}]}, `run_inventory` {`ran`, `scripts` [{`file`, `functions` [{`line`, `name`, `lines`}]}], `calls` [{`name`, `method`, `sites`, `file`, `line`}], `types` [{`name`, `element`, `kind`, `file`, `line`, `refs`, `abilities`, `hardpoints`}], `story_events` [{`plot`, `event`, `file`, `line`}]}, `check_errors` (an audit family that threw): see "Audit" |
 | `issues` | Every `alamo::CompatIssue` in first-add order: `kind`, `severity`, `subject`, `source`, `layer` (mod index, `"base"` or `"none"`), `retail_equivalent`, `count`, `detail` |
 
 The keys from `honour_gaps` on never count as errors or warnings; `audit` is also never part of the grade. `issues` also holds the VFS's findings and one
@@ -931,6 +931,13 @@ The census visits leaf values from the mod's winning files (loose or in a MEG), 
 `retail_unused`, `out_of_scope` and `misfiled` and ignores defaults for tags absent from the base game.
 Each (class, tag, kind) has its own `values` count, example, entry name, file and line. A token lead can accompany
 a list length or shape lead for the same value.
+
+`class` groups the values and their base counterparts by descriptor row. An XML class without a row of its own for a
+tag shares another owner's, `GameObjectType`'s first, so `class` need not be the ability that holds the example.
+`element` is the XML element that does: the ability anywhere below `Abilities`, else the direct parent (for a type's
+own field, the type's element such as `SpaceUnit`). The text shows it as `in <Force_Whirlwind_Ability>` when it differs
+from `class`. `values` counts every element sharing the row (#2534). Signatures, settled verdicts and the shared
+baseline IDs use `class` and `tag` only, so reports from before the key compare as before.
 
 | Kind | The mod's value |
 |---|---|
