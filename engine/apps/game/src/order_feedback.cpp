@@ -114,7 +114,11 @@ CopiedOrderFacts capture_order_facts(const objects::ObjectStore& store, const si
         if (out.space && out.space_fields.empty()) out.fallback_field_kinds = battle->field_kinds_at(0.0f, 0.0f);
     }
     out.synced_selection.reserve(synced_selection.size());
-    for (const objects::ObjectId id : synced_selection) out.synced_selection.push_back(static_cast<uint32_t>(id));
+    // The sim retains IDs until the next selection command. Publish only survivors, as group recall does.
+    for (const objects::ObjectId id : synced_selection) {
+        const objects::ObjectHandle h = store.find(id);
+        if (store.alive(h) && store.owner(h) == local_player) out.synced_selection.push_back(static_cast<uint32_t>(id));
+    }
     std::sort(out.synced_selection.begin(), out.synced_selection.end());
 
     std::set<int32_t> seen_players;
