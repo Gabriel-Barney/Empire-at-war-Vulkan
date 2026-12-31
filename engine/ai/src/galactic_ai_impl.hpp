@@ -157,7 +157,7 @@ struct PlanetBuildQueue {
 };
 
 // DesireBonus: a Lua GiveDesireBonus; finished by PlayerAi::execution_service's bonus loop (PendingBonus::status).
-enum class StatusKind : uint8_t { Done, ProduceForce, MoveTo, Invade, BudgetWait, DesireBonus };
+enum class StatusKind : uint8_t { Done, ProduceForce, MoveTo, Invade, BudgetWait, DesireBonus, MoveInConflict };
 
 struct StatusRec {
     int32_t id = -1;
@@ -372,6 +372,7 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     // changed player). The stagger ordinal comes from cfg.players, which must already list the player.
     std::unique_ptr<PlayerAi> make_player(int32_t player, const AiPlayerTypeDef* type, int32_t difficulty,
                                           std::vector<std::string>* diagnostics);
+    void on_space_conflict(PlanetIndex planet, int32_t attacker, int32_t defender, bool begin);
     void on_retreat(ObjectHandle sender);  // retreat signal 0x1b -> the TF handler 0x6cf810
     void install_sim_hooks();          // the income / production-service / installment hooks (once, first AI player)
     void retire_player(int32_t player);  // ends the player's plans, PotentialPlans and free-store moves
