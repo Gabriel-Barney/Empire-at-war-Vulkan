@@ -37,7 +37,7 @@
                                           wall and CPU time, compile / link / archive, the costliest targets and
                                           files (tools\\build_report.py)
   dev.cmd launcher | launcher-test        build (and stage into build\\bin\\) or test the Rust Command Center launcher
-  dev.cmd ab COMMAND [OPTIONS]            start retail|port, status, snap, stop, list-monitors or refs (ab --help)
+  dev.cmd ab COMMAND [OPTIONS]            start retail|port, status, snap, stop, list-monitors, refs, extract-video, compare
   dev.cmd retail-tr | port-tr [OPTIONS]   A/B shortcuts, defaulting to Thrawn's Revenge
   dev.cmd play [--preset P] [--build] [-- COMMAND-CENTER ARGS]
                                           launch Command Center from <preset>\\bin\\ against its alamo_game.exe
@@ -80,9 +80,9 @@ if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] in ("ab", "retai
     import dev_job
 
     options = ab.parse(sys.argv[1:])
-    job = dev_job.start() if options.action == "start" else None
+    job = dev_job.start() if options.action not in ("status", "list-monitors", "stop") else None
     code = ab.main(options)
-    if job and code == 0:
+    if options.action == "start" and code == 0:
         dev_job.keep_launched_session(job)
     sys.exit(code)
 

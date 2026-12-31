@@ -79,6 +79,14 @@ def parse(argv):
     snap.add_argument("--dedup", action="store_true")
     snap.add_argument("--keep-cursor", action="store_true")
     snap.add_argument("--bring-to-front", action="store_true")
+    snap.add_argument("--native", action="store_true", help="use ab_tool even for one frame")
+    snap.add_argument("--preview-width", type=int)
+    snap.add_argument("--watch-roi", help="x,y,width,height relative to the game window")
+    snap.add_argument("--change-threshold", type=float, help="mark region changes above this mean RGB error")
+    import ab_compare
+    import ab_video
+    ab_compare.add_parser(actions)
+    ab_video.add_parser(actions)
     refs = actions.add_parser("refs").add_subparsers(dest="operation", required=True)
     refs.add_parser("list")
     refs.add_parser("show").add_argument("scenario_id")
@@ -277,9 +285,33 @@ def status(desktop, game, session):
     print(json.dumps(result[0] if game else result))
 
 
+def video_tool(name, *, build=True):
+    from pathlib import Path
+    import dev
+
+    if name == "ab_tool" and os.getenv("ALAMO_AB_TOOL"):
+        return Path(os.environ["ALAMO_AB_TOOL"])
+    exe = Path(dev.build_dir("fast")) / "bin" / (name + ".exe")
+    sources = Path(__file__).parent / "video"
+    inputs = sources.glob("ab_*.*pp") if name == "ab_tool" else [sources / "framegrab.cpp"]
+    stale = not exe.is_file() or any(path.stat().st_mtime_ns > exe.stat().st_mtime_ns for path in inputs)
+    if build and stale and dev.main(["build", name]):
+        raise ValueError(f"Could not build {name}")
+    return exe
+
+
 def run(a):
     if a.action == "selftest":
         return selftest()
+    if a.action == "compare":
+        from pathlib import Path
+        from ab_compare import compare
+        return compare(a, video_tool("ab_tool"), Path(RUNS) / "reports")
+    if a.action == "extract-video":
+        from pathlib import Path
+        from ab_video import extract_video
+        extract_video(a, video_tool("framegrab"), Path(RUNS), mods(a.mod))
+        return 0
     if a.action == "refs":
         from pathlib import Path
         from ab_refs import refs
@@ -428,6 +460,46 @@ def start(a, desktop, current, hold_session):
     return session
 
 
+def native_snap(a, tool, window, run, folder):
+    import json
+    import subprocess
+    from datetime import datetime, timezone
+    from ab_refs import record_snap
+
+    cmd = [tool, "capture", "--hwnd", str(window.hwnd), "--pid", str(window.pid), "--guard", "--out", folder]
+    if a.count:
+        cmd.extend(["--count", str(a.count)])
+    if a.every:
+        cmd.extend(["--every", str(a.every)])
+    if a.dedup:
+        cmd.append("--dedup")
+    for option in ("preview_width", "watch_roi", "change_threshold"):
+        value = getattr(a, option)
+        if value is not None:
+            cmd.extend(["--" + option.replace("_", "-"), str(value)])
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, encoding="utf-8",
+                          creationflags=subprocess.CREATE_NO_WINDOW) as process:
+        try:
+            for line in process.stdout:
+                frame = json.loads(line)
+                if frame.pop("schema", None) != "alamo.ab_capture" or frame.pop("version", None) != 1:
+                    raise ValueError("Unexpected capture format. Rebuild with dev.cmd build ab_tool.")
+                date = datetime.fromtimestamp(frame.pop("epoch_ms") / 1000, timezone.utc)
+                path = folder / frame.pop("path")
+                if "preview" in frame:
+                    preview = folder / frame["preview"]
+                    frame["preview"] = str(preview.relative_to(run) if preview.is_relative_to(run) else preview)
+                if a.watch_roi:
+                    frame.update(watch_roi=a.watch_roi, change_threshold=a.change_threshold or 0)
+                record_snap(run, path, date.isoformat(timespec="milliseconds"), a.label, **frame)
+                print(path, flush=True)
+        except (OSError, ValueError, KeyError, KeyboardInterrupt):
+            process.terminate()
+            raise
+        if process.wait():
+            raise ValueError("Native capture stopped. See ab_tool diagnostic above.")
+
+
 def snap(a, desktop, session):
     import re
     import time
@@ -441,6 +513,8 @@ def snap(a, desktop, session):
     run = Path(session["dir"])
     folder = Path(a.dir).resolve() if a.dir else run / "shots"
     folder.mkdir(parents=True, exist_ok=True)
+    native = a.native or a.preview_width is not None or a.watch_roi is not None or a.change_threshold is not None
+    tool = video_tool("ab_tool", build=native) if native or a.count > 1 or a.every else None
     label = re.sub(r"[^\w-]+", "-", a.label)
     burst = Burst(a.dedup)
     count = a.count or (None if a.every else 1)
@@ -451,6 +525,8 @@ def snap(a, desktop, session):
         if not window or not live(desktop, session):
             raise ValueError("No visible game window for this session")
         check_capture(desktop, window, a.bring_to_front, a.keep_cursor or taken > 0)
+        if tool and tool.is_file():
+            return native_snap(a, tool, window, run, folder)
         now = datetime.now().astimezone()
         pixels = desktop.capture(window.rect)
         if burst.changed(pixels):

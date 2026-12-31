@@ -47,6 +47,38 @@ and, for the port, `port.log`. After checking an owned retail capture set, run
 `dev.cmd retail-tr` and `dev.cmd port-tr` still accept `-Monitor`, `-ModId`, `-List`, `-Status`, `-Attach`,
 `-Snap -SnapLabel menu`, `-Stop` and the other legacy flags. Use `dev.cmd ab start --help` for details.
 
+### Compare stills and motion
+
+Build the native capture and comparison helper with `dev.cmd build ab_tool`. Bursts use it when available.
+For a ten-frame burst at 10 Hz, watch a rectangle in game-window pixels and record the frames whose
+mean absolute RGB change from the preceding sample exceeds 3.
+
+```powershell
+dev.cmd ab snap --label arrival --count 10 --every 0.1 --preview-width 1280 --watch-roi 100,200,64,32 --change-threshold 3
+dev.cmd ab compare <retail-dir-or-scenario-id> <port-dir> --roi radar:100,200,64,32 --probe center:0.5,0.5
+```
+
+The native path tries DXGI desktop duplication, then PrintWindow and GDI. `--native` requests it for
+a single shot. Check `snaps.jsonl` for acquisition timestamps, the selected backend, preview paths,
+`roi_mae` and `roi_changed`. Use `--dedup` to omit consecutive identical frames.
+
+For recordings set the anchor independently on each side to the same event. Pass the same labels
+and offsets in seconds. For example, take three frames starting 12.4 seconds into a retail video.
+
+```powershell
+dev.cmd ab extract-video retail.mp4 --side retail --mod fotr --anchor 12.4 --offsets 0,31,46 --labels t0,wide,close --width 2560
+```
+
+Use the printed session directory with `compare` or `refs promote`. Check that the installed mod stack
+still matches the recording before promotion. Extraction records the current content fingerprint, source
+dimensions, output dimensions, requested times and decoded frame times. Settings from a recording are unknown.
+
+`compare` pairs labels in occurrence order and lists unmatched frames and settings differences.
+Integer probe coordinates are pixels. Use decimals for normalized positions from 0.0 to 1.0.
+Open `report.html` under `build\ab\reports\<stamp>` for the contact sheets, heatmaps and native crops.
+`report.md` summarizes the results for issues. `--fail-mae N` limits mean absolute error in RGB byte
+values. `--fail-ssim S` sets a minimum structural similarity on 8×8 luma windows. Both apply per full frame.
+
 ## The agnostic-loading rule
 
 A mod works in the port when it uses the same data mechanisms as base Forces of Corruption. Thrawn's Revenge was the
@@ -398,6 +430,8 @@ C++ tools; each starts with `schema` and `version`, and the versioning rule abov
 
 | Schema | Version | Written by | Read by |
 |---|---|---|---|
+| `alamo.ab_capture` | 1 | `ab_tool capture` (one record per saved frame) | `dev.cmd ab snap` |
+| `alamo.ab_diff` | 1 | `ab_tool diff` | `dev.cmd ab compare` |
 | `alamo.mod_report` | 5 | `alamo_mod_check [--resolve] --json` | corpus runner, Command Center (`stack.rs`) |
 | `alamo.mod_list` | 1 | `alamo_mod_check --list-mods` | corpus runner (discovery) |
 | `alamo.mod_catalog` | 1 | `alamo_mod_check --list [--mod-dir DIR] [--no-hash]` | Command Center (`catalog.rs`) |

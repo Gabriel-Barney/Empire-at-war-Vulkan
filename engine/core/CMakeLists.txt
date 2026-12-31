@@ -135,7 +135,9 @@ if(ALAMO_LINT_PYTHON)
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/check_doc_refs.py --selftest)
   # The dev.cmd implementation's own unit tests (diagnostic extraction, presets, argument handling).
   add_test(NAME alamo_dev_selftest COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/dev.py selftest)
-  add_test(NAME alamo_ab_selftest COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/ab.py selftest)
+  add_test(NAME alamo_ab_selftest
+           COMMAND ${CMAKE_COMMAND} -E env "ALAMO_AB_TOOL=$<TARGET_FILE:ab_tool>"
+                   ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/ab.py selftest)
   # dev.cmd build-report's .ninja_log reading: runs, steps with several outputs, the summary (tools/build_report.py).
   add_test(NAME alamo_build_report_selftest
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/build_report.py selftest)
