@@ -359,15 +359,16 @@ ScriptStep step_galactic_invade(std::shared_ptr<bool> skip) {
 
 // Galactic: pick (human combat fleet, hostile planet with defenders in orbit or a starbase) by BFS hops, select the fleet,
 // then right-click the planet.
-ScriptStep step_galactic_attack() {
+ScriptStep step_galactic_attack(std::string unit, std::string planet) {
     struct State {
         int phase = 0;
-        uint32_t fleet = 0, planet = 0;
+        uint32_t planet = 0;
+        std::vector<uint32_t> fleets;
         PlanetIndex fleet_at = kInvalidPlanet, target = kInvalidPlanet;
         ClickState click;
     };
     auto st = std::make_shared<State>();
-    return {"galactic attack order", [st](AppProbe& a, ui::InputFrame& f) {
+    return {"galactic attack order", [st, unit = std::move(unit), planet = std::move(planet)](AppProbe& a, ui::InputFrame& f) {
                 const galactic::GalacticSim* g = a.session() ? a.session()->galaxy() : nullptr;
                 if (!g || a.screen() != Screen::Galactic) return false;
                 const objects::ObjectStore& store = g->store();
@@ -376,11 +377,14 @@ ScriptStep step_galactic_attack() {
                     uint32_t best_hops = 0xFFFFFFFFu;
                     for (const galactic::FleetState& fl : g->fleets()) {
                         if (!fl.alive || fl.owner != me || fl.moving || fl.planet == kInvalidPlanet) continue;
-                        bool combat = false;
-                        for (const objects::ObjectHandle m : fl.contents)
-                            combat = combat || (store.alive(m) && g->rules().types[store.type(m)].ai_combat_power > 0.0f &&
-                                                g->rules().types[store.type(m)].hyperspace);
-                        if (!combat) continue;
+                        bool combat = false, wanted = unit.empty();
+                        for (const objects::ObjectHandle m : fl.contents) {
+                            if (!store.alive(m)) continue;
+                            const galactic::TypeInfo& type = g->rules().types[store.type(m)];
+                            combat = combat || (type.ai_combat_power > 0.0f && type.hyperspace);
+                            wanted = wanted || ascii_iequals(a.data().types.name(store.type(m)), unit);
+                        }
+                        if (!combat || !wanted) continue;
                         std::vector<uint32_t> hops(g->planets().size(), 0xFFFFFFFFu);
                         std::deque<PlanetIndex> q{fl.planet};
                         hops[fl.planet] = 0;
@@ -389,9 +393,10 @@ ScriptStep step_galactic_attack() {
                             q.pop_front();
                             const galactic::PlanetState& p = g->planets()[at];
                             const bool defended = p.starbase_level > 0 || !g->fleets_at(at, p.owner).empty();
-                            if (at != fl.planet && p.is_planet && p.owner >= 0 && g->is_hostile(p.owner, me) && defended && hops[at] < best_hops) {
+                            if (at != fl.planet && p.is_planet && p.owner >= 0 && g->is_hostile(p.owner, me) && defended && hops[at] < best_hops &&
+                                (planet.empty() || ascii_iequals(g->map().planets.name[at], planet))) {
                                 best_hops = hops[at];
-                                st->fleet = static_cast<uint32_t>(store.id(fl.object));
+                                st->fleets = {static_cast<uint32_t>(store.id(fl.object))};
                                 st->fleet_at = fl.planet;
                                 st->target = at;
                                 st->planet = static_cast<uint32_t>(store.id(p.object));
@@ -406,7 +411,12 @@ ScriptStep step_galactic_attack() {
                         }
                     }
                     if (st->target == kInvalidPlanet) return false;  // nothing to attack yet: wait (the AI moves too)
-                    std::printf("script: fleet %u at %s attacks %s (%u hops)\n", st->fleet, g->map().planets.name[st->fleet_at].c_str(),
+                    if (!unit.empty()) {
+                        st->fleets.clear();
+                        for (const size_t at : g->fleets_at(st->fleet_at, me))
+                            st->fleets.push_back(static_cast<uint32_t>(store.id(g->fleets()[at].object)));
+                    }
+                    std::printf("script: fleet %u of %zu at %s attacks %s (%u hops)\n", st->fleets.front(), st->fleets.size(), g->map().planets.name[st->fleet_at].c_str(),
                                 g->map().planets.name[st->target].c_str(), best_hops);
                     const Vec3 c = g->planets()[st->fleet_at].position;
                     a.galactic_camera().set_look_at({c.x, c.y, 0.0f});
@@ -423,7 +433,7 @@ ScriptStep step_galactic_attack() {
                     return false;
                 }
                 if (st->phase == 2) {  // select the fleet: an orbiting fleet is picked through its HUD planet fleet button
-                    ui::HudAction act(ui::hud_act::GalacticSelect{{st->fleet}});  // (GalacticSelect {fleet}); the map picks transit fleets only
+                    ui::HudAction act(ui::hud_act::GalacticSelect{st->fleets});  // (GalacticSelect {fleet}); the map picks transit fleets only
                     a.hud_actions({act});
                     st->phase = 3;
                     return false;

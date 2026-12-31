@@ -2686,11 +2686,15 @@ void test_selection_cards() {
     add(28, 0);
     add(29, 0);
     std::vector<uint32_t> recharging;
+    uint8_t active = 0, autofire = 0;
     HudProviders providers;
     providers.abilities = [&](const SelectedGroup& g, std::vector<HudAbility>& out) {
         const auto give = [&](uint8_t type) {
             HudAbility a;
             a.ability_type = type;
+            a.icon = "i_" + std::to_string(type) + ".tga";
+            a.active = type == active;
+            a.autofire = type == autofire;
             a.recharge = std::find(recharging.begin(), recharging.end(), g.ids.front()) != recharging.end() ? 0.5f : 1.0f;
             out.push_back(a);
         };
@@ -2733,12 +2737,89 @@ void test_selection_cards() {
     add(30, 0);
     c = selection_cards(units, types, providers, 2);
     CHECK(c.slots.size() == 2 && c.slots[0].cards == 1 && c.slots[0].ids == Ids{27} && c.slots[1].cards == 3);
+    // 0x3108b0: a card shows its first and second ability in small while that ability is on, recharging or on autofire.
+    CHECK(c.slots[0].small_abilities[0].icon == "i_5.tga" && c.slots[0].small_abilities[0].recharge == 0.5f &&
+          c.slots[0].small_abilities[1].icon.empty() && c.slots[1].small_abilities[0].icon.empty());
+    units.clear();
+    for (uint32_t i = 0; i < 3; ++i) add(21 + i, 1, 90, 2);
+    active = autofire = 12;
+    c = selection_cards(units, types, providers, 24);
+    CHECK(c.slots.size() == 1 && c.slots[0].small_abilities[0].icon.empty() && c.slots[0].small_abilities[1].icon == "i_12.tga" &&
+          c.slots[0].small_abilities[1].recharge == 1.0f && c.slots[0].small_abilities[1].autofire);
+    active = 0;
+    c = selection_cards(units, types, providers, 24);
+    CHECK(c.slots[0].small_abilities[1].icon == "i_12.tga");  // autofire alone
     // Is_Homogeneous No: every member has its own card.
     units.clear();
     add(40, 3, 95, 4);
     add(41, 3, 95, 4);
     c = selection_cards(units, types, providers, 24);
     CHECK(c.slots.size() == 2 && c.slots[0].type == 3 && c.slots[0].shield == 0.5f);
+}
+
+// #2282 (0x3108b0 [H], retail picture F0): the small icon at 0.75 of its size at Icon_Offset, the second ability's at
+// Upper_Effect_Offset, each with its own dial and autofire box.
+void test_card_small_abilities() {
+    std::string xml = hud_test::kComponentsXml;
+    const std::string name = R"(<CommandBarComponent Name="s_select_00">)";
+    CHECK(xml.find(name) != std::string::npos);
+    if (xml.find(name) == std::string::npos) return;
+    xml.insert(xml.find(name) + name.size(), R"(<Icon_Offset>-12 15</Icon_Offset><Upper_Effect_Offset>12 15</Upper_Effect_Offset>
+        <Build_Texture_Name>dial.tga</Build_Texture_Name><Build_Dial_Offset>-12 15</Build_Dial_Offset><Build_Dial2_Offset>12 15</Build_Dial2_Offset>
+        <Overlay_Texture_Name>box.tga</Overlay_Texture_Name><Overlay_Offset>-12 15</Overlay_Offset>
+        <Overlay2_Texture_Name>box.tga</Overlay2_Texture_Name><Overlay2_Offset>12 15</Overlay2_Offset>)");
+    ComponentTable t;
+    t.parse(data::XmlDocument::parse(xml, "test.xml").root());
+    const int32_t slot = t.find("s_select_00");
+    CHECK(slot >= 0);
+    if (slot < 0) return;
+    TextureAtlas atlas = hud_test::make_atlas();
+    atlas.add({"first.tga", 0, 200, 16, 16, true});
+    atlas.add({"second.tga", 16, 200, 16, 16, true});
+    atlas.add({"dial.tga", 32, 200, 16, 16, true});
+    atlas.add({"box.tga", 48, 200, 20, 20, true});
+    auto box = make_box_rasterizer();
+    FontCache fonts(*box);
+    TacticalHud hud;
+    hud.init(t, atlas, fonts);
+    hud.resize(1024, 768);
+    std::vector<HudTypeInfo> types(1);
+    types[0].ability_slots[0] = 5;
+    types[0].ability_slots[1] = 9;
+    std::vector<HudUnit> units(1);
+    units[0].id = 7;
+    units[0].owner = 0;
+    units[0].selected = true;
+    HudAbility first, second;
+    first.ability_type = 5;
+    first.icon = "first.tga";
+    second.ability_type = 9;
+    second.icon = "second.tga";
+    TacticalHudFrame fr;
+    fr.world.view = top_view(1024, 768);
+    fr.providers.abilities = [&](const SelectedGroup&, std::vector<HudAbility>& out) { out = {first, second}; };
+    const Vec2f centre = hud.layout().placement(static_cast<uint32_t>(slot)).center;
+    // The quad of that part of the atlas on any layer, relative to the card: its centre and its width.
+    const auto drawn = [&](HudList list, long atlas_x) {
+        std::vector<std::array<float, 3>> out;
+        for (uint32_t layer = 0; layer < kHudLayers; ++layer)
+            for (const HudQuad& q : hud.draw_list().items(layer, list)) {
+                if (q.page != kHudPageAtlas || std::lround(q.uv0.x * 256.0f) != atlas_x || std::lround(q.uv0.y * 256.0f) != 200) continue;
+                const Vec2f at{0.5f * (q.min.x + q.max.x) - centre.x, 0.5f * (q.min.y + q.max.y) - centre.y};
+                if (std::abs(at.x) < 20.0f && at.y > 0.0f && at.y < 20.0f) out.push_back({at.x, at.y, q.max.x - q.min.x});
+            }
+        return out;
+    };
+    using Quads = std::vector<std::array<float, 3>>;
+    hud.build(fr, units, types);
+    CHECK(drawn(HudList::Alpha, 0).empty() && drawn(HudList::Alpha, 16).empty());  // both ready and off
+    first.active = true;
+    second.recharge = 0.25f;
+    second.autofire = true;
+    hud.build(fr, units, types);
+    CHECK(drawn(HudList::Alpha, 0) == (Quads{{-12, 15, 12}}) && drawn(HudList::Alpha, 16) == (Quads{{12, 15, 12}}));
+    CHECK(drawn(HudList::Additive, 32) == (Quads{{12, 15, 12}}));   // only the recharging one has a dial
+    CHECK(drawn(HudList::Alpha, 48) == (Quads{{12, 15, 20}}));      // the box keeps its size
 }
 
 // #157 (docs/DECISIONS.md "Fleet and ship names"): a named ship has its own selection portrait, and that portrait's
@@ -3126,6 +3207,7 @@ ALAMO_TEST_MAIN("alamo_ui_hud_tests") {
         test_tactical_cohesion_line();  // #597
         test_tactical_named_portraits();  // #157
         test_selection_cards();  // #2282
+        test_card_small_abilities();  // #2282
     }
     if (do_syn || do_retail) g_fail += run_stage2_tests();
     if (g_fail) {

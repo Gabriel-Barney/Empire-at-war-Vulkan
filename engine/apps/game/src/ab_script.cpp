@@ -157,7 +157,8 @@ ScriptStep focus(Fields& f, bool planet) {
     const auto id = f.integer("id", 1, INT32_MAX, 0);
     const auto type = f.text("type", true);
     if ((id == 0) == type.empty()) f.reject("choose exactly one of id and type");
-    return step_wait(id ? std::to_string(id) : type, [id, type, planet](AppProbe& a) {
+    const std::optional<float> distance = !planet && f.take("distance") ? std::optional(f.number("distance", 0.01)) : std::nullopt;
+    return step_wait(id ? std::to_string(id) : type, [id, type, planet, distance](AppProbe& a) {
         auto matches = [&](const auto& object) {
             return id ? id == object.id : ascii_iequals(type, a.data().types.name(object.type));
         };
@@ -171,10 +172,66 @@ ScriptStep focus(Fields& f, bool planet) {
             for (const auto& unit : a.drawn_units())
                 if (!unit.dying && matches(unit)) {
                     a.battle_camera().jump_to({unit.position.x, unit.position.y, unit.position.z});
+                    if (distance) a.battle_camera().set_distance(*distance);
                     return true;
                 }
         }
         return false;
+    });
+}
+
+// A left click on the drawn centre of a unit on the screen (focus_unit brings it there).
+ScriptStep click_unit(Fields& f) {
+    const auto id = f.integer("id", 1, INT32_MAX, 0);
+    const auto type = f.text("type", true);
+    if ((id == 0) == type.empty()) f.reject("choose exactly one of id and type");
+    return {id ? std::to_string(id) : type, [id, type, click = ClickState{}, x = 0, y = 0](AppProbe& a, ui::InputFrame& frame) mutable {
+        if (click.phase == 0) {
+            if (a.screen() != Screen::Battle || !a.battle_active()) return false;
+            const ui::View view = ui::make_view(a.battle_params(), a.width(), a.height());
+            const auto drawn = a.drawn_units();
+            const auto unit = std::find_if(drawn.begin(), drawn.end(), [&](const DrawnUnit& u) {
+                return !u.dying && (id ? id == u.id : ascii_iequals(type, a.data().types.name(u.type)));
+            });
+            float sx = 0, sy = 0;
+            if (unit == drawn.end() || !ui::project(view, {unit->position.x, unit->position.y, unit->position.z}, sx, sy)) return false;
+            if (sx < 0 || sy < 0 || sx >= static_cast<float>(a.width()) || sy >= static_cast<float>(a.height())) return false;
+            x = static_cast<int32_t>(sx);
+            y = static_cast<int32_t>(sy);
+        }
+        return click_at(click, frame, x, y, ui::Button::Left);
+    }};
+}
+
+ScriptStep hotkey(Fields& f) {
+    const auto name = f.text("name");
+    const int32_t slot = ui::hotkey_slot(name);
+    if (slot < 0) f.reject("unknown hotkey " + name);
+    return step_hotkey(name, static_cast<uint16_t>(std::max(slot, 0)));
+}
+
+// What a picture cannot prove: owners, relationships, hits and the drawn units' types, in either thread mode.
+ScriptStep log_battle() {
+    return step_wait("battle", [](AppProbe& a) {
+        const auto stats = a.battle_stats();
+        if (a.screen() != Screen::Battle || !stats) return false;
+        std::map<objects::ObjectId, std::string> types;
+        for (const auto& u : a.drawn_units()) types[u.id] = a.data().types.name(u.type);
+        std::set<int32_t> owners;
+        log::infof("script", "battle: tick %" PRIu64 ", credits %" PRId64 ", shots %" PRIu64 ", hits %" PRIu64 ", deaths %u, selected %zu, cards %u",
+                   a.live_tick(), a.ui().tactical_hud.stats().credits, stats->shots, stats->hits, stats->deaths, a.selection().size(),
+                   a.ui().tactical_hud.stats().panel_slots);
+        for (const auto& u : a.battle_units()) {
+            owners.insert(u.owner);
+            const auto type = types.find(u.id);
+            log::infof("script", "battle: unit %u %s of player %d at %.1f %.1f %.1f", static_cast<uint32_t>(u.id),
+                       type == types.end() ? "(not drawn)" : type->second.c_str(), u.owner, u.position.x, u.position.y, u.position.z);
+        }
+        for (const int32_t from : owners)
+            for (const int32_t to : owners)
+                if (from != to)
+                    log::infof("script", "battle: player %d to player %d: %s", from, to, a.hostile(from, to) ? "enemy" : "at peace");
+        return true;
     });
 }
 
@@ -226,7 +283,19 @@ ScriptStep build_step(Fields& f, const std::string& action, std::set<std::string
     if (action == "click_control") return step_click_control(f.text("dialog"), f.text("control"));
     if (action == "select_row") {
         const auto row = f.integer("row", 0);
-        return step_click_row(f.text("dialog"), f.text("control"), [row](AppProbe&) { return row; });
+        const auto dialog = f.text("dialog"), control = f.text("control");
+        auto click = step_click_row(dialog, control, [row](AppProbe&) { return row; });
+        return {click.name, [dialog, control, row, run = std::move(click.run)](AppProbe& a, ui::InputFrame& frame) {
+            const auto* open = a.ui().gui.find(dialog);
+            const auto at = open ? open->find(control) : -1;
+            if (at < 0 || (*open)[static_cast<size_t>(at)].type != ui::GuiGadgetType::ComboBox) return run(a, frame);
+            const auto rows = static_cast<int32_t>((*open)[static_cast<size_t>(at)].items.size());
+            if (row >= rows || !a.set_selected_row(dialog, control, row)) {
+                log::errorf("script", "%s/%s has %d rows", dialog.c_str(), control.c_str(), rows);
+                a.control().failed = true;
+            }
+            return true;
+        }};
     }
     if (action == "click_hud") return step_click_hud(f.text("component"));
     if (action == "hover_hud") {
@@ -237,6 +306,21 @@ ScriptStep build_step(Fields& f, const std::string& action, std::set<std::string
         }};
     }
     if (action == "key") return step_key("key", static_cast<uint16_t>(f.integer("vk", 1, 255)));
+    if (action == "hotkey") return hotkey(f);
+    if (action == "click_unit") return click_unit(f);
+    if (action == "log_battle") return log_battle();
+    if (action == "galactic_attack") {
+        const auto unit = f.text("unit", true);
+        return answer_ai_attacks(step_galactic_attack(unit, f.text("planet", true)));
+    }
+    if (action == "begin_battle")
+        return answer_ai_attacks(step_wait("battle prompt", [asked = false](AppProbe& a) mutable {
+            if (a.choice_open()) {
+                asked = true;
+                a.hud_actions({ui::HudAction(ui::hud_act::BattleBegin{})});
+            }
+            return asked && !a.choice_open();
+        }));
     if (action == "console") {
         const auto command = f.text("command");
         return step_wait(command, [command](AppProbe& a) {

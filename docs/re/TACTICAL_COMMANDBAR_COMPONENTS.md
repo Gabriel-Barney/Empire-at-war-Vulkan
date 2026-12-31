@@ -397,6 +397,9 @@ Retail attacks a Golan-I on such a spot (live, 2026-12-27). How retail hides the
   ready, on, recharging, not usable) becomes one card with "x%d" and no bars.
 - **Buttons.** A block's first ability is at `special_button` number first column + last column, which is over the block's middle. The
   second ability is at the next number, and both then move 14 canvas units to the left. `special_border` pieces frame each block.
+- **Small icons** (`0x3108b0`). A card shows its unit's first ability at Icon_Offset and its second at Upper_Effect_Offset while that
+  ability is on, recharging or on autofire. The icon and the recharge dial (Build_Dial_Offset, Build_Dial2_Offset) are at 0.75 of
+  their size; the autofire box (Overlay_Offset, Overlay2_Offset) is at the component's Scale. A stack shows its first unit's.
 - **Clicks** (`0x346b90`). The card carries the unit, its block and its count.
   - Shift held (`0x20e2d0`), `0x30d010`: the selection without the card's unit (and its team), or without its type for a stack.
   - Else `0x30da30`. A stack: every selected unit of the type. One unit, one block (HUD +0x203c counts them): this unit. One unit,
@@ -408,8 +411,7 @@ In space the squadron's icon carries the group's digit as the grab bar's text (`
 `0x31de70` skips a unit whose parent is a team.
 
 [port] A named ship does not stack with others of its type (#157). Ctrl on a card selects its first unit. The fleet-group panel
-(`fleet_selection_cards`) keeps one entry per type and group. Not done: the small icon that retail puts on a card while the unit's
-ability is on or recharging (`0x3108b0`).
+(`fleet_selection_cards`) keeps one entry per type and group, without the small icons.
 
 ### Selecting in a pause (#2284) [H]
 

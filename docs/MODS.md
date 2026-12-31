@@ -132,8 +132,13 @@ Each step accepts a wall-clock `timeout_seconds` (default 120). Errors identify 
 | `click_control`, `select_row` | `dialog`, `control`, plus zero-based `row` for selection |
 | `click_hud`, `hover_hud` | `component` |
 | `key`, `console` | Windows virtual key code `vk` or console `command`, respectively |
+| `hotkey` | `name` of a slot from the key settings, for example `SelectAll` or `Pause` |
+| `click_unit` | `id` or `type` of a drawn unit. Bring it on screen with `focus_unit` first |
+| `galactic_attack` | Optional `planet` and `unit` (a type in the fleet, which then takes every fleet in orbit along), inline only. Default: nearest defended hostile planet |
+| `begin_battle` | Wait for the local player's battle prompt and choose to fight. Both galactic steps auto-resolve AI attacks |
+| `log_battle` | Log credits, shots, hits, moving units with owner and position, and who is at war |
 | `set_camera` | `x`, `y`, optional `z`, `fov` and tactical `yaw`, `pitch`, `distance`. Input angles in degrees |
-| `focus_unit`, `focus_planet` | `id` or `type` |
+| `focus_unit`, `focus_planet` | `id` or `type`. Units also take a camera `distance` |
 | `wait_screen` | `screen` from `menu`, `movie`, `session-load`, `galactic`, `battle-load`, `battle` |
 | `wait_ticks`, `wait_seconds` | Positive `ticks` or wall-clock `seconds` |
 | `shot` | Unique `label` matching retail (1–100 ASCII letters, digits, hyphens or underscores). Include at least one shot |

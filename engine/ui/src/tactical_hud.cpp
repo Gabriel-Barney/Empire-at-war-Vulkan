@@ -730,6 +730,7 @@ void TacticalHud::build_skeleton(const TacticalHudFrame& f) {
         frame_rect(dl_, 2, {0.0f, -hh + 104.0f}, {canvas_.width + 4.0f, 208.0f}, Rgba8{8, 12, 20, 150}, kPanelEdge);
     // Credits / top bar.
     if (f.credits >= 0) {
+        stats_.credits = f.credits;
         const CommandBarComponent* c = credits_ >= 0 ? &(*table_)[static_cast<size_t>(credits_)] : nullptr;
         const ComponentPlacement p = credits_ >= 0 ? layout_.placement(static_cast<uint32_t>(credits_)) : ComponentPlacement{};
         const Vec2f at = p.placed ? p.center : Vec2f{hw - 70.0f, hh - 16.0f};
@@ -986,6 +987,7 @@ void TacticalHud::build_panel(std::span<const HudTypeInfo> types) {
             continue;
         }
         draw_slot_icon(ci, at, t.icon_name, Rgba8{});
+        draw_small_abilities(ci, at, g);
         if (g.cards > 1) {
             HudTextStyle st;
             st.font = fonts_->component_font(c.font_name, c.font_point_size, FontUse::Text, canvas_.font_height());
@@ -1020,6 +1022,27 @@ void TacticalHud::build_panel(std::span<const HudTypeInfo> types) {
                 add_atlas_quad_clipped(dl_, bl, HudList::Alpha, *atlas_, {}, at, {}, 1.0f, vals[k], fb[k], bar_size);
         }
         ++stats_.panel_slots;
+    }
+}
+
+// 0x3108b0 [H]: retail sets the scale of the icon and of its dial to 0.75; the autofire box keeps the component's.
+void TacticalHud::draw_small_abilities(int32_t component, const SlotRect& at, const SelectedGroup& card) {
+    constexpr float kScale = 0.75f;
+    const CommandBarComponent& c = (*table_)[static_cast<size_t>(component)];
+    const Vec2f icon_offset[2] = {c.icon_offset, c.upper_effect_offset};
+    const Vec2f dial_offset[2] = {c.build_dial_offset, c.build_dial2_offset};
+    const Vec2f box_offset[2] = {c.overlay_offset, c.overlay2_offset};
+    const std::vector<std::string>* box[2] = {&c.overlay_texture, &c.overlay2_texture};
+    const auto draw = [&](HudList list, const std::string& texture, Vec2f offset, float scale, float fill = 100.0f) {
+        add_atlas_quad(dl_, at.layer, list, *atlas_, texture, {at.center.x + offset.x, at.center.y + offset.y}, {}, scale, Rgba8{}, {}, fill);
+    };
+    for (size_t k = 0; k < 2; ++k) {
+        const SmallAbility& a = card.small_abilities[k];
+        if (a.icon.empty()) continue;
+        draw(HudList::Alpha, a.icon, icon_offset[k], kScale);
+        if (a.recharge < 1.0f && !c.build_texture.empty())
+            draw(HudList::Additive, c.build_texture.front(), dial_offset[k], kScale, 100.0f - std::floor(std::max(a.recharge, 0.0f) * 100.0f));
+        if (a.autofire && !box[k]->empty()) draw(HudList::Alpha, box[k]->front(), box_offset[k], c.scale);
     }
 }
 

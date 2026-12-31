@@ -64,6 +64,10 @@ ALAMO_TEST_MAIN("alamo_game_ab_script_tests") {
     bad_step(R"({"action":"key","vk":256})", "vk");
     bad_step(R"({"action":"set_camera","x":1,"y":2,"distance":-2})", "distance");
     bad_step(R"({"action":"focus_unit","type":"Scout","id":3})", "exactly one");
+    bad_step(R"({"action":"focus_planet","id":3,"distance":300})", "unknown field distance");
+    bad_step(R"({"action":"click_unit"})", "exactly one");
+    bad_step(R"({"action":"hotkey","name":"NoSuchKey"})", "unknown hotkey");
+    bad_step(R"({"action":"galactic_attack","target":"Arena"})", "unknown field target");
     const auto input = script::parse_ab_script(R"({
         "schema":"alamo.ab-script", "version":1, "steps":[
             {"action":"click_control","dialog":"D","control":"C"},
@@ -73,13 +77,19 @@ ALAMO_TEST_MAIN("alamo_game_ab_script_tests") {
             {"action":"console","command":"env"},
             {"action":"set_camera","x":10,"y":2,"z":1,"yaw":35,"pitch":60,"distance":250,"fov":45},
             {"action":"focus_planet","id":12},
-            {"action":"focus_unit","type":"Scout"},
+            {"action":"focus_unit","type":"Scout","distance":300},
             {"action":"hover_hud","component":"command"},
             {"action":"return_to_menu"},
+            {"action":"click_unit","type":"Scout"},
+            {"action":"hotkey","name":"SelectAll"},
+            {"action":"log_battle"},
+            {"action":"galactic_attack","unit":"Scout","planet":"Arena"},
+            {"action":"galactic_attack"},
+            {"action":"begin_battle"},
             {"action":"shot","label":"tooltip"}
         ]})", error);
     CHECK(error.empty());
-    CHECK(input.size() == 11);
+    CHECK(input.size() == 17);
     // step_shot bounds settle waiting with a wall clock rather than a raw frame count.
     CHECK(script::step_shot("settled.png").timeout_frames == UINT32_MAX);
     return ::alamo::test::report("alamo_game_ab_script_tests");

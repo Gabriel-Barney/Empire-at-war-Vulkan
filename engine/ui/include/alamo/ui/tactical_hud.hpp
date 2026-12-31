@@ -48,6 +48,12 @@ namespace alamo::ui {
 
 class FontCache;
 
+// An ability's small icon on a unit's card (0x3108b0 [H]).
+struct SmallAbility {
+    std::string icon{};  // "": not shown
+    float recharge = 1.0f;
+    bool autofire = false;
+};
 struct SelectedGroup {
     uint32_t type = 0;
     std::vector<uint32_t> ids{};  // ascending
@@ -57,6 +63,7 @@ struct SelectedGroup {
     bool overflow = false;      // [port] the "+N" entry: every unit past the bar's last slot (type unused)
     std::u32string name{};      // [port] #157 the units' own name (HudUnit::name; "" = the type's unnamed units)
     uint32_t cards = 1;         // units, squadrons or squads this entry stands for; 0: a blank slot
+    SmallAbility small_abilities[2]{};  // on a card: the type's first and second ability while on, recharging or on autofire
 };
 // Selected units grouped by type, groups ordered by their lowest id [port], at most `max_groups`. [port] #157: units
 // with a name (HudUnit::name) group by type and name, so a named ship has its own portrait.
@@ -443,6 +450,7 @@ struct TacticalHudFrame {
 
 struct TacticalHudStats {
     WorldHudStats world;
+    int64_t credits = -1;  // the amount shown (< 0: none)
     uint32_t panel_slots = 0, radar_blips = 0, hit_boxes = 0, quads = 0;
     uint32_t ability_buttons = 0, queue_entries = 0, reinforcements = 0, buttons = 0, radar_events = 0;
     uint32_t build_options = 0;                  // options drawn (ring or row)
@@ -571,6 +579,7 @@ private:
     void build_panel(std::span<const HudTypeInfo> types);
     SlotRect slot_rect(int32_t component) const;
     void draw_slot_pad(int32_t component, const SlotRect& at, Rgba8 tint);
+    void draw_small_abilities(int32_t component, const SlotRect& at, const SelectedGroup& card);
     void draw_slot_icon(int32_t component, const SlotRect& at, const std::string& icon, Rgba8 tint);
     void build_abilities(const TacticalHudFrame& f);
     void build_queue(const TacticalHudFrame& f);
