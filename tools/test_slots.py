@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Machine-wide test slots: at most N dev.cmd test runs at once on this machine (docs/DEVELOPMENT.md "Test slots").
+"""Machine-wide slots: at most N test runs and M builds at once on this machine (docs/DEVELOPMENT.md "Test slots").
 
   test_slots.py hold SECONDS      take a slot, hold it, release it (used by the self-test)
-  test_slots.py status            list the slots and who holds them
+  test_slots.py status            list the test and build slots, who holds them, and the waits of the last week
   test_slots.py selftest          this script's own tests (CTest alamo_test_slots_selftest)
   test_slots.py concurrent        two real dev.cmd suite runs started at once (CTest alamo_test_slots_concurrent)
 
@@ -10,13 +10,18 @@ dev.cmd check, test and suite take a slot around the CTest run, so a second job 
 instead of running beside it and timing out. ALAMO_TEST_SLOTS sets the number of slots (default 1); the slots live
 in %ProgramData%\\alamo-dev\\test-slots, shared by every user, or ALAMO_TEST_SLOT_DIR. A slot is a Windows byte-range
 lock on a file, which the system releases when the process exits, however it exits, so a crashed job never keeps one.
-The holder's command and process id sit next to it for the waiting job to print. Standard library only.
+The holder's command and process id sit next to it for the waiting job to print.
+
+Builds take a build slot the same way (ALAMO_BUILD_SLOTS), in the folder build\\ below the test slots. A job never waits
+for a test slot, or for its turn to land, while it holds a build slot, so the waits cannot form a circle. Every finished
+wait, for these slots and for a turn to land, is one line of waits.jsonl beside the slots. Standard library only.
 """
 
 from __future__ import annotations
 
 import contextlib
 import datetime
+from functools import partial
 import json
 import os
 import shutil
@@ -29,6 +34,8 @@ import unittest
 import msvcrt  # Windows only, like the project
 
 REPORT_EVERY_S = 60.0  # a waiting job repeats its message, so a long wait does not look like a hang
+BUILD_SLOTS = 2
+SUMMARY_DAYS = 7
 
 
 def slot_dir() -> str:
@@ -39,11 +46,25 @@ def slot_dir() -> str:
     return d
 
 
-def slot_count() -> int:
+def _count(variable: str, default: int) -> int:
     try:
-        return max(1, int(os.environ.get("ALAMO_TEST_SLOTS", "1")))
+        return max(1, int(os.environ.get(variable, default)))
     except ValueError:
-        return 1
+        return default
+
+
+def slot_count() -> int:
+    return _count("ALAMO_TEST_SLOTS", 1)
+
+
+def build_slot_dir() -> str:
+    d = os.path.join(slot_dir(), "build")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def build_slot_count() -> int:
+    return _count("ALAMO_BUILD_SLOTS", BUILD_SLOTS)
 
 
 def poll_interval(default: float = 1.0) -> float:
@@ -136,23 +157,55 @@ def try_acquire(command: str, d: str, count: int) -> Slot | None:
     return None
 
 
-def acquire(command: str, d: str | None = None, count: int | None = None, poll: float | None = None, say=print,
+def record_wait(what: str, command: str, waited_s: float, held: list[dict]) -> None:
+    """Adds one finished wait to waits.jsonl. It never fails the job that waited."""
+    entry = {"at": datetime.datetime.now().isoformat(timespec="seconds"), "what": what, "waited_s": round(waited_s, 1),
+             "command": command, "cwd": os.getcwd(), "behind": [describe(h) for h in held]}
+    with contextlib.suppress(OSError):
+        with open(os.path.join(slot_dir(), "waits.jsonl"), "ab") as f:
+            f.write((json.dumps(entry) + "\n").encode())
+
+
+def wait_summary(now: datetime.datetime | None = None) -> list[str]:
+    """One line for each kind of slot somebody waited for in the last SUMMARY_DAYS days."""
+    since = ((now or datetime.datetime.now()) - datetime.timedelta(days=SUMMARY_DAYS)).isoformat()
+    kinds: dict[str, list[dict]] = {}
+    with contextlib.suppress(OSError), open(os.path.join(slot_dir(), "waits.jsonl"), encoding="utf-8") as f:
+        for line in f:
+            with contextlib.suppress(ValueError, KeyError):  # a line cut short by a crash
+                entry = json.loads(line)
+                if entry["at"] >= since:
+                    kinds.setdefault(entry["what"], []).append(entry)
+    out = []
+    for what, entries in sorted(kinds.items()):
+        longest = max(entries, key=lambda e: e["waited_s"])
+        out.append(f"{len(entries)} wait(s) for {what}, {sum(e['waited_s'] for e in entries) / 60:.1f} min in total; longest "
+                   f"{longest['waited_s'] / 60:.1f} min: {longest['command']} in {longest['cwd']} behind "
+                   + "; ".join(longest["behind"]))
+    return out
+
+
+def acquire(command: str, d: str | None = None, count: int | None = None, poll: float | None = None, say=None,
             what: str = "a test slot", source: str = ", ALAMO_TEST_SLOTS") -> Slot:
     """Waits for a slot. It says which jobs hold the slots, once their records are written, and repeats that every
     REPORT_EVERY_S seconds while it waits. tools/land.py takes its turn to merge the same way, in a folder of its own."""
+    say = say or partial(print, flush=True)  # a waiting job must not keep its message in the buffer of a pipe
     d = d or slot_dir()
     count = count if count is not None else slot_count()
     poll = poll_interval() if poll is None else poll
     start = time.monotonic()
     said_at = None
+    behind: list[dict] = []
     while True:
         slot = try_acquire(command, d, count)
         if slot:
             if said_at is not None:
                 say(f"dev.cmd: got {what} after {time.monotonic() - start:.0f} s")
+                record_wait(what, command, time.monotonic() - start, behind)
             return slot
         now = time.monotonic()
         held = [h for h in (holder(d, i) for i in range(count)) if h]
+        behind = behind or held
         # The holder writes its record just after taking the lock: wait a moment for it rather than print "pid ?".
         ready = held and all("pid" in h for h in held)
         if (said_at is None and (ready or now - start > 2.0)) or (said_at is not None and now - said_at >= REPORT_EVERY_S):
@@ -166,9 +219,10 @@ def main(argv: list[str]) -> int:
     if argv == ["selftest"]:
         return selftest()
     if argv == ["status"]:
-        d, n = slot_dir(), slot_count()
-        for i in range(n):
-            print(f"slot {i}: {describe(holder(d, i))}")
+        for kind, d, n in (("test", slot_dir(), slot_count()), ("build", build_slot_dir(), build_slot_count())):
+            for i in range(n):
+                print(f"{kind} slot {i}: {describe(holder(d, i))}")
+        print(f"last {SUMMARY_DAYS} days: " + ("\n  ".join(wait_summary()) or "nobody waited"))
         return 0
     if argv == ["concurrent"]:
         suite = unittest.defaultTestLoader.loadTestsFromTestCase(_Concurrent)
@@ -232,17 +286,25 @@ class _Tests(unittest.TestCase):
         self.assertTrue(holder(self.dir, 0), "the first job never took the slot")
 
     def test_second_job_waits_names_the_holder_and_then_runs(self):
-        first = self.hold(0.5)
+        from unittest import mock  # slow to import, and dev.py imports this file on every run
+        first = self.hold(60)
         self.wait_for_holder()
-        start = time.monotonic()
         second = self.hold(0)
-        out2, _ = second.communicate(timeout=60)
-        out1, _ = first.communicate(timeout=60)
-        self.assertEqual((first.returncode, second.returncode), (0, 0), out1 + out2)
-        self.assertIn("waiting for a test slot", out2)
-        self.assertIn(f"pid {first.pid}: test_slots.py hold 0.5", out2)
-        self.assertIn("got a test slot", out2)
-        self.assertGreater(time.monotonic() - start, 0.25)  # it waited for the first job rather than running beside it
+        waiting = second.stdout.readline()  # printed while it waits, not when it ends
+        self.assertIsNone(second.poll())
+        first.kill()
+        first.communicate(timeout=30)
+        rest, _ = second.communicate(timeout=60)
+        self.assertEqual(second.returncode, 0, waiting + rest)
+        self.assertIn("waiting for a test slot", waiting)
+        self.assertIn(f"pid {first.pid}: test_slots.py hold 60", waiting)
+        self.assertIn("got a test slot", rest)
+        with mock.patch.dict(os.environ, self.env):
+            summary = wait_summary()
+            self.assertEqual(wait_summary(datetime.datetime.now() + datetime.timedelta(days=SUMMARY_DAYS + 1)), [])
+        self.assertEqual(len(summary), 1, "only the job that waited is recorded")
+        self.assertIn("1 wait(s) for a test slot", summary[0])
+        self.assertIn(f"test_slots.py hold 0 in {os.getcwd()} behind pid {first.pid}: test_slots.py hold 60", summary[0])
 
     def test_slot_of_a_killed_job_is_free_at_once(self):
         crashed = self.hold(60)
@@ -264,13 +326,12 @@ class _Tests(unittest.TestCase):
         a.release(), b.release()
 
     def test_slot_count_from_the_environment(self):
-        old = os.environ.get("ALAMO_TEST_SLOTS")
-        try:
-            for value, want in (("3", 3), ("0", 1), ("x", 1)):
-                os.environ["ALAMO_TEST_SLOTS"] = value
-                self.assertEqual(slot_count(), want)
-        finally:
-            os.environ.pop("ALAMO_TEST_SLOTS", None) if old is None else os.environ.__setitem__("ALAMO_TEST_SLOTS", old)
+        from unittest import mock  # slow to import, and dev.py imports this file on every run
+        for variable, count, default in (("ALAMO_TEST_SLOTS", slot_count, 1),
+                                         ("ALAMO_BUILD_SLOTS", build_slot_count, BUILD_SLOTS)):
+            for value, want in (("3", 3), ("0", 1), ("x", default)):
+                with mock.patch.dict(os.environ, {variable: value}):
+                    self.assertEqual(count(), want)
 
     def test_poll_interval_from_the_environment(self):
         old = os.environ.get("ALAMO_TEST_SLOT_POLL")

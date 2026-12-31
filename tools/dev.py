@@ -49,8 +49,9 @@
                                           (tools\\land.py)
   dev.cmd selftest                        this script's own unit tests
 
-check, test and suite run their tests inside one of the machine's test slots (tools\\test_slots.py,
-ALAMO_TEST_SLOTS; docs/DEVELOPMENT.md "Test slots"): a second job waits and says which job it waits for.
+check, test and suite run their tests inside one of the machine's test slots, and every build of more than a few steps
+takes a build slot (tools\\test_slots.py, ALAMO_TEST_SLOTS, ALAMO_BUILD_SLOTS; docs/DEVELOPMENT.md "Test slots"): a job
+that finds none free waits and says which job it waits for.
 
 dev.cmd loads dev.local.cmd (machine settings such as ALAMO_FOC_DATA) and passes every argument here unchanged.
 Arguments reach CMake, CTest and tools/test_suite.py as exact argument lists. cmd reads | & < > before this script
@@ -95,6 +96,7 @@ CMAKE_TOOLCHAIN = os.path.join(ROOT, "cmake", "clang-cl.cmake")
 PRESETS_FILE = os.path.join(ROOT, "CMakePresets.json")
 DEFAULT_PRESET = "fast"
 LOG_DIR = os.path.join(ROOT, "build", "logs")
+SMALL_BUILD_STEPS = 60  # a build this small does not wait for a build slot
 run_captured = partial(subprocess.run, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
 
 # First meaningful diagnostic, most specific first.
@@ -334,6 +336,40 @@ def ninja_targets(r: Runner, bdir: str) -> set[str]:
     return {line.split(":", 1)[0].strip() for line in p.stdout.splitlines() if ":" in line}
 
 
+def pending_steps(r: Runner, bdir: str, target: str | None) -> int | None:
+    """How many steps a build would run at most (Ninja's dry run), or None when it cannot tell. A dry run of
+    build.ninja itself ends at the CMake rerun that its globbed directories always ask for, so this one reads a manifest
+    that includes it."""
+    with open(os.path.join(bdir, "pending_steps.ninja"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("include build.ninja\n")
+    cmd = ["ninja", "-C", bdir, "-f", "pending_steps.ninja", "-n", *([target] if target else [])]
+    p = run_captured(resolve(cmd, r.env), text=True, errors="replace", env=r.env, cwd=ROOT)
+    if p.returncode:
+        return None
+    steps = re.findall(r"^\[\d+/(\d+)\]", p.stdout, re.M)
+    return int(steps[-1]) if steps else 0
+
+
+@contextlib.contextmanager
+def build_slot(r: Runner, bdir: str, target: str | None, clean: bool = False):
+    """Holds one of the machine's build slots while Ninja compiles (docs/DEVELOPMENT.md "Test slots"). When none is free,
+    a build of at most SMALL_BUILD_STEPS steps goes ahead without one. Never call it around a wait for a test slot."""
+    name = f"dev.cmd {subprocess.list2cmdline([r.command, *r.argv])}"
+    slot = test_slots.try_acquire(name, test_slots.build_slot_dir(), test_slots.build_slot_count())
+    if not slot:
+        steps = None if clean else pending_steps(r, bdir, target)
+        if steps is not None and steps <= SMALL_BUILD_STEPS:
+            print(f"dev.cmd: no build slot is free; going ahead without one for {steps} step(s)", flush=True)
+        else:
+            slot = test_slots.acquire(name, test_slots.build_slot_dir(), test_slots.build_slot_count(),
+                                      what="a build slot", source=", ALAMO_BUILD_SLOTS")
+    try:
+        yield
+    finally:
+        if slot:
+            slot.release()
+
+
 def build(r: Runner, bdir: str, target: str | None, clean: bool = False) -> None:
     if target:
         known = ninja_targets(r, bdir)
@@ -342,7 +378,8 @@ def build(r: Runner, bdir: str, target: str | None, clean: bool = False) -> None
             raise StepFailed("check target", 2, [f"error: no build target '{target}'"
                                                  + (f"; close matches: {', '.join(near)}" if near else "")])
     cmd = ["cmake", "--build", bdir, *(["--clean-first"] if clean else []), *(["--target", target] if target else [])]
-    r.run(f"build {target or 'all'}", cmd, r.env)
+    with build_slot(r, bdir, target, clean):
+        r.run(f"build {target or 'all'}", cmd, r.env)
 
 
 def run_results_dir(bdir: str, run_id: str) -> str:
@@ -1964,6 +2001,62 @@ class _Tests(unittest.TestCase):
                     self.fail("dev.cmd, CTest or fixture survived cancellation")
                 self.assertTrue(test_slots.is_free(tmp, 0))
                 shell.communicate(timeout=5)  # the venv redirector has also released stdout
+
+    def test_only_a_large_build_waits_for_a_build_slot(self):
+        import tempfile
+        from unittest import mock
+
+        events = []
+
+        class _FakeRunner:
+            command, argv, env = "build", ["alamo_game"], None
+
+            def run(self, step, cmd, env=None, cwd=ROOT):
+                holder = test_slots.holder(test_slots.build_slot_dir(), 0)
+                events.append(holder.get("command") == "dev.cmd build alamo_game")
+
+        def acquire(*args, **kwargs):
+            events.append("waits")
+            other.release()  # the other build ends
+            return test_slots.try_acquire(*args)
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.dict(os.environ, ALAMO_TEST_SLOT_DIR=tmp, ALAMO_BUILD_SLOTS="1"), \
+             mock.patch.object(test_slots, "acquire", acquire), \
+             mock.patch.object(sys.modules[__name__], "pending_steps") as steps:
+            build(_FakeRunner(), "b", None)
+            self.assertEqual(events, [True])
+            steps.assert_not_called()  # the dry run costs time, so only a busy machine pays for it
+            for pending, clean, waits in ((SMALL_BUILD_STEPS, False, False), (SMALL_BUILD_STEPS + 1, False, True),
+                                          (None, False, True), (0, True, True)):
+                events.clear()
+                steps.return_value = pending
+                other = test_slots.try_acquire("another build", test_slots.build_slot_dir(), 1)
+                build(_FakeRunner(), "b", None, clean)
+                other.release()
+                self.assertEqual(events, ["waits", True] if waits else [False], (pending, clean))
+                self.assertTrue(test_slots.is_free(test_slots.build_slot_dir(), 0))
+
+    def test_pending_steps_look_past_the_cmake_rerun(self):
+        import tempfile
+
+        ninja = shutil.which("ninja", path=os.path.join(TOOLCHAIN, "cmake", "bin"))
+        if not ninja:
+            self.skipTest("needs the toolchain's Ninja")
+
+        class _FakeRunner:
+            env = dict(os.environ, PATH=os.path.dirname(ninja))
+
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "build.ninja"), "w", encoding="utf-8") as f:
+                f.write("rule r\n  command = cmd /c echo $out\nrule cmake\n  command = cmd /c echo\n  generator = 1\n"
+                        "build verify: r\nbuild build.ninja: cmake verify\n"
+                        + "".join(f"build {n}.obj: r\n" for n in range(5))
+                        + "build one: phony 0.obj\nbuild all: phony " + " ".join(f"{n}.obj" for n in range(5))
+                        + "\ndefault all\n")
+            self.assertEqual(pending_steps(_FakeRunner(), d, None), 5)
+            self.assertEqual(pending_steps(_FakeRunner(), d, "one"), 1)
+            self.assertIsNone(pending_steps(_FakeRunner(), d, "missing"))
 
     def test_object_groups_cover_default_graph_once(self):
         objects = [f"engine/{i}/CMakeFiles/test.dir/common.cpp.obj" for i in range(21)]
