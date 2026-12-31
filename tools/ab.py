@@ -191,27 +191,36 @@ def main_window(desktop, pid, include_minimized=False):
                key=area, default=None)
 
 
-def stop(desktop, session, force):
+def _wait_exit(desktop, session, timeout, poll):
+    wait_exit = getattr(desktop, "wait_exit", None)
+    if callable(wait_exit):
+        return bool(wait_exit(session["pid"], (session["exe"], session["created"]), timeout))
     import time
 
+    deadline = time.monotonic() + timeout
+    while live(desktop, session):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(poll)
+    return True
+
+
+def stop(desktop, session, force):
     if not session or not session["owned"] or not live(desktop, session):
         raise ValueError("No matching owned session. Close a game started elsewhere manually.")
     pid = session["pid"]
+    expected = (session["exe"], session["created"])
     window = main_window(desktop, pid, True)
     if window:
         desktop.close(window.hwnd, pid)
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline and live(desktop, session):
-            time.sleep(0.1)
+        if _wait_exit(desktop, session, 15, 0.1):
+            return
     if live(desktop, session):
         if not force:
             raise ValueError(f"Close PID {pid} manually or use dev.cmd ab stop --force (unsaved progress will be lost).")
-        desktop.terminate(pid, (session["exe"], session["created"]))
-        deadline = time.monotonic() + 5
-        while live(desktop, session):
-            if time.monotonic() >= deadline:
-                raise ValueError(f"PID {pid} did not terminate")
-            time.sleep(0.05)
+        desktop.terminate(pid, expected)
+        if not _wait_exit(desktop, session, 5, 0.05):
+            raise ValueError(f"PID {pid} did not terminate")
 
 
 def relaunched(desktop, exe, marker):
@@ -226,50 +235,97 @@ def relaunched(desktop, exe, marker):
     return None
 
 
-def port_ready(desktop, window, log):
-    if log:
-        with log.open("rb") as stream:
-            if b"saves: " in stream.read(1024 * 1024):
+class _LogTail:
+    """Incrementally scan an append-only log file without re-reading from offset 0."""
+
+    def __init__(self, path, needle=b"saves: "):
+        self._path = path
+        self._needle = needle
+        self._stream = None
+        self._tail = b""
+        self._found = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def close(self):
+        if self._stream is not None:
+            self._stream.close()
+            self._stream = None
+
+    def found(self):
+        if self._found:
+            return True
+        if self._stream is None:
+            try:
+                self._stream = self._path.open("rb")
+            except FileNotFoundError:
+                return False
+        keep = len(self._needle) - 1
+        while chunk := self._stream.read(65536):
+            window = self._tail + chunk
+            if self._needle in window:
+                self._found = True
                 return True
-    if desktop.foreground() != window.hwnd:
+            self._tail = window[-keep:] if keep else b""
+        return False
+
+
+def port_ready(desktop, window, log, *, check_pixels=True):
+    if log is not None:
+        if isinstance(log, _LogTail):
+            if log.found():
+                return True
+        else:
+            with _LogTail(log) as tail:
+                if tail.found():
+                    return True
+    if not check_pixels or desktop.foreground() != window.hwnd:
         return False
     pixels = desktop.capture(window.rect)
     return any(pixels[channel::256].strip(b"\0") for channel in range(3))
 
 
 def settle(desktop, session, monitor, timeout, cap, log=None, marker=None):
-    import time
+    from contextlib import nullcontext
     from pathlib import Path
+    import time
 
     deadline = time.monotonic() + timeout
-    until = previous = None
-    while time.monotonic() < deadline:
-        if not live(desktop, session):
-            if not marker:
-                raise ValueError(f"{session['game']} exited during startup")
-            replacement = relaunched(desktop, Path(session["exe"]), marker)
-            if not replacement:
-                time.sleep(0.25)
-                continue
-            pid, (exe, created) = replacement
-            session.update(pid=pid, exe=exe, created=created)
-            until = previous = None
-        window = main_window(desktop, session["pid"], True)
-        if window:
-            moved = desktop.place(window.hwnd, monitor)
-            if until is None:
-                until = time.monotonic() + cap
-                desktop.focus(window.hwnd)
-            if not moved and previous == window.hwnd:
-                if session["game"] == "retail" or port_ready(desktop, window, log):
+    appeared = until = previous = None
+    with (_LogTail(log) if log is not None else nullcontext()) as log_tail:
+        while time.monotonic() < deadline:
+            if not live(desktop, session):
+                if not marker:
+                    raise ValueError(f"{session['game']} exited during startup")
+                replacement = relaunched(desktop, Path(session["exe"]), marker)
+                if not replacement:
+                    time.sleep(0.25)
+                    continue
+                pid, (exe, created) = replacement
+                session.update(pid=pid, exe=exe, created=created)
+                appeared = until = previous = None
+            window = main_window(desktop, session["pid"], True)
+            if window:
+                moved = desktop.place(window.hwnd, monitor)
+                if until is None:
+                    appeared = time.monotonic()
+                    until = appeared + cap
+                    desktop.focus(window.hwnd)
+                if not moved and previous == window.hwnd:
+                    check_pixels = log_tail is None or (time.monotonic() - appeared) >= min(cap * 0.5, 5.0)
+                    if session["game"] == "retail" or port_ready(desktop, window, log_tail, check_pixels=check_pixels):
+                        return window.hwnd
+                if time.monotonic() >= until:
+                    print("Settle limit reached. Check the game before capturing.", file=sys.stderr)
                     return window.hwnd
-            if time.monotonic() >= until:
-                print("Settle limit reached. Check the game before capturing.", file=sys.stderr)
-                return window.hwnd
-            previous = None if moved else window.hwnd
-        else:
-            previous = None
-        time.sleep(0.25)
+                previous = None if moved else window.hwnd
+            else:
+                previous = None
+            time.sleep(0.25)
     raise ValueError(f"Timed out waiting for {session['game']} window")
 
 
@@ -301,19 +357,63 @@ def status(desktop, game, session):
     print(json.dumps(result[0] if game else result))
 
 
+def build_dir(preset="fast"):
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    presets = json.loads((root / "CMakePresets.json").read_text(encoding="utf-8")).get("configurePresets", [])
+    by_name = {entry["name"]: entry for entry in presets}
+
+    def binary_dir(node):
+        if not node:
+            return None
+        if "binaryDir" in node:
+            return node["binaryDir"]
+        parents = node.get("inherits", [])
+        for parent in ([parents] if isinstance(parents, str) else parents):
+            found = binary_dir(by_name.get(parent))
+            if found:
+                return found
+        return None
+
+    entry = by_name.get(preset)
+    found = None if not entry or entry.get("hidden") else binary_dir(entry)
+    if not found:
+        raise ValueError(f"Unknown CMake preset: {preset}")
+    return Path(os.path.normpath(found.replace("${sourceDir}", str(root))))
+
+
 def video_tool(name, *, build=True):
     from pathlib import Path
-    import dev
 
     if name == "ab_tool" and os.getenv("ALAMO_AB_TOOL"):
         return Path(os.environ["ALAMO_AB_TOOL"])
-    exe = Path(dev.build_dir("fast")) / "bin" / (name + ".exe")
+    root = Path(__file__).resolve().parents[1]
+    exe = build_dir("fast") / "bin" / (name + ".exe")
     sources = Path(__file__).parent / "video"
-    inputs = list(sources.glob("ab_*.*pp")) if name == "ab_tool" else [sources / "framegrab.cpp"]
-    inputs.append(sources / "com.hpp")
-    stale = not exe.is_file() or any(path.stat().st_mtime_ns > exe.stat().st_mtime_ns for path in inputs)
-    if build and stale and dev.main(["build", name]):
-        raise ValueError(f"Could not build {name}")
+    codec = [
+        root / "engine/render/include/alamo/render/png.hpp",
+        root / "engine/render/src/png.cpp",
+    ]
+    if name == "ab_tool":
+        inputs = [
+            *sources.glob("ab_*.*pp"),
+            sources / "com.hpp",
+            *codec,
+            root / "engine/assets/src/png_decode.hpp",
+            root / "engine/assets/src/png_decode.cpp",
+            root / "engine/assets/src/texture.cpp",
+        ]
+    else:
+        inputs = [sources / "framegrab.cpp", sources / "com.hpp", *codec]
+    exe_mtime = exe.stat().st_mtime_ns if exe.is_file() else -1
+    stale = exe_mtime < 0 or any(path.is_file() and path.stat().st_mtime_ns > exe_mtime for path in inputs)
+    if build and stale:
+        import dev
+
+        if dev.main(["build", name]):
+            raise ValueError(f"Could not build {name}")
     return exe
 
 
@@ -415,10 +515,12 @@ def session_target(a, desktop, current):
     if a.game == "retail":
         exe = Path(a.foc_dir) / "StarWarsG.exe"
     else:
-        import dev
-        if a.build and dev.main(["build", "--preset", a.preset, "alamo_game"]):
-            raise ValueError("Port build failed")
-        exe = Path(a.port_exe) if a.port_exe else Path(dev.build_dir(a.preset)) / "bin/alamo_game.exe"
+        if a.build:
+            import dev
+
+            if dev.main(["build", "--preset", a.preset, "alamo_game"]):
+                raise ValueError("Port build failed")
+        exe = Path(a.port_exe) if a.port_exe else build_dir(a.preset) / "bin/alamo_game.exe"
     if not exe.is_file():
         raise ValueError(f"Missing {exe}. Use --build for the port or check --foc-dir for retail.")
     return exe.resolve(), None

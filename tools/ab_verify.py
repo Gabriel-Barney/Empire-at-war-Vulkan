@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 
 import ab_compare
@@ -80,7 +81,7 @@ def run_game(command, log, timeout):
         raise RuntimeError(f"Port exited {result.returncode}. See {log}\n" + "\n".join(errors + lines[-15:]))
 
 
-def capture(a, exe, foc, recipe, run, mode, reference_info, labels):
+def capture(a, exe, foc, recipe, run, mode, reference_info, labels, *, revision=None):
     _, display, stack, resolved = reference_info
     w, h = display["width"], display["height"]
     monitor = ab_win32.Monitor(0, "hidden", 0, 0, w, h, 96, False)
@@ -94,7 +95,7 @@ def capture(a, exe, foc, recipe, run, mode, reference_info, labels):
     if a.env:
         args.extend(["--env", a.env])
     ab_refs.write_session(run, "port", exe, foc, stack, monitor, mode, a.seed, profile,
-                          resolved=resolved, hidden=True, args=args)
+                          resolved=resolved, revision=revision, hidden=True, args=args)
     print(f"{mode} log: {run / 'port.log'}", flush=True)
     with desktop_slot(hidden=True):
         ensure_alone(ab_win32.processes())
@@ -109,12 +110,11 @@ def capture(a, exe, foc, recipe, run, mode, reference_info, labels):
 
 
 def verify(a, tool, runs, mods):
-    import dev
-
     if not a.foc_dir or not (Path(a.foc_dir) / "Data").is_dir():
         raise ValueError("Set ALAMO_FOC_DATA or pass --foc-dir")
     if a.timeout_sec <= 0 or not 0 <= a.seed < 2**32:
         raise ValueError("Expected positive timeout and unsigned 32-bit seed")
+    ab_compare.validate_options(a)
     recipe = recipe_file(a.recipe, runs)
     spec = json.loads(recipe.read_text(encoding="utf-8"))
     if not isinstance(spec, dict) or not isinstance(spec.get("steps"), list):
@@ -124,20 +124,45 @@ def verify(a, tool, runs, mods):
         raise ValueError(f"Expected labelled shot steps in {recipe}")
     if a.build and a.port_exe:
         raise ValueError("Choose either --build or --port-exe")
-    if a.build and dev.main(["build", "alamo_game"]):
-        raise RuntimeError("Port build failed")
-    exe = (a.port_exe or Path(dev.build_dir("fast")) / "bin/alamo_game.exe").resolve()
+    if a.build:
+        import dev
+
+        if dev.main(["build", "alamo_game"]):
+            raise RuntimeError("Port build failed")
+    if a.port_exe:
+        exe = a.port_exe.resolve()
+    else:
+        from ab import build_dir
+
+        exe = (build_dir("fast") / "bin/alamo_game.exe").resolve()
     if not exe.is_file() or exe.name.lower() != "alamo_game.exe":
         raise ValueError(f"Expected alamo_game.exe at {exe}. Use --build to compile the port.")
     foc = Path(a.foc_dir).resolve()
     ref = reference(spec.get("scenario", recipe.stem), foc, mods, a.resolution)
-    sessions = {}
-    comparisons = []
-    for mode in ("inline", "dedicated") if a.both_threads else (a.sim_thread,):
-        run = runs / datetime.now().strftime(f"%Y%m%d-%H%M%S-%f-{mode}")
-        capture(a, exe, foc, recipe, run, mode, ref, labels)
-        sessions[mode] = run
-        comparisons.append((f"retail vs {mode}", ref[0], run))
-    if a.both_threads:
-        comparisons.append(("inline vs dedicated", sessions["inline"], sessions["dedicated"]))
-    return ab_compare.compare(a, tool, runs / "reports", comparisons)
+    revision = ab_refs.git_revision()
+    if not a.both_threads:
+        run = runs / datetime.now().strftime(f"%Y%m%d-%H%M%S-%f-{a.sim_thread}")
+        capture(a, exe, foc, recipe, run, a.sim_thread, ref, labels, revision=revision)
+        return ab_compare.compare(a, tool, runs / "reports", [(f"retail vs {a.sim_thread}", ref[0], run)])
+
+    inline_run = runs / datetime.now().strftime("%Y%m%d-%H%M%S-%f-inline")
+    capture(a, exe, foc, recipe, inline_run, "inline", ref, labels, revision=revision)
+    report = ab_compare.allocate_report(runs / "reports")
+    pending = None
+    try:
+        # Overlap retail-vs-inline CPU diffing with the sequential dedicated game run.
+        pending = ab_compare.start_section_diff(a, tool, report, 1, "retail vs inline", ref[0], inline_run)
+        dedicated_run = runs / datetime.now().strftime("%Y%m%d-%H%M%S-%f-dedicated")
+        capture(a, exe, foc, recipe, dedicated_run, "dedicated", ref, labels, revision=revision)
+        inline_diff = pending.wait()
+    except BaseException:
+        if pending is not None:
+            pending.cancel()
+        shutil.rmtree(report, ignore_errors=True)
+        raise
+    comparisons = [
+        inline_diff,
+        ("retail vs dedicated", ref[0], dedicated_run),
+        ("inline vs dedicated", inline_run, dedicated_run),
+    ]
+    return ab_compare.compare(a, tool, runs / "reports", comparisons, report=report)

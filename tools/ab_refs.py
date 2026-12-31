@@ -87,21 +87,35 @@ def mismatches(registry: dict[str, int], video: dict[str, str]) -> list[str]:
             if key in registry and registry[key] != value]
 
 
-def mod_stack(foc: Path, mods: list[str]) -> list[dict]:
-    if not mods:
-        return []
+_CATALOG_CACHE: dict[tuple[Path, frozenset[Path]], list[dict]] = {}
+
+
+def _mod_catalog(foc: Path, mod_dirs: tuple[Path, ...]) -> list[dict]:
+    foc_key = foc.resolve()
+    wanted = frozenset(mod_dirs)
+    for (cached_foc, cached_dirs), catalog in _CATALOG_CACHE.items():
+        if cached_foc == foc_key and wanted <= cached_dirs:
+            return catalog
     # Use the engine catalog's descriptor parser and Steam library discovery.
     tool = Path(__file__).resolve().parents[1] / "build/bin/alamo_mod_check.exe"
     args = [tool, "--game", foc, "--list", "--no-hash", "--json", "-"]
-    for arg in mods:
-        if arg.startswith("MODPATH="):
-            args.extend(["--mod-dir", foc / arg[8:]])
+    for folder in mod_dirs:
+        args.extend(["--mod-dir", folder])
     try:
         result = subprocess.run(args, capture_output=True, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
         catalog = [m for m in json.loads(result.stdout)["mods"] if not m.get("variant")]
     except (OSError, subprocess.CalledProcessError, ValueError):
         print("warning: mod catalog unavailable. Run dev.cmd build alamo_mod_check.", file=sys.stderr)
-        catalog = []
+        return []
+    _CATALOG_CACHE[(foc_key, wanted)] = catalog
+    return catalog
+
+
+def mod_stack(foc: Path, mods: list[str]) -> list[dict]:
+    if not mods:
+        return []
+    mod_dirs = tuple(sorted({(foc / arg[8:]).resolve() for arg in mods if arg.startswith("MODPATH=")}))
+    catalog = _mod_catalog(foc, mod_dirs)
     stack = []
     for arg in mods:
         if arg.startswith("MODPATH="):
@@ -127,13 +141,13 @@ def _fingerprint(data: Path) -> str:
             for item in sorted(files, key=lambda f: f.name):
                 digest.update(os.fsencode(item.name) + b"\0")
                 if item.is_dir(follow_symlinks=False):
-                    if getattr(item.stat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                    if getattr(item.stat(follow_symlinks=False), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
                         continue
                     scan(item.path)
                     digest.update(b"/")
                 elif item.is_file():
                     st = item.stat()
-                    digest.update(f"{st.st_size}:{st.st_mtime_ns}\n".encode())
+                    digest.update(f"{st.st_size}\n".encode())
                     if item.name.lower().endswith(".meg"):
                         with open(item.path, "rb") as archive:
                             digest.update(archive.read(4096))
@@ -147,6 +161,14 @@ def _git(*args):
                                    encoding="utf-8", errors="replace", env=os.environ.copy()).strip()
 
 
+def git_revision() -> tuple[str | None, bool | None]:
+    try:
+        return _git("rev-parse", "HEAD"), bool(_git("status", "--porcelain"))
+    except (OSError, subprocess.CalledProcessError):
+        print("warning: git revision unavailable", file=sys.stderr)
+        return None, None
+
+
 def resolve_stack(foc, mods, attached=False):
     stack = mod_stack(foc, mods)
     fingerprint = None
@@ -157,7 +179,8 @@ def resolve_stack(foc, mods, attached=False):
 
 
 def write_session(session_dir: Path, game: str, exe: Path | None, foc: Path, mods: list[str],
-                  monitor, sim_thread: str | None, seed: int | None, profile: Path | None, *, resolved=None, **extra) -> dict:
+                  monitor, sim_thread: str | None, seed: int | None, profile: Path | None, *,
+                  resolved=None, revision=None, **extra) -> dict:
     attached = extra.get("attached", False)
     stack, fingerprint = resolved or resolve_stack(foc, mods, attached)
     registry = {}
@@ -169,12 +192,7 @@ def write_session(session_dir: Path, game: str, exe: Path | None, foc: Path, mod
         video = _options(profile) if profile else dict(PARITY, width=str(monitor.width), height=str(monitor.height))
         for diff in mismatches(registry, video):
             print(f"warning: video mismatch: {diff}", file=sys.stderr)
-    try:
-        sha = _git("rev-parse", "HEAD")
-        dirty = bool(_git("status", "--porcelain"))
-    except (OSError, subprocess.CalledProcessError):
-        print("warning: git revision unavailable", file=sys.stderr)
-        sha = dirty = None
+    sha, dirty = git_revision() if revision is None else revision
     if extra.get("source_video"):
         extra.update(extraction_sha=sha, extraction_dirty=dirty)
         sha = dirty = None
