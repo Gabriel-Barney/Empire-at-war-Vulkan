@@ -86,9 +86,10 @@ enum class AbilityEventKind : uint8_t {
     // #67 t02 (presentation; legacy docs/re/ABILITY_VISUALS.md §1.4, 0x592ae0 [H]): `id` was stealthed before this
     // detection scan and is not after it (`target` = the detector): SFX_Stealth_Reveal by name, 2D, any owner.
     StealthRevealed,
+    Cancelled,  // signal 0x2b: nebula entry interrupted an active ability
 };
 // The last AbilityEventKind: the save reader accepts kinds up to it (keep it the enum's last entry).
-inline constexpr AbilityEventKind kLastAbilityEventKind = AbilityEventKind::StealthRevealed;
+inline constexpr AbilityEventKind kLastAbilityEventKind = AbilityEventKind::Cancelled;
 // The enumerator's name ("Activated", "EffectOn", ...); "" out of range. Run coverage (#1666).
 const char* ability_event_kind_name(AbilityEventKind k);
 

@@ -365,6 +365,21 @@ void run_update(TacticalAiWorld::Impl& w, bool lane) {
         w.unit_damaged_events(take(FrameEvents::kDamaged).damaged);                   // signal 0x18
         w.ability_signals(take(FrameEvents::kAbilityFinished).ability_finished);      // S7 t15 A1: signal 0x29
         w.diversion_signals();                                                       // signal 0x2A
+        for (const auto& e : take(FrameEvents::kAbilityAvailability).ability_availability) {
+            const ObjectHandle unit = w.store.find(e.unit);
+            if (!w.store.alive(unit) || w.store.dying(unit)) continue;
+            const auto* t = w.tf_rec(w.tf_member_of(e.unit));
+            if (!t) continue;
+            const auto held = std::find(t->units.begin(), t->units.end(), unit) != t->units.end();
+            lua::AiEventArg member, ability;
+            member.kind = lua::AiEventArg::Object;
+            member.object = held ? unit : w.store.container(unit);
+            ability.kind = lua::AiEventArg::String;
+            ability.text = e.name;
+            // FoC 0x5fef41: both callbacks are synchronous. Neither releases an ability block.
+            const auto copy = *t;
+            w.tf_event(copy, e.cancelled ? "Unit_Ability_Cancelled" : "Unit_Ability_Ready", {member, ability});
+        }
         w.reinforcements_unloaded(take(FrameEvents::kUnloaded).unloaded);             // signal 0x19
         w.production_completed(take(FrameEvents::kProduced).produced);                // signal 0x22
         // 0x5fe5d0, signal 0x1f: event 15 goes only to the force still holding the weapon.

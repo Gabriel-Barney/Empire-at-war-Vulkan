@@ -155,6 +155,12 @@ public:
     // back to the primary locomotor (MOVEMENT §3.1.1 step 6, seen as the end of the weapons suspension before the combat
     // tick, or at the end of the tick when the swap runs after that point: S7 t27). The tactical AI and the story bridge read it.
     std::span<const objects::ObjectId> ability_finished_events() const { return ability_finished_; }
+    struct AbilityAvailability {
+        objects::ObjectId id;
+        uint8_t type;
+        bool cancelled;
+    };
+    std::span<const AbilityAvailability> ability_availability() const { return ability_availability_; }
     std::span<const LandingUnload> landings_unloaded() const { return landings_unloaded_; }
     std::span<const ProductionDone> production_done() const { return production_done_; }
     std::span<const StoryGarrisonEvent> story_garrisoned() const { return story_garrisoned_; }
@@ -212,6 +218,7 @@ private:
         story_generics_.clear();
         story_reinforced_.clear();   // L1/S4 wave 2b story hook: this tick's reserve deployments
         ability_finished_.clear();   // S7 t15 A1: this tick's signal 0x29
+        ability_availability_.clear();
         landings_unloaded_.clear();  // signal 0x19 records of the last tick
         trim(retreat_cancels_, retreat_cancels_mark_);
         production_done_.clear();    // signal 0x22 records of the last tick
@@ -249,6 +256,7 @@ private:
     std::vector<objects::ObjectId> story_reinforced_;
     std::vector<StoryGeneric> story_generics_;
     std::vector<objects::ObjectId> ability_finished_;  // signal 0x29 this tick
+    std::vector<AbilityAvailability> ability_availability_;  // signals 0x2b and 0x2c, in order
     std::vector<LandingUnload> landings_unloaded_;
     std::vector<ProductionDone> production_done_;
     std::vector<StoryGarrisonEvent> story_garrisoned_;

@@ -124,6 +124,8 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
         // S7 t15 A1 (ABILITIES_HARDPOINTS §2.6): every ability end raises signal 0x29, including the Remote_Bomb toss, which
         // ends at its Toss_Anim end (LOB_SOLVER §3.5 step 4).
         if (e.kind == ta::AbilityEventKind::Ended) records_.ability_finished_.push_back(e.id);
+        if (e.kind == ta::AbilityEventKind::Cancelled || e.kind == ta::AbilityEventKind::Ready)
+            records_.ability_availability_.push_back({e.id, e.type, e.kind == ta::AbilityEventKind::Cancelled});
         if (e.kind == ta::AbilityEventKind::GravityFieldPower) records_.gravity_power_.push_back({e.id, e.value != 0});  // mcx4 t13
         // S7 t26 (AI_TACTICAL §7.3.3 item 3): DEPLOY raises 0x29 when the deploy (anim 25 -> state 0x19) or undeploy (anim
         // 26 -> state 0) clip ends, at once on a blocked reverse: oi_deploy_sync raises it from the movement deploy

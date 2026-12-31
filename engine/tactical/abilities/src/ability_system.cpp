@@ -362,6 +362,7 @@ const char* ability_event_kind_name(AbilityEventKind k) {
         "TrooperReleased",
         "BribeApplied",
         "StealthRevealed",
+        "Cancelled",
     };
     static_assert(std::size(kNames) == static_cast<size_t>(kLastAbilityEventKind) + 1);
     const auto i = static_cast<size_t>(k);
