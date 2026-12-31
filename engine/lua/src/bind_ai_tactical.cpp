@@ -241,8 +241,12 @@ int m_reserved_pads(Call& c) {
 }
 
 int m_withdraw(Call& c) {
+    // Only the tactical overrides (0x6ec2b0, 0x6e77e0) return a boolean. The base (0x5fdd50) returns nothing.
+    static const uint32_t land = cls("LandTaskForceClass"), space = cls("SpaceTaskForceClass");
+    if (c.self->cls != land && c.self->cls != space) return 0;
     AiTacticalScriptHost* h = host_of(c);
-    return push_bool(c, h && h->tf_withdraw(c.self->id));
+    if (!h) return c.script_error_stop("%s::Withdraw_Units -- No retreat coordinator!  What's going on?", tf_class_name(c));
+    return push_bool(c, h->tf_withdraw(c.self->id));
 }
 int m_threat_max(Call& c) {
     AiTacticalScriptHost* h = host_of(c);

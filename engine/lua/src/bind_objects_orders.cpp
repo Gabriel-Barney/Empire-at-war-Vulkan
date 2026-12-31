@@ -341,12 +341,12 @@ int m_attack_target(Call& c) {
 }
 
 int m_stop(Call& c) {
-    const uint32_t serial = issue(c, self_object(c), lua_order(LuaOrder::Stop, c.self->id, objects::kNoObjectId, {}, 0));
+    issue(c, self_object(c), lua_order(LuaOrder::Stop, c.self->id, objects::kNoObjectId, {}, 0));
     if (ScriptObjectState* s = edit_self(c)) {
         s->has_orders = false;
         s->attack_target = objects::kNoObjectId;
     }
-    return push_block(c, c.self->id, serial);
+    return 0;
 }
 
 // Turn_To_Face(position source) (legacy docs/re/MCX8_BINDINGS_OBJECTS.md §Turn_To_Face) [H]: a dead wrapper returns nothing (the
@@ -374,7 +374,8 @@ int m_hyperspace_away(Call& c) {
         return 0;
     }
     const uint32_t arg = (c.nargs == 1 && to_bool(c, 1)) ? 1u : 0u;
-    return issue_and_block(c, lua_order(LuaOrder::HyperspaceAway, c.self->id, objects::kNoObjectId, {}, arg));
+    issue(c, self_object(c), lua_order(LuaOrder::HyperspaceAway, c.self->id, objects::kNoObjectId, {}, arg));
+    return 0;
 }
 
 // 0x574b90: the next Get_Position in this script must already see the restored destination.
@@ -393,12 +394,19 @@ int m_garrison(Call& c) {
     const Ud* t = c.userdata(1, detail::cls_game_object());
     if (!t || !detail::object_alive(*c.vm, *t))
         return c.script_error_stop("GameObjectWrapper::Garrison -- invalid type for parameter 1. Expected game object or AI target.");
-    return issue_and_block(c, ev_garrison(c.self->id, t->id));
+    issue(c, self_object(c), ev_garrison(c.self->id, t->id));
+    return 0;
 }
 
-int m_leave_garrison(Call& c) { return issue_and_block(c, ev_garrison(c.self->id, objects::kNoObjectId)); }
+int m_leave_garrison(Call& c) {
+    issue(c, self_object(c), ev_garrison(c.self->id, objects::kNoObjectId));
+    return 0;
+}
 
-int m_sell(Call& c) { return issue_and_block(c, ev_sell(store(c)->mode(), c.self->id)); }
+int m_sell(Call& c) {
+    issue(c, self_object(c), ev_sell(store(c)->mode(), c.self->id));
+    return 0;
+}
 
 }  // namespace object_bindings
 

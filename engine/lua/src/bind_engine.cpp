@@ -123,7 +123,8 @@ int m_type_get_name(Call& c) {
 }
 
 int m_true(Call& c) { return push_bool(c, true); }
-int m_false(Call& c) { return push_bool(c, false); }
+// binding-effect: LuaScriptClass.Debug_Should_Issue_Event_Alert noop-retail retail 0x17d070 is a shared no-op body
+int m_debug_should_issue_event_alert(Call&) { return 0; }
 
 int m_player_get_id(Call& c) { return push_num(c, c.self->id); }
 
@@ -519,7 +520,7 @@ constexpr detail::ImplEntry kImpl[] = {
     {M, "ThreadValue", "Set", m_thread_value_set},  // used by PGBase.lua; not in the RE table
     {M, "GetEvent", "Params", m_get_event_params},
     {M, "GetEvent", "Reset", m_get_event_reset},
-    {M, "LuaScriptClass", "Debug_Should_Issue_Event_Alert", m_false},
+    {M, "LuaScriptClass", "Debug_Should_Issue_Event_Alert", m_debug_should_issue_event_alert},
     {M, "LuaUserVar", "Is_Pool_Safe", m_is_pool_safe},
 };
 

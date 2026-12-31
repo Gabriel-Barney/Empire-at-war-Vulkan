@@ -722,11 +722,14 @@ parameters" over a test `count < 8`). Retail's return count is each entry's `ret
 values the implementing function's fullest path pushes into its result table, read from the decompile by
 `engine/lua/tools/gen_retail_returns.py --export DIR` (its docstring states the rules; `--selftest` runs in the
 synthetic suite), or `null` with `returns_note` saying why it is not recovered (no implementing function, or a returned
-value the reading does not follow). `gen_bindings.py` refuses an entry with neither, so the table and the binding
+value the reading does not follow). A verified override can raise the count. For `Withdraw_Units`, `returns_note`
+records why tactical task forces return one boolean even though the base method returns nothing.
+`gen_bindings.py` refuses an entry with neither, so the table and the binding
 ledger stay in step (`BindingInfo::retail_returns`, 127 = unknown). `alamo_lua_binding_arity_tests` (synthetic suite)
 asserts that every implemented binding with a retail count has the same range in the port or an entry in an
-allowed-difference list that may only shrink (empty since #1710 gave the port retail's count checks). `tools/lint/check_tag_ledger.py` keeps the table in step with the
-code.
+allowed-difference list that may only shrink (empty since #1710 gave the port retail's count checks). It also checks
+that traced bindings return no values when retail returns none. `tools/lint/check_tag_ledger.py` keeps the table
+in step with the code.
 
 ### Story ledger
 

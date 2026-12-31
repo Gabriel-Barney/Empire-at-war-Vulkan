@@ -399,20 +399,25 @@ int m_release_credits_for_tactical(Call& c) {
 }
 
 // One boolean switch; `missing_style`: the "Missing required parameter." contract instead of the count one.
-// `ok` (optional): set when the switch was stored (an error returns 0 like a success).
-int bool_switch(Call& c, const char* name, bool missing_style, bool LuaPlayerState::*field, bool* ok = nullptr) {
-    if (ok) *ok = false;
+// Return whether the switch was stored so only valid changes reach the host.
+bool bool_switch(Call& c, const char* name, bool missing_style, bool LuaPlayerState::*field) {
     LuaPlayerWorld* w = self_world(c);
-    if (!w) return bad_player(c, name);
+    if (!w) return false;
     if (missing_style) {
-        if (c.nargs < 1) return c.script_error_stop("PlayerWrapper::%s -- Missing required parameter.", name);
+        if (c.nargs < 1) {
+            c.script_error_stop("PlayerWrapper::%s -- Missing required parameter.", name);
+            return false;
+        }
     } else if (c.nargs != 1) {
-        return c.script_error_stop("PlayerWrapper::%s -- invalid number of parameters. Expected 1, got %d.", name, c.nargs);
+        c.script_error_stop("PlayerWrapper::%s -- invalid number of parameters. Expected 1, got %d.", name, c.nargs);
+        return false;
     }
-    if (!is_bool(c, 1)) return c.script_error_stop("PlayerWrapper::%s -- invalid type for parameter 1. Expected boolean.", name);
+    if (!is_bool(c, 1)) {
+        c.script_error_stop("PlayerWrapper::%s -- invalid type for parameter 1. Expected boolean.", name);
+        return false;
+    }
     w->states()[static_cast<size_t>(c.self->id)].*field = to_bool(c, 1);
-    if (ok) *ok = true;
-    return 0;
+    return true;
 }
 // L1 final: the land strike managers of the mode (ScriptHooks, script_remaining.hpp) get the switch too.
 ScriptHooks* strike_hooks(Call& c) {
@@ -420,41 +425,36 @@ ScriptHooks* strike_hooks(Call& c) {
     return b ? b->script_hooks : nullptr;
 }
 int m_disable_bombing_run(Call& c) {
-    bool ok = false;
-    const int r = bool_switch(c, "Disable_Bombing_Run", false, &LuaPlayerState::bombing_run_disabled, &ok);
+    const bool ok = bool_switch(c, "Disable_Bombing_Run", false, &LuaPlayerState::bombing_run_disabled);
     if (ok)
         if (ScriptHooks* hk = strike_hooks(c); hk && hk->set_bombing_run_disabled) hk->set_bombing_run_disabled(c.self->id, to_bool(c, 1));
-    return r;
+    return 0;
 }
 int m_disable_orbital_bombardment(Call& c) {
-    bool ok = false;
-    const int r = bool_switch(c, "Disable_Orbital_Bombardment", false, &LuaPlayerState::orbital_bombardment_disabled, &ok);
+    const bool ok = bool_switch(c, "Disable_Orbital_Bombardment", false, &LuaPlayerState::orbital_bombardment_disabled);
     if (ok)
         if (ScriptHooks* hk = strike_hooks(c); hk && hk->set_bombardment_disabled) hk->set_bombardment_disabled(c.self->id, to_bool(c, 1));
-    return r;
+    return 0;
 }
 int m_remove_orbital_bombardment(Call& c) {
-    bool ok = false;
-    const int r = bool_switch(c, "Remove_Orbital_Bombardment", false, &LuaPlayerState::orbital_bombardment_removed, &ok);
+    const bool ok = bool_switch(c, "Remove_Orbital_Bombardment", false, &LuaPlayerState::orbital_bombardment_removed);
     if (ok)
         if (ScriptHooks* hk = strike_hooks(c); hk && hk->remove_bombardment) hk->remove_bombardment(c.self->id, to_bool(c, 1));
-    return r;
+    return 0;
 }
 // P4 lua: the switches are the sim's player flags (P +0x448 / +0x449: black-market tutorial prices, tutorial sabotage
 // cost; P4_SIM_SYSTEMS 1.3 / 2.4); the Lua-side copy stays for setups without a galactic sim.
 int m_set_black_market_tutorial(Call& c) {
-    bool ok = false;
-    const int r = bool_switch(c, "Lua_Set_Black_Market_Tutorial", true, &LuaPlayerState::black_market_tutorial, &ok);
+    const bool ok = bool_switch(c, "Lua_Set_Black_Market_Tutorial", true, &LuaPlayerState::black_market_tutorial);
     if (galactic::GalacticSim* sim = self_world(c) ? self_world(c)->galactic() : nullptr; ok && sim)
         sim->set_bm_tutorial(c.self->id, to_bool(c, 1));
-    return r;
+    return 0;
 }
 int m_set_sabotage_tutorial(Call& c) {
-    bool ok = false;
-    const int r = bool_switch(c, "Lua_Set_Sabotage_Tutorial", true, &LuaPlayerState::sabotage_tutorial, &ok);
+    const bool ok = bool_switch(c, "Lua_Set_Sabotage_Tutorial", true, &LuaPlayerState::sabotage_tutorial);
     if (galactic::GalacticSim* sim = self_world(c) ? self_world(c)->galactic() : nullptr; ok && sim)
         sim->set_sabotage_tutorial(c.self->id, to_bool(c, 1));
-    return r;
+    return 0;
 }
 
 int m_enable_advisor_hints(Call& c) {
