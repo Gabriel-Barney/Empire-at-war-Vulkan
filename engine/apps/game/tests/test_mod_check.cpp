@@ -619,6 +619,10 @@ void test_run_inventory() {
     write_file(foc / "Data/XML/Old.xml", "<Root><!-- engine hack from vanilla --></Root>");
     write_file(foc / "Data/Scripts/Library/Old.lua", "-- vanilla workaround\nlocal v = 1");
     write_file(xml / "GameObjectFiles.xml", "<Files><File>MCPlanets.xml</File><File>Fleet.xml</File></Files>");
+    write_file(xml / "HardPointDataFiles.xml", "<Files><File>ModGuns.xml</File></Files>");
+    write_file(xml / "ModGuns.xml",
+               "<HardPoints><HardPoint Name='HP_Base'><Fire_Projectile_Type>Proj_A</Fire_Projectile_Type></HardPoint>"
+               "<HardPoint Name='HP_Variant'><Variant_Of_Existing_Type>HP_Base</Variant_Of_Existing_Type></HardPoint></HardPoints>");
     write_file(xml / "Fleet.xml",
                "<Units><!-- engine hack from vanilla --><!-- <Lua_Script>Backup</Lua_Script> -->"
                "<ModHull Name='Ship'><Behavior>DUMMY_STARSHIP</Behavior><SpaceBehavior>WEAPON</SpaceBehavior>"
@@ -636,11 +640,19 @@ void test_run_inventory() {
     write_file(scripts / "AI/SpaceMode/Current.lua", "Category = 'X'");
     const auto r = alamo::game::check_mod_data(foc.string(), {"MODPATH=" + mod.string()});
     const auto& inv = r.audit.inventory;
-    CHECK(r.loaded && inv.ran && inv.types.size() == 1 && inv.scripts.size() == 7);
-    if (inv.types.size() == 1) {
+    CHECK(r.loaded && inv.ran && inv.types.size() == 2 && inv.scripts.size() == 7);
+    if (inv.types.size() == 2) {
         CHECK(inv.types[0].name == "Ship" && inv.types[0].kind == "unit");
         CHECK((inv.types[0].abilities == std::vector<std::string>{"DEPLOY", "COMBAT_BONUS_ABILITY"}));
+        CHECK(inv.types[1].name == "HP_Base" && inv.types[1].kind == "hardpoint");
     }
+    bool saw_hp_variant_issue = false;
+    for (const auto& issue : r.issues.issues()) {
+        if (issue.kind == alamo::IssueKind::LoaderDiagnostic && issue.source == "DATA\\XML\\MODGUNS.XML" &&
+            issue.subject.find("HP_Variant") != std::string::npos && issue.layer == 0)
+            saw_hp_variant_issue = true;
+    }
+    CHECK(saw_hp_variant_issue);
     for (const auto& s : inv.scripts) CHECK(s.reachable == !s.file.ends_with("BACKUP.LUA"));
     std::set<std::string> calls;
     for (const auto& c : inv.calls) calls.insert(c.name);

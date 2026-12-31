@@ -117,11 +117,14 @@ void list_scripts(const GameData& d, RunInventory& inv, const ScriptGraph& graph
     std::stable_sort(inv.calls.begin(), inv.calls.end(), [](const InventoryCall& a, const InventoryCall& b) { return a.sites > b.sites; });
 }
 
-// The mod's hardpoints that fire a projectile (theirs or a Variant_Of_Existing_Type parent's), from the HardPointDataFiles.xml
-// list (the object type database does not hold them); the last definition of a name wins, as the loaders.
+// The mod's hardpoints that fire a projectile, from the HardPointDataFiles.xml list (the object type database does not
+// hold them); the last definition of a name wins, as the loaders. Retail HardPointDataManager (0x4738b0,
+// HardPointDataClass::Parse_Database_Entry 0x5401d0 -> 0x518e80, table 0x140a3a2b0) does not support
+// Variant_Of_Existing_Type on HardPoint (legacy docs/re/OBJECT_TYPES.md §3.4), so only the hardpoint's own
+// Fire_Projectile_Type counts (#2407).
 void list_hardpoints(const GameData& d, const std::map<std::string, uint32_t, std::less<>>& refs, RunInventory& inv) {
     struct Hardpoint {
-        std::string name, variant, projectile, file;
+        std::string name, projectile, file;
         uint32_t line = 0;
         bool in_mod = false;
     };
@@ -135,19 +138,13 @@ void list_hardpoints(const GameData& d, const std::map<std::string, uint32_t, st
             if (name.empty()) continue;
             const std::string key = ascii_upper(name);
             if (!by_name.contains(key)) order.push_back(key);
-            by_name[key] = {std::string(name), ascii_upper(data::xml_values::text(hp, "Variant_Of_Existing_Type")),
-                            std::string(data::xml_values::text(hp, "Fire_Projectile_Type")), file.entry.path, hp.line(), in_mod};
+            by_name[key] = {std::string(name), std::string(data::xml_values::text(hp, "Fire_Projectile_Type")),
+                            file.entry.path, hp.line(), in_mod};
         }
     });
     for (const std::string& key : order) {
         const Hardpoint& hp = by_name[key];
-        if (!hp.in_mod) continue;
-        const Hardpoint* at = &hp;
-        for (int depth = 0; at && at->projectile.empty() && !at->variant.empty() && depth < 16; ++depth) {
-            const auto it = by_name.find(at->variant);
-            at = it == by_name.end() ? nullptr : &it->second;
-        }
-        if (!at || at->projectile.empty()) continue;  // fires nothing
+        if (!hp.in_mod || hp.projectile.empty()) continue;  // not from the mod, or fires nothing
         InventoryType out;
         out.name = hp.name;
         out.element = "HardPoint";

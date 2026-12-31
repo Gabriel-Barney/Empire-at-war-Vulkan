@@ -216,16 +216,20 @@ void BattleCatalog::load_hardpoints(const FileProvider& files, std::vector<std::
         }
         for (data::XmlNode hp : file.doc->root().children("HardPoint")) {
             Tags tags;
-            const std::string_view variant = data::xml_values::text(hp, "Variant_Of_Existing_Type");
-            if (!variant.empty()) {
-                const auto it = hardpoints_.find(ascii_upper(variant));
-                if (it != hardpoints_.end()) tags = it->second;
-            }
+            // #2407: retail HardPointDataManager (0x4738b0, single-pass, last-definition-wins 0x474349) builds each
+            // HardPointDataClass via 0x53e3b0 -> Parse_Database_Entry (0x5401d0) -> 0x518e80 (62-entry descriptor table
+            // 0x140a3a2b0). Variant_Of_Existing_Type exists only on GameObjectType (legacy docs/re/OBJECT_TYPES.md §3.4),
+            // not on HardPoint; 0x540379 logs an unprocessed-entry warning and ignores the tag.
+            std::string_view variant;
             // mcx1 t12 (MCX1_RE_ANSWERS Q1, HardPoint 0x5401d0): every child in document order, nested elements descended
             // into, empty and TBD values change nothing; a repeated list tag (Fire_Inaccuracy_Distance) appends, any other
             // tag replaces (the last occurrence wins).
             for (const auto& [name, text] : data::xml_values::fields(hp, data::xml_values::kData)) {
                 const std::string tag = ascii_upper(name);
+                if (tag == "VARIANT_OF_EXISTING_TYPE") {
+                    variant = text;
+                    continue;
+                }
                 bool replaced = false;
                 if (tag != "FIRE_INACCURACY_DISTANCE")
                     for (auto& [t, v] : tags)
@@ -234,6 +238,11 @@ void BattleCatalog::load_hardpoints(const FileProvider& files, std::vector<std::
                             replaced = true;
                         }
                 if (!replaced) tags.emplace_back(tag, std::string(text));
+            }
+            if (!variant.empty()) {
+                note(diag, "battle: " + file.entry.path + ": HardPoint '" + std::string(ascii_trim(hp.attribute("Name"))) +
+                               "' sets Variant_Of_Existing_Type '" + std::string(variant) +
+                               "' (ignored: retail does not support Variant_Of_Existing_Type on HardPoint)");
             }
             hardpoints_[ascii_upper(hp.attribute("Name"))] = std::move(tags);  // last definition wins
         }
