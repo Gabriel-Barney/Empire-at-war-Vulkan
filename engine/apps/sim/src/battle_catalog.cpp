@@ -743,6 +743,7 @@ tc::UnitDesc BattleCatalog::unit_desc(uint32_t t, BuildState& s) const {
             u.damage_alternates.emplace_back(static_cast<float>(objects::c_atof(ascii_trim(th[k]))),
                                              static_cast<int32_t>(objects::c_atof(ascii_trim(al[k]))));
     }
+    u.is_valid_target = ty.get(t, objects::tags::Is_Valid_Target);  // GameObjectType +0x6b, TACTICAL_COMBAT §2.3 filter 2
     // the type half of 0x5680b0 (A1_READINGS §33.2.1 tests 1 and 6) for the path-B goal promotion: both
     // Collidable_By_Projectile_Living and Is_Valid_Target [port: or a company member type - the combat goal is the member
     // unit where the original's is its TEAM container, which passes on its own]; a SPECIAL_WEAPON type only when it is
@@ -753,8 +754,7 @@ tc::UnitDesc BattleCatalog::unit_desc(uint32_t t, BuildState& s) const {
         const auto beh = [&](objects::BehaviorTypeId b) {
             return b != objects::kNoBehavior && ty.has_behavior(t, objects::BehaviorSet::Union, b);
         };
-        u.target_test_type = ((ty.get(t, objects::tags::Collidable_By_Projectile_Living) && ty.get(t, objects::tags::Is_Valid_Target)) ||
-                              ty.company_member(t)) &&
+        u.target_test_type = ((ty.get(t, objects::tags::Collidable_By_Projectile_Living) && u.is_valid_target) || ty.company_member(t)) &&
                              (!beh(kSpecialWeapon) || beh(kDummyStarBase));
     }
     // trn1 t01 / t02 / t05 (legacy docs/re/TRN1_TERRAIN_GAMEPLAY.md): cover factor, SURFACE_FX instances, burning speed.

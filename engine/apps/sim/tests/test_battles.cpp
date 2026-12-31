@@ -33,6 +33,44 @@
 
 namespace {
 
+// #1873: a frigate with one enemy 500 units away. For opportunity fire only, shorten the
+// ship's scan range while leaving the hardpoints' own 1400-unit range intact.
+void test_valid_target() {
+    namespace tc = tactical::combat;
+    const auto d = make_data({}, {.types = [](std::string xml) {
+        xml.insert(xml.find("</S10>"), R"(<SpaceUnit Name="Invalid_Target">
+            <Variant_Of_Existing_Type>S10_Corvette</Variant_Of_Existing_Type>
+            <Is_Valid_Target>No</Is_Valid_Target></SpaceUnit>)");
+        return xml;
+    }});
+    for (bool valid : {true, false}) {
+        std::vector<uint32_t> idx;
+        auto data = d->catalog->build({type_of(*d, "S10_Frigate"), type_of(*d, valid ? "S10_Corvette" : "Invalid_Target")}, idx);
+        CHECK(idx.size() == 2);
+        if (idx.size() != 2) return;
+        for (bool opportunity : {false, true}) {
+            tc::CombatConfig cfg;
+            cfg.opportunity_fire = opportunity;
+            data.units[idx[0]].max_attack_distance = opportunity ? 100.0f : 1400.0f;
+            tc::CombatSystem cs(data, cfg, std::vector<tc::PlayerInfo>(2));
+            SimRng rng(1873);
+            CHECK(cs.add_unit({.id = 1, .desc = idx[0], .owner = 0, .position = {}, .ability_state = {}}, 1, rng));
+            CHECK(cs.add_unit({.id = 2, .desc = idx[1], .owner = 1, .position = {500, 0, 0}, .ability_state = {}}, 1, rng));
+            tactical::TreeSet trees(2);
+            CHECK(trees.add(2, {{470, -30, -30}, {530, 30, 30}}, 1u, {.owner = 1}));
+            bool acquired = false, fired = false;
+            for (uint32_t frame = 1; frame <= 90; ++frame) {
+                cs.tick(frame, trees, rng, serial_for);
+                acquired |= cs.auto_target(1) == 2;
+                for (const auto& shot : cs.shot_events()) fired |= shot.shooter == 1 && shot.target == 2;
+            }
+            std::printf("  valid target %d, opportunity only %d: acquired %d, fired %d\n", valid, opportunity, acquired, fired);
+            CHECK(acquired == (valid && !opportunity));
+            CHECK(fired == valid);
+        }
+    }
+}
+
 // #1581: finish a recorded result directly. Tactical losses precede the galaxy resolver's casualties.
 void test_battle_writeback() {
     for (bool automatic : {false, true}) {
@@ -5396,6 +5434,7 @@ ALAMO_TEST_MAIN_ARGS("alamo_sim_battle_tests") {
         return 0;
     }
     if (::alamo::test::run_synthetic_part()) {
+        test_valid_target();
         test_battle_writeback();
         auto d = make_data();
         std::printf("space battle\n");
