@@ -98,7 +98,7 @@ bool TacticalBattle::s4_group(objects::ObjectId unit, tg::GarrisonGroup& g) cons
     g.category = 0;
     if (c.type < types.size()) {
         const auto t = static_cast<objects::TypeIndex>(c.type);
-        if (!types.get_string(t, objects::tags::Garrison_Value).empty()) g.value = types.get(t, objects::tags::Garrison_Value);
+        g.value = types.get(t, objects::tags::Garrison_Value);
         g.category = types.get(t, objects::tags::Garrison_Category);
     }
     return true;

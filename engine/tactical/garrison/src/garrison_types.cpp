@@ -44,8 +44,7 @@ bool holder_desc_from_type(const objects::GameObjectTypes& types, objects::TypeI
 bool occupant_desc_from_type(const objects::GameObjectTypes& types, objects::TypeIndex t, OccupantDesc& out) {
     if (!valid(types, t) || !has(types, t, "GARRISON_UNIT")) return false;
     out.category = types.get(t, objects::tags::Garrison_Category);
-    // s78n t18 (FIGHTER_FLYING §7.4 item 2): the type constructor writes Garrison_Value := 1; an untagged type takes 1 slot
-    out.value = types.get_string(t, objects::tags::Garrison_Value).empty() ? 1 : types.get(t, objects::tags::Garrison_Value);
+    out.value = types.get(t, objects::tags::Garrison_Value);  // FIGHTER_FLYING §7.4 item 2: an untagged type takes 1 slot
     return true;
 }
 

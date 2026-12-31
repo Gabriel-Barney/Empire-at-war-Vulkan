@@ -67,6 +67,7 @@ const Def kDefaults[] = {
     // #725: the constructor writes 0xffffffffffffffff over +0x1de4 (Special_Weapon_Index) [H, decompiled.c 603945]; the
     // skirmish space weapons 0x293d60 create a faction's Standalone_Space_Maps_Special_Weapon_A / _B only when it is >= 0.
     {"Special_Weapon_Index", "-1"},
+    {"Garrison_Value", "1"},  // #2378: type +0x23ac, the constructor 0x367250 writes 1 [H, decompiled.c 604046]
 };
 
 const FieldId kNoField = 0xFFFFFFFFu;

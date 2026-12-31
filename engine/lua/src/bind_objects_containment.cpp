@@ -1,3 +1,4 @@
+#include "ability_access.hpp"
 #include "bind_objects_internal.hpp"
 
 namespace alamo::lua::object_bindings {
@@ -78,8 +79,8 @@ bool garrison_host_behavior(Call& c, ObjectHandle h) {
 // error and then the dead-target error); a dead target is that error. False when the target has none of the three host
 // behaviours; or its owner exists, is an enemy of this object's owner and its faction is not Is_Neutral; or both
 // Garrison_Category masks are non-zero and share no bit. Then the capacity: the target's Num_Garrison_Slots minus its
-// occupants' Garrison_Value (DUMMY_UPGRADE occupants skipped) minus this object's representative type Garrison_Value
-// must stay > 0. [port] No units walking in are reserved (the port's garrison orders have no reservation count);
+// occupants' Garrison_Value (DUMMY_UPGRADE occupants skipped, a squad once) minus this object's representative type
+// Garrison_Value must stay > 0. [port] No units walking in are reserved (the port's garrison orders have no reservation count);
 // "garrisoned / in limbo" (obj +0x3a7) = inside a garrison host, or Set_In_Limbo(true).
 int m_can_garrison(Call& c) {
     static const objects::BehaviorTypeId kGarrisonUnit = objects::behavior_type_id("GARRISON_UNIT");
@@ -116,8 +117,19 @@ int m_can_garrison(Call& c) {
     const uint64_t unit_mask = ty->get(st->type(self), objects::tags::Garrison_Category);
     if (host_mask != 0 && unit_mask != 0 && (host_mask & unit_mask) == 0) return push_bool(c, false);
     int64_t slots = ty->get(st->type(target), objects::tags::Num_Garrison_Slots);
-    for (const ObjectHandle o : contents_of(c, target))
-        if (kDummyUpgrade == objects::kNoBehavior || !st->has_behavior(o, kDummyUpgrade)) slots -= ty->get(st->type(o), objects::tags::Garrison_Value);
+    std::vector<ObjectHandle> counted;
+    for (const ObjectHandle o : contents_of(c, target)) {
+        // 0x3954b0 sums retail's contents list, which holds a squad's TEAM container; contents_of names the squad's members,
+        // and battle members carry no store container link, so the ability system knows their team.
+        ObjectHandle entry = o;
+#if ALAMO_LUA_HAVE_ABILITIES
+        if (const AbilityAccess a = ability_system(c, st->id(o)))
+            if (const ObjectHandle team = st->find(a->container_of(st->id(o))); st->alive(team)) entry = team;
+#endif
+        if (std::find(counted.begin(), counted.end(), entry) != counted.end()) continue;
+        counted.push_back(entry);
+        if (kDummyUpgrade == objects::kNoBehavior || !st->has_behavior(entry, kDummyUpgrade)) slots -= ty->get(st->type(entry), objects::tags::Garrison_Value);
+    }
     slots -= ty->get(representative_type(c, bridge(c), self), objects::tags::Garrison_Value);
     return push_bool(c, slots > 0);
 }

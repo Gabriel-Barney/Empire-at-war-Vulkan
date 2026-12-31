@@ -29,6 +29,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/tactical/garrison/garrison_types.hpp"
 #include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #if ALAMO_LUA_HAVE_COMMANDS
@@ -182,6 +183,16 @@ struct Db {
                    "<GroundStructure Name=\"G_Bunker\"><Behavior>GARRISON_STRUCTURE</Behavior><Num_Garrison_Slots>3</Num_Garrison_Slots>"
                    "<Garrison_Category>Infantry</Garrison_Category></GroundStructure>\n"
                    "<Upgrade Name=\"G_Upgrade\"><Behavior>DUMMY_UPGRADE</Behavior><Garrison_Value>5</Garrison_Value></Upgrade>\n"
+                   // #2378 (test_garrison_value_default): the tag left out, 0, empty, no number, inherited and overridden.
+                   "<GroundInfantry Name=\"V_Untagged\"><Behavior>GARRISON_UNIT</Behavior></GroundInfantry>\n"
+                   "<GroundInfantry Name=\"V_Zero\"><Behavior>GARRISON_UNIT</Behavior><Garrison_Value>0</Garrison_Value></GroundInfantry>\n"
+                   "<GroundInfantry Name=\"V_Empty\"><Behavior>GARRISON_UNIT</Behavior><Garrison_Value></Garrison_Value></GroundInfantry>\n"
+                   "<GroundInfantry Name=\"V_Word\"><Behavior>GARRISON_UNIT</Behavior><Garrison_Value>many</Garrison_Value></GroundInfantry>\n"
+                   "<GroundInfantry Name=\"V_Two\"><Behavior>GARRISON_UNIT</Behavior><Garrison_Value>2</Garrison_Value></GroundInfantry>\n"
+                   "<GroundInfantry Name=\"V_Two_Variant\"><Variant_Of_Existing_Type>V_Two</Variant_Of_Existing_Type></GroundInfantry>\n"
+                   "<GroundInfantry Name=\"V_Zero_Variant\"><Variant_Of_Existing_Type>V_Zero</Variant_Of_Existing_Type></GroundInfantry>\n"
+                   "<GroundInfantry Name=\"V_Untagged_Variant\"><Variant_Of_Existing_Type>V_Untagged</Variant_Of_Existing_Type></GroundInfantry>\n"
+                   "<Upgrade Name=\"V_Upgrade\"><Behavior>DUMMY_UPGRADE</Behavior></Upgrade>\n"
                    "</R>");
         dp = std::make_unique<DirectoryProvider>(root.string());
         ok = raw.load(*dp) && types.build(raw, dp.get());
@@ -1745,6 +1756,48 @@ static void test_mcx8_garrison(const Db& db) {
     CHECK(run(vm, "B.Eject_Garrison()") == "" && s.bridge.orders_issued == before + 3);
 }
 
+// #2378: retail's type constructor (0x367250) writes Garrison_Value := 1, and Can_Garrison (0x573e80) reads it for the
+// unit and for every occupant (0x3954b0): true while slots - occupants - unit > 0. The garrison system takes the same
+// number for the type.
+static void test_garrison_value_default(const Db& db) {
+    const struct {
+        const char* type;
+        int slots;
+    } kUnits[] = {{"V_Untagged", 1}, {"V_Zero", 0},        {"V_Empty", 1},        {"V_Word", 0},
+                  {"V_Two", 2},      {"V_Two_Variant", 2}, {"V_Zero_Variant", 0}, {"V_Untagged_Variant", 1}};
+    Scene s(db);
+    LuaVm& vm = *s.vm;
+    // How many G_Troopers (1 slot each) the 3-slot G_Bunker holds beside `occupant` when it first refuses `unit`.
+    const auto troopers_at_refusal = [&](const char* unit, const char* occupant) {
+        objects::SpawnParams sp;
+        sp.owner = 1;
+        sp.container = make(s.store, db.t("G_Bunker"), 1, {50, 0, 0});
+        vm.set_object_global("B", sp.container);
+        vm.set_object_global("U", make(s.store, db.t(unit), 1, {40, 0, 0}));
+        if (occupant) {
+            sp.type = db.t(occupant);
+            s.store.create(sp);
+        }
+        sp.type = db.t("G_Trooper");
+        for (int n = 0; n < 4; ++n) {
+            CHECK(run(vm, "can = U.Can_Garrison(B)") == "");
+            if (!gtrue(vm, "can")) return n;
+            s.store.create(sp);
+        }
+        return 4;
+    };
+    for (const auto& u : kUnits) {
+        const int as_unit = 3 - troopers_at_refusal(u.type, nullptr);
+        const int as_occupant = 2 - troopers_at_refusal("G_Trooper", u.type);  // the trooper asking takes 1
+        tactical::garrison::OccupantDesc od;
+        CHECK(tactical::garrison::occupant_desc_from_type(db.types, db.t(u.type), od));
+        if (as_unit != u.slots || as_occupant != u.slots || od.value != u.slots)
+            std::printf("  %s: %d slots expected, unit %d, occupant %d, garrison system %d\n", u.type, u.slots, as_unit, as_occupant, od.value);
+        CHECK(as_unit == u.slots && as_occupant == u.slots && od.value == u.slots);
+    }
+    CHECK(troopers_at_refusal("G_Trooper", "V_Upgrade") == 2);  // a DUMMY_UPGRADE occupant takes no slot, tagged or not
+}
+
 }  // namespace
 
 ALAMO_TEST_MAIN("alamo_lua_objects_tests") {
@@ -1768,6 +1821,7 @@ ALAMO_TEST_MAIN("alamo_lua_objects_tests") {
     test_wave1(db);
     test_mcx8_bindings(db);
     test_mcx8_garrison(db);
+    test_garrison_value_default(db);
 #if ALAMO_LUA_HAVE_COMMANDS
     test_orders(db);
     test_galactic(db);
