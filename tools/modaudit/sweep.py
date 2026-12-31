@@ -10,7 +10,9 @@ of every scripted object type and of every story event found.
   python -I tools/modaudit/sweep.py --kind story [--map CAMPAIGN] [--limit N] --out FILE <mod args>
       #1869: every story event of the campaigns fired once (alamo_headless --sweep story), resumed the same way after
       an early end: that event is recorded as failed "crash"
-  python -I tools/modaudit/sweep.py --kind space|land|story --setup KEY [--corpus-root DIR] [--mod-check EXE] [...]
+  python -I tools/modaudit/sweep.py --kind galactic|perception [--limit N] --out FILE <mod args>
+      production probes or perception equations in all three simulation contexts
+  python -I tools/modaudit/sweep.py --kind space|land|story|galactic|perception --setup KEY [--corpus-root DIR] [--mod-check EXE] [...]
       the same for one corpus setup (a key of run_corpus.py --list): its stack resolved by alamo_mod_check, its corpus
       map (corpus.json space_map / land_map, else the first skirmish map of the kind the stack mounts, as the corpus
       runner picks) and, without --out, <kind>[.scripts].sweep.json in its newest corpus folder (<corpus-root>/<date>/
@@ -50,7 +52,15 @@ INVARIANTS = (("crash", "process ended", 5), ("exception", "exception", 5), ("cr
               ("destroyed", "survived the kill", 4), ("moved", "did not move", 3), ("stuck", "stuck", 3),
               ("lua", "Lua errors", 3), ("ability", "ability not used", 3),
               ("ability_effect", "ability effect off its data", 3), ("ability_duration", "ability duration off its data", 3),
-              ("ability_recharge", "ability recharge off its data", 3))
+              ("ability_recharge", "ability recharge off its data", 3),
+              ("perception", "equation failures", 3), ("build_gate", "unexpected build gates", 4),
+              ("build_cost", "incorrect build costs", 4), ("build_time", "incorrect build times", 4),
+              ("completion", "incomplete builds", 4), ("population", "incorrect population", 4),
+              ("population_queued", "incorrect queued population", 4), ("planet_restriction", "planet restrictions", 4),
+              ("limit_current", "current limits", 4), ("limit_lifetime", "lifetime limits", 4),
+              ("sellable", "sell eligibility", 4), ("sell", "failed sales", 4), ("move", "fleet movement", 3),
+              ("start", "galaxy start failures", 4), ("no_eligible_planet", "types without a suitable planet", 3),
+              ("missing_queue", "missing build entries", 4), ("spawn", "missing production objects", 4))
 WEIGHT = {k: w for k, _, w in INVARIANTS}
 ORDER = {k: i for i, (k, _, _) in enumerate(INVARIANTS)}
 # #1858: an object-script error as ObjectScriptHost::error_counts keys it, "<script>: <stage>: <text>". A script that does
@@ -312,12 +322,15 @@ def sweep_family(report: dict, sweeps: Sweeps) -> dict:
             if not names:
                 continue
             file, line = where.get(t["type"].upper(), ("", 0))
+            if t.get("context"):
+                file, line = t.get("file", file), t.get("line", line)
             diagnostics = [measured_text(t, f) for f in failed]
             text = "; ".join(diagnostics) + (f' ({t["error"]})' if t.get("error") else "") \
                 + (f' Lua: {" | ".join(t["lua_texts"])}' if t.get("lua_texts") else "")
             findings.append({"weight": max(WEIGHT.get(k, 1) for k in names), "kind": names[0], "file": file, "line": line,
-                             "name": t["type"], "sweep": doc.get("kind", ""), "failed": failed, "error": t.get("error", ""),
-                             "lua": t.get("lua_texts") or [], "diagnostics": diagnostics, "text": f'{t["type"]} ({doc.get("kind")}): {text}'})
+                             "name": t["type"], "sweep": doc.get("kind", ""), "context": t.get("context", ""),
+                             "failed": failed, "diagnostics": diagnostics, "error": t.get("error", ""),
+                             "lua": t.get("lua_texts") or [], "text": f'{t["type"]} ({t.get("context", doc.get("kind"))}): {text}'})
     failed_types = len(findings)
     scripted, script_figures, script_summary = script_findings(sweeps.docs)
     findings += scripted
@@ -367,7 +380,7 @@ def setup_plan(key: str, kind: str, report: dict, corpus: dict) -> tuple[list[st
     stack = report.get("stack") or {}
     settings = run_corpus.merged_settings(corpus, key, [m.get("key") for m in stack.get("mods", [])] or [key])
     args = stack.get("args") or ["STEAMMOD=" + key]
-    return args, None if kind == "story" else run_corpus.Runner.pick_map(report, kind, settings.get(kind + "_map"))
+    return args, None if kind not in ("space", "land") else run_corpus.Runner.pick_map(report, kind, settings.get(kind + "_map"))
 
 
 def check_report(mod_check: str, game: str, key: str) -> dict:
@@ -598,6 +611,38 @@ def selftest(exe: str | None, out: str | None) -> int:
         assert got["figures"]["story"]["fired"] == 4 and "attempt to index local `t'" in got["findings"][1]["text"], got
         fired = {(e["plot"], e["event"]) for e in load_coverage(coverage_path(story_path, 1))["story_events"]}
         assert ("SWP_Story.xml", "SWP_Story_Lua_Error") in fired and ("SWP_Story.xml", "SWP_Story_Credits") not in fired, fired
+        for mode in ("galactic", "perception"):
+            output = os.path.join(out, mode + ".sweep.json")
+            assert sweep(exe, mode + "-synthetic", output, [], log=lambda s: None) == 0
+            cases = load_documents([output])[0]["types"]
+            if mode == "galactic":
+                built = {x["type"]: x for x in cases}
+                assert built["SWP_Factory"]["restricted_planet_checked"]
+                assert not built["SWP_Factory"]["failed"] and built["SWP_Factory"]["sold"], built
+                assert built["SWP_Factory"]["cost"] == 70 and built["SWP_Factory"]["frames"] == 61
+                assert built["SWP_Factory"]["current_limit_checked"]
+                ship = built["SWP_Probe_Ship"]
+                assert ship["completed"] and ship["moved"] and ship["sold"] and not ship["failed"], ship
+                assert ship["lifetime_limit_checked"] and ship["current_limit_checked"], ship
+                assert built["SWP_Misread_Factory"]["failed"] == ["build_cost"] and not built["SWP_Misread_Factory"]["sold"], built
+            else:
+                assert len(cases) == 24, cases
+                assert next(x for x in cases if x["type"] == "SWP_Force" and x["context"] == "galactic")["value"] == 0
+                for context in ("galactic", "space", "land"):
+                    values = {x["type"]: x for x in cases if x["context"] == context}
+                    assert values["SWP_Constant"]["value"] == 7 and not values["SWP_Constant"]["failed"]
+                    assert values["SWP_Unknown"]["failed"] == ["perception"] and values["SWP_Divide"]["failed"], values
+                    assert "SWP_Absent" in values["SWP_Bad_Type"]["error"], values
+                    assert values["SWP_Bad_Category"]["failed"], values
+                    assert values["SWP_Overflow"]["error"] == "non-finite" and values["SWP_Overflow"]["value"] is None
+                    if context == "space":
+                        assert values["SWP_Target"]["value"] == 1, values
+            findings = sweep_family({}, Sweeps(load_documents([output])))["findings"]
+            assert findings
+            if mode == "perception":
+                unknown = [x for x in findings if x["name"] == "SWP_Unknown"]
+                assert {x["context"] for x in unknown} == {"galactic", "space", "land"}
+                assert all("SWP_Missing" in x["text"] and x["file"].endswith("Sweep.xml") for x in unknown)
     setup_selftest()
     print("sweep selftest: OK")
     return 0
@@ -630,7 +675,8 @@ def setup_selftest() -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--kind", choices=("space", "land", "synthetic", "story", "story-synthetic"))
+    ap.add_argument("--kind", choices=("space", "land", "synthetic", "story", "story-synthetic", "perception", "galactic",
+                                         "perception-synthetic", "galactic-synthetic"))
     ap.add_argument("--scripts", action="store_true", help="sweep the scripted object types (--sweep-scripts)")
     ap.add_argument("--exe", default=os.path.join(ROOT, "build", "bin", "alamo_headless.exe"))
     ap.add_argument("--game", default=os.environ.get("ALAMO_FOC_DATA", ""))
@@ -656,19 +702,19 @@ def main() -> int:
         ap.error("--flat-arena needs --kind land or synthetic without --map")
     mod_args = list(a.mod_args)
     if a.setup:
-        if a.kind in ("synthetic", "story-synthetic") or mod_args or not a.game:
-            ap.error("--setup takes --kind space|land|story, --game (or ALAMO_FOC_DATA) and no mod arguments")
+        if a.kind.endswith("synthetic") or mod_args or not a.game:
+            ap.error("--setup takes --kind space|land|story|perception|galactic, --game (or ALAMO_FOC_DATA) and no mod arguments")
         with open(CORPUS, encoding="utf-8") as f:
             corpus = json.load(f)
         report = check_report(a.mod_check or os.path.join(os.path.dirname(os.path.abspath(a.exe)), "alamo_mod_check.exe"), a.game, a.setup)
         mod_args, picked = setup_plan(a.setup, a.kind, report, corpus)
-        if a.kind != "story" and not a.flat_arena:
+        if a.kind in ("space", "land") and not a.flat_arena:
             a.map = a.map or picked
             if not a.map:
                 ap.error(f"setup {a.setup} mounts no {a.kind} skirmish map: give --map")
         a.out = a.out or os.path.join(corpus_folder(a.corpus_root, a.setup, datetime.date.today().isoformat()),
                                       f'{a.kind}{".flat" if a.flat_arena else ""}{".scripts" if a.scripts else ""}.sweep.json')
-        arena = "flat arena" if a.flat_arena else a.map or "every campaign"
+        arena = "flat arena" if a.flat_arena else a.map or a.kind
         print(f"sweep {a.kind}: setup {a.setup} ({' '.join(mod_args)}) on {arena} -> {a.out}")
     extra = ["--workers", str(a.workers)] + (["--game", a.game] if a.game else []) + (["--map", a.map] if a.map else []) \
         + (["--factions", a.factions] if a.factions else []) + (["--sweep-types", a.types] if a.types else []) \

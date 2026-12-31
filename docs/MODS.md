@@ -507,7 +507,7 @@ C++ tools; each starts with `schema` and `version`, and the versioning rule abov
 | `alamo.mod_audit` | 1 | `tools/modaudit/run_audit.py` ("Audit") | a reader; `audit.md` beside it is its summary |
 | `alamo.run_coverage` | 1 | `alamo_headless --skirmish-ai ... --audit-out FILE`, `--economy --galactic-ai ... --audit-out FILE` or `--sweep ... --audit-out FILE` (`alamo/core/run_coverage.hpp`, its own writer; "Run coverage") | tools |
 | `alamo.skirmish` | 1 | `alamo_headless --skirmish-ai ... --skirmish-result FILE` writes counters, Lua diagnostics and fielded units. `battle` is null until settlement and `battle.winner` is null without a winner. `--expect-battle-end` adds `ended`. | `tools/skirmish_result.py` for outcome sweeps and the mod corpus |
-| `alamo.sweep` | 4 | `alamo_headless --sweep space\|land\|synthetic\|story\|story-synthetic [--sweep-scripts] --sweep-out FILE` (`headless/sweep_run.cpp`, its own writer; "Directed sweep") | the audit's `sweep` family |
+| `alamo.sweep` | 4 | `alamo_headless --sweep space\|land\|synthetic\|story\|story-synthetic\|galactic\|perception [--sweep-scripts] --sweep-out FILE` (`headless/sweep_run.cpp`, its own writer; "Directed sweep") | the audit's `sweep` family |
 
 ### The mod picker
 
@@ -1067,6 +1067,28 @@ The line hook reserves no Lua stack, preserving allocation and collection timing
 the synthetic skirmish's CRCs with and without recording.
 
 ### Directed sweep
+
+`alamo_headless --sweep galactic` probes each production candidate in a fresh three-planet galaxy.
+The harness supplies tech, credits, capacity, prerequisite forces and an eligible planet. A captured base can
+supply a missing faction-specific base level. It checks the build gate, queue price, population reservation,
+completion time, population after completion and any build limit reached. When a planet restricts the type's
+category the probe also attempts a forbidden order there. It compares fleet movement with jump capability and
+checks sell offers against explicit eligibility before attempting a sale. Inspect `build_gate:N` against
+step N of `GalacticSim::build_check`. An unmet prerequisite can reflect the probe setup.
+The probe adds temporary units to reach the current limit and repeats production to reach the lifetime
+limit. `current_limit_checked` and `lifetime_limit_checked` indicate which thresholds it could exercise.
+The probe stops after 128 copies or 108,000 galactic updates per type.
+
+`--sweep perception` evaluates each loaded AI equation against a live galaxy and live space and land battle
+snapshots. Each equation appears under `types` once per context with its source, value or error. Parse failures,
+missing tokens, unresolved references, evaluator errors and non-finite values are leads. Equations designed for
+one mode or a particular target may legitimately fail in another context. The tactical probes use the first
+unit they can place in each battle and have no campaign-specific target or script environment.
+
+Use `python -I tools/modaudit/sweep.py --kind galactic --setup KEY` (or `--kind perception`) and read the
+results with `run_audit.py --setup KEY` or `--sweep FILE`. Both modes write one complete document at the end,
+without a resume journal. `--limit N` bounds types or equations per context. `galactic-synthetic` and
+`perception-synthetic` include planted failures and require no game data.
 
 `alamo_headless --sweep space|land` fields every unit type of the data for one battle kind, a group at a time, in a
 map battle held open (a victory hold, no time limit) with no tactical AI and no stand-in orders. The battle moves its

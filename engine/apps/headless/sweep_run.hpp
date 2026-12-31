@@ -1,4 +1,4 @@
-// alamo_headless --sweep space|land|synthetic|story|story-synthetic (#1668, docs/MODS.md "Directed sweep"): every unit type the data defines for
+// alamo_headless --sweep space|land|synthetic|story|galactic|perception (#1668, docs/MODS.md "Directed sweep"): every unit type the data defines for
 // one battle kind, fielded group by group in held-open map battles (alamo/sim/battle_sweep.hpp). No tactical AI and no
 // stand-in orders: the sweep gives every order.
 //   space: ships, squadrons, starbases and orbital structures. Land: units and ground structures. Companies and
@@ -15,6 +15,9 @@
 //          of its campaign with the AI players and the scoring script, each fire followed by 8 frames; a campaign whose
 //          plots files an earlier one swept is not started, an event an earlier campaign swept is not fired again;
 //          --map CAMPAIGN for one. story-synthetic: one synthetic plot with planted Lua and reward errors.
+// galactic: attempt production in a fresh galaxy for each candidate. perception: evaluate each equation on the
+// galaxy and in live space and land sessions. Append -synthetic to use the fixtures. Both write one complete
+// document at the end. --sweep-limit bounds candidates or equations per context. Neither resumes a partial run.
 // Options: --workers N, --seed S, --sweep-types NAME,PREFIX*,*SUFFIX,*INFIX*,... (case-insensitive; a
 // pattern that names no type of the sweep is an error), --sweep-limit N, --sweep-group N,
 // --sweep-batch N (a fresh battle every N groups, default 25: a battle that has fielded thousands of units slows down),
