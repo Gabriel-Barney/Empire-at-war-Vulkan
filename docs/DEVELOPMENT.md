@@ -609,7 +609,24 @@ time to include the limits tests. Queue time and compilation are separate from t
 
 ## Test slots
 
-`dev.cmd check`, `dev.cmd test` and `dev.cmd suite` take one of this machine's test slots while their tests run (`tools\test_slots.py`). With the default single slot, a second job started meanwhile, from this checkout or another and by any user, waits instead of running beside the first and timing out. It prints which job holds the slot (process id, command and folder), repeats that every minute, and starts when that job exits, even if the job crashed: a slot is a Windows file lock, released by the system when its process ends. Set `ALAMO_TEST_SLOTS` (for example in `dev.local.cmd`) to let more test runs share the machine. The slots live in `%ProgramData%\alamo-dev\test-slots\` (`ALAMO_TEST_SLOT_DIR` overrides it). `python -I tools\test_slots.py status` lists the test and build slots, their holders, and the waits of the last seven days.
+`dev.cmd check`, `dev.cmd suite` and most `dev.cmd test` runs share one normal test slot across users and
+worktrees. Keep `ALAMO_TEST_SLOTS` at its default of one. Each CTest process has its own game resource
+budget, so two full suites could start too many games at once.
+
+From another worktree, `dev.cmd test -R alamo_core_dmath_tests` can run beside a full suite. One separate
+small test slot runs up to four selected tests, one at a time. Only a plain `-R` or `--tests-regex` filter
+(optionally with `--preset`) qualifies. The runner asks CTest for the actual selection. Every entry must be
+a fast synthetic unit executable or a single unit case. Game tests, GPU or game data requirements, heavy
+tests with an explicit cost, a timeout above 120 seconds or extra processors, serial tests, resource reservations and fixtures all
+use the normal slot. An empty or uncertain selection also takes the normal slot.
+
+Runs in the same checkout always take turns because all presets share `build\tmp`. Each run also locks
+any tree selected with `--test-dir` to protect CTest logs and per-test folders. These locks come before
+either machine-wide test slot. A waiting run prints both lanes and their
+holders (process ID, command and folder) every minute. Windows releases the file locks even after a crash.
+The slots live in `%ProgramData%\alamo-dev\test-slots\` (`ALAMO_TEST_SLOT_DIR` overrides it).
+`python -I tools\test_slots.py status` lists both lanes, the build slots, their holders and the waits of
+the last seven days.
 
 Builds queue the same way for a build slot (`ALAMO_BUILD_SLOTS`, default two), taken only while Ninja compiles, by every command that builds: `build`, `check`, `sync`, `play`, `package` and `train-profile`. The Rust launcher and hosted CI's object shards take none. When no slot is free, a build of at most 60 steps goes ahead without one.
 

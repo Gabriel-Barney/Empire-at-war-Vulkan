@@ -403,17 +403,29 @@ def prune_runs(parent: str, keep: int = 20) -> None:
         shutil.rmtree(os.path.join(parent, n), ignore_errors=True)
 
 
+def test_directories(bdir: str, args: list[str]) -> list[str]:
+    """All presets prune build/tmp. CTest can also be redirected to another tree. Lock in a stable order."""
+    paths = [os.path.join(ROOT, "build"), bdir]
+    for i, arg in enumerate(args):
+        if arg == "--test-dir" and i + 1 < len(args):
+            paths.append(args[i + 1])
+        elif arg.startswith("--test-dir="):
+            paths.append(arg.split("=", 1)[1])
+    return sorted({os.path.normcase(os.path.realpath(os.path.join(ROOT, path))) for path in paths})
+
+
 @contextlib.contextmanager
-def test_slot(r: Runner, bdir: str):
-    """Holds one of the machine's test slots while the tests run, so concurrent jobs wait instead of timing each other
-    out (dev.cmd check, test and suite; tools/test_slots.py; docs/DEVELOPMENT.md "Test slots"). Prunes old run folders."""
-    slot = test_slots.acquire(f"dev.cmd {subprocess.list2cmdline([r.command, *r.argv])}")
-    prune_runs(os.path.join(ROOT, "build", "tmp"))
-    prune_runs(os.path.join(bdir, "test-results", "runs"))
-    try:
-        yield
-    finally:
-        slot.release()
+def test_slot(r: Runner, bdir: str, filters: list[str] | None = None):
+    """Serialize CTest's shared files before choosing a machine-wide slot. Only dev.cmd test passes filters."""
+    command = f"dev.cmd {subprocess.list2cmdline([r.command, *r.argv])}"
+    with contextlib.ExitStack() as stack:
+        for directory in test_directories(bdir, r.argv):
+            stack.callback(test_slots.acquire_test_tree(command, directory).release)
+        small = filters is not None and small_test_run(bdir, filters, r.env)
+        stack.callback(test_slots.acquire_test(command, small).release)
+        prune_runs(os.path.join(ROOT, "build", "tmp"))
+        prune_runs(os.path.join(bdir, "test-results", "runs"))
+        yield small
 
 
 def test_suite(r: Runner, bdir: str, args: list[str]) -> None:
@@ -1289,13 +1301,54 @@ def check_plan(
     return {"fresh": full, "clean": full, "suite": suite, "analyze": False}
 
 
+def small_unit_test(test: dict) -> bool:
+    """Accept only standalone unit tests and single cases of the consolidated unit runners."""
+    name = test["name"]
+    exe, *args = test["command"]
+    program = os.path.basename(exe)
+    if not re.fullmatch(r"alamo_\w+_tests", name) or "game" in name.split("_"):
+        return False
+    if args:
+        if args != ["--case", name] or not re.fullmatch(r"alamo_\w+_unit_tests\.exe", program):
+            return False
+        if "game" in program.split("_"):
+            return False
+    elif program != name + ".exe":
+        return False
+    props = {p["name"]: p["value"] for p in test["properties"]}
+    labels = set(props["LABELS"])
+    if not {"synthetic"} <= labels <= {"synthetic", "sim", "ai", "render", "saves", "ui", "mods", "audio"}:
+        return False
+    if props.get("PROCESSORS", 1) != 1 or props.get("TIMEOUT", 0) > 120:
+        return False
+    return not props.keys() & {
+        "RUN_SERIAL", "RESOURCE_LOCK", "RESOURCE_GROUPS", "COST", "FIXTURES_SETUP", "FIXTURES_CLEANUP", "FIXTURES_REQUIRED"}
+
+
+def small_test_run(bdir: str, args: list[str], env: dict[str, str]) -> bool:
+    """Only probe plain name filters. Other CTest options can change the selection or override parallelism."""
+    if len(args) != 2 or args[0] not in ("-R", "--tests-regex"):
+        return False
+    cmd = ["ctest", "--test-dir", bdir, "--show-only=json-v1", *args]
+    try:
+        result = run_captured(resolve(cmd, env), env=env, cwd=ROOT)
+        if result.returncode:
+            return False
+        tests = json.loads(result.stdout)["tests"]
+        return isinstance(tests, list) and 1 <= len(tests) <= 4 and all(map(small_unit_test, tests))
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def cmd_test(r: Runner, args: list[str]) -> None:
     preset, rest = take_preset(args)
     bdir = build_dir(preset)
     require_built(bdir)
     r.env = msvc_env()
-    with test_slot(r, bdir):
-        r.run("ctest", ["ctest", "--test-dir", bdir, "--output-on-failure", "--no-tests=error", *game_resources(rest), *rest],
+    with test_slot(r, bdir, rest) as small:
+        parallel = ["-j", "1"] if small else []
+        r.run("ctest", ["ctest", "--test-dir", bdir, "--output-on-failure", "--no-tests=error",
+                        *game_resources(rest), *parallel, *rest],
               test_env(r.env, r.run_id))
 
 
@@ -1944,6 +1997,55 @@ def main(argv: list[str]) -> int:
 # ------------------------------------------------------------------------------------------------- self-test
 
 class _Tests(unittest.TestCase):
+    def test_redirected_ctest_shares_the_target_tree_and_checkout_temp_lock(self):
+        default = os.path.join(ROOT, "build")
+        debug = os.path.join(default, "debug")
+        other = os.path.join(ROOT, "other")
+        redirected = test_directories(debug, ["synthetic", "--", "--test-dir", other])
+        self.assertTrue(set(test_directories(other, [])) <= set(redirected))
+        self.assertEqual(redirected, test_directories(other, [f"--test-dir={debug}"]))
+        self.assertEqual(len(redirected), 3)
+        self.assertEqual(len(test_directories(default, [])), 1)
+
+    def test_small_lane_only_accepts_fast_synthetic_unit_commands(self):
+        def eligible(name="alamo_core_tests", exe="alamo_core_unit_tests.exe", labels=("synthetic", "sim"), args=None):
+            return small_unit_test({"name": name, "command": [exe, *(args if args is not None else ["--case", name])],
+                                    "properties": [{"name": "LABELS", "value": list(labels)}]})
+
+        self.assertTrue(eligible())
+        self.assertTrue(eligible("alamo_formats_tests", "alamo_formats_tests.exe", args=[]))
+        for label in ("retail", "vulkan", "validation", "traces", "slow", "bench", "unknown"):
+            self.assertFalse(eligible(labels=["synthetic", label]), label)
+        self.assertFalse(eligible(labels=[]))
+        self.assertFalse(eligible("alamo_game_session_tests", "alamo_game_unit_tests.exe"))
+        self.assertFalse(eligible(exe="alamo_game.exe"))
+        self.assertFalse(eligible(args=["alamo_game.exe"]))
+
+    def test_small_lane_uses_the_whole_ctest_selection(self):
+        import tempfile
+        from pathlib import Path
+
+        env = msvc_env()
+        with tempfile.TemporaryDirectory() as tmp:
+            # CTest omits the command if the executable is missing. Listing never runs it.
+            runner = Path(tmp, "alamo_core_unit_tests.exe")
+            runner.touch()
+            restricted = {
+                "serial": "RUN_SERIAL TRUE", "heavy": "PROCESSORS 2", "costly": "COST 10",
+                "locked": "RESOURCE_LOCK disk", "render": 'RESOURCE_GROUPS "game:1"', "long": "TIMEOUT 300",
+            }
+            lines = []
+            for case, props in (dict.fromkeys(("one", "two", "three", "four", "five"), "") | restricted).items():
+                name = f"alamo_{case}_tests"
+                lines.append(f'add_test({name} "{runner.as_posix()}" --case {name})')
+                lines.append(f'set_tests_properties({name} PROPERTIES LABELS "synthetic;sim" {props})')
+            Path(tmp, "CTestTestfile.cmake").write_text("\n".join(lines), encoding="utf-8")
+            self.assertTrue(small_test_run(tmp, ["-R", "one|two|three|four"], env))
+            for pattern in ("one|two|three|four|five", "missing", *(f"one|{case}" for case in restricted)):
+                with self.subTest(pattern=pattern):
+                    self.assertFalse(small_test_run(tmp, ["-R", pattern], env))
+            self.assertFalse(small_test_run(tmp, ["-R", "one", "-j", "12"], env))
+
     def test_command_exit_codes(self):
         for command, expected in (("help", 0), ("unknown-command", 2)):
             result = run_captured([os.environ["COMSPEC"], "/d", "/c", "dev.cmd", command], cwd=ROOT)
