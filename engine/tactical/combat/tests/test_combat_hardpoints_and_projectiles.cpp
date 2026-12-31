@@ -1,8 +1,75 @@
+#include <map>
+#include "alamo/core/run_coverage.hpp"
 #include "alamo/test/fake_world.hpp"
 #include "test_combat_common.hpp"
 #include "alamo/core/crc_dump.hpp"
 
 namespace bo3split {
+
+void test_projectile_coverage() {
+    auto run = [] {
+        World w;
+        w.data.projectiles.resize(4);
+        w.data.projectiles[0].name = "Bolt";
+        w.data.projectiles[0].max_speed = 10.0f;
+        w.data.projectiles[1].name = "Bomb";
+        w.data.projectiles[1].category = ProjectileCategory::StaticBomb;
+        w.data.projectiles[2].name = "Saber";
+        w.data.projectiles[2].category = ProjectileCategory::LightSaber;
+        w.data.projectiles[3].name = "Debris";
+        UnitDesc shooter;
+        shooter.name = "Shooter";
+        shooter.tactical_health = 100.0f;
+        shooter.max_attack_distance = 1000.0f;
+        shooter.weapon_projectile = 0;
+        shooter.weapon_recharge = 1.0f;
+        UnitDesc target;
+        target.tactical_health = 100.0f;
+        target.death_projectiles = {3};
+        w.data.units = {shooter, target};
+        w.make();
+        w.add(1, 0, 0, Vec3{});
+        w.add(2, 1, 1, Vec3{500, 0, 0});
+        w.sys->order_attack(1, 2);
+        for (int i = 0; i < 40 && w.sys->projectile_count() == 0; ++i) w.tick();
+        CHECK(w.sys->projectile_count() == 1 && w.sys->projectile(0).desc == 0);
+
+        ProjectileLaunch bomb;
+        bomb.projectile = 1;
+        CHECK(w.sys->launch_projectile(bomb, w.frame));
+        CHECK(w.sys->projectile_count() == 2 && w.sys->projectile(1).desc == 1);
+        SaberLaunch saber;
+        saber.projectile = 2;
+        saber.thrower = 1;
+        saber.target = 2;
+        saber.fire_at = w.sys->target_point(2);
+        CHECK(w.sys->launch_saber(saber, w.frame) != 0);
+        CHECK(w.sys->projectile_count() == 3 && w.sys->projectile(2).desc == 2);
+        DamageRequest kill;
+        kill.victim = 2;
+        kill.amount = 200.0f;
+        CHECK(w.sys->take_damage(kill, w.frame).killed);
+        CHECK(w.sys->projectile_count() == 4 && w.sys->projectile(3).desc == 3);
+        bomb.target = 2;  // valid projectile, dead target
+        CHECK(!w.sys->launch_projectile(bomb, w.frame));
+        CHECK(w.sys->projectile_count() == 4 && w.sys->stats().shots == 3);
+
+        StateHasher hash;
+        w.sys->hash_units(hash);
+        w.sys->hash_projectiles(hash);
+        w.sys->hash_extended(hash);
+        return hash.digest();
+    };
+    const auto baseline = run();
+    coverage::Recording recording;
+    CHECK(run() == baseline);
+    const auto tables = recording.snapshot();
+    const std::map<coverage::Key, uint64_t> expected = {
+        {{"Bolt", "", ""}, 1}, {{"Bomb", "", ""}, 1}, {{"Saber", "", ""}, 1}, {{"Debris", "", ""}, 1}};
+    CHECK(tables.counts[static_cast<size_t>(coverage::Table::Projectiles)] == expected);
+    const std::map<coverage::Key, uint64_t> weapons = {{{"Shooter", "<unit weapon>", ""}, 1}};
+    CHECK(tables.counts[static_cast<size_t>(coverage::Table::Weapons)] == weapons);
+}
 
 void test_shield_regen_system() {
     World w;

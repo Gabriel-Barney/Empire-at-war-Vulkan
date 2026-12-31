@@ -117,7 +117,7 @@ void CombatSystem::kill(Unit& v, ObjectId killer, uint8_t kind, uint32_t frame, 
             p.damage_type = pd.damage_type;
             p.kind = pd.damage_kind;
             p.max_travel = pd.max_flight_distance > 0.0f ? pd.max_flight_distance : 0.0f;
-            projectiles_.push_back(p);
+            add_projectile(p);
             deaths_[ei].death_projectile = pdi;
         }
     }

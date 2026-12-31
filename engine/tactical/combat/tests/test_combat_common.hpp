@@ -259,6 +259,7 @@ struct LobWorld {
     }
 };
 void test_saber_projectile();
+void test_projectile_coverage();
 void test_lob_targeting();
 void test_lob_weapon_flight();
 

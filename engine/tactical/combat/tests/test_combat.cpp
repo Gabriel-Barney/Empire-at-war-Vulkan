@@ -39,6 +39,7 @@ int main(int argc, char** argv) {
         test_lob_solver();
         test_lob_targeting();
         test_saber_projectile();  // cu8k t01
+        test_projectile_coverage();
         test_lob_weapon_flight();
         test_lob_ground_and_expiry();
         test_lob_sticky();
