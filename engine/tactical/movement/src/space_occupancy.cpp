@@ -687,6 +687,8 @@ bool SpaceOccupancy::Covered::within(V2 p, float reach) const {
     return rr > 0.0f && seg_point_dist_sq(a, b, p) < rr * rr;
 }
 
+float SpaceOccupancy::Covered::distance_to(V2 p) const { return std::sqrt(seg_point_dist_sq(a, b, p)); }
+
 std::span<const SpaceOccupancy::Covered> SpaceOccupancy::covered_near(uint32_t now, V2 p, float reach) {
     if (!covered_valid_ || covered_now_ != now) build_covered(now);
     if (std::sqrt(length_sq(p - near_at_)) + reach <= near_reach_) return near_;
