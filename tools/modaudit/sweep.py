@@ -45,7 +45,7 @@ SWEEP_SCHEMA = "alamo.sweep"
 # brings the process down or cannot be fielded weighs most; one that never fired a weapon or dealt damage next.
 INVARIANTS = (("crash", "process ended", 5), ("exception", "exception", 5), ("created", "not created", 5),
               ("finite", "non-finite position", 5), ("fired", "weapon never fired", 4), ("damage", "no damage dealt", 4),
-              ("shot_damage", "shot damage off its data", 4), ("fire_rate", "fires faster than its data", 4),
+              ("shot_damage", "shot damage off its data", 4), ("fire_rate", "fire rate off its data", 4),
               ("range", "fires beyond its range", 4), ("speed", "speed off its data", 3),
               ("destroyed", "survived the kill", 4), ("moved", "did not move", 3), ("stuck", "stuck", 3),
               ("lua", "Lua errors", 3), ("ability", "ability not used", 3),
@@ -57,7 +57,7 @@ ORDER = {k: i for i, (k, _, _) in enumerate(INVARIANTS)}
 # not load or whose Base_Definitions fails runs without its behaviour (weight 4); a thread error or a SCRIPT ERROR message
 # (no stage) stops part of it (3); the release's Flush_G / Base_Definitions only matter for a pooled instance's next use (2).
 SCRIPT_STAGES = (("load", "load", 4), ("Base_Definitions", "Base_Definitions", 4), ("type # Base_Definitions", "Base_Definitions", 4),
-                 ("Base_Definitions (release)", "release", 2), ("Flush_G", "release", 2))
+                 ("On_Death", "On_Death", 3), ("Base_Definitions (release)", "release", 2), ("Flush_G", "release", 2))
 SCRIPT_STAGE_RE = re.compile(r"(?P<script>[^:]+): (?:(?P<stage>" + "|".join(re.escape(k) for k, _, _ in SCRIPT_STAGES)
                              + r")|thread error: thread # \([^)]*\)): (?P<text>.*)", re.S)
 SCRIPT_WEIGHT = dict({name: w for _, name, w in SCRIPT_STAGES}, thread=3, message=3)
@@ -82,7 +82,10 @@ def measured_text(t: dict, failed: str) -> str:
     if k in MEASURES:
         m = t.get("speed")
         if MEASURES[k]:
-            m = next((w.get(MEASURES[k]) for w in t.get("weapons", []) if f'{w["type"]}/{w["weapon"]}' == name), None)
+            weapon = next((w for w in t.get("weapons", []) if f'{w["type"]}/{w["weapon"]}' == name), {})
+            m = weapon.get(MEASURES[k])
+            if k == "fire_rate" and (not m or m["measured"] >= m["expected"] - 1):
+                m = weapon.get("sustained_interval") or m
     elif k == "ability":
         why = next((a.get("reject_reason") for a in t.get("abilities", []) if a["ability"] == name), None)
         return f"{failed} ({why})" if why else failed
@@ -137,7 +140,7 @@ class Sweeps:
 
 
 def script_error(key: str) -> tuple[str, str, str]:
-    """An object-script error key -> (script, stage, text): stage is load, Base_Definitions, release, thread (a thread's
+    """An object-script error key -> (script, stage, text): stage is load, Base_Definitions, On_Death, release, thread (a thread's
     runtime error) or message (a SCRIPT ERROR line)."""
     m = SCRIPT_STAGE_RE.fullmatch(key)
     if m:
@@ -176,10 +179,15 @@ def script_findings(docs: list[dict]) -> tuple[list[dict], dict, str]:
         where = re.match(r"(.+?\.lua):(\d+):", text, re.I)
         scripts, names = sorted(g["scripts"], key=str.upper), sorted(g["types"], key=str.upper)
         shown = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
+        # In a two-player sweep an optional faction may have no player. Keep the error:
+        # a nil player variable is a clue about context, not proof of the cause.
+        missing = re.search(r"""['\x60"]\w*player(?:_\w+)?['"] \(a nil value\)""", text, re.I)
+        context = "possible missing player: " if missing else ""
         findings.append({"weight": max(SCRIPT_WEIGHT[s] for s in g["stages"]), "kind": "script", "file": where[1] if where else "",
                          "line": int(where[2]) if where else 0, "name": scripts[0], "sweep": ", ".join(sorted(g["sweeps"])),
                          "scripts": scripts, "types": names, "stages": sorted(g["stages"]), "count": len(names), "error": text,
-                         "text": f'{text} ({", ".join(sorted(g["stages"]))}; {len(names)} type(s), script(s) {", ".join(scripts)}): {shown}'})
+                         "context": "possible_missing_player" if missing else "",
+                         "text": f'{context}{text} ({", ".join(sorted(g["stages"]))}; {len(names)} type(s), script(s) {", ".join(scripts)}): {shown}'})
     hit = {n for g in groups.values() for n in g["types"]}
     figures = {"scripted_types": len(types), "script_errors": len(groups), "types_with_errors": len(hit),
                "not_created": len(not_created), "crashed": broken}
@@ -451,6 +459,10 @@ def selftest(exe: str | None, out: str | None) -> int:
     none = sweep_family(report, Sweeps())
     assert not none["measured"] and not none["findings"] and "no sweep document" in none["summary"], none
     # #1858: one finding per distinct script error, whatever script, stage or sweep raised it
+    missing = {"type": "Hero", "script": "Hero", "created": True, "failed": ["lua"],
+               "errors": ["Hero: thread: attempt to index local 'optional_player' (a nil value)"]}
+    context = script_findings([{"scripts": [missing]}])[0][0]
+    assert context["context"] == "possible_missing_player" and "possible missing player" in context["text"], context
     lower = "Data\\Scripts\\Library\\Loader.lua:153: bad argument ## to `lower' (string expected, got nil)"
     scripted = {"schema": SWEEP_SCHEMA, "kind": "space", "types": [], "scripts": [
         {"type": "Hero_A", "script": "Survivor", "created": True, "errors": [f"Survivor: load: {lower}"], "failed": ["lua"]},
@@ -519,7 +531,8 @@ def selftest(exe: str | None, out: str | None) -> int:
         assert rc == 0 and os.path.isfile(path), rc
         got = sweep_family({}, Sweeps.from_paths([path]))
         assert [(x["name"], x["kind"]) for x in got["findings"]] == [
-            ("SWP_Corvette", "crash"), ("SWP_Dud_Frigate", "fired"), ("SWP_Misread_Corvette", "speed"),
+            ("SWP_Corvette", "crash"), ("SWP_Dud_Frigate", "fired"), ("SWP_Slow_Frigate", "fire_rate"),
+            ("SWP_Misread_Corvette", "speed"),
             ("SWP_Stalled_Frigate", "moved"), ("SWP_Lua_Corvette", "lua"),
             ("SWP_Misread_Turbo_Corvette", "ability_effect")], got
         misread = next(x for x in got["findings"] if x["name"] == "SWP_Misread_Corvette")
@@ -527,8 +540,10 @@ def selftest(exe: str | None, out: str | None) -> int:
         turbo = next(x for x in got["findings"] if x["name"] == "SWP_Misread_Turbo_Corvette")
         assert turbo["failed"] == ["ability_effect:TURBO/SPEED", "ability_duration:TURBO"], turbo
         assert "SPEED (measured 1.5, data 0.75)" in turbo["text"] and "TURBO (measured 59, data 30)" in turbo["text"], turbo
-        assert got["figures"]["types"] == 19, got
+        assert got["figures"]["types"] == 22, got
         assert "no_target_in_category" in got["findings"][1]["text"], got
+        slow = got["findings"][2]
+        assert "fire_rate:SWP_Slow_Frigate/HP_SWP_Slow (measured " in slow["text"] and "data 30)" in slow["text"], slow
         # The completed frigate precedes the forced crash. The resumed process counts only its own groups.
         first = load_coverage(coverage_path(path, 0))
         assert "SWP_Frigate" in {c["type"] for c in first["objects_created"]}, first
@@ -548,8 +563,9 @@ def selftest(exe: str | None, out: str | None) -> int:
         assert [(x["name"], x["stages"], x["types"]) for x in got["findings"]] == [
             ("SWP_Base_Error", ["Base_Definitions", "release"], ["SWP_Base_Error_A", "SWP_Base_Error_B"]),
             *([("SWP_Four_Errors", ["thread"], ["SWP_Lua_Corvette"])] * 4),
+            ("SWP_Lifecycle", ["On_Death"], ["SWP_Scripted"]),
             ("SWP_Resume_Error", ["thread"], ["SWP_Resume_Error"])], got["findings"]
-        assert got["figures"]["scripts"]["scripted_types"] == 6, got
+        assert got["figures"]["scripts"]["scripted_types"] == 7, got
         ran = load_coverage(coverage_path(scripts, 0))  # #1865: the scripts the sweep ran are in its run coverage
         assert any(x["path"].endswith("SWP_Clean.lua") for x in ran["scripts"]), ran["scripts"]
         assert any(x["effect"] == "partial" and x["name"] == "GameObjectWrapper.Get_AI_Power_Vs_Unit"

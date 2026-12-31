@@ -55,7 +55,7 @@ namespace {
 using namespace alamo;
 namespace fs = std::filesystem;
 
-// #1858: frames a scripted object is fielded: its script's first resume is the first service after the spawn.
+// Frames per scripted-object phase (idle, combat and death).
 constexpr uint32_t kScriptFrames = 30;
 
 struct Args {
@@ -121,8 +121,30 @@ const char* kTypes = R"(<SWP>
  </SpaceUnit>
  <SpaceUnit Name="SWP_Stalled_Frigate"><Variant_Of_Existing_Type>SWP_Frigate</Variant_Of_Existing_Type>
   <Max_Speed>0.001</Max_Speed></SpaceUnit>
+ <SpaceUnit Name="SWP_Slow_Frigate"><Variant_Of_Existing_Type>SWP_Frigate</Variant_Of_Existing_Type>
+  <Max_Speed>2</Max_Speed><HardPoints>HP_SWP_Slow</HardPoints></SpaceUnit>
+ <StarBase Name="SWP_Station"><Behavior>DUMMY_STAR_BASE, SELECTABLE, DAMAGE_TRACKING, ABILITY_COUNTDOWN</Behavior>
+  <Tactical_Health>2400</Tactical_Health><CategoryMask>Structure</CategoryMask>
+  <HardPoints>HP_SWP_Blast</HardPoints><Targeting_Max_Attack_Distance>1400</Targeting_Max_Attack_Distance>
+  <Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living>
+  <Unit_Abilities_Data SubObjectList="Yes"><Unit_Ability><Type>BLAST</Type><Recharge_Seconds>60</Recharge_Seconds>
+   <GUI_Activated_Ability_Name>SWP_Blast</GUI_Activated_Ability_Name></Unit_Ability></Unit_Abilities_Data>
+  <Abilities SubObjectList="Yes">
+   <Blast_Ability Name="SWP_Blast"><Activation_Style>User_Input</Activation_Style>
+    <Charge_Up_Seconds>0.5</Charge_Up_Seconds><Damage_Multiplier>3</Damage_Multiplier></Blast_Ability>
+   <Combat_Bonus_Ability Name="SWP_Aura"><Activation_Style>Space_Automatic</Activation_Style>
+    <Applicable_Unit_Categories>Structure</Applicable_Unit_Categories>
+    <Damage_Bonus_Percentage>0.25</Damage_Bonus_Percentage></Combat_Bonus_Ability>
+  </Abilities>
+ </StarBase>
+ <SpecialStructure Name="SWP_Turret"><Behavior>DUMMY_GROUND_STRUCTURE, SELECTABLE, DAMAGE_TRACKING</Behavior>
+  <Tactical_Health>1000</Tactical_Health><CategoryMask>Structure</CategoryMask></SpecialStructure>
+ <GroundStructure Name="SWP_Bunker"><Behavior>DUMMY_GROUND_STRUCTURE, SELECTABLE, DAMAGE_TRACKING</Behavior>
+  <Tactical_Health>1000</Tactical_Health><CategoryMask>Structure</CategoryMask></GroundStructure>
  <SpaceUnit Name="SWP_Lua_Corvette"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type>
   <Lua_Script>SWP_Four_Errors</Lua_Script></SpaceUnit>
+ <SpaceUnit Name="SWP_Scripted"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type>
+  <Lua_Script>SWP_Lifecycle</Lua_Script></SpaceUnit>
  <SpaceUnit Name="SWP_Spawner_Dummy"><Behavior>DUMMY_STARSHIP</Behavior><Victory_Relevant>No</Victory_Relevant>
   <Tactical_Health>100</Tactical_Health><Max_Speed>0.001</Max_Speed><Max_Rate_Of_Turn>2.0</Max_Rate_Of_Turn>
   <CategoryMask>Corvette</CategoryMask><Armor_Type>Armor_Ship</Armor_Type><Is_Valid_Target>No</Is_Valid_Target>
@@ -190,6 +212,9 @@ const char* kScripts[][2] = {
      "function Base_Definitions()\n  ServiceRate = 1\nend\nfunction main()\n  local t = nil\n  return t.first\nend\n"},
     {"GameObject/SWP_Clean.lua", "function Base_Definitions()\n  ServiceRate = 1\nend\nfunction main()\n"
                                  "  Object.Get_AI_Power_Vs_Unit(Object)\nend\n"},
+    {"GameObject/SWP_Lifecycle.lua",
+     "function Base_Definitions() ServiceRate = 0 end\nfunction main() end\n"
+     "function On_Death() error('death handler reached') end\n"},
     {"GameObject/SWP_Four_Errors.lua",
      "function Base_Definitions() ServiceRate = 0 end\nfunction Fail(msg) error(msg) end\n"
      "function main() Create_Thread('Fail', 'a') Create_Thread('Fail', 'b') "
@@ -232,6 +257,14 @@ const char* kHardpoints = R"(<HardPoints>
   <Fire_Pulse_Delay_Seconds>0.2</Fire_Pulse_Delay_Seconds><Fire_Range_Distance>1400</Fire_Range_Distance>
   <Fire_Cone_Width>360</Fire_Cone_Width><Fire_Cone_Height>180</Fire_Cone_Height></HardPoint>
  <HardPoint Name="HP_SWP_Laser_B"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type><Health>100</Health></HardPoint>
+ <HardPoint Name="HP_SWP_Slow"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type>
+  <Fire_Projectile_Type>SWP_Pellet_Proj</Fire_Projectile_Type><Fire_Pulse_Count>2</Fire_Pulse_Count>
+  <Fire_Max_Recharge_Seconds>2.0</Fire_Max_Recharge_Seconds></HardPoint>
+ <HardPoint Name="HP_SWP_Blast"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type>
+  <Type>HARD_POINT_WEAPON_SPECIAL</Type><Fire_Projectile_Type>SWP_Pellet_Proj</Fire_Projectile_Type>
+  <Blast_Ability_Fire_Projectile_Type>SWP_Laser_Proj</Blast_Ability_Fire_Projectile_Type>
+  <Fire_Max_Recharge_Seconds>0.1</Fire_Max_Recharge_Seconds><Fire_Min_Recharge_Seconds>0.1</Fire_Min_Recharge_Seconds>
+  <Fire_Pulse_Count>1</Fire_Pulse_Count></HardPoint>
  <HardPoint Name="HP_SWP_Dud"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type>
   <Fire_Category_Restrictions>Frigate | Corvette | Fighter | Bomber</Fire_Category_Restrictions></HardPoint>
  <HardPoint Name="HP_SWP_Artillery"><Variant_Of_Existing_Type>HP_SWP_Laser_A</Variant_Of_Existing_Type>
@@ -415,10 +448,12 @@ bool pattern_matches(std::string_view p, std::string_view name) {
     return ascii_iequals(name, p);
 }
 
-// A unit type of the battle kind: space the galactic SpaceUnit and Squadron types, land the GroundUnit types.
+// GroundStructure also contains orbital structures in the galactic rules.
 bool unit_fits(const Data& d, uint32_t t) {
     const galactic::UnitKind k = d.rules.types[t].kind;
-    return d.land ? k == galactic::UnitKind::GroundUnit : k == galactic::UnitKind::SpaceUnit || k == galactic::UnitKind::Squadron;
+    if (k == galactic::UnitKind::GroundStructure) return d.land != galactic::is_orbital_structure_type(d.rules.types[t]);
+    return d.land ? k == galactic::UnitKind::GroundUnit
+                  : k == galactic::UnitKind::SpaceUnit || k == galactic::UnitKind::Squadron || k == galactic::UnitKind::StarBase;
 }
 
 // #1858: the Lua_Script of type `t` ("" none), as the object-script host trims it (".lua" optional).
@@ -428,19 +463,14 @@ std::string script_of(const Data& d, uint32_t t) {
     return std::string(n);
 }
 
-// #1858: a scripted type of the battle kind. Land takes the galactic GroundUnit and GroundStructure types and a type with
-// a LandBehavior and no SpaceBehavior; space the SpaceUnit, Squadron and StarBase types and a type with a SpaceBehavior
-// and no LandBehavior; a type that is neither (a marker, a prop, an upgrade) fits both.
+// Scripted props, markers and upgrades can also be spawned. A type without a mode-specific behaviour fits both.
 bool script_fits(const Data& d, uint32_t t) {
-    using galactic::UnitKind;
     if (script_of(d, t).empty()) return false;
-    const UnitKind k = d.rules.types[t].kind;
+    if (d.rules.types[t].kind == galactic::UnitKind::Planet) return true;
+    if (d.rules.types[t].kind != galactic::UnitKind::Other) return unit_fits(d, t);
     const bool land_behavior = !d.types.get(t, objects::tags::LandBehavior).empty();
     const bool space_behavior = !d.types.get(t, objects::tags::SpaceBehavior).empty();
-    const bool land = k == UnitKind::GroundUnit || k == UnitKind::GroundStructure || (k == UnitKind::Other && land_behavior && !space_behavior);
-    const bool space = k == UnitKind::SpaceUnit || k == UnitKind::Squadron || k == UnitKind::StarBase ||
-                       (k == UnitKind::Other && space_behavior && !land_behavior);
-    return !(d.land ? space : land);
+    return land_behavior == space_behavior || d.land == land_behavior;
 }
 
 // The units a company or squadron type fields; empty for a single unit.
@@ -458,7 +488,7 @@ constexpr const char* kSweepVersion = "4";
 
 // Keep the toughest plain group for each target category mask. A company can have different
 // masks on its members: the battle picks the first live member with the requested mask.
-std::vector<sim::SweepTarget> plain_targets(const Data& d) {
+std::vector<sim::SweepTarget> plain_targets(const Data& d, bool scripts) {
     std::map<uint64_t, sim::SweepTarget> best;
     for (uint32_t t = 0; t < d.rules.types.size() && t < d.types.size(); ++t) {
         if (!unit_fits(d, t)) continue;
@@ -466,7 +496,8 @@ std::vector<sim::SweepTarget> plain_targets(const Data& d) {
         const bool group = !units.empty();
         units.push_back(t);
         const auto plain = [&](objects::TypeIndex u) {
-            return !d.types.get(u, objects::tags::Is_Named_Hero) && d.types.sub_objects(u, objects::tags::Unit_Abilities_Data).empty() &&
+            return (!scripts || script_of(d, u).empty()) && !d.types.get(u, objects::tags::Is_Named_Hero) &&
+                   d.types.sub_objects(u, objects::tags::Unit_Abilities_Data).empty() &&
                    d.types.sub_objects(u, objects::tags::Abilities).empty();
         };
         if (!std::all_of(units.begin(), units.end(), plain)) continue;
@@ -614,7 +645,9 @@ std::string result_json(const sim::SweepResult& r) {
         o += (i ? ", " : "") + std::string("{\"type\": ") + json_string(r.weapons[i].type) + ", \"weapon\": " + json_string(r.weapons[i].weapon) +
              ", \"shots\": " + std::to_string(r.weapons[i].shots) + ", \"silence_reason\": " + json_string(r.weapons[i].silence_reason) +
              ", \"shot_damage\": " + measure_json(r.weapons[i].damage) +
-             ", \"interval\": " + measure_json(r.weapons[i].interval) + ", \"range\": " + measure_json(r.weapons[i].range) + "}";
+             ", \"interval\": " + measure_json(r.weapons[i].interval) +
+             ", \"sustained_interval\": " + measure_json(r.weapons[i].sustained_interval) +
+             ", \"range\": " + measure_json(r.weapons[i].range) + "}";
     o += "], \"abilities\": [";
     for (size_t i = 0; i < r.abilities.size(); ++i) {
         const sim::SweepAbility& a = r.abilities[i];
@@ -644,7 +677,9 @@ std::string crash_json(const std::string& type) {
 // #1858: one scripted type's entry of the document's `scripts`, on one line.
 std::string script_json(const sim::ScriptSweepResult& r) {
     return "{\"type\": " + json_string(r.type) + ", \"script\": " + json_string(r.script) + ", \"created\": " +
-           (r.created ? "true" : "false") + ", \"attached\": " + (r.attached ? "true" : "false") + ", \"errors\": " +
+           (r.created ? "true" : "false") + ", \"attached\": " + (r.attached ? "true" : "false") +
+           ", \"combat\": " + (r.combat ? "true" : "false") + ", \"damaged\": " + (r.damaged ? "true" : "false") +
+           ", \"killed\": " + (r.killed ? "true" : "false") + ", \"on_death\": " + (r.on_death ? "true" : "false") + ", \"errors\": " +
            json_strings(r.errors) + ", \"error\": " + json_string(r.error) + ", \"failed\": " + json_strings(r.failed) + "}";
 }
 
@@ -1083,9 +1118,10 @@ int run(const Args& a) {
     uint32_t in_battle = 0;  // groups fielded in the current battle
     sim::SweepLimits lim;
     lim.group = a.group;
-    if (!a.scripts) lim.plain_targets = plain_targets(d);
+    lim.plain_targets = plain_targets(d, a.scripts);
     if (d.synthetic) {  // the planted misreads (SweepLimits::misread_type): the sweep reads their data at half
         lim.misread_type = "SWP_Misread_Corvette";
+        lim.slow_type = "SWP_Slow_Frigate";
         lim.misread_ability_type = "SWP_Misread_Turbo_Corvette";
         lim.misread_scale = 0.5f;
     }
@@ -1111,7 +1147,8 @@ int run(const Args& a) {
         std::string entry, error;
         std::vector<std::string> failures;
         if (a.scripts) {
-            sim::ScriptSweepResult r = sim::sweep_script(*session.host, *session.battles, type, company, kScriptFrames);
+            const auto target = lim.plain_targets.empty() ? sim::SweepTarget{objects::kNone} : lim.plain_targets.front();
+            sim::ScriptSweepResult r = sim::sweep_script(*session.host, *session.battles, type, company, kScriptFrames, target);
             r.type = name;
             r.script = script_of(d, type);
             entry = script_json(r);

@@ -1,17 +1,16 @@
 // alamo_headless --sweep space|land|synthetic|story|story-synthetic (#1668, docs/MODS.md "Directed sweep"): every unit type the data defines for
 // one battle kind, fielded group by group in held-open map battles (alamo/sim/battle_sweep.hpp). No tactical AI and no
 // stand-in orders: the sweep gives every order.
-//   space: the galactic SpaceUnit and Squadron types (a squadron is one group); land: the GroundUnit types (a company is
-//          one group). --game DIR (or ALAMO_FOC_DATA) with MODPATH= / STEAMMOD= arguments; --map NAME (default
+//   space: ships, squadrons, starbases and orbital structures. Land: units and ground structures. Companies and
+//          squadrons are one group. --game DIR (or ALAMO_FOC_DATA) with MODPATH= / STEAMMOD= arguments; --map NAME (default
 //          _MP_SPACE_KUAT / _MP_LAND_UTAPAU); the first two playable factions, or --factions A,B.
 //          --flat-arena on land or synthetic replaces the map with an open land field.
 //   synthetic: space data written to a temporary folder, with planted types: a weapon that never fires, a ship too slow
 //          to move, a dummy as slow whose class skips the movement checks, a ship shots pass through, an invulnerable one,
 //          a type no battle fields and a squadron.
 // --sweep-scripts (#1858): instead of the unit groups, one object of each type with a Lua_Script that fits the battle
-// kind (battle_script_sweep.hpp; space and land share the types that are neither), spawned for 30 frames so its script
-// loads, runs Base_Definitions and is resumed once through the session's object-script host, the scoring script having
-// run first; each type's object-script errors are recorded. synthetic has five scripted markers with planted errors.
+// kind (battle_script_sweep.hpp; space and land share the types that are neither). After 30 idle frames, exercise
+// combat, damage, a kill and any On_Death handler. The session's object-script host records each type's errors.
 // story (#1869): every event of the plot sets of the data's campaigns fired once (StorySession::sweep_fire) in a session
 //          of its campaign with the AI players and the scoring script, each fire followed by 8 frames; a campaign whose
 //          plots files an earlier one swept is not started, an event an earlier campaign swept is not fired again;

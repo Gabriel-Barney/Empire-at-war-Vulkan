@@ -171,6 +171,23 @@ const lua::LuaVm* ObjectScriptHost::vm_of(const objects::ObjectStore& store, obj
     return nullptr;
 }
 
+bool ObjectScriptHost::sweep_death(const objects::ObjectStore& store, objects::ObjectHandle h) {
+    StoreScripts* ss = find(store);
+    if (!ss) return false;
+    for (const auto& script : ss->scripts) {
+        if (script->h != h || !script->inst) continue;
+        Script& s = *script;  // the Lua call can append other scripts
+        lua::LuaVm& vm = *s.inst->vm;
+        if (!vm.has_function("On_Death")) return false;
+        std::string error;
+        if (!vm.call("On_Death", &error))
+            note(ss->mode->frame(), s.name, s.id, "On_Death: " + error, true);
+        collect(ss->mode->frame(), *s.inst, s.id);
+        return true;
+    }
+    return false;
+}
+
 const lua::LuaVm* ObjectScriptHost::type_vm(objects::TypeIndex t) const {
     for (const std::unique_ptr<TypeScript>& ts : type_scripts_)
         if (ts->type == t && ts->inst) return ts->inst->vm.get();

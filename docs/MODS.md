@@ -1072,7 +1072,8 @@ the synthetic skirmish's CRCs with and without recording.
 map battle held open (a victory hold, no time limit) with no tactical AI and no stand-in orders. The battle moves its
 ships as live play does (planned paths, steered only from `kLiveSteeringShips` ships on) and player 0 is human; the sweep gives every
 order through the battle's own script spawn, order, command and damage paths (`alamo/sim/battle_sweep.hpp`). Space
-sweeps the galactic `SpaceUnit` and `Squadron` types, land the `GroundUnit` types; a company or squadron is one group,
+sweeps the galactic `SpaceUnit`, `Squadron`, `StarBase` and orbital structure types. Land takes `GroundUnit` and ground
+structures. This includes `SpecialStructure` through the ground or orbital structure behaviour. A company or squadron is one group,
 any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod arguments, `--map` (default `_MP_SPACE_KUAT` /
 `_MP_LAND_UTAPAU`), the first two playable factions or `--factions A,B`; `--sweep-types NAME,PREFIX*,*SUFFIX,*INFIX*`
 (case-insensitive; a pattern that names no type of the sweep is an error, exit 2) and `--sweep-limit N` narrow it. A battle fields `--sweep-batch N` groups (default 25), then the next group starts a new one
@@ -1105,10 +1106,10 @@ any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod argument
 | `created` | the spawn made no battle unit |
 | `moved` | a member the order sent off did not leave its spot within 1800 frames, or no order sent one off (a member the order left where it stood is not judged) |
 | `stuck` | a member kept its move goal for 150 frames without changing place or turning (a walker turns on the spot before it walks: one full turn counts) |
-| `speed` | the group moved faster than its fastest member's data allows (below) |
+| `speed` | the group moved too fast, or cruised too slowly over a long straight run (below) |
 | `fired:<type>/<weapon>` | a weapon of a member never fired (the hardpoint, or `<unit weapon>`, as `alamo.run_coverage` names it) |
 | `shot_damage:<type>/<weapon>` | a hit of the weapon's projectile was above what its data and multipliers allow, or none reached half the least (below) |
-| `fire_rate:<type>/<weapon>` | the weapon fired twice closer together than its recharge allows (below) |
+| `fire_rate:<type>/<weapon>` | shots came too close together, or a weapon with a clear shot recharged too slowly (below) |
 | `range:<type>/<weapon>` | the weapon fired beyond its range (below) |
 | `damage` | the group has weapons and dealt no damage to an enemy, a plain target included |
 | `destroyed` | a member survived the kill step |
@@ -1127,7 +1128,7 @@ in several classes; one in none is an ordinary unit and gets every check.
 | Class | The members' data | Skipped |
 |---|---|---|
 | `self_destruct` | no weapon, and SELF_DESTRUCT is the only unit ability (dummies and spawners such as Thrawn's Revenge's GroundWar formations) | `moved`, `stuck` |
-| `immobile` | a locomotor and a max speed of 0 (markers and layer dummies) | `moved`, `stuck` |
+| `immobile` | a structure without a locomotor, or a locomotor with zero max speed | `moved`, `stuck` |
 | `unarmed` | no weapon | `fired`, `damage` |
 | `untargetable` | every member has `Is_Valid_Target` No or is immune to damage | `destroyed` |
 | `galactic` | no behaviour for the battle's kind (`SpaceBehavior` / `LandBehavior`) and not `SELECTABLE`: a build or hero assignment entry, which no battle fields. Retail refuses its abilities too (`0x39b480`: DEFEND needs the SHIELDED behaviour, TRACTOR_BEAM a live tractor hard point) | `ability` |
@@ -1140,12 +1141,16 @@ lower a hit), so a lead is a value the data cannot produce.
 
 | Measure | Measured | Expected from the data | Fails when |
 |---|---|---|---|
-| `speed` | the best 15-frame average speed of the movers' centre while every one has its move goal, a squadron counted by its leader (a lagging wingman has no speed limit, `0x5ca4c0`) (the members' pushes on each other cancel; a group still slowing from its hyperspace arrival is measured from its first frame at or under the expected speed) | the fastest member's `Max_Speed` from the type database x the mode's `Object_Max_Speed_Multiplier_Land` / `_Space` x its speed factor at that frame (an aura can change it on the move), or a land team member's team speed (its team's slowest raw `Max_Speed` x the multiplier x the container's factor), the largest over the move | measured > expected x 1.05 (no lower bound: a slow-accelerating capital ship does not reach its speed on a 600-unit move) |
+| `speed` | best 15-frame average of the movers' centre while all still have move goals, counting a squadron by its leader and excluding hyperspace deceleration | the fastest member's `Max_Speed` x the mode's speed multiplier x its current speed factor, or a land team member's team speed, the largest over the move | measured > expected x 1.05, or < expected x 0.65 on a sustained cruise |
 | `shot_damage` | each hit (Take_Damage `after_multipliers`, before shields and armour) of a projectile the weapon fires; the hit that came closest to (or furthest over) the most | most: the weapon's `Projectile_Damage` override (else the projectile's) or its blast damage, whichever is larger, x the shooter's `CAUSE_DAMAGE` and the victim's `TAKE_DAMAGE` multipliers x `damage_multiplier` of their damage and defense lists, as they stood before or after the tick of the hit, x the largest diminishing-firepower factor the spline gives; least: the direct damage at the first-hit factor, none for a projectile with a blast (a blast hit falls off and is split over the victim's hard points) | measured > most x 1.02, or measured < least x 0.5 |
 | `fire_rate` (`interval`) | in frames, the gap between two shots of one hard point instance | the least recharge the formulas give at the earlier shot's W and F (the smaller of those before and after its tick): `hp_full_recharge` at `Fire_Min_Recharge_Seconds`, or `hp_pulse_recharge` inside a burst | measured < expected - 1 |
+| `fire_rate` (`sustained_interval`) | gap or ongoing wait with the same live target continuously in range, on an enabled fixed gun with unrestricted arc | larger of pulse delay and full recharge at `Fire_Max_Recharge_Seconds`, using the earlier shot's factors | measured > expected x 1.5 + 1 |
 | `range` | the XY distance from where the shot's projectile set off to the target's centre | `fire_range` (`Fire_Range_Distance` x (1 + list 8)) + 2 x the target's radius (the range test's term and an aim point on the hull) + one frame of the projectile's flight | measured > expected x 1.02 |
 
-A special weapon (`HARD_POINT_WEAPON_SPECIAL`) fires only charged, at its Blast ability's `Damage_Multiplier`, and a
+Cruise requires same-type movers outside teams and squadrons, enough distance for acceleration and 45 frames at
+top speed, and three consecutive 15-frame windows within 5% of each other's speed along a straight path.
+
+A charged special weapon (`HARD_POINT_WEAPON_SPECIAL`) uses its Blast ability's `Damage_Multiplier`, and a
 group with `LUCKY_SHOT` lands hits at that ability's `CAUSE_DAMAGE` multiplier, so neither has `shot_damage`; a unit weapon has no range test at fire time (LOB_SOLVER section 8 item 22) and a random recharge, so
 it has no `range` or `interval`; a hard point a type lists more than once has no `interval`. On Forces of Corruption
 (2026-12-17, `_MP_SPACE_KUAT` and `_MP_LAND_UTAPAU`, 330 types) no measured value fails.
@@ -1160,7 +1165,12 @@ reading of `Unit_Abilities_Data`) through the port's ability code:
 | `duration` | frames from going on to going off when its countdown ran to the end | `Countdown::start_active` of `Expiration_Seconds` (frames = int(FPS x seconds)) | more than one frame off |
 | `recharge` | frames from running out to its countdown back at 0 | `Countdown::start_recharge` of `Recharge_Seconds` x (1 + list 9 of its own modifier set); a squadron member may instead have the recharge of an end one tick early (`0x42f460`, `0x42f320`) | more than one frame off |
 
-A stat is measured only when no other ability of the member switched that tick, and only for the type's first two
+The sweep also checks two `<Abilities>` effects against their XML. It compares a `Combat_Bonus_Ability` damage
+modifier on a recipient in the group with `Damage_Bonus_Percentage`, matching source object and ability name.
+For a distinct charged BLAST projectile it divides launch damage by the base projectile or hardpoint damage
+and compares that ratio with `Damage_Multiplier`. Both use the same 0.1% tolerance.
+
+A `Mod_Multiplier` stat is measured only when no other ability of the member switched that tick, and only for the type's first two
 `Unit_Abilities_Data` entries: the game reads `Mod_Multiplier` from those alone (`AbilitySystem::sync_combat`), so a bonus
 on a later entry has no effect by design, and `LUCKY_SHOT`'s bonus applies to one hit, not the multiplier. An ability
 switched off early (stealth broken, the kill step) has no duration or recharge, and one whose type has no
@@ -1169,9 +1179,9 @@ its 900 frames. Modifier-list bonuses (from specials and upgrades) are not unit 
 here. On Forces of Corruption (2026-12-17, the same maps) no ability measurement fails.
 
 `--sweep-out FILE` writes the `alamo.sweep` document: `schema`, `version`, `run`, `kind`, `map`, `types`
-[{`type`, `classes`, `skipped` (the invariants its classes skip, in table order), `fielded`, `moved` (`null`: nothing can move), `stuck`, `speed`, `weapons` [{`type`, `weapon`, `shots`, `silence_reason`, `shot_damage`, `interval`, `range`}],
+[{`type`, `classes`, `skipped` (the invariants its classes skip, in table order), `fielded`, `moved` (`null`: nothing can move), `stuck`, `speed`, `weapons` [{`type`, `weapon`, `shots`, `silence_reason`, `shot_damage`, `interval`, `sustained_interval`, `range`}],
 `abilities` [{`ability`, `used`, `reject_reason` (the last command rejection, empty when used), `duration`, `recharge`, `stats` [{`stat`, `change`}]}], `damage`, `plain_target` (the last plain target that took some, or that a weapon silent until then fired at; else empty), `survivors`, `non_finite`, `lua_errors`, `lua_texts` (all distinct error texts, object ids stripped), `error`, `failed`}], in type
-order. A measured value is `null` when it was not measured, else {`measured`, `expected`} and, for `shot_damage`,
+order. A measured value is `null` when it was not measured, else {`measured`, `expected`} and, for `shot_damage` and `speed`,
 `least` when the data gives one. It holds no timing or worker count, and the sweep is the only thing in its battle, so every worker count writes
 the same bytes. `FILE.progress` records each group before it is fielded and its result after; `--sweep-resume` keeps
 the finished types, records a type begun and never finished as failed `crash`, and goes on after it.
@@ -1189,9 +1199,10 @@ setup) takes the setup's stack as `alamo_mod_check --resolve` resolves it, its m
 `land_map` when the stack mounts it, else the first skirmish map of the kind as the corpus runner picks one: the Official
 tab first, the mod's own maps first) and, without `--out`, writes `space.sweep.json` / `land.sweep.json`
 (`space.scripts.sweep.json` with `--scripts`) to the setup's newest corpus folder (`<corpus root>/<date>/<setup>/`,
-today's when there is none), where `run_audit.py --setup` reads it. `--sweep synthetic` sweeps nineteen types on a box map.
+today's when there is none), where `run_audit.py --setup` reads it. `--sweep synthetic` sweeps 22 types on a box map.
 `SWP_Artillery` requires a bomber beyond minimum range. `SWP_Dual_Frigate` measures both TURBO and POWER_TO_WEAPONS, and
-`SWP_Lua_Corvette` records four distinct script errors. Of the others,
+`SWP_Lua_Corvette` records four distinct script errors. `SWP_Slow_Frigate` tests both lower bounds with twice the
+expected speed and half the expected recharge time. `SWP_Station` carries the passive damage bonus and BLAST.
 `SWP_Dud_Frigate` has a weapon that can never reach a target, `SWP_Stalled_Frigate` is too slow to leave its spot,
 `SWP_Spawner_Dummy`, as slow, is a `self_destruct` dummy and the sweep reads `SWP_Misread_Corvette`'s `Max_Speed` at half
 (a test-only misread, as a port that misread the tag would), so it fails `speed`; `SWP_Turbo_Corvette`'s `TURBO` (x1.5
@@ -1208,21 +1219,28 @@ groups (#1858, `alamo/sim/battle_script_sweep.hpp`). The load report runs each s
 session, so a script that depends on the order in which the game's own loader runs it looks fine there; this sweep runs
 every script through the session's object-script host, in a session set up as the game sets one up (the
 `Game_Scoring_Script_Name` script has run, so its GlobalValues are set). Each type with a `Lua_Script` is one step:
-land takes the galactic `GroundUnit` and `GroundStructure` types and a type with a `LandBehavior` and no
-`SpaceBehavior`; space the `SpaceUnit`, `Squadron` and `StarBase` types and a type with a `SpaceBehavior` and no
+land takes land units and ground structures and a type with a `LandBehavior` and no
+`SpaceBehavior`. Space takes space units, starbases and orbital structures and a type with a `SpaceBehavior` and no
 `LandBehavior`; a type that is neither (a marker, a prop, an upgrade) is swept in both. The step spawns one object of
 the type for player 0 in the middle of the playable box through the battle's script spawn (a company type as a company),
 so its script attaches as a spawn's does (top level, `Base_Definitions`, the `main` thread), runs 30 frames (the first
-service resumes the script), then removes it and every live unit of both sides and runs one more frame (the release's
+service resumes the script), adds a nearby unscripted opponent when available, orders an attack and applies nonlethal
+damage. After 30 more frames the sweep applies lethal damage to survivors. On a kill, including one during combat,
+it directly probes a declared `On_Death`
+on the attached script before release. This probe is specific to the sweep. Live gameplay is unchanged.
+It ticks 30 more frames, removes the survivors and runs one more frame (the release's
 `Flush_G` and `Base_Definitions`). Every object-script error raised meanwhile is the type's, under the name of the
 script that raised it (the scripts of what the object spawned included). The invariants are `created` (the spawn made
 no object), `lua` (an object-script error), `exception` and `crash`. The document's `scripts` lists the steps
-[{`type`, `script`, `created`, `attached` (the object holds its script), `errors` (each distinct error text as
+[{`type`, `script`, `created`, `attached` (the object holds its script), `combat` (attack ordered), `damaged`,
+`killed`, `on_death` (handler probed), `errors` (each distinct error text as
 `<script>: <stage>: <text>`, object ids stripped, in text order), `error`, `failed`}]; a unit sweep's `scripts` and a
 scripted-object sweep's `types` are empty. The audit makes one finding per distinct error text, whichever script, stage
 or sweep raised it, with its file and line, the scripts and the types (`count`): a script that does not load or whose
 `Base_Definitions` fails weighs 4, a thread error or a `SCRIPT ERROR` message 3, an error of the release only 2; a type
-that crashed the process or threw is one finding of its own. `--sweep synthetic --sweep-scripts` sweeps `SWP_Lua_Corvette`
+that crashed the process or threw is one finding of its own. Nil player-variable errors retain their weight and
+get the `possible_missing_player` context tag as a clue about absent factions.
+`--sweep synthetic --sweep-scripts` sweeps `SWP_Lua_Corvette`, `SWP_Scripted` (an error in `On_Death`)
 and five markers: `SWP_Scoring_Reader`, whose top level reads a GlobalValue the synthetic scoring script sets (#1855), two types
 sharing a script whose `Base_Definitions` fails, one whose `main` fails at its first resume, and a clean one
 (`alamo_headless_sweep`, `alamo_modaudit_sweep_tests`). A script that expects a player, a map

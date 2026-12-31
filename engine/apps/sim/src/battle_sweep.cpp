@@ -15,8 +15,12 @@
 
 #include "alamo/commands/command.hpp"
 #include "alamo/commands/events.hpp"
+#include "alamo/core/ascii.hpp"
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/core/hash.hpp"
+#include "alamo/galactic/galactic_rules.hpp"
+#include "alamo/objects/ability_element.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/battle_tables.hpp"
@@ -53,8 +57,8 @@ float dist2d(Vec3 a, Vec3 b) { return dmath::hypot(a.x - b.x, a.y - b.y); }
 constexpr float kNeverHit = 1.0e6f;  // seconds since the last hit, for a victim never hit (the spline's last point)
 
 // The tolerances of the measured values (docs/MODS.md "Directed sweep", its measured values table).
-constexpr double kSpeedOver = 0.05;   // faster than the fastest member's data by more than this fraction (no lower
-                                      // bound: a slow-accelerating capital ship does not reach its speed on the move)
+constexpr double kSpeedOver = 0.05;
+constexpr double kCruiseFraction = 0.65;
 constexpr double kDamageOver = 0.02;  // a hit above its shot's damage x multipliers
 constexpr double kDamageUnder = 0.5;  // no hit reached half of it
 constexpr double kIntervalFrames = 1; // two shots closer than the recharge formulas allow, beyond one frame of rounding
@@ -84,6 +88,7 @@ public:
         expected(r);
         classify(r);
         arrive(group_, r);
+        measure_auras(r);
         if (!group_.empty()) {
             move(r);
             attack(target, target_company, r);
@@ -182,7 +187,7 @@ private:
                     const tc::HardpointDesc& hd = data.hardpoints[hp];
                     const size_t slot = weapon_slot(u.name, hd.name, r);
                     weapons_[slot] = {d, hp};
-                    // a special weapon fires only charged, at its Blast ability's Damage_Multiplier (#1867's to measure)
+                    // Charged BLAST shots are measured on their projectile, before hit modifiers.
                     if (hd.kind != tc::HardpointKind::WeaponSpecial) shot_kind(d, hd.projectile, slot, hd.projectile_damage);
                     if (std::count(u.hardpoints.begin(), u.hardpoints.end(), hp) == 1) single_hardpoint_.insert(hp);
                 }
@@ -214,10 +219,14 @@ private:
         const bool self_destruct_only = !ability_index_.empty() &&
             std::all_of(ability_index_.begin(), ability_index_.end(), [](const auto& a) { return a.first == ta::kSelfDestruct; });
         const std::vector<ObjectId> ids = movers();
-        const bool immobile = !ids.empty() && std::all_of(ids.begin(), ids.end(), [&](ObjectId id) {
-            return !(b.movement().view(id).max_speed > 0.0f);
-        });
         const objects::GameObjectTypes& types = mode()->types();
+        const bool immobile = ids.empty() ? std::all_of(group_.begin(), group_.end(), [&](ObjectId id) {
+            const uint32_t d = b.combat().desc_index(id);
+            if (d >= data.units.size() || data.units[d].object_type < 0) return false;
+            const auto t = static_cast<uint32_t>(data.units[d].object_type);
+            const auto kind = galactic::unit_kind_from_dummy(galactic::galactic_dummy(types, t));
+            return kind == galactic::UnitKind::StarBase || kind == galactic::UnitKind::GroundStructure;
+        }) : std::all_of(ids.begin(), ids.end(), [&](ObjectId id) { return !(b.movement().view(id).max_speed > 0.0f); });
         const bool untargetable = std::all_of(group_.begin(), group_.end(), [&](ObjectId id) {
             const uint32_t d = b.combat().desc_index(id);
             if (d >= data.units.size()) return false;
@@ -299,7 +308,7 @@ private:
             const size_t slot = weapon_slot(type, weapon, r);
             ++r.weapons[slot].shots;
             r.weapons[slot].silence_reason.clear();
-            measure_shot(s, d, slot, r.weapons[slot], flights);
+            measure_shot(s, d, slot, r, flights);
         }
         for (const tc::DamageEvent& e : b->combat().damage_events())
             if (mine.contains(e.source) && !mine.contains(e.victim)) {
@@ -312,13 +321,14 @@ private:
         hit_mods_.clear();
         for (const TacticalBattle::Unit& u : b->units())  // every unit: a shot also hits the fighters a target launched
             if (alive(u.id)) hit_mods_[u.id] = hit_mods(u.id);
-        least_.clear();
+        recharge_.clear();
         for (const ObjectId id : group_) {
             if (!alive(id)) continue;
             if (!finite(position(id))) r.non_finite = true;
             for (const uint32_t hp : data.units[b->combat().desc_index(id)].hardpoints)
-                if (single_hardpoint_.contains(hp)) least_[{id, static_cast<int32_t>(hp)}] = least_recharge(id, hp);
+                if (single_hardpoint_.contains(hp)) recharge_[{id, static_cast<int32_t>(hp)}] = recharge_bounds(id, hp);
         }
+        observe_targeting(r);
         return true;
     }
 
@@ -337,7 +347,8 @@ private:
     // pulse delay inside a burst, Fire_Min_Recharge_Seconds between bursts, at its W and F: the smaller of those before
     // and after the tick, since they can change in it once the shot is off). A unit weapon has no range test
     // at fire time (LOB_SOLVER section 8 item 22) and a random recharge, so neither is measured for it.
-    void measure_shot(const tc::ShotEvent& s, uint32_t d, size_t slot, SweepWeapon& w, const std::map<uint32_t, size_t>& flights) {
+    void measure_shot(const tc::ShotEvent& s, uint32_t d, size_t slot, SweepResult& r, const std::map<uint32_t, size_t>& flights) {
+        auto& w = r.weapons[slot];
         const tc::CombatSystem& c = battle()->combat();
         const tc::CombatData& data = c.data();
         if (d >= data.units.size() || s.hardpoint < 0 || static_cast<size_t>(s.hardpoint) >= data.hardpoints.size()) return;
@@ -345,6 +356,20 @@ private:
         const uint32_t td = c.desc_index(s.target);
         if (const auto f = flights.find(s.serial); f != flights.end() && td < data.units.size()) {
             const tc::ProjectileView p = c.projectile(f->second);
+            if (hd->kind == tc::HardpointKind::WeaponSpecial && data.units[d].object_type >= 0 && p.desc < data.projectiles.size() &&
+                hd->blast_projectile >= 0 && hd->projectile != hd->blast_projectile &&
+                p.desc == static_cast<uint32_t>(hd->blast_projectile) && ability_index_.contains(ta::kBlast)) {
+                const float base = hd->projectile_damage > 0.0f ? hd->projectile_damage : data.projectiles[p.desc].damage;
+                const auto& types = mode()->types();
+                for (const auto field : types.sub_objects(static_cast<uint32_t>(data.units[d].object_type), objects::tags::Abilities)) {
+                    const objects::AbilityElement e(types.raw(), field);
+                    if (!ascii_iequals(e.tag(), "Blast_Ability")) continue;
+                    const float factor = e.float_or("Damage_Multiplier", 1.0f);
+                    if (base > 0.0f && factor > 0.0f)
+                        ability_stat(r.abilities[ability_index_.at(ta::kBlast)], "DAMAGE_MULTIPLIER", p.damage / base, factor);
+                    break;
+                }
+            }
             const Vec3 from{p.pos.x - p.dir.x * p.travelled, p.pos.y - p.dir.y * p.travelled, p.pos.z - p.dir.z * p.travelled};
             const float step = p.desc < data.projectiles.size() ? data.projectiles[p.desc].max_speed : 0.0f;
             const double limit = tc::fire_range(hd->fire_range, c.modifier_cached(s.shooter, tc::ModList::FireRange)) +
@@ -353,27 +378,81 @@ private:
             if (limit > 0.0) keep(w.range, dist, limit, best_[slot].range, dist / limit);
         }
         if (!single_hardpoint_.contains(static_cast<uint32_t>(s.hardpoint))) return;
-        int32_t least = least_recharge(s.shooter, static_cast<uint32_t>(s.hardpoint));
-        if (const auto before = least_.find({s.shooter, s.hardpoint}); before != least_.end()) least = std::min(least, before->second);
+        auto bounds = recharge_bounds(s.shooter, static_cast<uint32_t>(s.hardpoint));
+        if (const auto before = recharge_.find({s.shooter, s.hardpoint}); before != recharge_.end()) {
+            bounds.least = std::min(bounds.least, before->second.least);
+            bounds.most = std::max(bounds.most, before->second.most);
+        }
         // the recharge runs from the shot at the W and F of that shot: the gap to the next is held against those
-        const auto [last, first] = last_shot_.try_emplace(std::make_pair(s.shooter, s.hardpoint), LastShot{frame_, least});
+        const auto [last, first] = last_shot_.try_emplace(std::make_pair(s.shooter, s.hardpoint));
         const LastShot before = last->second;
-        last->second = {frame_, least};
+        // Only an unrestricted arc can be certified without reconstructing bone poses or lead.
+        const bool open = hd->fire_cone_width >= 360.0f && hd->fire_cone_height >= 180.0f && !hd->turret &&
+                          hd->kind != tc::HardpointKind::WeaponSpecial && bounds.most > 0 && weapons_.contains(slot);
+        last->second = {frame_, bounds, s.target, slot, open};
         if (first) return;
         const double gap = static_cast<double>(frame_ - before.frame);
-        keep(w.interval, gap, before.least, best_[slot].interval, static_cast<double>(before.least) - gap);
+        keep(w.interval, gap, before.bounds.least, best_[slot].interval, static_cast<double>(before.bounds.least) - gap);
+        if (before.continuous && before.target == s.target) {
+            keep(w.sustained_interval, gap, before.bounds.most, best_[slot].slow, gap / before.bounds.most);
+            last->second.gaps = before.gaps + 1;
+        }
     }
 
-    // The least frames the recharge formulas give hardpoint `hp` of member `id` at its W and F of now.
-    int32_t least_recharge(ObjectId id, uint32_t hp) {
+    struct RechargeBounds { int32_t least = 0, most = 0; };
+
+    RechargeBounds recharge_bounds(ObjectId id, uint32_t hp) {
         const tc::CombatSystem& c = battle()->combat();
         const tc::HardpointDesc& hd = c.data().hardpoints[hp];
         const std::vector<uint32_t>& hps = c.data().units[c.desc_index(id)].hardpoints;
         const float W = c.weapon_delay_factor(id, static_cast<uint32_t>(std::find(hps.begin(), hps.end(), hp) - hps.begin()));
         const float F = c.fire_rate_of(id);
         SimRng fixed;  // min == max: the formula's draw has one value
-        const int32_t full = tc::hp_full_recharge(hd.min_recharge, hd.min_recharge, hd.pulse_count, W, F, c.config().fps, fixed).frames;
-        return hd.pulse_count > 1 ? std::min(full, tc::hp_pulse_recharge(hd.pulse_delay, 1, W, F, c.config().fps).frames) : full;
+        const auto full = [&](float seconds) {
+            return tc::hp_full_recharge(seconds, seconds, hd.pulse_count, W, F, c.config().fps, fixed).frames;
+        };
+        const float scale = !lim_.slow_type.empty() && c.data().units[c.desc_index(id)].name == lim_.slow_type ? lim_.misread_scale : 1.0f;
+        RechargeBounds bounds{full(hd.min_recharge * scale), full(hd.max_recharge * scale)};
+        if (hd.pulse_count > 1) {
+            const int32_t pulse = tc::hp_pulse_recharge(hd.pulse_delay, 1, W, F, c.config().fps).frames;
+            bounds = {std::min(bounds.least, pulse), std::max(bounds.most, pulse)};
+        }
+        return bounds;
+    }
+
+    static bool slow(double gap, double recharge) {
+        return recharge > 0.0 && gap > 1.5 * recharge + kIntervalFrames;
+    }
+
+    // An interruption invalidates the entire gap. A gun stuck forever after the first shot
+    // also fails once the wait alone is enough evidence.
+    void observe_targeting(SweepResult& r) {
+        const auto& c = battle()->combat();
+        awaiting_shot_ = false;
+        for (auto& [key, last] : last_shot_) {
+            if (!last.continuous) continue;
+            const auto id = key.first;
+            if (!alive(id) || !alive(last.target)) {
+                last.continuous = false;
+                continue;
+            }
+            const auto& weapon = weapons_.at(last.slot);
+            const auto& hp = c.data().hardpoints[weapon.hp];
+            const int32_t slot = c.hardpoint_by_name(id, hp.name);
+            if (slot < 0 || battle()->abilities().blast_counter(id) != 0 || (c.flags(id) & tc::kUnitDeployTransition) ||
+                c.hardpoint_target(id, static_cast<uint32_t>(slot)) != last.target ||
+                silence(id, last.target, weapon) != "no_shot_observed") {
+                last.continuous = false;
+                continue;
+            }
+            auto& w = r.weapons[last.slot];
+            const double wait = frame_ - last.frame - 1;
+            if (slow(wait, last.bounds.most))
+                keep(w.sustained_interval, wait, last.bounds.most, best_[last.slot].slow, wait / last.bounds.most);
+            // Include a full recharge, not just the short gaps between shots inside a burst.
+            if (last.gaps < std::max(1, hp.pulse_count) && !slow(w.sustained_interval.measured, w.sustained_interval.expected))
+                awaiting_shot_ = true;
+        }
     }
 
     // What a hit takes from the shooter (cause, damage) and the victim (take, defense).
@@ -538,6 +617,38 @@ private:
         if (m.measured < 0.0 || std::abs(measured / expected - 1.0) > std::abs(m.measured / m.expected - 1.0)) m = {measured, expected};
     }
 
+    // Match a passive damage bonus to its own modifier entry, excluding other sources and stacked bonuses.
+    // An aura with no recipient in this group has no measurement.
+    void measure_auras(SweepResult& r) {
+        if (!battle() || !mode()) return;
+        const auto& types = mode()->types();
+        const auto& c = battle()->combat();
+        std::map<uint32_t, size_t> auras;
+        for (const auto source : group_) {
+            if (!alive(source)) continue;
+            const auto t = c.data().units[c.desc_index(source)].object_type;
+            if (t < 0) continue;
+            for (const auto field : types.sub_objects(static_cast<uint32_t>(t), objects::tags::Abilities)) {
+                const objects::AbilityElement e(types.raw(), field);
+                if (!ascii_iequals(e.tag(), "Combat_Bonus_Ability")) continue;
+                const float bonus = e.float_or("Damage_Bonus_Percentage", 0.0f);
+                if (bonus == 0.0f || bonus <= -1.0f) continue;
+                const auto crc = name_crc(e.name());
+                for (const auto target : group_) {
+                    const auto* mods = c.modifiers_of(target);
+                    if (!mods) continue;
+                    for (const auto& m : mods->entries()) {
+                        if (m.source_id != static_cast<int32_t>(source) || m.source_crc != crc ||
+                            m.list != static_cast<uint8_t>(tc::ModList::Damage)) continue;
+                        auto [it, first] = auras.try_emplace(crc, r.abilities.size());
+                        if (first) r.abilities.push_back({std::string(e.name()), true});
+                        ability_stat(r.abilities[it->second], "DAMAGE", 1.0 + m.value, 1.0 + bonus);
+                    }
+                }
+            }
+        }
+    }
+
     void read_ability_events(SweepResult& r) {
         const std::set<ObjectId> mine(group_.begin(), group_.end());
         for (const ta::AbilityEvent& e : battle()->abilities().events())
@@ -632,6 +743,32 @@ private:
         while (settled < track.size() && dist2d(track[settled], track[settled - 1]) > r.speed.expected * (1.0 + kSpeedOver)) ++settled;
         for (size_t i = settled - 1; i + kWindow < track.size(); ++i)
             r.speed.measured = std::max(r.speed.measured, static_cast<double>(dist2d(track[i + kWindow], track[i])) / kWindow);
+        // Require a steady straight cruise after the acceleration allowance. Ignore formations,
+        // where keeping station and the slowest member can cap a mover below its own speed.
+        if (r.speed.expected <= 0.0) return;
+        const auto& c = battle()->combat();
+        const auto d0 = c.desc_index(ids.front());
+        if (d0 >= c.data().units.size() || std::any_of(ids.begin(), ids.end(), [&](ObjectId id) {
+                return !alive(id) || c.desc_index(id) != d0 || container_of(id) != kNoContainer;
+            })) return;
+        const auto t = c.data().units[d0].object_type;
+        if (t < 0) return;
+        const auto& types = mode()->types();
+        const float accel = types.get(static_cast<uint32_t>(t), objects::tags::OverrideAcceleration);
+        const float top = types.get(static_cast<uint32_t>(t), objects::tags::Max_Speed);
+        const double ramp = accel > 0.0f ? top / accel : 1.0;
+        if (r.speed.expected * (ramp + 3 * kWindow) > step) return;
+        for (size_t i = settled; i + 3 * kWindow < track.size(); ++i) {
+            if (static_cast<double>(i - settled) < ramp) continue;
+            const float a = dist2d(track[i], track[i + kWindow]);
+            const float b = dist2d(track[i + kWindow], track[i + 2 * kWindow]);
+            const float d = dist2d(track[i + 2 * kWindow], track[i + 3 * kWindow]);
+            if (a > 0.0f && std::min({a, b, d}) >= 0.95f * std::max({a, b, d}) &&
+                dist2d(track[i], track[i + 3 * kWindow]) >= 0.98f * (a + b + d)) {
+                r.speed.least = kCruiseFraction * r.speed.expected;
+                break;
+            }
+        }
     }
 
     static constexpr uint32_t kNoContainer = 0xFFFFFFFFu;
@@ -667,6 +804,7 @@ private:
             if (t < 0 || static_cast<size_t>(t) >= types.size()) continue;
             float raw = types.get(static_cast<uint32_t>(t), objects::tags::Max_Speed);
             if (!lim_.misread_type.empty() && types.name(static_cast<uint32_t>(t)) == lim_.misread_type) raw *= lim_.misread_scale;
+            if (!lim_.slow_type.empty() && types.name(static_cast<uint32_t>(t)) == lim_.slow_type) raw /= lim_.misread_scale;
             const double v = static_cast<double>(std::max(raw, 0.0f) * m.speed_multiplier() * m.speed_factor(id));
             const float team = m.view(id).team_speed;
             r.speed.expected = std::max({r.speed.expected, v, team < 1.0e30f ? static_cast<double>(team) : 0.0});
@@ -696,6 +834,7 @@ private:
         const auto* hp = weapon.hardpoint(c.data());
         const auto& u = c.data().units[weapon.desc];
         const auto& victim = c.data().units[c.desc_index(target)];
+        if ((c.flags(target) & tc::kUnitStealthed) && !u.target_stealth_units) return "target_stealthed";
         if ((u.attack_category_restrictions | (hp ? hp->fire_category_restrictions : 0)) & victim.category_mask)
             return "no_target_in_category";
         const bool deployed = (c.flags(id) & tc::kUnitDeploying) != 0;
@@ -703,6 +842,8 @@ private:
                                 : (deployed ? u.fire_weapon_when_deployed : u.fire_weapon_when_undeployed);
         if (!enabled || (c.flags(id) & tc::kUnitWeaponsSuspended)) return "disabled_or_undeployed";
         if (!hp) return "no_shot_observed";
+        if (u.energy_capacity > 0.0f && hp->projectile >= 0 && static_cast<size_t>(hp->projectile) < c.data().projectiles.size() &&
+            c.energy(id) < c.data().projectiles[static_cast<size_t>(hp->projectile)].energy_per_shot) return "insufficient_energy";
         const auto& abilities = battle()->abilities();
         if (!(abilities.is_active(id, ta::kRocketAttack) ? hp->fire_when_rocket_attack : hp->fire_when_normal_attack))
             return "disabled_or_undeployed";
@@ -771,7 +912,7 @@ private:
                 const bool used = std::all_of(r.abilities.begin(), r.abilities.end(), [](const SweepAbility& a) { return a.used; });
                 const bool done = dealt_with(r);
                 // an ability unused for 10 s stays unused; one being measured that ends inside the window is waited for
-                if (((f >= 30 && done && used) || (f >= 300 && done)) && !ability_due(frames - f)) return;
+                if (((f >= 30 && done && used) || (f >= 300 && done)) && !ability_due(frames - f) && !awaiting_shot_) return;
                 if (living(group_).empty()) return;
                 if (living(foes).empty()) break;
             }
@@ -928,7 +1069,8 @@ private:
         if (r.fielded == 0) r.failed.push_back("created");
         if (r.moved == 0 && !skipped(r, "moved")) r.failed.push_back("moved");
         if (r.stuck && !skipped(r, "stuck")) r.failed.push_back("stuck");
-        if (r.moved == 1 && !skipped(r, "moved") && r.speed.expected >= 0.0 && r.speed.measured > r.speed.expected * (1.0 + kSpeedOver))
+        if (r.moved == 1 && !skipped(r, "moved") && r.speed.expected >= 0.0 &&
+            (r.speed.measured > r.speed.expected * (1.0 + kSpeedOver) || r.speed.measured < r.speed.least))
             r.failed.push_back("speed");
         for (SweepWeapon& w : r.weapons)
             if (w.shots == 0) {
@@ -940,7 +1082,8 @@ private:
             if (w.damage.measured >= 0.0 &&
                 (w.damage.measured > w.damage.expected * (1.0 + kDamageOver) || w.damage.measured < w.damage.least * kDamageUnder))
                 r.failed.push_back("shot_damage:" + name);
-            if (w.interval.measured >= 0.0 && w.interval.measured < w.interval.expected - kIntervalFrames)
+            if ((w.interval.measured >= 0.0 && w.interval.measured < w.interval.expected - kIntervalFrames) ||
+                slow(w.sustained_interval.measured, w.sustained_interval.expected))
                 r.failed.push_back("fire_rate:" + name);
             if (w.range.measured >= 0.0 && w.range.measured > w.range.expected * (1.0 + kRangeOver)) r.failed.push_back("range:" + name);
         }
@@ -980,18 +1123,23 @@ private:
     std::map<std::pair<uint32_t, int32_t>, ShotKind> shot_kinds_;  // (member desc, ProjectileDesc index)
     std::set<uint32_t> single_hardpoint_;                          // HardpointDescs no member type lists twice
     struct LastShot {
-        uint32_t frame;  // frame_
-        int32_t least;   // the least recharge in frames the formulas gave at it
+        uint32_t frame = 0;
+        RechargeBounds bounds;
+        ObjectId target = objects::kNoObjectId;
+        size_t slot = 0;
+        bool continuous = false;
+        int32_t gaps = 0;
     };
+    bool awaiting_shot_ = false;
     std::map<std::pair<ObjectId, int32_t>, LastShot> last_shot_;  // (shooter, HardpointDesc) -> its last shot
     struct Best {
-        double damage = 0.0, interval = 0.0, range = 0.0;
+        double damage = 0.0, interval = 0.0, slow = 0.0, range = 0.0;
     };
     std::map<size_t, Best> best_;  // per weapon slot: the ratio of the sample each SweepMeasure keeps
     uint32_t frame_ = 0;           // ticks since the group spawned
     using Multipliers = std::array<float, tc::kModKindCount>;
     std::map<ObjectId, HitMods> hit_mods_;   // every live unit's after the last tick
-    std::map<std::pair<ObjectId, int32_t>, int32_t> least_;  // (member, HardpointDesc) -> least_recharge after the last tick
+    std::map<std::pair<ObjectId, int32_t>, RechargeBounds> recharge_;
     std::map<ObjectId, Multipliers> mults_;  // each member's Mod_Multipliers after the last tick
     struct AbilityTrack {
         bool active = false;

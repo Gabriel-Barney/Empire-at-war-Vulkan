@@ -34,8 +34,8 @@ struct SweepLimits {
     std::vector<SweepTarget> plain_targets;
     // Test only (the synthetic sweep's planted misreads): the step reads `misread_type`'s Max_Speed, and the
     // Expiration_Seconds and Mod_Multiplier bonuses of `misread_ability_type`'s abilities, times `misread_scale`, as a
-    // port that misread the tag would, so what it measures disagrees with the data. Empty: none.
-    std::string misread_type, misread_ability_type;
+    // port that misread the tag would. For slow_type scale recharge and inversely scale speed. Empty: none.
+    std::string misread_type, misread_ability_type, slow_type;
     float misread_scale = 1.0f;
 };
 
@@ -54,6 +54,7 @@ struct SweepWeapon {
     std::string silence_reason{};  // observed impediment for a weapon with no shots
     SweepMeasure damage{};  // the hit that came closest to (or went furthest over) the most the formulas give it
     SweepMeasure interval{};  // frames: the gap between two shots of one hardpoint that fell furthest under the formula's least
+    SweepMeasure sustained_interval{};  // longest excess while the same live target was continuously available
     SweepMeasure range{};   // the shot fired furthest beyond (or closest to) the range test's limit: distance, limit
 };
 // #1867: what an ability did to a member's Mod_Multiplier of one kind when it went on: the multiplier after over before,
@@ -73,8 +74,8 @@ struct SweepAbility {
 struct SweepResult {
     std::string type;
     // What the group's member types are meant to do, from their data (docs/MODS.md "Directed sweep"), in this order:
-    // "self_destruct" (no weapon, and SELF_DESTRUCT its only ability: dummies and spawners), "immobile" (a locomotor and
-    // no speed), "unarmed" (no weapon), "untargetable" (Is_Valid_Target No, or immune to damage), "galactic" (no behaviour
+    // "self_destruct" (no weapon, and SELF_DESTRUCT its only ability: dummies and spawners), "immobile" (structure without
+    // a locomotor or zero speed), "unarmed" (no weapon), "untargetable" (Is_Valid_Target No, or immune to damage), "galactic" (no behaviour
     // for this kind of battle and not selectable: a build or hero assignment entry). None: an ordinary unit.
     std::vector<std::string> classes;
     std::vector<std::string> skipped;  // the invariants the classes do not apply, in invariant order
