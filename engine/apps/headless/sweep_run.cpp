@@ -307,7 +307,9 @@ bool synthetic_files(Data& d, const Args& a) {
   <Population_Value>2</Population_Value><Build_Limit_Current_Per_Player>1</Build_Limit_Current_Per_Player>
   <Is_Sellable>Sellable_Always</Is_Sellable></GroundStructure>
  <GroundStructure Name="SWP_Misread_Factory"><Variant_Of_Existing_Type>SWP_Factory</Variant_Of_Existing_Type>
-  <Is_Sellable>Sellable_Never</Is_Sellable><Build_Limit_Lifetime_Per_Player>1</Build_Limit_Lifetime_Per_Player></GroundStructure>
+  <Is_Sellable>Sellable_Never</Is_Sellable><Build_Limit_Lifetime_Per_Player>2</Build_Limit_Lifetime_Per_Player></GroundStructure>
+ <GroundStructure Name="SWP_Long_Build"><Variant_Of_Existing_Type>SWP_Factory</Variant_Of_Existing_Type>
+  <Build_Time_Seconds>7200</Build_Time_Seconds><Build_Limit_Current_Per_Player>200</Build_Limit_Current_Per_Player></GroundStructure>
  <SpaceUnit Name="SWP_Probe_Ship"><Variant_Of_Existing_Type>SWP_Frigate</Variant_Of_Existing_Type>
   <Behavior>DUMMY_STARSHIP</Behavior><Affiliation>Sweep_Blue</Affiliation>
   <Build_Cost_Credits>90</Build_Cost_Credits><Build_Time_Seconds>1</Build_Time_Seconds>

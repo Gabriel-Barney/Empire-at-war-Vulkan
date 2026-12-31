@@ -98,7 +98,7 @@ std::string production_probe(const Data& d, const Args& a, uint32_t type) {
             if (sim.ground_base_level(0) <= before) break;
         }
     }
-    std::vector<std::string> failed;
+    std::vector<std::string> failed, limits;
     if (restricted != kNoIndex) {
         const auto restriction = sim.build_check(0, 1, type);
         if (sim.enqueue(0, 1, type) == commands::RejectReason::None || restriction.step != 12)
@@ -127,8 +127,9 @@ std::string production_probe(const Data& d, const Args& a, uint32_t type) {
             (!sim.pays_as_you_go(0) && sim.credits(0) != credits - queued_cost)) failed.emplace_back("build_cost");
         if (sim.population_used(0) - population != t.population) failed.emplace_back("population_queued");
         // Extra starting units on the other planet reach the current cap without using queue slots.
-        constexpr int32_t max_copies = 128;  // limit: bound work for mods with effectively unlimited builds
-        if (t.limit_current > 0 && t.limit_current <= max_copies) {
+        constexpr int32_t max_copies = 128;  // limit: guard repeated builds on effectively unlimited types
+        if (t.limit_current > max_copies) limits.emplace_back("current_copies");
+        else if (t.limit_current > 0) {
             std::vector<objects::ObjectHandle> extras;
             for (int32_t i = sim.live_count(0, type) + 1; i < t.limit_current; ++i) {
                 const auto unit = sim.spawn_unit(0, 1, type);
@@ -147,8 +148,12 @@ std::string production_probe(const Data& d, const Args& a, uint32_t type) {
             ++frames;
         }
         completed = q.empty() && sim.built_count(0, type) > 0;
-        if (!completed) failed.emplace_back("completion");
-        if (frames < expected || frames > static_cast<int64_t>(expected) + 2) failed.emplace_back("build_time");
+        if (!q.empty() && frames == max_frames && frames <= static_cast<int64_t>(expected) + 2) {
+            limits.emplace_back("frames");
+        } else {
+            if (!completed) failed.emplace_back("completion");
+            if (frames < expected || frames > static_cast<int64_t>(expected) + 2) failed.emplace_back("build_time");
+        }
         if (completed && !t.advances_tech) {
             const auto unit = probe.built_unit(type, first);
             if (!probe.store.alive(unit)) failed.emplace_back("spawn");
@@ -173,8 +178,11 @@ std::string production_probe(const Data& d, const Args& a, uint32_t type) {
                 }
             }
         }
-        // A sale frees the current cap but must not reset the lifetime count.
-        if (completed && t.limit_lifetime > 0 && t.limit_lifetime <= max_copies) {
+        // A sale or removal frees the current cap but must not reset the lifetime count.
+        if (t.limit_lifetime > max_copies) limits.emplace_back("lifetime_copies");
+        else if (completed && t.limit_lifetime > 0) {
+            if (!sold && t.limit_lifetime > 1)
+                if (const auto unit = probe.built_unit(type, first)) sim.destroy_object(unit);
             int32_t elapsed = frames;
             for (int32_t n = 1; n < t.limit_lifetime && elapsed < max_frames; ++n) {
                 sim.add_credits(0, static_cast<float>(cost));
@@ -187,6 +195,7 @@ std::string production_probe(const Data& d, const Args& a, uint32_t type) {
                 if (const auto unit = probe.built_unit(type, before)) sim.destroy_object(unit);
             }
             lifetime_checked = sim.built_count(0, type) >= t.limit_lifetime;
+            if (!lifetime_checked && elapsed == max_frames) limits.emplace_back("frames");
             if (lifetime_checked && (sim.type_globally_buildable(0, type) || sim.can_enqueue(0, 0, type) == commands::RejectReason::None))
                 failed.emplace_back("limit_lifetime");
         }
@@ -194,6 +203,7 @@ std::string production_probe(const Data& d, const Args& a, uint32_t type) {
     return entry + ", \"planet\": " + json_string(d.rules.types[home].name) + ", \"cost\": " + std::to_string(cost) +
            ", \"queued_cost\": " + (accepted ? json_number(queued_cost) : "null") +
            ", \"timer_frames\": " + std::to_string(expected) +
+           ", \"limit_hit\": " + json_strings(limits) +
            ", \"current_limit_checked\": " + (current_checked ? "true" : "false") +
            ", \"lifetime_limit_checked\": " + (lifetime_checked ? "true" : "false") +
            ", \"frames\": " + std::to_string(frames) + ", \"completed\": " + (completed ? "true" : "false") +
