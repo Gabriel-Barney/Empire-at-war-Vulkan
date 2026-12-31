@@ -676,29 +676,11 @@ std::string script_json(const sim::ScriptSweepResult& r) {
            json_strings(r.errors) + ", \"error\": " + json_string(r.error) + ", \"failed\": " + json_strings(r.failed) + "}";
 }
 
-void Progress::read(const std::string& path) {
-    std::ifstream in(path_from_host_string(path), std::ios::binary);
-    std::string begun;
-    for (std::string line; std::getline(in, line);) {
-        const size_t t1 = line.find('\t');
-        if (t1 == std::string::npos) continue;
-        const size_t t2 = line.find('\t', t1 + 1);
-        const std::string what = line.substr(0, t1), type = line.substr(t1 + 1, t2 == std::string::npos ? std::string::npos : t2 - t1 - 1);
-        if (what == "begin") {
-            if (!begun.empty()) done[begun] = crash(begun);
-            begun = type;
-        } else if (what == "done" && t2 != std::string::npos) {
-            done[type] = line.substr(t2 + 1);
-            if (begun == type) begun.clear();
-        }
-    }
-    if (!begun.empty()) done[begun] = crash(begun);
-}
-
-void Progress::note(const std::string& line) {
-    if (!out.is_open()) return;
-    out << line << '\n';
-    out.flush();
+std::string sweep_inputs(const Args& a, const std::string& run_name) {
+    std::string provenance = audit_provenance().json_fields();
+    std::erase(provenance, '\n');  // one journal line
+    return "{\"run\": " + json_string(run_name) + ", \"factions\": " + json_string(a.factions) + ", \"seed\": " + std::to_string(a.seed) +
+           ", \"group\": " + std::to_string(a.group) + provenance + "}";
 }
 
 int strategy_sweep(Data& d, const Args& a, const AuditOut& coverage) {
@@ -768,19 +750,19 @@ int run(const Args& a) {
             r.failed = {"crash"};
             return script_json(r);
         };
+    const std::string run_name = "sweep " + a.kind + (a.scripts ? " scripts " : " ") + d.map_name;
+    const std::string inputs = sweep_inputs(a, run_name);
     const std::string progress_path = a.out.empty() ? std::string() : a.out + ".progress";
     if (!progress_path.empty()) {
         if (a.resume) progress.read(progress_path);
         progress.out.open(path_from_host_string(progress_path), a.resume ? std::ios::binary | std::ios::app : std::ios::binary | std::ios::trunc);
         for (const auto& [type, entry] : progress.done)  // a crash found by this resume is recorded once
-            if (entry.find("\"crash\"") != std::string::npos) progress.note("done\t" + type + "\t" + entry);
+            if (progress.crashed(type)) progress.note("done\t" + type + "\t" + entry);
     }
     // #1865 --audit-out: what this process's groups ran, as the alamo.run_coverage document (written when it goes)
-    coverage.set_run_name("sweep " + a.kind + (a.scripts ? " scripts " : " ") + d.map_name);
+    coverage.set_run_name(run_name);
+    if (progress.any_result()) coverage.exclude_recorded();  // loading the data is in the earlier run's document
     jobs::JobSystem js(jobs::JobSystemConfig{a.workers});
-    Session session;
-    bool live = false;
-    uint32_t in_battle = 0;  // groups fielded in the current battle
     sim::SweepLimits lim;
     lim.group = a.group;
     lim.plain_targets = plain_targets(d, a.scripts);
@@ -790,57 +772,114 @@ int run(const Args& a) {
         lim.misread_ability_type = "SWP_Misread_Turbo_Corvette";
         lim.misread_scale = 0.5f;
     }
-    std::vector<std::string> entries;
-    size_t failed = 0;
-    for (const auto& [type, company] : types) {
-        const std::string name = d.rules.types[type].name;
-        if (const auto it = progress.done.find(name); it != progress.done.end()) {
-            entries.push_back(it->second);
-            failed += it->second.find("\"failed\": []") == std::string::npos;
-            continue;
-        }
-        if (!live || in_battle >= a.batch) {  // a fresh battle every --sweep-batch groups: a long one slows down
-            if (!(live = session.start(d, js, a, err))) {
-                std::fprintf(stderr, "sweep %s: %s\n", a.kind.c_str(), err.c_str());
-                return 2;
-            }
-            in_battle = 0;
-        }
-        ++in_battle;
-        progress.note("begin\t" + name);
-        if (ascii_iequals(name, a.exit_at)) std::_Exit(70);  // --sweep-exit-at: as a crash while the group is fielded
+    std::vector<std::string> names;
+    for (const auto& [type, company] : types) names.push_back(d.rules.types[type].name);
+
+    Session session;
+    struct Outcome {
         std::string entry, error;
-        std::vector<std::string> failures;
+        std::vector<std::string> failed;
+    };
+    const auto field = [&](size_t i) {
+        const auto [type, company] = types[i];
+        if (ascii_iequals(names[i], a.exit_at)) std::_Exit(70);  // --sweep-exit-at: as a crash while the group is fielded
         if (a.scripts) {
             const auto target = lim.plain_targets.empty() ? sim::SweepTarget{objects::kNone} : lim.plain_targets.front();
             sim::ScriptSweepResult r = sim::sweep_script(*session.host, *session.battles, type, company, kScriptFrames, target);
-            r.type = name;
+            r.type = names[i];
             r.script = script_of(d, type);
-            entry = script_json(r);
-            error = r.error;
-            failures = r.failed;
-        } else {
-            sim::SweepResult r = sim::sweep_group(*session.host, *session.battles, type, company, type, company, lim);
-            if (auto* rec = alamo::coverage::recorder())
-                for (const auto& invariant : r.skipped) rec->count(alamo::coverage::Table::InvariantSkips, name, invariant);
-            r.type = name;
-            entry = result_json(r);
-            error = r.error;
-            failures = r.failed;
+            return Outcome{script_json(r), r.error, r.failed};
         }
-        if (!error.empty() || !session.battles->battle()) live = false;  // the next group starts a fresh battle
-        if (!coverage.checkpoint()) return 2;
-        progress.note("done\t" + name + "\t" + entry);
-        entries.push_back(entry);
-        failed += !failures.empty();
+        sim::SweepResult r = sim::sweep_group(*session.host, *session.battles, type, company, type, company, lim);
+        if (auto* rec = alamo::coverage::recorder())
+            for (const auto& invariant : r.skipped) rec->count(alamo::coverage::Table::InvariantSkips, names[i], invariant);
+        r.type = names[i];
+        return Outcome{result_json(r), r.error, r.failed};
+    };
+    const auto start_battle = [&] {
+        if (!session.start(d, js, a, err)) {
+            std::fprintf(stderr, "sweep %s: %s\n", a.kind.c_str(), err.c_str());
+            return false;
+        }
+        progress.note("battle\t" + inputs);
+        return true;
+    };
+    // Fields the `n` recorded groups before `i` again. False when one of them gives another result than the journal has.
+    const auto replay = [&](size_t i, size_t n) {
+        for (size_t k = i - n; k < i; ++k) {
+            progress.note("replay\t" + names[k]);
+            if (field(k).entry != progress.done.at(names[k]) || !session.battles->battle()) {
+                std::printf("sweep %s: %s gave another result when its battle was restored\n", a.kind.c_str(), names[k].c_str());
+                return false;
+            }
+        }
+        return true;
+    };
+
+    std::vector<std::string> entries;
+    size_t failed = 0;
+    Restarts restarts;
+    size_t due = 0;           // where the battle of a continuous sweep that fields group i starts
+    bool due_ended = false;   // that battle ended with the group before i
+    size_t fielded_from = 0;  // where this process's battle starts
+    bool live = false;        // it can field group i next
+    const auto restarted = [&](size_t i, size_t from) {
+        const bool crash = from > due && progress.crashed(names[from - 1]);
+        restarts.add(crash ? "crash" : "restart", names[from], crash ? names[from - 1] : "", names[i]);
+    };
+    for (size_t i = 0; i < types.size(); ++i) {
+        const std::string& name = names[i];
+        // a fresh battle every --sweep-batch groups: a long one slows down
+        if (due_ended || i - due >= a.batch) due = i;
+        if (const auto it = progress.done.find(name); it != progress.done.end()) {
+            entries.push_back(it->second);
+            failed += it->second.find("\"failed\": []") == std::string::npos;
+            const Progress::Battle* battle = progress.battle_of(name);
+            const size_t n = progress.run_up_to(names, i);
+            if (!battle) restarts.add("unrecorded", "", "", name);
+            else if (battle->inputs != inputs) restarts.add("inputs", "", "", name);
+            else if (!n) restarts.add("restart", battle->types.front(), "", name);
+            else if (i + 1 - n != due) restarted(i, i + 1 - n);
+            due_ended = progress.ended_battle(name);
+            live = false;
+            continue;
+        }
+        if (due == i || !live) {
+            const size_t n = due == i ? 0 : progress.replayable(names, i - 1, inputs);
+            if (!start_battle()) return 2;
+            fielded_from = i - n;
+            if (n) {
+                const bool restored = replay(i, n);
+                coverage.exclude_recorded();
+                if (!restored) {
+                    if (!start_battle()) return 2;
+                    fielded_from = i;
+                }
+            }
+        }
+        progress.note("begin\t" + name);
+        const Outcome result = field(i);
+        live = result.error.empty() && session.battles->battle();
+        due_ended = !live;
+        if (!live) progress.note("over\t" + name);
+        if (!coverage.checkpoint()) {
+            progress.note("stop\t" + name);
+            return 2;
+        }
+        progress.note("done\t" + name + "\t" + result.entry);
+        entries.push_back(result.entry);
+        failed += !result.failed.empty();
+        if (fielded_from != due) restarted(i, fielded_from);
         if (!a.quiet) {
             std::string f;
-            for (const std::string& s : failures) f += (f.empty() ? "" : ", ") + s;
+            for (const std::string& s : result.failed) f += (f.empty() ? "" : ", ") + s;
             std::printf("  %s: %s\n", name.c_str(), f.empty() ? "ok" : ("FAILED " + f).c_str());
         }
     }
     std::printf("sweep %s%s on %s: %zu types, %zu with failed invariants\n", a.kind.c_str(), a.scripts ? " scripts" : "",
                 d.map_name.c_str(), entries.size(), failed);
+    if (const size_t n = restarts.affected())
+        std::printf("sweep %s: %zu results are not comparable with a continuous run (restarts)\n", a.kind.c_str(), n);
     if (a.out.empty()) return 0;
     const auto list = [&](bool mine) {
         std::string o = "[";
@@ -848,8 +887,9 @@ int run(const Args& a) {
         return o + (mine && !entries.empty() ? "\n  ]" : "]");
     };
     const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": " + std::string(kSweepVersion) + ",\n  \"run\": " +
-                            json_string("sweep " + a.kind + (a.scripts ? " scripts " : " ") + d.map_name) + ",\n  \"kind\": " +
+                            json_string(run_name) + ",\n  \"kind\": " +
                             json_string(a.kind) + coverage.sweep_fields() + ",\n  \"map\": " + json_string(d.map_name) +
+                            ",\n  \"batch\": " + std::to_string(a.batch) + ",\n  \"restarts\": " + restarts.json() +
                             ",\n  \"types\": " + list(!a.scripts) + ",\n  \"scripts\": " + list(a.scripts) +
                             ",\n  \"campaigns\": [],\n  \"events\": []\n}\n";
     std::ofstream out(path_from_host_string(a.out), std::ios::binary);

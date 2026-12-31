@@ -1,9 +1,6 @@
 // Shared inputs and session for the directed sweeps (#1668, #2430).
 #pragma once
 #include <filesystem>
-#include <fstream>
-#include <functional>
-#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -19,6 +16,7 @@
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"
+#include "sweep_progress.hpp"
 
 namespace alamo_headless {
 class AuditOut;
@@ -66,22 +64,15 @@ struct Session {
     bool start(Data& d, jobs::JobSystem& js, const Args& a, std::string& err);
 };
 
-// FILE.progress: "begin\tKEY" before an item, "done\tKEY\tJSON" after it.
-struct Progress {
-    std::map<std::string, std::string> done;
-    std::ofstream out;
-    std::function<std::string(const std::string&)> crash;
-
-    void read(const std::string& path);
-    void note(const std::string& line);
-};
-
 void box_map(terrain::MapData& map);
 void flat_land_map(terrain::MapData& map);
 bool unit_fits(const Data& d, uint32_t t);
 std::string json_string(std::string_view s);
 std::string json_strings(const std::vector<std::string>& v);
 std::string json_number(double v);
+// What a sweep's results depend on besides the groups or events fielded: the build, the mounted content and the options.
+// The worker count is left out (every one gives the same results).
+std::string sweep_inputs(const Args& a, const std::string& run_name);
 
 void write_synthetic_story_files(const std::filesystem::path& root);
 int story_sweep(Data& d, const Args& a, alamo_headless::AuditOut& coverage, std::string& err);

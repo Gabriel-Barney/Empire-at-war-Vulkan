@@ -13,6 +13,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <queue>
 #include <set>
 #include <sstream>
@@ -1198,7 +1199,10 @@ bool sweep_tactical_battle(StorySweepSession& session, const Data& d, const Args
             entry.skipped = "tactical battle ended before its turn came";
         }
         ++fired_now;
-        if (!coverage.checkpoint()) return false;
+        if (!coverage.checkpoint()) {
+            progress.note("stop\t" + key);
+            return false;
+        }
         record(key, story_event_json(entry));
         if (!a.quiet && (!entry.errors.empty() || !entry.failed.empty()))
             std::printf("  [tactical] %s / %s: %zu message(s)%s\n", te.plot_name.c_str(), te.event_name.c_str(), entry.errors.size(),
@@ -1263,12 +1267,37 @@ int story_sweep(Data& d, const Args& a, alamo_headless::AuditOut& coverage, std:
         if (event != std::string::npos) swept.insert(plot_base(key.substr(plot + 1, event - plot - 1)) + "|" + ascii_upper(key.substr(event + 1)));
     }
     std::map<std::string, std::string> results = progress.done;
-    auto record = [&](const std::string& key, const std::string& entry) {
+    const auto note = [&](const std::string& key, const std::string& entry) {
         progress.note("done\t" + key + "\t" + entry);
         results[key] = entry;
     };
+    // #2560: an event of a campaign an earlier run began fires in a session without the events before it. The journal
+    // keeps which ones, so a second resume still knows.
+    std::optional<Restart> restart;
+    const auto note_restart = [&](const std::string& key, const Restart& r) {
+        note("restart|" + key, r.reason + "\t" + r.first + "\t" + r.after);
+    };
+    const auto event_name = [](const std::string& key) { return key.substr(key.rfind('|') + 1); };
+    const auto record = [&](const std::string& key, const std::string& entry) {
+        if (restart && key.starts_with("event|")) {
+            if (restart->first.empty()) restart->first = event_name(key);
+            note_restart(key, *restart);
+        }
+        note(key, entry);
+    };
     const std::string run_name = "sweep " + a.kind + (a.map.empty() ? std::string() : " " + a.map);
     coverage.set_run_name(run_name);
+    const std::string inputs = sweep_inputs(a, run_name);
+    const auto known = progress.done.find("inputs");
+    bool checkpointed = false;  // an earlier run finished an event, so its coverage document has the data load
+    for (const auto& [key, entry] : progress.done) {
+        if (!key.starts_with("event|")) continue;
+        checkpointed = checkpointed || !progress.crashed(key);
+        if (known == progress.done.end()) note_restart(key, {"unrecorded", "", "", {}});
+        else if (known->second != inputs) note_restart(key, {"inputs", "", "", {}});
+    }
+    note("inputs", inputs);
+    if (checkpointed) coverage.exclude_recorded();
     jobs::JobSystem js(jobs::JobSystemConfig{a.workers});
     StoryAi story_ai;
     story_ai.load(d);
@@ -1280,6 +1309,12 @@ int story_sweep(Data& d, const Args& a, alamo_headless::AuditOut& coverage, std:
         if (c) {
             const std::vector<std::string> files = campaign_plot_files(*c);
             if (!files.empty() && std::all_of(files.begin(), files.end(), [&](const std::string& f) { return files_done.count(f) != 0; })) continue;
+        }
+        const std::string own_events = "event|" + name + "|";
+        restart.reset();
+        if (const auto it = progress.done.lower_bound(own_events); it != progress.done.end() && it->first.starts_with(own_events)) {
+            const bool crash = progress.ended_at.starts_with(own_events);
+            restart = Restart{crash ? "crash" : "restart", "", crash ? event_name(progress.ended_at) : "", {}};
         }
         StorySweepSession session;
         std::string err;
@@ -1329,7 +1364,10 @@ int story_sweep(Data& d, const Args& a, alamo_headless::AuditOut& coverage, std:
             EventRun run = sweep_one_event(session, d, a, name, ev.set, static_cast<uint32_t>(ev.set), ev.plot, ev.event, false, false, progress, key);
             ++fired_now;
             if (!run.entry.failed.empty() || !session.host->story()) live = false;
-            if (!coverage.checkpoint()) return 2;
+            if (!coverage.checkpoint()) {
+                progress.note("stop\t" + key);
+                return 2;
+            }
             record(key, story_event_json(run.entry));
             if (!a.quiet && (!run.entry.errors.empty() || !run.entry.failed.empty()))
                 std::printf("  %s / %s: %zu message(s)%s\n", run.entry.plot.c_str(), run.entry.event.c_str(), run.entry.errors.size(),
@@ -1375,7 +1413,12 @@ int story_sweep(Data& d, const Args& a, alamo_headless::AuditOut& coverage, std:
 
     std::vector<std::string> events, campaign_entries;
     size_t fired = 0, triggered = 0, tactical_count = 0, with_errors = 0;
+    Restarts restarts;
     for (const auto& [key, entry] : results) {
+        if (key.starts_with("restart|")) {
+            const size_t first = entry.find('\t') + 1, after = entry.find('\t', first) + 1;
+            restarts.add(entry.substr(0, first - 1), entry.substr(first, after - 1 - first), entry.substr(after), event_name(key));
+        }
         if (key.rfind("campaign|", 0) == 0) campaign_entries.push_back(entry);
         if (key.rfind("event|", 0) != 0) continue;
         events.push_back(entry);
@@ -1386,6 +1429,8 @@ int story_sweep(Data& d, const Args& a, alamo_headless::AuditOut& coverage, std:
     }
     std::printf("sweep %s: %zu campaigns started, %zu events (%zu tactical), %zu fired (%zu triggered), %zu with errors\n",
                 a.kind.c_str(), campaign_entries.size(), events.size(), tactical_count, fired, triggered, with_errors);
+    if (const size_t n = restarts.affected())
+        std::printf("sweep %s: %zu results are not comparable with a continuous run (restarts)\n", a.kind.c_str(), n);
     if (a.out.empty()) return 0;
     const auto list = [](const std::vector<std::string>& v) {
         std::string o = "[";
@@ -1394,6 +1439,7 @@ int story_sweep(Data& d, const Args& a, alamo_headless::AuditOut& coverage, std:
     };
     const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": " + std::string(kSweepVersion) + ",\n  \"run\": " + json_string(run_name) + ",\n  \"kind\": " +
                             json_string(a.kind) + coverage.sweep_fields() + ",\n  \"map\": " + json_string(a.map) +
+                            ",\n  \"restarts\": " + restarts.json() +
                             ",\n  \"undriven_triggers\": " + json_strings(undriven_trigger_types()) +
                             ",\n  \"types\": [],\n  \"scripts\": [],\n  \"campaigns\": " + list(campaign_entries) +
                             ",\n  \"events\": " + list(events) + "\n}\n";

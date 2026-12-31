@@ -25,7 +25,9 @@
 // the alamo.run_coverage document of what this process ran, audit_out.hpp; a resumed run's covers only its own groups).
 // With --sweep-out, FILE.progress records each group before it is fielded and its result after. --sweep-resume reads it:
 // the finished types are kept, a type that was begun and never finished is recorded as failed "crash", and the sweep goes
-// on after it. --sweep-exit-at NAME ends the process at once while NAME is fielded, as a crash would (the test of that).
+// on after it. A battle left half way is restored by fielding its recorded groups again; results no continuous sweep would
+// give are listed in the document's `restarts` (#2560, sweep_progress.hpp). --sweep-exit-at NAME ends the process at once
+// while NAME is fielded, as a crash would (the test of that).
 // The document holds no timing or worker count: every worker count writes the same bytes.
 #pragma once
 
