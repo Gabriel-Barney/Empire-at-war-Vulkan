@@ -1,4 +1,5 @@
 // The Force classes, the waves and the melee classes on a fake host.
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/test/support.hpp"
 #include "classes/arc_sweep.hpp"
 #include "classes/drain_life.hpp"

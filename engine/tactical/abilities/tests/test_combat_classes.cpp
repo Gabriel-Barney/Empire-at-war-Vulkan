@@ -1,4 +1,6 @@
 // The beam, aimed-shot, stealth, defence and reveal classes, on a fake host.
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/test/support.hpp"
 #include "classes/absorb_blaster.hpp"
 #include "classes/aimed_shot.hpp"

@@ -2,6 +2,7 @@
 // Unhandled with value 1, AbilitySystem::saber_params).
 #include "saber_throw.hpp"
 
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "../class_parse.hpp"
 #include "../class_rules.hpp"
 #include "class_tools.hpp"

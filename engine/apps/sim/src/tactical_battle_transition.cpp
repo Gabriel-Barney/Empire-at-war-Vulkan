@@ -2,6 +2,7 @@
 // 2, 6, 8, 9) and the build-pad combat units / TacticalBuild / TacticalSell of L1_S4_REMAINING §3.6 (tactical_battle.hpp
 // "battle host (BT pass)" blocks). Serial code; synced draws: retreat attrition (one inline draw per eligible unit) and the
 // hard-point draws of AbilitySystem::add_unit for pad objects.
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "tactical_battle_host_internal.hpp"
 
 namespace alamo::sim {

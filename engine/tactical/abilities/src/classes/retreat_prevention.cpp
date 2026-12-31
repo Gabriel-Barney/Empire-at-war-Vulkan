@@ -1,5 +1,6 @@
 // Retreat_Prevention_Ability (TACTICAL_GAPS §1.5): the enemy players may not retreat while the source lives: an entry on
 // their interdict lists [M].
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "aura.hpp"
 
 namespace alamo::tactical::abilities {

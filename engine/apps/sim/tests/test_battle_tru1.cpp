@@ -38,6 +38,7 @@
 #include "alamo/sim/l1_loaders.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/sim/tactical_battle.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"

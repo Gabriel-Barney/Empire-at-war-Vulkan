@@ -2,6 +2,7 @@
 // Armed when the upgrade object is created; on the first service (interval 2, first due = synced Get_Int(now, now + 2) at the
 // SAP init) it asks the host for the station's Next_Level_Base (SpawnPurpose::StationUpgrade) and then for the upgrade
 // object's silent removal (AbilityEventKind::RemoveSilently), whether or not a station was found. One-shot.
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "../class_rules.hpp"
 
 namespace alamo::tactical::abilities {

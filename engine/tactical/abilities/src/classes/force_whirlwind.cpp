@@ -1,6 +1,7 @@
 // Force_Whirlwind_Ability (TACTICAL_GAPS §2.3.7): the wave damages and throws its victims.
 #include "force_whirlwind.hpp"
 
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "class_tools.hpp"
 
 namespace alamo::tactical::abilities {

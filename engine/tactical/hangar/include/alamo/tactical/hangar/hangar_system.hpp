@@ -52,7 +52,7 @@
 #include <vector>
 
 #include "alamo/core/sim_rng.hpp"
-#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/combat/combat_data.hpp"
 
 namespace alamo {
 class StateHasher;
@@ -63,6 +63,9 @@ class ByteReader;
 
 namespace alamo::tactical::abilities {
 class AbilitySystem;
+}
+namespace alamo::tactical::combat {
+class CombatSystem;
 }
 
 namespace alamo::tactical::hangar {

@@ -1,4 +1,5 @@
 // The classes that work without an order (auras, player entries, upgrades, healing) on a fake host.
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/test/support.hpp"
 #include "classes/battlefield_modifier.hpp"
 #include "classes/combat_bonus.hpp"

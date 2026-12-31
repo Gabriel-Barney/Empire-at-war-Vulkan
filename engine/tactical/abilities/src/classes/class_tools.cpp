@@ -1,5 +1,6 @@
 #include "class_tools.hpp"
 
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "../class_rules.hpp"
 
 namespace alamo::tactical::abilities {

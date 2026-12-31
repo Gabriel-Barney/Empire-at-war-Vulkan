@@ -2,6 +2,8 @@
 
 #include <array>
 
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "../class_rules.hpp"
 
 namespace alamo::tactical::abilities {

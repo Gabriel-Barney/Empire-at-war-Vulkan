@@ -6,15 +6,25 @@
 #include <string_view>
 #include <vector>
 
-#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/abilities/ability_config.hpp"
+#include "alamo/tactical/abilities/ability_events.hpp"
 #include "alamo/tactical/abilities/ability_host.hpp"
 #include "alamo/tactical/abilities/ability_state.hpp"
+#include "alamo/tactical/abilities/special_ability.hpp"
+#include "alamo/tactical/world_queries.hpp"
 
 namespace alamo {
 class SimRng;
 }
+namespace alamo::tactical::combat {
+class CombatSystem;
+}
 
 namespace alamo::tactical::abilities {
+
+struct AbilityData;        // ability_data.hpp
+struct AbilityObjectDesc;
+struct UnitAbilityRecord;
 
 // What a class may start on another unit and leave to the ability system.
 enum class UnitBehavior : uint8_t {
@@ -62,11 +72,11 @@ public:
     virtual void set_special_enabled(int32_t player, uint32_t ability_name_crc, bool enabled) = 0;
 
     // ---- objects ----
-    const AbilityObjectDesc& desc(const AbilityObject& o) const { return data().objects[o.desc]; }
-    const SpecialAbilityDesc& desc(const SpecialState& sp) const { return data().specials[sp.desc]; }
+    const AbilityObjectDesc& desc(const AbilityObject& o) const;
+    const SpecialAbilityDesc& desc(const SpecialState& sp) const;
     const UnitAbilityRecord* own_record(const AbilityObject& o, uint32_t t) const;
     const UnitAbilityRecord* record_of(const AbilityObject& o, uint32_t t) const;
-    bool alive_unit(ObjectId id) const { return combat().alive(id); }
+    bool alive_unit(ObjectId id) const;
     Vec3 position(const AbilityObject& o) const;
     bool moving(const AbilityObject& o) const;
     float max_health_and_shield(ObjectId id) const;
@@ -78,8 +88,8 @@ public:
     bool has(const AbilityObject& o, uint32_t t) const;
     bool active_state(const AbilityObject& o, uint32_t t) const;
     void sync_combat(const AbilityObject& o);  // hands the activity of the first two unit abilities to the combat system
-    bool enemy(int32_t a, int32_t b) const { return combat().is_enemy(a, b); }
-    bool not_enemy(int32_t a, int32_t b) const { return a == b || (a >= 0 && b >= 0 && !combat().is_enemy(a, b)); }
+    bool enemy(int32_t a, int32_t b) const;
+    bool not_enemy(int32_t a, int32_t b) const;
     // the retail ally test (0x39a230 / 0x39a2c0 / 0x6f1130: relation == 0, own player included, a neutral
     // relation-2 player is not allied).
     bool friendly(int32_t a, int32_t b) const { return world().allied(a, b); }

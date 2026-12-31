@@ -4,6 +4,7 @@
 #include "../class_parse.hpp"
 #include "../class_rules.hpp"
 #include "alamo/core/sim_rng.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "class_tools.hpp"
 
 namespace alamo::tactical::abilities {

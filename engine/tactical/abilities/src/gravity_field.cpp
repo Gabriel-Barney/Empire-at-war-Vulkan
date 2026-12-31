@@ -8,7 +8,9 @@
 #include <algorithm>
 #include <cstdint>
 
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::tactical::abilities {
 

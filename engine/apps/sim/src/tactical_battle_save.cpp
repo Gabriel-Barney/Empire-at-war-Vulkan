@@ -12,8 +12,11 @@
 #include "tactical_battle_common.hpp"
 #include "save_io.hpp"
 #include "tactical_battle_ledger.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/garrison/capture.hpp"
 #include "alamo/tactical/garrison/garrison.hpp"
+#include "alamo/tactical/hangar/hangar_system.hpp"
 
 namespace alamo::sim {
 

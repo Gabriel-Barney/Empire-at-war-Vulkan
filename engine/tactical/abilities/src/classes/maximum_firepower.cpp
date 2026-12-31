@@ -1,4 +1,5 @@
 // Maximum_Firepower_Attack_Ability: the user attacks the target while unit ability 45 counts down [M].
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "../class_rules.hpp"
 #include "class_tools.hpp"
 

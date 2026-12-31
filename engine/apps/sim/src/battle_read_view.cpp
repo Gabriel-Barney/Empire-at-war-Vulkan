@@ -3,8 +3,11 @@
 
 #include <algorithm>
 
+#include "alamo/sim/battle_tables.hpp"
 #include "alamo/sim/tactical_battle.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 

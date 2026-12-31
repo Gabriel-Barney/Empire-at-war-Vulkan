@@ -10,6 +10,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/game_modes.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/movement/land_path.hpp"    // line_passable (attack position terrain check)
 #include "alamo/tactical/movement/unit_params.hpp"
 

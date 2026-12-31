@@ -11,9 +11,7 @@
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/render/galactic/galactic_panel_snapshot.hpp"
 #include "alamo/sim/battle_read_view.hpp"
-#include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
-#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::game {
 

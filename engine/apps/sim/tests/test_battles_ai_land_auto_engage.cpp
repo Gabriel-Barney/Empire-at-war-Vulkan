@@ -1,5 +1,7 @@
 // cmb1 (land Auto_Engage, land scan range, land Order_Attack issue semantics; BKR1_RE_ANSWERS Q2 /
 // Q8 [H], FIGHTER_FLYING §4.10 A / §4.11 B / E [H]).
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "test_battles_ai_common.hpp"
 
 #include <cstring>

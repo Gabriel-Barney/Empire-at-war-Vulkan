@@ -3,6 +3,7 @@
 #pragma once
 #include <vector>
 
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "../class_rules.hpp"
 
 namespace alamo::tactical::abilities {

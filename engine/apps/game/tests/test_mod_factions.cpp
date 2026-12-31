@@ -41,6 +41,7 @@
 #include "alamo/lua/story_model.hpp"
 #include "alamo/sim/battle_catalog.hpp"
 #include "alamo/sim/battle_read_view.hpp"
+#include "alamo/sim/battle_tables.hpp"
 #include "alamo/sim/story_session.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/tactical/movement/collision.hpp"

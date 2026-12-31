@@ -1,4 +1,6 @@
 // Tractor_Beam_Attack_Ability (3.2): the target is slowed while the beam holds it.
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "../class_rules.hpp"
 #include "class_tools.hpp"
 #include "slowing_beam.hpp"

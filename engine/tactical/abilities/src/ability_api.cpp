@@ -5,6 +5,8 @@
 #include <algorithm>
 
 #include "alamo/core/dmath.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "class_rules.hpp"
 #include "classes/blast.hpp"
 #include "classes/flame_thrower.hpp"
@@ -270,6 +272,11 @@ void AbilitySystem::applied_specials(ObjectId id, std::vector<AppliedSpecialView
         if (sp.applied || (data_->specials[sp.desc].cls == SpecialClass::ForceLightning && !sp.victims.empty()))
             out.push_back({sp.desc, sp.target, sp.victims, sp.phase, static_cast<uint32_t>(sp.counter)});
 }
+const SpecialAbilityDesc* AbilitySystem::special_desc(uint32_t index) const {
+    return index < data_->specials.size() ? &data_->specials[index] : nullptr;
+}
+float AbilitySystem::get_hull(ObjectId id) const { return combat_->script_hull(id); }
+float AbilitySystem::get_shield(ObjectId id) const { return combat_->shield_fraction(id); }
 ObjectId AbilitySystem::special_actor(ObjectId id, uint32_t special) const {
     const Obj* o = obj(id);
     if (!o || special >= data_->specials.size()) return kNoObject;

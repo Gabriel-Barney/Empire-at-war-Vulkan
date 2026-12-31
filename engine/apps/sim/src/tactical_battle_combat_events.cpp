@@ -1,6 +1,10 @@
+#include "battle_hooks.hpp"
 #include "tactical_battle_internal.hpp"
 #include "alamo/core/frames.hpp"
 #include "alamo/galactic/campaign.hpp"
+#include "alamo/sim/battle_tables.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 
@@ -35,7 +39,7 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
     // b. projectile detonations -> PARTICLE objects: detonation particle, then the synced hit pick.
     for (const tc::HitEvent& e : combat_->hit_events()) {
         if (e.projectile_desc >= tables_state_.data->projectiles.size()) continue;
-        const BattleTables::ProjectileVisuals& pv = tables_state_.data->projectiles[e.projectile_desc];
+        const ProjectileVisuals& pv = tables_state_.data->projectiles[e.projectile_desc];
         const Vec3 at = sv(e.position);
         if (e.victim == tc::kNoObject) {  // tru1 t08 (TRU1_A_RE_ANSWERS B1 / B2): ground hit or expiry, no fallback
             spawn_particle(mode, e.ground ? pv.ground : pv.lifetime, at, e.owner);
@@ -50,7 +54,7 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
         place_hit_particle(store, spawn_particle(mode, det, at, e.owner), vh, at, turn);
         hooks_->anim_hit(e, pv.flinch_intensity);  // R3 anim: flinch
         if (e.pick < 0 || !store.exists(vh)) continue;
-        if (const BattleTables::UnitVisuals* vis = visuals_of_type(static_cast<uint32_t>(store.type(vh)))) {
+        if (const UnitVisuals* vis = visuals_of_type(static_cast<uint32_t>(store.type(vh)))) {
             const std::vector<int32_t>& list = e.absorbed ? vis->shield_hit : vis->hit;
             if (static_cast<size_t>(e.pick) < list.size())
                 place_hit_particle(store, spawn_particle(mode, list[static_cast<size_t>(e.pick)], at, store.owner(vh)), vh, at, turn);
@@ -67,7 +71,7 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
     for (const tc::SmokeEvent& e : combat_->smoke_events()) {
         const objects::ObjectHandle h = store.find(e.id);
         if (!store.exists(h)) continue;
-        const BattleTables::UnitVisuals* vis = visuals_of_type(static_cast<uint32_t>(store.type(h)));
+        const UnitVisuals* vis = visuals_of_type(static_cast<uint32_t>(store.type(h)));
         visuals_.effects.push_back({e.id, vis ? vis->smoke : std::string(), e.percent, frame_});
         ++stats_.smoke;
     }

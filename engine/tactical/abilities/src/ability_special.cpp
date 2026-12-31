@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "class_rules.hpp"
 
 namespace alamo::tactical::abilities {

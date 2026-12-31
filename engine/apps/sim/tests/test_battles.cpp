@@ -12,6 +12,9 @@
 
 #include <set>
 
+#include "alamo/sim/battle_tables.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/hangar/hangar_system.hpp"
 #include "alamo/test/battle_map_builder.hpp"
 #include "battle_test_fixture.hpp"
 #include "alamo/sim/battle_ai.hpp"

@@ -98,8 +98,8 @@
 #include "alamo/sim/battle_host.hpp"
 #include "alamo/sim/game_modes.hpp"
 #include "alamo/sim/presentation_events.hpp"  // ref2 t02
-#include "alamo/tactical/abilities/ability_system.hpp"
-#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/abilities/ability_host.hpp"
+#include "alamo/tactical/combat/combat_events.hpp"
 #include "alamo/tactical/combat/rocket.hpp"  // #357: the spin-away wreck's path (SplineClass)
 #include "alamo/tactical/movement/fleet_placement.hpp"  // cu8l t03
 #include "alamo/tactical/movement/formation_stack.hpp"  // #488: LandFormationRecord blocks
@@ -112,7 +112,6 @@
 #include "alamo/tactical/abilities/special_weapons.hpp"  // L1 systems
 #include "alamo/tactical/movement/hyperspace.hpp"        // L1 systems
 #include "alamo/tactical/hangar/engine_loops.hpp"         // hangars / engine loops (legacy docs/re/STATION_HANGARS_SOUND.md)
-#include "alamo/tactical/hangar/hangar_system.hpp"
 #include "alamo/tactical/hangar/contents.hpp"            // station contents / tactical production
 #include "alamo/tactical/services/service_graph.hpp"  // the tick as a services phase graph
 #include "alamo/sim/battle_spawners.hpp"
@@ -156,10 +155,15 @@ class ObjectBridge;     // bind_script_abilities (alamo/lua/object_bridge.hpp)
 struct FogScriptHooks;  // bind_script_fog (alamo/lua/fog_bridge.hpp)
 }  // namespace alamo::lua
 
+namespace alamo::tactical::abilities { struct AbilityData; class AbilitySystem; }
+namespace alamo::tactical::combat { class CombatSystem; }
+namespace alamo::tactical::hangar { struct HangarDesc; class HangarSystem; }
+
 namespace alamo::sim {
 
 class SimAnimation;
-class BattleHooks;  // tactical_battle_internal.hpp: CombatHooks forwarder (abilities + animation)
+struct UnitVisuals;  // battle_tables.hpp
+class BattleHooks;  // battle_hooks.hpp: CombatHooks forwarder (abilities + animation)
 class BattleAi;     // A1: battle_ai.hpp
 
 // #357: what a death clone takes from the dying object (0x29f270): V and its roll / pitch (degrees).
@@ -623,7 +627,7 @@ private:
     using TeamAttack = BattleTeams::TeamAttack;
     BattleTeams teams_;
 #include "alamo/sim/battle/attack_orders.inl"
-    const BattleTables::UnitVisuals* visuals_of_type(uint32_t type) const;
+    const UnitVisuals* visuals_of_type(uint32_t type) const;
 
     const BattleCatalog* catalog_;
     const galactic::GalacticSim* galaxy_;

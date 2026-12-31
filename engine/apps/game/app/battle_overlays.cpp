@@ -7,7 +7,7 @@
 #include "alamo/data/values.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/setup_drag.hpp"
-#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/abilities/special_ability.hpp"
 #include "alamo/ui/ground_tint.hpp"
 
 namespace alamo::game {

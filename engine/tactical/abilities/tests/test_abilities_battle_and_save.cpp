@@ -1,3 +1,6 @@
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "test_abilities_common.hpp"
 
 namespace bo3split {

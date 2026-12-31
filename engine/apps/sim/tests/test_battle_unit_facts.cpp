@@ -18,6 +18,7 @@
 #include "battle_test_fixture.hpp"
 
 #include "tactical_battle_test_access.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/test/runner.hpp"
 
 namespace {

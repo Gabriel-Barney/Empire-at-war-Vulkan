@@ -25,9 +25,14 @@
 // TACTICAL_COMBAT 3.8).
 #pragma once
 
+#include "alamo/core/parallel.hpp"
 #include "alamo/tactical/abilities/ability_host.hpp"
 #include "alamo/tactical/abilities/class_host.hpp"
-#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/combat/combat_events.hpp"
+
+namespace alamo::tactical {
+class TreeSet;
+}
 
 namespace alamo::tactical::abilities {
 
@@ -151,9 +156,7 @@ public:
     // #1241 (presentation only): the object that acts for special `special` of `id` - Hack / Repair's Team_Member_With_Ability
     // member, else `id` (kNoObject for an unknown id or special).
     ObjectId special_actor(ObjectId id, uint32_t special) const;
-    const SpecialAbilityDesc* special_desc(uint32_t index) const {
-        return index < data_->specials.size() ? &data_->specials[index] : nullptr;
-    }
+    const SpecialAbilityDesc* special_desc(uint32_t index) const;  // null: no such index
     static constexpr uint32_t kVisualKeepFrames = 64;
     std::span<const AbilityVisualEvent> visual_events() const { return visuals_; }
     // aud1 t10 (presentation only, like visual_events): the EffectOn events of the last kVisualKeepFrames frames. The
@@ -177,8 +180,8 @@ public:
     // r3h t01 (§4.14 "Hold"): an ability clip of the record runs on `id` as of the advance of frame - 1 (not finished, not a
     // weapon shot): the hold suspends the IDLE behaviour and stops the locomotor, so the host plays no locomotor / idle clip.
     bool ability_clip_running(ObjectId id, uint32_t frame) const;
-    float get_hull(ObjectId id) const { return combat_->script_hull(id); }      // Lua Get_Hull
-    float get_shield(ObjectId id) const { return combat_->shield_fraction(id); }  // Lua Get_Shield
+    float get_hull(ObjectId id) const;    // Lua Get_Hull
+    float get_shield(ObjectId id) const;  // Lua Get_Shield
 
     // ---- Lua helpers (5) ----
     bool force_recharge(ObjectId id, uint8_t type, float seconds = -1.0f);  // Force_Ability_Recharge
@@ -352,10 +355,7 @@ public:
     // once both are loaded.
     void restore_combat_states();
 
-    void tick(uint32_t frame, const TreeSet& trees, SimRng& rng, const ParallelFor& pf = serial_for) {
-        combat_->tick(frame, trees, rng, pf);
-        anim_follow_ups(frame, rng);  // the clips that follow a finished one-shot (hold loop / idle)
-    }
+    void tick(uint32_t frame, const TreeSet& trees, SimRng& rng, const ParallelFor& pf = serial_for);
 
     // ---- CombatHooks ----
     void begin_tick(uint32_t frame) override;

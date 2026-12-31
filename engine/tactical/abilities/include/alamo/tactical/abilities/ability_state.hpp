@@ -8,7 +8,7 @@
 
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/tactical/abilities/countdown.hpp"
-#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/combat/combat_data.hpp"
 
 namespace alamo::tactical::abilities {
 

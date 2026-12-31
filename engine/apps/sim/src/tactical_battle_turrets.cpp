@@ -4,6 +4,7 @@
 // reads their aim state through BattleHooks::turret_aim_state (3 while slewing, 4 once aimed).
 #include <algorithm>
 
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "tactical_battle_internal.hpp"
 
 namespace alamo::sim {

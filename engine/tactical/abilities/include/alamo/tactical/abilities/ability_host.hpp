@@ -5,7 +5,6 @@
 #include <string_view>
 #include <vector>
 
-#include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/tactical/abilities/ability_events.hpp"
 #include "alamo/tactical/combat/combat_data.hpp"
 

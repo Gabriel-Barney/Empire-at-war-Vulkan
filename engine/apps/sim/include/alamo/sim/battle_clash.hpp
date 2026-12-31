@@ -5,7 +5,7 @@
 #include <utility>
 #include <vector>
 
-#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/combat/combat_events.hpp"
 #include "alamo/tactical/combat/hero_clash.hpp"
 
 namespace alamo::sim {
