@@ -1277,47 +1277,14 @@ its 900 frames. Modifier-list bonuses (from specials and upgrades) are not unit 
 here. On Forces of Corruption (2026-12-17, the same maps) no ability measurement fails.
 
 `--sweep-out FILE` writes the `alamo.sweep` document: `schema`, `version`, `run`, `kind`, `map`, `batch` (the groups per
-battle, unit and scripted-object sweeps), `restarts` ("Restarted sweeps", below; empty for a continuous sweep), `types`
+battle, unit and scripted-object sweeps), `restarts` ("Restarted sweeps"; empty for a continuous sweep), `types`
 [{`type`, `classes`, `skipped` (the invariants its classes skip, in table order), `fielded`, `moved` (`null`: nothing can move), `stuck`, `speed`, `weapons` [{`type`, `weapon`, `shots`, `silence_reason`, `shot_damage`, `interval`, `sustained_interval`, `range`}],
 `abilities` [{`ability`, `used`, `reject_reason` (the last command rejection, empty when used), `duration`, `recharge`, `stats` [{`stat`, `change`}]}], `damage`, `plain_target` (the last plain target that took some, or that a weapon silent until then fired at; else empty), `survivors`, `non_finite`, `lua_errors`, `lua_texts` (all distinct error texts, object ids stripped), `error`, `failed`}], in type
 order. A measured value is `null` when it was not measured, else {`measured`, `expected`} and, for `shot_damage` and `speed`,
 `least` when the data gives one. It holds no timing or worker count, and the sweep is the only thing in its battle, so every worker count writes
 the same bytes. `FILE.progress` records each group before it is fielded and its result after; `--sweep-resume` keeps
-the finished types, records a type begun and never finished as failed `crash`, and goes on after it.
-
-**Restarted sweeps** (#2560). A group's result depends on the groups its battle fielded before it, so it is comparable
-with another run's only when both battles fielded the same ones. The progress file therefore records each battle with the
-build, the mod content hashes and the options it ran with (`headless/sweep_progress.hpp`), and `--sweep-resume` does this:
-
-- **At the start of a battle** it goes on. The results and coverage are those of a continuous sweep.
-- **Between two groups of a battle** it first fields the recorded groups of that battle again. When each gives its recorded
-  result, the battle is restored, and the results and coverage are again those of a continuous sweep. When one gives
-  another result, or ends the process, that battle is not restored again.
-- **After a group that ended the process** (a crash or a stall) that group is recorded as failed `crash` and not fielded
-  again. The rest of its battle runs in a fresh one, which no continuous sweep has. The next battle starts where it
-  always does.
-
-The document's `restarts` lists the results that did not come from a continuous sweep's battle: [{`reason`, `first` (the
-first group of the battle that gave them), `after` (the group that ended the process), `affected` (their types or
-events)}].
-
-| `reason` | Meaning |
-|---|---|
-| `crash` | The rest of a battle after a group that ended the process |
-| `restart` | The battle started elsewhere: it could not be restored, or `--sweep-batch` or the type list changed |
-| `inputs` | Recorded with another build, mod content, map, seed, group size or factions |
-| `unrecorded` | From a progress file written before battles were recorded |
-
-The worker count is no input: every one gives the same results. A story sweep restores nothing. Its `restarts` name the
-events that fired after a resume in the middle of their campaign. `galactic` and `perception` have no progress file.
-
-The audit lists the affected results under **Restarted sweeps** and keeps them, with the groups per battle, in
-`sweep_state`. A comparison takes a result as comparable when neither audit lists it, or both list the same restart
-(a group that stalls every time restarts both sweeps at the same place). The other differences go to `not_comparable`.
-Run coverage and runtime telemetry do not say which group they come from, so theirs go there too and coverage deltas are
-marked `restarted`. A new crash stays a new finding. In a sweep document without `restarts`, everything after a crash
-counts as `unrecorded`. An audit without `sweep_state` is taken as continuous.
-
+the finished types, records a type begun and never finished as failed `crash`, and goes on after it
+("Restarted sweeps").
 For silent weapons, `silence_reason` records an observed obstacle such as `no_target_in_category`,
 `below_min_range`, `hardpoint_destroyed` or `disabled_or_undeployed`. Range and arc checks approximate aim
 from the target centre. `no_shot_observed` means those checks could not explain the silence.
@@ -1414,6 +1381,41 @@ tactical plot set exercising flag, conquest, elapsed clock, prereq cascade, UI c
 trigger (`STORY_DIFFICULTY_LEVEL`), `STORY_SPACE_TACTICAL` battle launch, tactical elapsed/destroy/victory, plus the
 planted Lua error, bad planet, unknown reward, disabled event and crash-resume cases (`alamo_headless_sweep`,
 `alamo_modaudit_sweep_tests`).
+
+### Restarted sweeps
+
+(#2560) A group's result depends on the groups its battle fielded before it, so it is comparable
+with another run's only when both battles fielded the same ones. The progress file therefore records each battle with the
+build, the mod content hashes and the options it ran with (`headless/sweep_progress.hpp`), and `--sweep-resume` does this:
+
+- **At the start of a battle** it goes on. The results and coverage are those of a continuous sweep.
+- **Between two groups of a battle** it first fields the recorded groups of that battle again. When each gives its recorded
+  result, the battle is restored, and the results and coverage are again those of a continuous sweep. When one gives
+  another result, or ends the process, that battle is not restored again.
+- **After a group that ended the process** (a crash or a stall) that group is recorded as failed `crash` and not fielded
+  again. The rest of its battle runs in a fresh one, which no continuous sweep has. The next battle starts where it
+  always does.
+
+The document's `restarts` lists the results that did not come from a continuous sweep's battle: [{`reason`, `first` (the
+first group of the battle that gave them), `after` (the group that ended the process), `affected` (their types or
+events)}].
+
+| `reason` | Meaning |
+|---|---|
+| `crash` | The rest of a battle after a group that ended the process |
+| `restart` | The battle started elsewhere: it could not be restored, or `--sweep-batch` or the type list changed |
+| `inputs` | Recorded with another build, mod content, map, seed, group size or factions |
+| `unrecorded` | From a progress file written before battles were recorded |
+
+The worker count is no input: every one gives the same results. A story sweep restores nothing. Its `restarts` name the
+events that fired after a resume in the middle of their campaign. `galactic` and `perception` have no progress file.
+
+The audit lists the affected results under **Restarted sweeps** and keeps them, with the groups per battle, in
+`sweep_state`. A comparison takes a result as comparable when neither audit lists it, or both list the same restart
+(a group that stalls every time restarts both sweeps at the same place). The other differences go to `not_comparable`.
+Run coverage and runtime telemetry do not say which group they come from, so theirs go there too and coverage deltas are
+marked `restarted`. A new crash stays a new finding. In a sweep document without `restarts`, everything after a crash
+counts as `unrecorded`. An audit without `sweep_state` is taken as continuous.
 
 ### Determinism with mods
 
