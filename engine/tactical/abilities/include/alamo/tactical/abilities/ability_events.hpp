@@ -36,9 +36,9 @@ enum class AbilityEventKind : uint8_t {
     // station-upgrade copy (destroyed = 0, t < 0: EngineControl::disable(id, -1)) (legacy docs/re/HARDPOINT_DISABLED.md §9.1).
     EnginesOffline,
     SelfDamage,      // STIM_PACK self damage
-    // Fog follow-up: FOW_REVEAL_PING activated (legacy docs/re/FOG_OF_WAR.md §3.3). The host spawns the record's
-    // Spawned_Object_Type (record(id, type)->spawned_object_type) at `target`'s position (the user's own when
-    // target = id) for the user's owner; the spawned object reveals through its own REVEAL behaviour [M].
+    // An instant ability (0x3a3e20: FOW_REVEAL_PING, or one whose Spawned_Object_Type is no projectile) was used. The host
+    // spawns the record's Spawned_Object_Type (record(id, type)->spawned_object_type) at `target`'s position (the user's
+    // own when target = id) for the user's owner; the object then lives by its own type's behaviours.
     SpawnObject,
     // ---- OI abilities: host actions, in event order after the tick (the sim state is already changed) ----
     MoveOrder,      // move `id` to `point` (0x2a7b80: HUNT, JET_PACK, CONFUSE, BERSERKER, distract) - not an order cancel

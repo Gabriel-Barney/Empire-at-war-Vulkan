@@ -4358,6 +4358,200 @@ void test_turret_bone_tables() {
     CHECK(nt.combat.units[index[0]].turret_mount.missing);
 }
 
+// #2610: an instant ability's Spawned_Object_Type (retail 0x3a3e20) lives by its own type's behaviours. In a space battle
+// at S10_B, with lasers that do no damage, the Empire's frigate uses WEAKEN_ENEMY (a marker structure, as Thrawn's Revenge's
+// microjump), DISTRACT (a particle of 20 frames) and FOW_REVEAL_PING (the zero-speed projectile of fog_types), and its
+// corvette SELF_DESTRUCT (a second marker) on the same frame.
+namespace {
+constexpr uint32_t kAbilityMarkerLife = 60;  // frames the markers are watched for
+constexpr uint32_t kAbilityParticleLife = 20;
+
+std::string ability_spawn_types(std::string t) {
+    const std::string dmg = "<Projectile_Damage>150</Projectile_Damage>";
+    t.replace(t.find(dmg), dmg.size(), "<Projectile_Damage>0</Projectile_Damage>");
+    const std::string at = "   <Unit_Ability><Type>FOW_REVEAL_PING</Type>";
+    t.insert(t.find(at),
+             "   <Unit_Ability><Type>WEAKEN_ENEMY</Type><Recharge_Seconds>30</Recharge_Seconds>"
+             "<Spawned_Object_Type>S10_Marker</Spawned_Object_Type></Unit_Ability>\n"
+             "   <Unit_Ability><Type>DISTRACT</Type><Recharge_Seconds>30</Recharge_Seconds>"
+             "<Spawned_Object_Type>S10_Flash</Spawned_Object_Type></Unit_Ability>\n"
+             "   <Unit_Ability><Type>SELF_DESTRUCT</Type><Expiration_Seconds>0.01</Expiration_Seconds><Recharge_Seconds>30</Recharge_Seconds>"
+             "<Spawned_Object_Type>S10_Wreck_Marker</Spawned_Object_Type></Unit_Ability>\n");
+    t.insert(t.rfind("</S10>"),
+             " <Particle Name=\"S10_Flash\"><Behavior>PARTICLE</Behavior><Particle_Lifetime_Frames>20</Particle_Lifetime_Frames></Particle>\n"
+             " <DummyStructure Name=\"S10_Marker\"><Victory_Relevant>No</Victory_Relevant><Tactical_Health>700</Tactical_Health>"
+             "<CategoryMask>Structure</CategoryMask><Behavior>SELECTABLE</Behavior>"
+             "<SpaceBehavior>REVEAL, HIDE_WHEN_FOGGED, UNIT_AI</SpaceBehavior><Space_FOW_Reveal_Range>200</Space_FOW_Reveal_Range>"
+             "<Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living></DummyStructure>\n"
+             " <DummyStructure Name=\"S10_Wreck_Marker\"><Variant_Of_Existing_Type>S10_Marker</Variant_Of_Existing_Type></DummyStructure>\n");
+    return t;
+}
+
+struct AbilitySpawnSession {
+    jobs::JobSystem js;
+    SimHost host;
+    galactic::GalacticSim* gs = nullptr;
+    std::unique_ptr<CampaignBattles> battles;
+
+    AbilitySpawnSession(const Data& d, int32_t workers, bool launch)
+        : js(jobs::JobSystemConfig{workers}), host(d.types, js, campaign_sim_config()) {
+        gs = host.start_galactic(d.rules, make_setup(d, false));
+        CampaignBattleOptions opt;
+        opt.conflict.human_choice = galactic::BattleChoice::Fight;
+        opt.battle.max_frames = 3000;
+        battles = std::make_unique<CampaignBattles>(host, d.crules, *d.catalog, load_space_b, opt);
+        CHECK(gs && battles->attach(nullptr));
+        if (!gs || !launch) return;
+        const std::vector<uint32_t> fleets = gs->fleets_at(2, 1);
+        CHECK(!fleets.empty() && gs->move_fleet(1, fleets[0], 1) == commands::RejectReason::None);
+    }
+
+    bool tick() {
+        host.tick_once();
+        return battles->battle() && host.tactical();
+    }
+    TacticalBattle& battle() { return *battles->battle(); }
+    const objects::ObjectStore& store() { return host.tactical()->primary(); }
+    std::vector<objects::ObjectHandle> live(uint32_t type) {
+        std::vector<objects::ObjectHandle> out;
+        for (const objects::ObjectHandle h : store().all_objects())
+            if (store().alive(h) && store().type(h) == static_cast<objects::TypeIndex>(type)) out.push_back(h);
+        return out;
+    }
+    uint64_t digest() {
+        StateHasher h;
+        battle().hash(h);
+        host.tactical()->primary().hash_state(h);
+        return h.digest();
+    }
+};
+
+// Lua: Find_Nearest from the first frigate finds the only live object of `type`.
+bool find_nearest_marker(const Data& d, AbilitySpawnSession& s, const char* type) {
+    lua::LuaHost lh;
+    lh.store = &s.host.tactical()->primary();
+    lh.types = &d.types;
+    lua::LuaVm vm(lh);
+    std::string err;
+    const std::string code = std::string("local m = Find_Nearest(Find_First_Object('S10_Frigate'), '") + type +
+                             "')\nif m.Get_Type() ~= Find_Object_Type('" + type + "') then error('another object') end";
+    const bool ok = vm.run(code, "ability_spawn", &err);
+    if (!ok) std::printf("  Find_Nearest %s: %s\n", type, err.c_str());
+    return ok;
+}
+
+struct AbilitySpawnRun {
+    CrcLog crc;
+    SaveFile save;  // kAbilityMarkerLife frames after the abilities
+    uint64_t end = 0;
+};
+
+AbilitySpawnRun run_ability_spawns(const Data& d, int32_t workers) {
+    AbilitySpawnRun out;
+    AbilitySpawnSession s(d, workers, true);
+    for (int i = 0; i < 2500 && !(s.tick() && s.battle().frame() >= 30); ++i) {}
+    if (!s.battles->battle() || !s.host.tactical()) {
+        CHECK(false);
+        return out;
+    }
+    const uint32_t marker = type_of(d, "S10_Marker"), wreck = type_of(d, "S10_Wreck_Marker"), ping = type_of(d, "S10_Ping_Blast"),
+                   particle = type_of(d, "S10_Flash");
+    const objects::ObjectStore& st = s.store();
+    objects::ObjectId frigate = objects::kNoObjectId, corvette = objects::kNoObjectId;
+    for (const objects::ObjectHandle h : st.owned_by(0)) {
+        if (!st.alive(h)) continue;
+        if (st.type(h) == static_cast<objects::TypeIndex>(type_of(d, "S10_Frigate"))) frigate = st.id(h);
+        if (st.type(h) == static_cast<objects::TypeIndex>(type_of(d, "S10_Corvette"))) corvette = st.id(h);
+    }
+    CHECK(frigate != objects::kNoObjectId && corvette != objects::kNoObjectId);
+    tactical::abilities::AbilitySystem& abilities = TacticalBattleTestAccess::abilities(s.battle());
+    const auto use = [&](objects::ObjectId id, uint8_t type) {
+        const objects::ObjectId ids[] = {id};
+        CHECK(abilities.set_unit_ability_mode(ids, type, true, s.battle().frame()) == 1);
+    };
+    // inside the ping's 3000 range, outside the ships' 900
+    const Vec3 from = st.position(st.find(frigate));
+    const float probe_x = from.x, probe_y = from.y + (from.y < 0.0f ? 2000.0f : -2000.0f);
+    CHECK(s.battle().fog_point_fogged(0, probe_x, probe_y, false));
+    CHECK(s.live(marker).empty() && s.live(wreck).empty() && s.live(ping).empty() && s.live(particle).empty());
+    use(frigate, tactical::abilities::kWeakenEnemy);
+    use(frigate, tactical::abilities::kDistract);
+    use(frigate, tactical::abilities::kFowRevealPing);
+    use(corvette, tactical::abilities::kSelfDestruct);
+
+    tactical::fog::FogOfWar* fog = TacticalBattleTestAccess::fog(s.battle());
+    uint32_t ping_frames = 0, particle_frames = 0;
+    objects::ObjectId ping_id = objects::kNoObjectId;
+    const auto markers_stand = [&](uint32_t frame) {
+        for (const uint32_t type : {marker, wreck}) {
+            const std::vector<objects::ObjectHandle> m = s.live(type);
+            const bool one = m.size() == 1 && st.owner(m[0]) == 0 && s.battle().combat().has_unit(st.id(m[0]));
+            CHECK(one);
+            if (!one) std::printf("  %u frames after the ability: %zu of %s\n", frame, m.size(), std::string(d.types.name(static_cast<objects::TypeIndex>(type))).c_str());
+        }
+        CHECK(find_nearest_marker(d, s, "S10_Marker"));
+    };
+    for (uint32_t f = 0; f <= kAbilityMarkerLife; ++f) {
+        if (!s.tick()) {
+            CHECK(false);
+            return out;
+        }
+        for (const objects::ObjectHandle h : s.live(ping)) {
+            ++ping_frames;
+            ping_id = st.id(h);
+        }
+        particle_frames += static_cast<uint32_t>(s.live(particle).size());
+        if (f == 0) {
+            CHECK(!s.battle().fog_point_fogged(0, probe_x, probe_y, false));
+            if (const std::vector<objects::ObjectHandle> m = s.live(marker); m.size() == 1) {
+                const Vec3 p = st.position(m[0]), u = st.position(st.find(frigate));
+                const Vec3 pf = st.facing(m[0]), uf = st.facing(st.find(frigate));
+                CHECK(p.x == u.x && p.y == u.y && p.z == u.z && pf.x == uf.x && pf.y == uf.y);
+            }
+            CHECK(!st.alive(st.find(corvette)));
+        }
+        if (f == 1) {
+            markers_stand(f);
+            CHECK(s.live(ping).empty() && ping_id != objects::kNoObjectId && !fog->has_source(ping_id));
+        }
+    }
+    markers_stand(kAbilityMarkerLife);
+    CHECK(s.battle().adoption_violations(*s.host.tactical()).empty());
+    CHECK(ping_frames == 1 && !fog->has_source(ping_id));
+    CHECK(particle_frames == kAbilityParticleLife);
+    std::printf("  ability spawns (%d workers): ping %u frame(s), particle %u frame(s)\n", workers, ping_frames, particle_frames);
+    std::string why;
+    CHECK(s.host.save(out.save, &why));
+    for (int i = 0; i < 100; ++i) CHECK(s.tick());
+    out.crc = s.host.crc_log();
+    out.end = s.digest();
+    return out;
+}
+}  // namespace
+
+void test_ability_spawned_objects() {
+    const char* prefix = g_temp_prefix;
+    g_temp_prefix = "alamo_sim_battle_tests_ability_spawn";
+    const auto d = make_data({.fog = true}, {.types = ability_spawn_types});
+    g_temp_prefix = prefix;
+    const AbilitySpawnRun serial = run_ability_spawns(*d, 0);
+    const AbilitySpawnRun wide = run_ability_spawns(*d, 4);
+    CHECK(!first_divergence(serial.crc, wide.crc).diverged && serial.end == wide.end);
+    // a save with live markers continues as the run it was taken from
+    AbilitySpawnSession loaded(*d, 0, false);
+    std::string why;
+    const bool ok = loaded.host.load(serial.save, &why) && loaded.battles->battle() && loaded.host.tactical();
+    CHECK(ok);
+    if (!ok) {
+        std::printf("  load: %s\n", why.c_str());
+        return;
+    }
+    CHECK(loaded.live(type_of(*d, "S10_Marker")).size() == 1 && loaded.live(type_of(*d, "S10_Wreck_Marker")).size() == 1);
+    CHECK(find_nearest_marker(*d, loaded, "S10_Marker"));
+    for (int i = 0; i < 100; ++i) CHECK(loaded.tick());
+    CHECK(loaded.digest() == serial.end);
+}
+
 void test_battle_preload_gaps() {
     const char* prefix = g_temp_prefix;
     g_temp_prefix = "alamo_sim_battle_tests_preload_gaps";
@@ -5646,6 +5840,7 @@ ALAMO_TEST_MAIN_ARGS("alamo_sim_battle_tests") {
         test_hardpoint_variant_ignored();
         test_turret_bone_tables();
         test_battle_preload_gaps();
+        test_ability_spawned_objects();
         test_runtime_obstacles(true);
         std::printf("t41: the final tick's deaths are in the battle's loss records\n");
         test_final_tick_losses(*d);

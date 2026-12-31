@@ -779,7 +779,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     fog_after_deploy(mode);  // fog of war: dense mask, battle scale (owner: fog agent)
     vm_setup(mode);          // victory monitor records (§2.5) and the start's victory-relevant objects
     // the setup's tables are complete. The build is kept (serial preload from now on) so a type first
-    // spawned by a game-object script can join the live tables (script_add_types); nothing else extends them after setup.
+    // spawned by a game-object script or an ability can join the live tables (script_add_types); nothing else extends them after setup.
     tables_state_.build->pf = serial_for;
 }
 
