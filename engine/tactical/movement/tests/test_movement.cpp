@@ -2791,14 +2791,21 @@ static void test_space_steering_corner() {
     CHECK(sys.view(2).pos == frigate && sys.view(3).pos == capital);
 }
 
-// #2185, #2217: moves of a frigate that turns from a standstill, recorded in retail (positions, headings and speeds per
-// frame). It speeds up on its old heading, sweeps the turn at full speed, and brakes at its rate onto the goal.
+// #2185, #2217: moves of ships that turn from a standstill, recorded in retail (positions, headings and speeds per
+// frame). A ship speeds up on its old heading, sweeps the turn at full speed, and brakes at its rate onto the goal.
 static void test_space_retail_turn() {
     struct Pose {
         uint32_t frame;
         float x, y, yaw, speed;
     };
-    const auto fly = [](Pose from, V2 goal, std::initializer_list<V2> standing, std::initializer_list<Pose> recorded) {
+    struct Kind {
+        float speed, turn_rate, accel, decel, radius;
+        uint32_t layer;
+    };
+    const Kind nebulon{3.85f, 0.4f, 0.175f, 0.35f, 112.0f, kLayerCorvette};
+    const Kind victory{3.5f, 0.375f, 0.175f, 0.35f, 230.0f, kLayerFrigate};
+    const Kind mc80{2.8f, 0.2f, 0.15f, 0.3f, 312.0f, kLayerCapital};
+    const auto fly = [](const Kind& kind, Pose from, V2 goal, std::initializer_list<V2> standing, std::initializer_list<Pose> recorded) {
         MovementConfig cfg;
         cfg.mode = MoveMode::Space;
         cfg.constants.space_speed_multiplier = 1.0f;  // as the recorded mod sets it
@@ -2808,12 +2815,12 @@ static void test_space_retail_turn() {
         ship.id = 1;
         ship.pos = {from.x, from.y};
         ship.yaw_deg = from.yaw;
-        ship.max_speed = 3.85f;
-        ship.turn_rate = 0.4f;
-        ship.accel = 0.175f;
-        ship.decel = 0.35f;
-        ship.radius = 112.0f;
-        ship.space_layer = kLayerCorvette;
+        ship.max_speed = kind.speed;
+        ship.turn_rate = kind.turn_rate;
+        ship.accel = kind.accel;
+        ship.decel = kind.decel;
+        ship.radius = kind.radius;
+        ship.space_layer = kind.layer;
         CHECK(sys.add_unit(ship));
         for (const V2& at : standing) {
             ++ship.id;
@@ -2843,7 +2850,7 @@ static void test_space_retail_turn() {
             CHECK(ok);
         }
     };
-    fly({4102, -1271.93f, 2317.14f, 293.01f, 0.0f}, {-2426.58f, 632.86f}, {},
+    fly(nebulon, {4102, -1271.93f, 2317.14f, 293.01f, 0.0f}, {-2426.58f, 632.86f}, {},
         {{4103, -1271.89f, 2317.06f, 293.01f, 0.088f},
          {4122, -1258.24f, 2284.93f, 293.01f, 3.413f},
          {4142, -1232.35f, 2212.84f, 285.81f, 3.85f},
@@ -2853,7 +2860,7 @@ static void test_space_retail_turn() {
          {4482, -1888.09f, 1164.29f, 224.62f, 3.85f},
          {4642, -2326.53f, 731.60f, 224.62f, 3.85f},
          {4684, -2426.58f, 632.86f, 224.62f, 0.338f}});
-    fly({7478, -4896.54f, -1841.94f, 225.06f, 0.0f}, {-2414.12f, 300.08f}, {},
+    fly(nebulon, {7478, -4896.54f, -1841.94f, 225.06f, 0.0f}, {-2414.12f, 300.08f}, {},
         {{7497, -4918.85f, -1864.29f, 225.06f, 3.237f},
          {7577, -5070.87f, -2126.72f, 255.86f, 3.85f},
          {7677, -5032.37f, -2501.98f, 295.85f, 3.85f},
@@ -2865,25 +2872,41 @@ static void test_space_retail_turn() {
          {8847, -2414.12f, 300.08f, 59.90f, 0.0f}});
     // past ships that stand still: beside the first one, then around all three
     const V2 a{-807.95f, 2423.15f}, b{-952.12f, 3113.83f}, c{-1114.94f, 3146.71f};
-    fly({4056, -1271.92f, 2317.14f, 293.01f, 0.0f}, {437.82f, 8332.60f}, {a},
+    fly(nebulon, {4056, -1271.92f, 2317.14f, 293.01f, 0.0f}, {437.82f, 8332.60f}, {a},
         {{4076, -1258.24f, 2284.93f, 293.01f, 3.413f},
          {4256, -707.28f, 1943.77f, 4.20f, 3.85f},
          {4436, -212.21f, 2362.31f, 76.21f, 3.85f},
          {4496, -182.57f, 2591.23f, 83.83f, 3.85f},
          {5276, 140.05f, 5576.85f, 83.83f, 3.85f},
          {6002, 437.82f, 8332.60f, 83.85f, 0.145f}});
-    fly({1376, -1271.92f, 2317.14f, 293.01f, 0.0f}, {57.76f, 2099.10f}, {a, b, c},
+    fly(nebulon, {1376, -1271.92f, 2317.14f, 293.01f, 0.0f}, {57.76f, 2099.10f}, {a, b, c},
         {{1396, -1258.24f, 2284.93f, 293.01f, 3.413f},
          {1576, -707.28f, 1943.77f, 4.20f, 3.85f},
          {1756, -28.22f, 2081.08f, 11.84f, 3.85f},
          {1785, 57.76f, 2099.10f, 11.81f, 0.103f}});
-    fly({2628, 57.76f, 2099.10f, 11.81f, 0.0f}, {-2652.46f, 2176.76f}, {a, b, c},
+    fly(nebulon, {2628, 57.76f, 2099.10f, 11.81f, 0.0f}, {-2652.46f, 2176.76f}, {a, b, c},
         {{2648, 92.02f, 2106.26f, 11.81f, 3.412f},
          {2828, 533.69f, 2580.47f, 83.00f, 3.85f},
          {3008, 219.28f, 3147.40f, 155.01f, 3.85f},
          {3128, -229.29f, 3155.23f, 201.99f, 3.85f},
          {3548, -1728.67f, 2549.79f, 201.99f, 3.85f},
          {3813, -2652.46f, 2176.76f, 201.96f, 0.087f}});
+    fly(victory, {16833, 208.21f, 2738.44f, 293.01f, 0.0f}, {77.05f, 5133.84f}, {},
+        {{16834, 208.24f, 2738.36f, 293.01f, 0.087f},
+         {16850, 218.09f, 2715.17f, 293.01f, 2.888f},
+         {16930, 384.03f, 2494.53f, 321.88f, 3.5f},
+         {17030, 708.37f, 2380.55f, 359.39f, 3.5f},
+         {17230, 1229.11f, 2771.35f, 74.39f, 3.5f},
+         {17600, 750.28f, 3939.87f, 119.42f, 3.5f},
+         {17997, 77.05f, 5133.85f, 119.43f, 0.206f}});
+    fly(mc80, {2152, -333.99f, 1662.14f, 293.01f, 0.0f}, {10000.14f, -1611.46f}, {},
+        {{2153, -333.96f, 1662.07f, 293.01f, 0.075f},
+         {2162, -331.06f, 1655.24f, 293.01f, 1.425f},
+         {2232, -240.29f, 1488.38f, 305.27f, 2.8f},
+         {2332, -42.35f, 1292.36f, 325.29f, 2.8f},
+         {2472, 318.37f, 1145.02f, 344.11f, 2.8f},
+         {5472, 8397.31f, -1155.12f, 344.11f, 2.8f},
+         {6072, 10000.14f, -1611.46f, 344.13f, 0.241f}});
 }
 
 // #2217, 0x5cfba0: a ship goes around a field between it and its goal, but leaves one it is in, enters one it is sent into,
