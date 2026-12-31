@@ -17,6 +17,7 @@ namespace bo3split {
 
 void test_battle_ai_orders(const Data& d);
 void test_space_defender_attack_follow(const Data& d);
+void test_space_guard_follow();
 void test_campaign_defender_ai();
 void test_space_obstacle_orders();
 void test_neutral_attack_move();

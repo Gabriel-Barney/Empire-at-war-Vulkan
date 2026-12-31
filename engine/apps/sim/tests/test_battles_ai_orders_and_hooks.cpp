@@ -123,6 +123,90 @@ end
     }
 }
 
+// #2524: a ship guarding a friendly object. Move the object just before the 30-frame recheck.
+void test_space_guard_follow() {
+    using R = commands::RejectReason;
+    const auto run = [](int cap, float initial, float shift, lua::LuaOrder order, bool moving, bool replan, int range = 2200) {
+        WorldPatches patches;
+        patches.types = [range](std::string xml) {
+            xml.replace(xml.find("<Targeting_Max_Attack_Distance>1400") + std::string("<Targeting_Max_Attack_Distance>").size(),
+                        4, std::to_string(range));
+            return xml;
+        };
+        const auto setting = "<Space_Guard_Range>" + std::to_string(cap) + "</Space_Guard_Range>";
+        patches.constants_extra = setting.c_str();
+        auto d = make_data({}, patches);
+        jobs::JobSystem js(jobs::JobSystemConfig{0});
+        SimConfig cfg;
+        cfg.seed = 2524;
+        cfg.players = 4;
+        SimHost host(d->types, js, cfg);
+        auto* gs = host.start_galactic(d->rules, make_setup(*d, false));
+        CHECK(gs);
+        if (!gs) return;
+        CampaignBattleOptions opt;
+        opt.conflict.human_choice = galactic::BattleChoice::Fight;
+        opt.battle.order_interval = 0;
+        CampaignBattles battles(host, d->crules, *d->catalog, load_space_b, opt);
+        CHECK(battles.attach(nullptr));
+        const auto fleets = gs->fleets_at(2, 1);
+        CHECK(!fleets.empty());
+        if (fleets.empty()) return;
+        CHECK(gs->move_fleet(1, fleets[0], 1) == R::None);
+        for (int i = 0; i < 2000 && (!battles.battle() || battles.battle()->frame() < 3); ++i) host.tick_once();
+        auto* b = battles.battle();
+        auto* tm = host.tactical();
+        CHECK(b && tm);
+        if (!b || !tm) return;
+        auto& st = tm->primary();
+        auto id = objects::kNoObjectId;
+        auto target = objects::kNoObjectId;
+        for (const auto h : st.owned_by(0)) {
+            if (!st.alive(h) || !b->movement().has_unit(st.id(h))) continue;
+            if (st.type(h) == type_of(*d, "S10_Frigate")) id = st.id(h);
+            if (st.type(h) == type_of(*d, "S10_Corvette")) target = st.id(h);
+        }
+        CHECK(id != objects::kNoObjectId && target != objects::kNoObjectId);
+        if (id == objects::kNoObjectId || target == objects::kNoObjectId) return;
+        const auto goal = st.find(target);
+        ai::AiDefinitions defs;
+        ai::EquationSet eqs;
+        TacticalAiSetup setup;
+        setup.defs = &defs;
+        setup.equations = &eqs;
+        setup.files = d->files.get();
+        setup.ai_type = [](int32_t, const galactic::GalacticSim&) { return std::string(); };
+        BattleAi ai(*b, *tm, host, setup);
+        const Vec3 p = st.position(st.find(id));
+        const Vec3 at{p.x + (p.x > 0 ? -initial : initial), p.y, p.z};
+        st.set_position(goal, at);
+        std::vector<uint8_t> payload;
+        for (uint32_t word : {static_cast<uint32_t>(id), static_cast<uint32_t>(target), std::bit_cast<uint32_t>(at.x),
+                              std::bit_cast<uint32_t>(at.y), std::bit_cast<uint32_t>(at.z), 0u})
+            for (int i = 0; i < 4; ++i) payload.push_back(static_cast<uint8_t>(word >> (8 * i)));
+        const auto sub = static_cast<uint16_t>(lua::kLuaOrderSubtype + static_cast<uint16_t>(order));
+        CHECK(ai.execute(0, commands::ev::port_extension(sub, payload)) == R::None);
+        CHECK(b->movement().view(id).has_goal == moving);
+        for (int frame = 1; frame <= 30; ++frame) host.tick_once();
+        const auto before = b->movement().view(id);
+        CHECK(before.has_goal == moving);
+        st.set_position(goal, {at.x, at.y + (at.y > 0 ? -shift : shift), at.z});
+        ai.follow_service();
+        const auto after = b->movement().view(id);
+        const bool issued = after.has_goal && (!before.has_goal || std::abs(before.goal.y - after.goal.y) > 1.0f);
+        CHECK(issued == replan);
+    };
+    constexpr auto guard = lua::LuaOrder::Guard;
+    run(750, 1400, 750, guard, true, false);
+    run(750, 1400, 800, guard, true, true);
+    run(750, 1600, 800, guard, true, true, 2600);
+    run(900, 1400, 800, guard, true, false);
+    run(1500, 1900, 1150, guard, true, true);  // half the weapon range, even with a larger cap
+    run(750, 750, 0, guard, false, false);
+    run(750, 700, 800, guard, false, true);
+    run(750, 1400, 800, lua::LuaOrder::AttackMove, true, false);  // ordinary follow of a friendly object
+}
+
 void test_space_defender_attack_follow(const Data& d) {
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;

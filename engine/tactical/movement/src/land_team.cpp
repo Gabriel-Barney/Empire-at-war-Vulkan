@@ -514,6 +514,14 @@ bool MovementSystem::team_fleeing(ObjectId container) const {
     return k && k->d.team_container && k->pushed && k->push_flee;
 }
 
+float MovementSystem::infantry_flee_factor(ObjectId member) const {
+    const Unit* u = unit_ptr(member);
+    if (!u || u->d.team_container || u->d.locomotor != LocomotorKind::Default) return 1.0f;
+    // 0x39a5b0: a steering member reads its container's path. A member walking independently reads its own.
+    const bool fleeing = u->anchor >= 0 ? team_fleeing(u->anchor) : u->team >= 0 && u->pushed && u->push_flee;
+    return fleeing ? cfg_.constants.fleeing_infantry_speed_bonus : 1.0f;
+}
+
 float MovementSystem::steer_radius(const Unit& u) const {
     // 0x397780 (s78n t18 RE): sqrt(HX^2 + HY^2) of the joint slot box only for a land squad container; for any other
     // unit 0x373b30 = the soft footprint radius (not the hard extents).

@@ -374,7 +374,7 @@ private:
         float r = 0.0f;              // R
         float threat = 0.0f;         // the move's threat tolerance (kThreatOff = none)
         uint32_t next = 0;           // the next battle frame the formation update may re-path (+0x1d8)
-        // Follow mode: Default (Attack_Move / space Guard), Guard (s78n t25.4 land guard block re-plan), or
+        // Follow mode: Default (ordinary object follow), Guard (land or space guard block), or
         // SpaceAttack (#1529 [port] space non-fighter Attack_Target range-aware pursuit). Saved (battle.ai 8/11) and hashed.
         FollowKind kind = FollowKind::Default;
     };
