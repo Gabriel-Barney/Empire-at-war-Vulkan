@@ -50,6 +50,11 @@ void PlayerAi::on_removed(int32_t id) {
     for (Slot& s : slots)
         if (s.alive && s.t.is_unit() && s.t.object_id == id) {
             s.alive = false;
+            // FoC 0x5f7b00, signal 0x10: notify once, before goal service can retire the plan.
+            // Slots are append-only. A later object gets its own slot even if it reuses this id.
+            const auto slot = static_cast<int32_t>(&s - slots.data());
+            for (const auto& [plan, pi] : w->plans)
+                if (pi.player == player && pi.slot == slot) w->plan_event(plan, "Original_Target_Destroyed");
             break;
         }
 }

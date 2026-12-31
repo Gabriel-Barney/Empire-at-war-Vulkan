@@ -619,6 +619,37 @@ function MainForce_Thread()
   Report(string.format("AMRESULT player=%d res=%s valid=%s", PlayerObject.Get_ID(), tostring(res), tostring(TestValid(Target))))
 end
 )";
+// The original target is an enemy station. Only MainForce has an order, against a different unit.
+const char* kPlanTargetEvents = R"(
+require("SynAICommands")
+function Definitions()
+  Category = "Syn_Destroy_Unit"
+  TaskForce = { { "MainForce", "Frigate | Corvette = 1,3" }, { "GuardForce", "TaskForceRequired" } }
+end
+function MainForce_Thread()
+  MainForce.Set_As_Goal_System_Removable(false)
+  BlockOnCommand(MainForce.Produce_Force())
+  local unit = FindTarget(MainForce, "One", "Enemy_Unit", 1.0)
+  assert(unit and unit ~= Target)
+  BlockOnCommand(MainForce.Attack_Move(unit))
+end
+function GuardForce_Thread()
+  while true do Sleep(10) end
+end
+function MainForce_Original_Target_Destroyed(tf, ...)
+  assert(tf == MainForce and arg.n == 0)
+  error("original main")
+end
+function Default_Original_Target_Destroyed(tf, ...)
+  assert(tf == GuardForce and arg.n == 0)
+  ScriptExit()
+  error("original guard")
+end
+function MainForce_Original_Target_Owner_Changed(tf, before, after)
+  assert(tf == MainForce and before ~= after)
+  error("owner changed")
+end
+)";
 // aitac t07 (L1_S4_REMAINING §2.3.1, variant 12): the task force explores its target's area.
 const char* kPlanExplore = R"(
 require("SynAICommands")
@@ -1314,6 +1345,10 @@ public:
         for (MockUnit& u : units_)
             if (u.owner == owner && u.type <= tCorvette) u.hp = 0.0f;
     }
+    void capture(MockUnit& u, int32_t owner) {
+        CHECK(store_.set_owner(u.h, owner));
+        u.owner = owner;
+    }
     void kill_id(int32_t id) {  // one unit dies at the next tick
         for (MockUnit& u : units_)
             if (u.id == id) u.hp = 0.0f;
@@ -1572,7 +1607,7 @@ RunResult run(int32_t frames, int32_t difficulty0, int variant = 0, std::vector<
     for (auto& goal : defs.goals) {
         if (goal.name != "Syn_Destroy_Unit") continue;
         if (variant == 4 || variant == 14) goal.application = app::EnemyUnit;
-        if (variant == 15) goal.application = app::EnemyStructure;
+        if (variant == 15 || variant == 16) goal.application = app::EnemyStructure;
     }
     if (variant == 2) files.add("Data\\Scripts\\AI\\SpaceMode\\SynBuild.lua", kPlanProduce);
     if (variant == 4) files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", kPlanGroupAttack);
@@ -1598,6 +1633,7 @@ RunResult run(int32_t frames, int32_t difficulty0, int variant = 0, std::vector<
     if (variant == 12) files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", kPlanExplore);       // aitac t07
     if (variant == 13) files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", kPlanSameFrame);     // ref5 t07
     if (variant == 14) files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", kPlanTypeList);      // #1403
+    if (variant == 16) files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", kPlanTargetEvents);
     if (variant == 8) files.add("Data\\Scripts\\AI\\LandMode\\SynLandOnly.lua", kPlanLanding);  // replaces kPlanLandOnly
     if (variant == 9) {  // a1k t01
         files.add("Data\\Scripts\\AI\\SpaceMode\\SynSweep.lua", kPlanCollect);
@@ -4132,6 +4168,41 @@ void test_attack_move_result() {
     CHECK(rep_line.find("res=nil") != std::string::npos && rep_line.find("valid=false") != std::string::npos);
 }
 
+void test_target_events() {
+    for (const bool land : {false, true}) {
+        g_land = land;
+        for (const bool capture : {false, true}) {
+            int32_t changed = -1;
+            const RunResult r = run(land ? 500 : 100, 1, 16, nullptr, false, [&](int32_t f, MockHost& host, TacticalAiWorld& world) {
+                if (changed >= 0) return;
+                for (const auto& d : world.decision_log()) {
+                    if (d.text.find("tf MainForce attack-move ") == std::string::npos) continue;
+                    for (MockUnit& u : host.units_) {
+                        if (u.type != tStation || u.owner == d.player) continue;
+                        if (capture) {
+                            host.capture(u, d.player);
+                        } else {
+                            host.kill_id(u.id);
+                        }
+                        changed = f;
+                        return;
+                    }
+                }
+            });
+            std::printf("target events land=%d capture=%d changed=%d\n", land, capture, changed);
+            for (const auto& line : r.errors) std::printf("  %s\n", line.c_str());
+            CHECK(changed >= 0);
+            const auto reports = [&](const char* text) {
+                return std::count_if(r.errors.begin(), r.errors.end(), [&](const auto& line) { return line.find(text) != std::string::npos; });
+            };
+            CHECK(reports("original main") == !capture);
+            CHECK(reports("original guard") == !capture);
+            CHECK(reports("owner changed") == capture);
+        }
+    }
+    g_land = false;
+}
+
 // aitac t05 (A1_READINGS §33.2 signal 0xb rows): a task force's Attack_Move block on an enemy unit ends (Result nil) when
 // the target is given a new order (signal 0xb of the object), the target still alive; and a block whose units all get other
 // orders (0xb of each unit, not a task-force order of this AI) ends too.
@@ -4612,6 +4683,7 @@ ALAMO_TEST_MAIN_ARGS("alamo_ai_tactical_world_tests") {
     scenario("outside_owner_lists", test_outside_owner_lists);  // skai t22
     scenario("attack_positioning", test_attack_positioning);  // mcx6 t06
     scenario("attack_move_result", test_attack_move_result);  // q6 t19
+    scenario("target_events", test_target_events);
     scenario("attack_positioning_save", test_attack_positioning_save);  // mcx6 t06
     scenario("prevent_ai_usage_save", test_prevent_ai_usage_save);      // #911
     scenario("set_difficulty_save", test_set_difficulty_save);          // #911

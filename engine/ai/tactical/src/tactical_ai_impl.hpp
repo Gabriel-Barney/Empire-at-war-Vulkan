@@ -676,6 +676,7 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
     void service_one_plan(int32_t player, int32_t id);
     void drain_world_requests(int32_t player, int32_t plan);
     void drain_requests(lua::LuaPlayerWorld& from, int32_t plan);  // aitac t01
+    void plan_event(int32_t plan, std::string_view event, const std::vector<lua::AiEventArg>& args = {});
     void tf_event(const TfRec& tf, std::string_view event, const std::vector<lua::AiEventArg>& args, bool always_queue = false,
                   bool coalesce = false);
     // S7 t20 (AI_TACTICAL §7.3.2): a member left the task force (died / removed / owner changed / released) or a production
