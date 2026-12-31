@@ -21,11 +21,17 @@ def add_parser(actions):
 def add_diff_options(parser):
     parser.add_argument("--roi", action="append", default=[], metavar="NAME:x,y,w,h",
                         help="add a pixel region to the metrics table (repeatable)")
+    parser.add_argument("--ignore-roi", action="append", default=[], metavar="NAME:x,y,w,h",
+                        help="exclude a pixel region from full-frame metrics and crops (repeatable)")
     parser.add_argument("--probe", action="append", default=[], metavar="NAME:x,y",
                         help="RGB probe in pixels or normalized decimals, e.g. center:0.5,0.5 (repeatable)")
     parser.add_argument("--threshold", type=int, default=10, help="channel delta for changed pixels (default 10)")
     parser.add_argument("--top", type=int, default=3, help="maximum native crops per pair (default 3)")
     parser.add_argument("--fail-mae", type=float, help="fail if any full-frame mean absolute error exceeds this")
+    parser.add_argument("--fail-tile-mae", type=float,
+                        help="fail if any 192x192 tile mean absolute error exceeds this")
+    parser.add_argument("--fail-thread-mae", type=float,
+                        help="fail if any inline-vs-dedicated full-frame mean absolute error exceeds this")
     parser.add_argument("--fail-ssim", type=float, help="fail if any full-frame SSIM falls below this")
 
 
@@ -154,8 +160,11 @@ SectionDiff = namedtuple("SectionDiff", "plan results")
 
 
 def validate_options(a):
-    if a.fail_mae is not None and not 0 <= a.fail_mae <= 255:
-        raise ValueError("--fail-mae must be between 0 and 255")
+    for flag, attr in (("--fail-mae", "fail_mae"), ("--fail-tile-mae", "fail_tile_mae"),
+                       ("--fail-thread-mae", "fail_thread_mae")):
+        value = getattr(a, attr, None)
+        if value is not None and not 0 <= value <= 255:
+            raise ValueError(f"{flag} must be between 0 and 255")
     if a.fail_ssim is not None and not -1 <= a.fail_ssim <= 1:
         raise ValueError("--fail-ssim must be between -1 and 1")
 
@@ -172,6 +181,7 @@ def _plan_section(a, report: Path, index: int, title: str, baseline: Path, port:
     first, second = left_session[1], right_session[1]
     entries = [(key, report / f"{prefix}{pair_index:04d}")
                for pair_index, key in enumerate((k for k in first if k in second), 1)]
+    ignore_rois = list(getattr(a, "ignore_roi", None) or ())
     jobs = [{
         "left": str(first[key]),
         "right": str(second[key]),
@@ -179,6 +189,7 @@ def _plan_section(a, report: Path, index: int, title: str, baseline: Path, port:
         "threshold": a.threshold,
         "top": a.top,
         "rois": list(a.roi),
+        "ignore_rois": ignore_rois,
         "probes": list(a.probe),
     } for key, folder in entries]
     return _SectionPlan(title, prefix, left_session, right_session, entries, jobs)
@@ -273,22 +284,57 @@ def _image(folder, filename, caption):
     return f'<a href="{path}"><img loading="lazy" alt="{escape(caption)}" src="{path}"></a>'
 
 
+def _format_bias(zone):
+    bias = zone.get("bias_rgb")
+    if not isinstance(bias, list) or len(bias) != 3:
+        return "—"
+    return "[" + ", ".join(f"{(0.0 if abs(v) < 5e-3 else v):+.2f}" for v in bias) + "]"
+
+
+def _settle_warning(side, meta):
+    reasons = []
+    if meta.get("settled") is False:
+        reasons.append("settled=false")
+    for key in ("pending_pipelines", "translation_pending", "pending_assets"):
+        val = meta.get(key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0:
+            reasons.append(f"{key}={val}")
+    return f"{side} frame unsettled ({', '.join(reasons)})" if reasons else None
+
+
+def _is_thread_parity(title, left, right):
+    if title == "inline vs dedicated":
+        return True
+    return (left.get("game") == "port" and right.get("game") == "port"
+            and bool(left.get("sim_thread")) and bool(right.get("sim_thread"))
+            and left.get("sim_thread") != right.get("sim_thread"))
+
+
+def _localized_cells(zone):
+    tile_mae = f"{zone['worst_tile_mae']:.5g}" if "worst_tile_mae" in zone else "—"
+    p99 = str(zone["p99_delta"]) if "p99_delta" in zone else "—"
+    return tile_mae, p99, _format_bias(zone)
+
+
 def _pair(html, md, label, first, second, folder, result):
     full = result["full"]
+    tile_mae, p99, bias = _localized_cells(full)
     probes = [f"{p['label']} ({p['x']},{p['y']}) {p['retail']} vs {p['port']} Δ {p['delta']}"
               for p in result["probes"]]
     boxes = [f"{c['width']}×{c['height']} at ({c['x']},{c['y']})" for c in result["crops"]]
-    cells = [label, first.name, second.name, f"{full['mae']:.5g}", f"{full['ssim']:.6g}",
-             ", ".join(probes), ", ".join(boxes)]
+    cells = [label, first.name, second.name, f"{full['mae']:.5g}", tile_mae, p99, f"{full['ssim']:.6g}",
+             bias, ", ".join(probes), ", ".join(boxes)]
     md.append("| " + " | ".join(map(_md, cells)) + " |")
 
     html.append(f"<h2>{escape(label)}</h2><p>{escape(first.name)} vs {escape(second.name)}"
                 f" · {result['width']}×{result['height']}</p>")
     html.append(_image(folder, result["overview"], "Baseline and port"))
-    html.append("<table><tr><th>Zone<th>MAE<th>SSIM<th>RMSE<th>Peak<th>Changed")
+    html.append("<table><tr><th>Zone<th>MAE<th>Tile MAE<th>P99 Δ<th>SSIM<th>RMSE<th>Peak<th>Changed<th>Bias RGB")
     for name, zone in [("Frame", full), *result["rois"].items()]:
-        html.append(f"<tr><td>{escape(name)}<td>{zone['mae']:.5g}<td>{zone['ssim']:.6g}"
-                    f"<td>{zone['rmse']:.5g}<td>{zone['max_delta']}<td>{zone['pct_above']:.3g}%")
+        z_tile, z_p99, z_bias = _localized_cells(zone)
+        html.append(f"<tr><td>{escape(name)}<td>{zone['mae']:.5g}<td>{z_tile}<td>{z_p99}"
+                    f"<td>{zone['ssim']:.6g}<td>{zone['rmse']:.5g}<td>{zone['max_delta']}"
+                    f"<td>{zone['pct_above']:.3g}%<td>{escape(z_bias)}")
     html.append("</table>")
     for probe in probes:
         html.append(f"<p>{escape(probe)}</p>")
@@ -330,7 +376,7 @@ def compare(a, tool: Path, reports: Path, comparisons=None, *, report: Path | No
             html.append(f"<h2>{escape(plan.title)}</h2>")
             md.extend(["", f"### {_md(plan.title)}", ""])
         section_results = batch_results[results] if isinstance(results, slice) else results
-        failed |= _section(a, tool, report, plan.prefix, plan.left, plan.right,
+        failed |= _section(a, tool, report, plan.title, plan.prefix, plan.left, plan.right,
                            zip(plan.entries, section_results), bool(plan.entries), html, md)
     for name, lines in (("report.html", html), ("report.md", md)):
         path = report / name
@@ -339,9 +385,12 @@ def compare(a, tool: Path, reports: Path, comparisons=None, *, report: Path | No
     return int(failed)
 
 
-def _section(a, tool, report, prefix, baseline, port, pair_results, has_pairs, html, md):
+def _section(a, tool, report, title, prefix, baseline, port, pair_results, has_pairs, html, md):
     left, first = baseline
     right, second = port
+    thread_parity = _is_thread_parity(title, left, right)
+    fail_tile_mae = getattr(a, "fail_tile_mae", None)
+    fail_thread_mae = getattr(a, "fail_thread_mae", None)
     session_notes = list(_settings(left, right))
     notes = []
     for name, shots, other in (("baseline", first, second), ("port", second, first)):
@@ -358,6 +407,10 @@ def _section(a, tool, report, prefix, baseline, port, pair_results, has_pairs, h
         for run, shot in ((left, before), (right, after)):
             if shot.get("git_sha") and run.get("git_sha") and shot["git_sha"] != run["git_sha"]:
                 notes.append(f"{label}: captured with {shot['git_sha']}, checkout {run['git_sha']}")
+        for side_name, shot in (("baseline", before), ("port", after)):
+            warn = _settle_warning(side_name, shot)
+            if warn:
+                notes.append(f"{label}: {warn}")
         settings = _settings(before, after)
         notes.extend(f"{label}: {note}" for note in settings if note not in session_notes)
         if "error" in result:
@@ -366,9 +419,22 @@ def _section(a, tool, report, prefix, baseline, port, pair_results, has_pairs, h
             continue
         previews.append(folder / result["overview"])
         full = result["full"]
-        if a.fail_mae is not None and full["mae"] > a.fail_mae:
-            notes.append(f"{label}: MAE {full['mae']} > {a.fail_mae}")
-            failed = True
+        if thread_parity and fail_thread_mae is not None:
+            if full["mae"] > fail_thread_mae:
+                notes.append(f"{label}: thread parity MAE {full['mae']} > {fail_thread_mae}")
+                failed = True
+        else:
+            if a.fail_mae is not None and full["mae"] > a.fail_mae:
+                notes.append(f"{label}: MAE {full['mae']} > {a.fail_mae}")
+                failed = True
+            elif thread_parity and full["mae"] > 0:
+                notes.append(f"{label}: thread parity MAE {full['mae']:.5g} > 0")
+        if fail_tile_mae is not None:
+            if "worst_tile_mae" not in full:
+                raise RuntimeError("Missing worst_tile_mae in diff output. Rebuild with dev.cmd build ab_tool.")
+            if full["worst_tile_mae"] > fail_tile_mae:
+                notes.append(f"{label}: worst tile MAE {full['worst_tile_mae']} > {fail_tile_mae}")
+                failed = True
         if a.fail_ssim is not None and full["ssim"] < a.fail_ssim:
             notes.append(f"{label}: SSIM {full['ssim']} < {a.fail_ssim}")
             failed = True
@@ -395,6 +461,7 @@ def _section(a, tool, report, prefix, baseline, port, pair_results, has_pairs, h
         md.append(f"- {_md(note)}")
     html.extend(gallery)
     if table:
-        md.extend(["", "| Label | Baseline | Port | MAE | SSIM | RGB probes | Top differences |",
-                   "|---|---|---|---:|---:|---|---|", *table])
+        md.extend(["",
+                   "| Label | Baseline | Port | MAE | Tile MAE | P99 Δ | SSIM | Bias RGB | RGB probes | Top differences |",
+                   "|---|---|---|---:|---:|---:|---:|---|---|---|", *table])
     return failed

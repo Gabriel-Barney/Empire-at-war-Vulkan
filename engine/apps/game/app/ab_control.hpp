@@ -28,6 +28,10 @@ struct AbShot {
     std::vector<std::string> active_dialogs;
     size_t selection_count = 0;
     uint32_t draws = 0, instances = 0;
+    bool settled = true;
+    uint32_t pending_pipelines = 0;
+    uint32_t translation_pending = 0;
+    uint32_t pending_assets = 0;
     std::span<const alamo::vfs::ModDescriptor> mods;
     alamo::game::VideoProfile video;
     bool detail_options = false;
@@ -55,7 +59,8 @@ public:
     ~AbControl();
     bool open(uint16_t port, const std::string& png_dir);
     uint16_t port() const;
-    std::string poll();
+    void set_settle_timeout_ms(uint32_t ms);
+    std::string poll(bool settled = true);
     void finish(bool success);
 
     void enqueue_shot(PendingAbShot shot);
@@ -66,6 +71,7 @@ private:
     struct Writer;
     std::unique_ptr<Server> server_;
     std::unique_ptr<Writer> writer_;
+    uint32_t settle_timeout_ms_ = 15000;
 };
 
 }  // namespace alamo_game_app

@@ -194,6 +194,12 @@ struct Metrics {
     uint32_t peak = 0;
     double ssim_sum = 0;
     uint64_t pixels = 0;
+    double worst_tile_mae = 0;
+    double worst_tile_pct_above = 0;
+    uint32_t p95_delta = 0;
+    uint32_t p99_delta = 0;
+    std::array<double, 3> bias_rgb{0, 0, 0};
+    double bias_luma = 0;
 };
 
 Metrics zero_metrics(uint64_t pixels) {
@@ -203,17 +209,28 @@ Metrics zero_metrics(uint64_t pixels) {
     return m;
 }
 
-void write_metrics(std::ostream& out, const Metrics& m) {
+void write_metrics(std::ostream& out, const Metrics& m, bool full) {
     const double pixels = static_cast<double>(m.pixels);
     out << "{\"mae\":" << static_cast<double>(m.absolute) / (pixels * 3)
         << ",\"rmse\":" << std::sqrt(static_cast<double>(m.squared) / (pixels * 3))
         << ",\"max_delta\":" << m.peak << ",\"pct_above\":" << 100.0 * m.changed / pixels
-        << ",\"ssim\":" << m.ssim_sum / pixels << '}';
+        << ",\"ssim\":" << m.ssim_sum / pixels;
+    if (full) {
+        out << ",\"worst_tile_mae\":" << m.worst_tile_mae
+            << ",\"worst_tile_pct_above\":" << m.worst_tile_pct_above
+            << ",\"p95_delta\":" << m.p95_delta
+            << ",\"p99_delta\":" << m.p99_delta
+            << ",\"bias_rgb\":[" << m.bias_rgb[0] << ',' << m.bias_rgb[1] << ',' << m.bias_rgb[2] << ']'
+            << ",\"bias_luma\":" << m.bias_luma;
+    }
+    out << '}';
 }
 
 struct Tile {
     uint32_t x0 = UINT32_MAX, y0 = UINT32_MAX, x1 = 0, y1 = 0;
     int score = 0;
+    uint64_t absolute = 0;
+    uint32_t changed = 0;
 
     void include(uint32_t x, uint32_t y, int delta) {
         x0 = std::min(x0, x);
@@ -224,6 +241,8 @@ struct Tile {
     }
 
     void merge(const Tile& other) {
+        absolute += other.absolute;
+        changed += other.changed;
         if (!other.score) return;
         x0 = std::min(x0, other.x0);
         x1 = std::max(x1, other.x1);
@@ -235,6 +254,60 @@ struct Tile {
     Rect bounds() const { return {x0, y0, x1 - x0, y1 - y0}; }
 };
 
+struct IgnoreMask {
+    std::vector<uint8_t> pixels;
+    std::vector<uint32_t> tile_pixels;
+    uint64_t included_pixels = 0;
+
+    bool active() const { return !pixels.empty(); }
+};
+
+IgnoreMask build_ignore_mask(uint32_t width, uint32_t height, const std::map<std::string, Rect>& ignore_zones) {
+    IgnoreMask mask;
+    mask.included_pixels = uint64_t(width) * height;
+    if (ignore_zones.empty()) return mask;
+    const uint32_t tile_cols = (width + kTileSide - 1) / kTileSide;
+    const uint32_t tile_rows = (height + kTileSide - 1) / kTileSide;
+    mask.pixels.assign(size_t(width) * height, 0);
+    mask.tile_pixels.resize(size_t(tile_rows) * tile_cols);
+    for (uint32_t tr = 0; tr < tile_rows; ++tr) {
+        const uint32_t th = std::min(kTileSide, height - tr * kTileSide);
+        for (uint32_t tc = 0; tc < tile_cols; ++tc) {
+            const uint32_t tw = std::min(kTileSide, width - tc * kTileSide);
+            mask.tile_pixels[size_t(tr) * tile_cols + tc] = tw * th;
+        }
+    }
+    for (const auto& entry : ignore_zones) {
+        const Rect& box = entry.second;
+        for (uint32_t y = box.y; y < box.y + box.height; ++y) {
+            const size_t tile_row = size_t(y / kTileSide) * tile_cols;
+            const size_t row_off = size_t(y) * width;
+            for (uint32_t x = box.x; x < box.x + box.width; ++x) {
+                uint8_t& flag = mask.pixels[row_off + x];
+                if (!flag) {
+                    flag = 1;
+                    --mask.included_pixels;
+                    --mask.tile_pixels[tile_row + x / kTileSide];
+                }
+            }
+        }
+    }
+    if (mask.included_pixels == 0)
+        throw std::invalid_argument("ignore ROIs exclude all pixels");
+    return mask;
+}
+
+uint32_t percentile_from_hist(const std::array<uint64_t, 256>& hist, uint64_t total, uint32_t pct) {
+    if (total == 0) return 0;
+    const uint64_t target = (total * pct + 99) / 100;
+    uint64_t cum = 0;
+    for (uint32_t d = 0; d < 256; ++d) {
+        cum += hist[d];
+        if (cum >= target) return d;
+    }
+    return 255;
+}
+
 bool window_identical(const AbImage& left, const AbImage& right, uint32_t wx, uint32_t wy, uint32_t w_cols,
                       uint32_t h_end) {
     const size_t row_bytes = size_t(w_cols) * 4;
@@ -245,18 +318,21 @@ bool window_identical(const AbImage& left, const AbImage& right, uint32_t wx, ui
     return true;
 }
 
-// Strip-parallel 8x8 windowed scan over `box`. When `WithHeatmap` is true (`box` is the full frame),
-// fuses amplified heatmap generation and 192x192 tile scoring into the same pass. Window SSIMs and
+// Strip-parallel 8x8 windowed scan over `box`. When `FullFrame` is true (`box` is the full frame),
+// fuses amplified heatmap generation, 192x192 tile scoring/metrics, delta histogram percentiles,
+// signed RGB/luma bias, and optional ignore-ROI masking into the same pass. Window SSIMs and
 // tile merges are reduced in deterministic scan order so output is bit-for-bit independent of thread count.
-template <bool WithHeatmap>
+template <bool FullFrame>
 Metrics scan_box(const AbImage& left, const AbImage& right, Rect box, uint32_t threshold,
-                 AbImage* heat = nullptr, std::vector<Tile>* tiles_out = nullptr) {
+                 AbImage* heat = nullptr, std::vector<Tile>* tiles_out = nullptr,
+                 const IgnoreMask* ignore = nullptr) {
     const uint32_t end_x = box.x + box.width;
     const uint32_t end_y = box.y + box.height;
     const uint32_t win_rows = (box.height + 7) / 8;
     const uint32_t win_cols = (box.width + 7) / 8;
-    const uint32_t tile_cols = WithHeatmap ? (left.width + kTileSide - 1) / kTileSide : 0u;
-    const uint32_t tile_rows = WithHeatmap ? (left.height + kTileSide - 1) / kTileSide : 0u;
+    const uint32_t tile_cols = FullFrame ? (left.width + kTileSide - 1) / kTileSide : 0u;
+    const uint32_t tile_rows = FullFrame ? (left.height + kTileSide - 1) / kTileSide : 0u;
+    const bool masked = FullFrame && ignore && ignore->active();
 
     std::vector<double> window_ssims(size_t(win_rows) * win_cols);
     const uint64_t total_pixels = uint64_t(box.width) * box.height;
@@ -269,6 +345,8 @@ Metrics scan_box(const AbImage& left, const AbImage& right, Rect box, uint32_t t
         uint64_t squared = 0;
         uint32_t changed = 0;
         uint32_t peak = 0;
+        std::array<uint64_t, 256> hist{};
+        std::array<int64_t, 3> bias{0, 0, 0};
         uint32_t tile_row_begin = 0;
         uint32_t tile_row_end = 0;
         std::vector<Tile> tiles;
@@ -277,7 +355,7 @@ Metrics scan_box(const AbImage& left, const AbImage& right, Rect box, uint32_t t
 
     parallel_strips(win_rows, workers, [&](uint32_t w, uint32_t wr0, uint32_t wr1) {
         auto& strip = strips[w];
-        if constexpr (WithHeatmap) {
+        if constexpr (FullFrame) {
             const uint32_t y_begin = box.y + wr0 * 8;
             const uint32_t y_end = std::min(end_y, box.y + wr1 * 8);
             strip.tile_row_begin = y_begin / kTileSide;
@@ -294,7 +372,16 @@ Metrics scan_box(const AbImage& left, const AbImage& right, Rect box, uint32_t t
                 const uint32_t w_end = std::min(end_x, wx + 8);
                 const uint32_t w_cols = w_end - wx;
                 if (window_identical(left, right, wx, wy, w_cols, h_end)) {
-                    window_ssims[size_t(wr) * win_cols + wc] = static_cast<double>(h_rows * w_cols);
+                    if (masked) {
+                        uint32_t included = 0;
+                        for (uint32_t y = wy; y < h_end; ++y) {
+                            const uint8_t* mrow = ignore->pixels.data() + size_t(y) * left.width + wx;
+                            for (uint32_t c = 0; c < w_cols; ++c) included += (mrow[c] == 0);
+                        }
+                        window_ssims[size_t(wr) * win_cols + wc] = static_cast<double>(included);
+                    } else {
+                        window_ssims[size_t(wr) * win_cols + wc] = static_cast<double>(h_rows * w_cols);
+                    }
                     continue;
                 }
                 Window window;
@@ -302,49 +389,70 @@ Metrics scan_box(const AbImage& left, const AbImage& right, Rect box, uint32_t t
                     const size_t row_base = (size_t(y) * left.width + wx) * 4;
                     const uint8_t* a = left.rgba.data() + row_base;
                     const uint8_t* b = right.rgba.data() + row_base;
-                    uint8_t* h = WithHeatmap ? heat->rgba.data() + row_base : nullptr;
-                    Tile* tile_row = WithHeatmap
+                    uint8_t* h = FullFrame ? heat->rgba.data() + row_base : nullptr;
+                    const uint8_t* mrow = masked ? ignore->pixels.data() + size_t(y) * left.width + wx : nullptr;
+                    Tile* tile_row = FullFrame
                                          ? strip.tiles.data() + size_t(y / kTileSide - strip.tile_row_begin) * tile_cols
                                          : nullptr;
                     for (uint32_t x = wx; x < w_end; ++x, a += 4, b += 4) {
-                        const uint32_t d0 = static_cast<uint32_t>(std::abs(int(a[0]) - int(b[0])));
-                        const uint32_t d1 = static_cast<uint32_t>(std::abs(int(a[1]) - int(b[1])));
-                        const uint32_t d2 = static_cast<uint32_t>(std::abs(int(a[2]) - int(b[2])));
+                        if (masked && mrow[x - wx]) {
+                            if constexpr (FullFrame) h += 4;
+                            continue;
+                        }
+                        const int sr = int(b[0]) - int(a[0]);
+                        const int sg = int(b[1]) - int(a[1]);
+                        const int sb = int(b[2]) - int(a[2]);
+                        const uint32_t d0 = static_cast<uint32_t>(std::abs(sr));
+                        const uint32_t d1 = static_cast<uint32_t>(std::abs(sg));
+                        const uint32_t d2 = static_cast<uint32_t>(std::abs(sb));
                         const uint32_t delta = std::max({d0, d1, d2});
                         if (delta) {
-                            strip.absolute += d0 + d1 + d2;
+                            const uint32_t sum_d = d0 + d1 + d2;
+                            strip.absolute += sum_d;
                             strip.squared += d0 * d0 + d1 * d1 + d2 * d2;
                             if (delta > strip.peak) strip.peak = delta;
-                            if constexpr (WithHeatmap) {
+                            if constexpr (FullFrame) {
+                                ++strip.hist[delta];
+                                strip.bias[0] += sr;
+                                strip.bias[1] += sg;
+                                strip.bias[2] += sb;
+                                tile_row[x / kTileSide].absolute += sum_d;
                                 h[0] = kHeatLut.rgb[delta][0];
                                 h[1] = kHeatLut.rgb[delta][1];
                                 h[2] = kHeatLut.rgb[delta][2];
                             }
                             if (delta > threshold) {
                                 ++strip.changed;
-                                if constexpr (WithHeatmap)
-                                    tile_row[x / kTileSide].include(x, y, static_cast<int>(delta));
+                                if constexpr (FullFrame) {
+                                    Tile& tile = tile_row[x / kTileSide];
+                                    ++tile.changed;
+                                    tile.include(x, y, static_cast<int>(delta));
+                                }
                             }
                         }
-                        if constexpr (WithHeatmap) h += 4;
+                        if constexpr (FullFrame) h += 4;
                         window.add(luma(a), luma(b));
                     }
                 }
-                window_ssims[size_t(wr) * win_cols + wc] = window.ssim() * window.n;
+                window_ssims[size_t(wr) * win_cols + wc] = window.n > 0 ? window.ssim() * window.n : 0.0;
             }
         }
     });
 
     Metrics m;
-    m.pixels = total_pixels;
+    m.pixels = masked ? ignore->included_pixels : total_pixels;
     std::vector<Tile> tiles;
-    if constexpr (WithHeatmap) tiles.resize(size_t(tile_rows) * tile_cols);
+    std::array<uint64_t, 256> hist{};
+    std::array<int64_t, 3> bias{0, 0, 0};
+    if constexpr (FullFrame) tiles.resize(size_t(tile_rows) * tile_cols);
     for (const auto& strip : strips) {
         m.absolute += strip.absolute;
         m.squared += strip.squared;
         m.changed += strip.changed;
         m.peak = std::max(m.peak, strip.peak);
-        if constexpr (WithHeatmap) {
+        if constexpr (FullFrame) {
+            for (size_t d = 1; d < 256; ++d) hist[d] += strip.hist[d];
+            for (size_t c = 0; c < 3; ++c) bias[c] += strip.bias[c];
             for (uint32_t tr = strip.tile_row_begin; tr < strip.tile_row_end; ++tr) {
                 const size_t src = size_t(tr - strip.tile_row_begin) * tile_cols;
                 const size_t dst = size_t(tr) * tile_cols;
@@ -353,7 +461,33 @@ Metrics scan_box(const AbImage& left, const AbImage& right, Rect box, uint32_t t
         }
     }
     for (double value : window_ssims) m.ssim_sum += value;
-    if constexpr (WithHeatmap) {
+    if constexpr (FullFrame) {
+        uint64_t nonzero = 0;
+        for (size_t d = 1; d < 256; ++d) nonzero += hist[d];
+        hist[0] = m.pixels - nonzero;
+        m.p95_delta = percentile_from_hist(hist, m.pixels, 95);
+        m.p99_delta = percentile_from_hist(hist, m.pixels, 99);
+        const double denom = static_cast<double>(m.pixels);
+        for (size_t c = 0; c < 3; ++c)
+            m.bias_rgb[c] = bias[c] == 0 ? 0.0 : static_cast<double>(bias[c]) / denom;
+        const double luma_bias = 0.299 * static_cast<double>(bias[0]) +
+                                 0.587 * static_cast<double>(bias[1]) +
+                                 0.114 * static_cast<double>(bias[2]);
+        m.bias_luma = luma_bias == 0.0 ? 0.0 : luma_bias / denom;
+        for (uint32_t tr = 0; tr < tile_rows; ++tr) {
+            const uint32_t th = std::min(kTileSide, left.height - tr * kTileSide);
+            for (uint32_t tc = 0; tc < tile_cols; ++tc) {
+                const size_t idx = size_t(tr) * tile_cols + tc;
+                const uint32_t tp = masked ? ignore->tile_pixels[idx]
+                                           : std::min(kTileSide, left.width - tc * kTileSide) * th;
+                if (tp == 0) continue;
+                const Tile& tile = tiles[idx];
+                m.worst_tile_mae = std::max(m.worst_tile_mae,
+                                            static_cast<double>(tile.absolute) / (static_cast<double>(tp) * 3.0));
+                m.worst_tile_pct_above = std::max(m.worst_tile_pct_above,
+                                                  100.0 * static_cast<double>(tile.changed) / static_cast<double>(tp));
+            }
+        }
         // Bound crop costs even when the entire frame changes. Keep a tight box per tile and break ties in scan order.
         std::erase_if(tiles, [](const Tile& t) { return !t.score; });
         std::stable_sort(tiles.begin(), tiles.end(), [](const Tile& a, const Tile& b) { return a.score > b.score; });
@@ -510,6 +644,7 @@ struct DiffJob {
     uint32_t threshold = 10;
     bool full_heatmap = false;
     std::vector<std::string> roi_specs;
+    std::vector<std::string> ignore_roi_specs;
     std::vector<std::string> probe_specs;
 };
 
@@ -565,6 +700,18 @@ std::pair<LoadedImage, LoadedImage> load_pair_uncached(const std::string& left_p
     return {std::move(left_img), right_future.get()};
 }
 
+std::map<std::string, Rect> parse_rois(const std::vector<std::string>& specs, const AbImage& image,
+                                       std::string_view kind) {
+    std::map<std::string, Rect> out;
+    for (const auto& spec_str : specs) {
+        std::string_view spec = spec_str;
+        const auto name = label(spec);
+        if (!out.emplace(name, roi(spec, image)).second)
+            throw std::invalid_argument("duplicate " + std::string(kind) + " " + name);
+    }
+    return out;
+}
+
 std::string execute_diff(const DiffJob& job, const LoadedImage& left_loaded, const LoadedImage& right_loaded) {
     validate_job_options(job);
     if (!left_loaded.error.empty()) throw std::runtime_error(left_loaded.error);
@@ -576,12 +723,9 @@ std::string execute_diff(const DiffJob& job, const LoadedImage& left_loaded, con
         throw std::invalid_argument("image dimensions differ: " + std::to_string(left.width) + "x" +
             std::to_string(left.height) + " vs " + std::to_string(right.width) + "x" + std::to_string(right.height));
 
-    std::map<std::string, Rect> zones;
-    for (const auto& spec_str : job.roi_specs) {
-        std::string_view spec = spec_str;
-        const auto name = label(spec);
-        if (!zones.emplace(name, roi(spec, left)).second) throw std::invalid_argument("duplicate ROI " + name);
-    }
+    const auto zones = parse_rois(job.roi_specs, left, "ROI");
+    const auto ignore_zones = parse_rois(job.ignore_roi_specs, left, "ignore ROI");
+    const IgnoreMask ignore_mask = build_ignore_mask(left.width, left.height, ignore_zones);
     std::vector<ParsedProbe> probes;
     probes.reserve(job.probe_specs.size());
     for (const auto& spec : job.probe_specs) probes.push_back(parse_probe(spec, left));
@@ -594,22 +738,23 @@ std::string execute_diff(const DiffJob& job, const LoadedImage& left_loaded, con
     std::vector<Tile> tiles;
     Metrics full;
     if (identical) {
-        full = zero_metrics(uint64_t(left.width) * left.height);
+        full = zero_metrics(ignore_mask.included_pixels);
     } else {
         heat = black_canvas(left.width, left.height);
-        full = scan_box<true>(left, right, {0, 0, left.width, left.height}, job.threshold, &heat, &tiles);
+        full = scan_box<true>(left, right, {0, 0, left.width, left.height}, job.threshold, &heat, &tiles, &ignore_mask);
     }
 
     std::ostringstream json;
     json << std::setprecision(15) << "{\"schema\":\"alamo.ab_diff\",\"version\":1,\"width\":" << left.width
          << ",\"height\":" << left.height << ",\"full\":";
-    write_metrics(json, full);
+    write_metrics(json, full, true);
     json << ",\"rois\":{";
     for (const auto& [name, box] : zones) {
         if (name != zones.begin()->first) json << ',';
         json << std::quoted(name) << ':';
         write_metrics(json, identical ? zero_metrics(uint64_t(box.width) * box.height)
-                                      : scan_box<false>(left, right, box, job.threshold));
+                                      : scan_box<false>(left, right, box, job.threshold),
+                      false);
     }
     json << "},\"probes\":[";
     for (size_t i = 0; i < probes.size(); ++i) {
@@ -759,6 +904,8 @@ DiffJob parse_batch_job(const alamo::json::Json& obj) {
             job.full_heatmap = val.as_bool();
         } else if (key == "rois") {
             job.roi_specs = read_string_array(val, "rois");
+        } else if (key == "ignore_rois") {
+            job.ignore_roi_specs = read_string_array(val, "ignore_rois");
         } else if (key == "probes") {
             job.probe_specs = read_string_array(val, "probes");
         } else {
@@ -890,7 +1037,8 @@ private:
 int ab_diff(std::span<const std::string> args) {
     if (args.size() < 2)
         throw std::invalid_argument("diff RETAIL.png PORT.png [--out DIR] [--threshold N] [--top N] "
-                                    "[--preview-width W] [--full-heatmap] [--roi NAME:x,y,w,h] [--probe NAME:u,v]");
+                                    "[--preview-width W] [--full-heatmap] [--roi NAME:x,y,w,h] "
+                                    "[--ignore-roi NAME:x,y,w,h] [--probe NAME:u,v]");
     DiffJob job;
     job.left_path = args[0];
     job.right_path = args[1];
@@ -902,7 +1050,8 @@ int ab_diff(std::span<const std::string> args) {
             continue;
         }
         const bool known = option == "--out" || option == "--top" || option == "--preview-width" ||
-                           option == "--threshold" || option == "--probe" || option == "--roi";
+                           option == "--threshold" || option == "--probe" || option == "--roi" ||
+                           option == "--ignore-roi";
         if (!known) throw std::invalid_argument("unknown diff option: " + option);
         if (i + 1 >= args.size()) throw std::invalid_argument("missing value for " + option);
         const auto& value = args[i + 1];
@@ -913,6 +1062,7 @@ int ab_diff(std::span<const std::string> args) {
         else if (option == "--threshold") job.threshold = number<uint32_t>(value);
         else if (option == "--probe") job.probe_specs.push_back(value);
         else if (option == "--roi") job.roi_specs.push_back(value);
+        else if (option == "--ignore-roi") job.ignore_roi_specs.push_back(value);
     }
     validate_job_options(job);
 
