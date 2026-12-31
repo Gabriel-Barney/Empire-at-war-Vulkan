@@ -8,8 +8,8 @@
 #include <cstdlib>
 #include <deque>
 #include <functional>
-#include <future>
 #include <initializer_list>
+#include <latch>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -51,7 +51,8 @@ public:
     DapClient(const DapClient&) = delete;
     DapClient& operator=(const DapClient&) = delete;
 
-    std::promise<void> started;  // start() is done: scripts stop from now on
+    // start() is done: scripts stop from now on. Shared, because the client may be gone before the waiting thread wakes.
+    std::shared_ptr<std::latch> started = std::make_shared<std::latch>(1);
 
     bool connected() const { return connected_; }
 
@@ -116,7 +117,7 @@ public:
         ask("attach");
         set_breakpoints(path, lines, source_reference);
         ask("configurationDone");
-        started.set_value();
+        started->count_down();
     }
     Json stack() { return *ask("stackTrace", object({{"threadId", Json::number(1)}})).find("stackFrames"); }
     // "function:line" of each frame, innermost first
@@ -197,12 +198,12 @@ private:
 // Runs `client`, which begins with DapClient::start, beside `script`, which blocks at the stops.
 inline void debugged(lua::DebugServer& server, const std::function<void(DapClient&)>& client, const std::function<void()>& script) {
     auto c = std::make_unique<DapClient>(server.port());
-    std::future<void> started = c->started.get_future();
+    const std::shared_ptr<std::latch> started = c->started;
     std::thread other([&] {
         client(*c);
         c.reset();  // the connection ends here, with the script perhaps still stopped
     });
-    started.wait();
+    started->wait();
     script();
     other.join();
 }

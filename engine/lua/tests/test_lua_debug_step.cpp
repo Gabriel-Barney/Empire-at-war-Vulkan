@@ -163,7 +163,7 @@ void test_conditions() {
             }
             set(c, "i == 3 and names[i] == 'c'");
             c.ask("configurationDone");
-            c.started.set_value();
+            c.started->count_down();
             CHECK(!c.event("stopped").find("description"));
             expect(c.value(1, "Locals", "i"), "3");
             set(c, "names[i].x == 1");  // fails when i is 4: the script stops and says why
