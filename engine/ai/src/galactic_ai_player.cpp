@@ -363,9 +363,6 @@ void PlayerAi::template_init(int64_t) {
 }
 
 void PlayerAi::execution_service(int64_t) {
-    // Free-store move arrivals (FIXPASS_GALACTIC §1.3, §1.5) [port]: the arrival signal fired during the galactic tick,
-    // before this service, so Get_Next_Hop reads the matrix as of the last recompute (not this service's).
-    w->step_free_store_moves(player);
     // 0x526590: the path finder's 90-frame recompute first (galactic mode frame), then the rest (AI_GALACTIC §2.8).
     paths.service(w->sim.frame(), w->sim.graph(), [this] { return w->path_input(player); }, w->cfg.path_pf);
     w->claim_units(player);

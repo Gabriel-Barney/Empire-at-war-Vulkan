@@ -436,6 +436,7 @@ bool GalacticAiWorld::Impl::step_status(StatusRec& s) {
                     if (at == kInvalidPlanet || at == stage || !on_surface(u) || is_held(u)) continue;
                     const gal::TypeInfo* uti = type_info(store.type(u));
                     if (uti && structure_kind(uti->kind)) continue;
+                    if (tf.sync && unit_jumps(u)) continue;
                     const uint32_t here = movable_tf_fleet_at(tf, at);
                     if (here != gal::kNoFleet) {  // launch (op 4) then form (op 0) into that fleet; it waits this pass
                         tf_launch(tf, at, u, here);
@@ -499,10 +500,13 @@ bool GalacticAiWorld::Impl::step_status(StatusRec& s) {
                     continue;
                 }
                 if (f == gal::kNoFleet || !movable_fleet(f)) {
-                    if (f == gal::kNoFleet && movable_tf_fleet_at(tf, at) != gal::kNoFleet) {
+                    if (f == gal::kNoFleet && unit_jumps(u)) {
+                        if (tf_launch(tf, at, u, kAloneFleet)) {
+                            const uint32_t launched = fleet_of_unit(u);
+                            if (launched != gal::kNoFleet && !move_to_stage(tf.player, launched, stage) && !pending) return finish(false);
+                        }
+                    } else if (f == gal::kNoFleet && movable_tf_fleet_at(tf, at) != gal::kNoFleet) {
                         tf_launch(tf, at, u, movable_tf_fleet_at(tf, at));
-                    } else if (f == gal::kNoFleet && unit_jumps(u)) {
-                        tf_launch(tf, at, u, kAloneFleet);  // it carries itself (its own transport)
                     } else if (f != gal::kNoFleet || (!any_movable && !pending)) {
                         drop.push_back(u);  // stuck in a fleet without hyperspace, or no ship to fetch it [port]
                     }
