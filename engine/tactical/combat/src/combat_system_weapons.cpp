@@ -1236,8 +1236,7 @@ void CombatSystem::spawn(const Unit& shooter, const ProjectileDesc& pd, uint32_t
         p.rocket = 1;
         add_rocket(p, aim, muzzle);
     }
-    projectiles_.push_back(p);
-    if (coverage::Recorder* rec = coverage::recorder()) rec->count(coverage::Table::Projectiles, pd.name);  // #1666
+    add_projectile(p);
 }
 
 }  // namespace alamo::tactical::combat

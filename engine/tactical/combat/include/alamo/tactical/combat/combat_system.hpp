@@ -733,6 +733,7 @@ private:
     bool own_launch_point(const Unit& u, Vec3& out) const;  // the turret aim's launch point [port]
 
     // projectiles / damage
+    void add_projectile(const Projectile& p);
     void sweep(uint32_t pi, QueryContext& ctx);
     SweepHit sweep_segment(const Projectile& p, Vec3 delta, QueryContext& ctx) const;  // ray p.pos -> p.pos + delta
     // `segment` (rockets): the step's P -> N vector; the impact is p.pos + segment x t (else p.pos + dir x (speed x t)).
