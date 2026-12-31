@@ -136,9 +136,11 @@ bool TacticalAiWorld::Impl::step_status(StatusRec& s) {
             };
             if (!t) return end();
             prune_tf(*t);
-            if (t->units.empty() || (s.target >= 0 && !store.alive(store.find(s.target)))) return end();
+            if (t->units.empty()) return end();
             if (s.target >= 0) {
-                const int32_t owner = store.owner(store.find(s.target));
+                const ObjectHandle target = store.find(s.target);
+                if (!store.alive(target)) return movement_target_destroyed(s);
+                const int32_t owner = store.owner(target);
                 if (owner != s.target_owner) {
                     s.target_owner = owner;
                     if (owner >= 0 && owner != t->player && w.rel(t->player, owner) == 1) return end();
@@ -157,6 +159,16 @@ bool TacticalAiWorld::Impl::step_status(StatusRec& s) {
     return false;
 }
 
+// A1_READINGS §33.2.3 (0x739890): finish the movement block before notifying its plan.
+// Keep the port's true result on a space attack-move death (0x6af930 [M]). Guards and land moves return nil.
+bool TacticalAiWorld::Impl::movement_target_destroyed(StatusRec& s) {
+    s.finished = true;
+    const bool space = cfg.mode == TacticalMode::Space;
+    s.result = space && s.kind == StatusKind::Move ? lua::AiStatusResult::True : lua::AiStatusResult::Nil;
+    if (space) plan_event(s.plan, "Current_Target_Destroyed");
+    return false;
+}
+
 void TacticalAiWorld::Impl::block_end_log(const StatusRec& s, const TfRec& t, const char* why) {
     if (!cfg.log_decisions) return;
     const PerceptionObject* o = object(s.target);
@@ -168,7 +180,7 @@ void TacticalAiWorld::Impl::block_end_log(const StatusRec& s, const TfRec& t, co
 
 // An Attack_Move to an OBJECT (0x73c4f0; Move_To keeps no object, tf_tactical_order) - A1_READINGS §33.2 modes 0 / 1,
 // §33.2.1 / §33.2.2, AI_TACTICAL §7.7.3 item 1. Passive (the battle host's movement follows the object, §33.4).
-// Result is nil in every case (0x17d070), target death included. It finishes
+// Land Result is nil in every case (0x17d070), target death included. It finishes
 //   * at once when the object dies (signal 0x10) or its owner changed and it is no longer hostile (0x1a with the attack
 //     flag, which every TF Attack_Move on an object sets) [port: the owner change is polled once per status service];
 //   * when every unit of its all-units list (`members`, the TF units at the order) has left the task force;
@@ -189,11 +201,8 @@ bool TacticalAiWorld::Impl::step_object_block(StatusRec& s, const TfRec& t) {
     };
     const ObjectHandle h = store.find(s.target);
     if (!store.alive(h)) {
-        end("target destroyed");
-        // [port] space (SpaceMovementBlockStatus: Result 0x6af930 returns its +0x48 value when set [M]) keeps the a1h t02
-        // true on target death; land is nil (0x17d070, §33.2.2).
-        if (cfg.mode == TacticalMode::Space) s.result = lua::AiStatusResult::True;
-        return false;
+        block_end_log(s, t, "target destroyed");
+        return movement_target_destroyed(s);
     }
     const int32_t owner = store.owner(h);
     const bool hostile = owner >= 0 && owner != t.player && w.rel(t.player, owner) == 1;

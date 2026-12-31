@@ -121,6 +121,14 @@ void TacticalAiWorld::Impl::end_plan(int32_t id, bool by_goal_system) {
     plans.erase(it);
 }
 
+// FoC 0x5f6c60 broadcasts a plan event in task-force order. ScriptExit is honored by the Lua dispatcher.
+void TacticalAiWorld::Impl::plan_event(int32_t plan, std::string_view event, const std::vector<lua::AiEventArg>& args) {
+    const auto it = plans.find(plan);
+    if (it == plans.end() || it->second.ended) return;
+    for (const int32_t id : std::vector<int32_t>(it->second.tfs))
+        if (const TfRec* tf = tf_rec(id)) tf_event(*tf, event, args);
+}
+
 void TacticalAiWorld::Impl::tf_event(const TfRec& tf, std::string_view event, const std::vector<lua::AiEventArg>& args,
                                     bool always_queue, bool coalesce) {
     const auto it = plans.find(tf.plan);
@@ -266,8 +274,7 @@ void TacticalAiWorld::Impl::service_one_plan(int32_t player, int32_t id) {
             a.id = pi.target_owner;
             b.id = o->owner;
             pi.target_owner = o->owner;
-            for (const int32_t t : std::vector<int32_t>(pi.tfs))
-                if (const TfRec* rec = tf_rec(t)) tf_event(*rec, "Original_Target_Owner_Changed", {a, b});
+            plan_event(id, "Original_Target_Owner_Changed", {a, b});
         }
     }
     it = plans.find(id);
