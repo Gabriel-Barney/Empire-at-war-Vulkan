@@ -11,6 +11,15 @@
 namespace alamo::tactical::abilities {
 namespace {
 
+bool accepts(const ClassHost& h, const AbilityObject& user, const SpecialAbilityDesc& s, ObjectId target, uint32_t) {
+    // 0x6cc810 passes Infection_CategoryMask (+0x1c0) alone to 0x39f300. The common applicability tags do not take part.
+    if (target == user.id || !h.alive_unit(target)) return false;
+    const auto& cs = h.combat();
+    if (cs.flags(target) & combat::kUnitGarrisoned) return false;
+    const auto& victim = cs.data().units[cs.desc_index(target)];
+    return victim.has_locomotor && (victim.category_mask & class_fields<InfectionFields>(s).categories) != 0;
+}
+
 bool apply(ClassCall& c, ObjectId target, int32_t) {
     auto& [h, o, sp, s, frame] = c;
     if (!h.alive_unit(target) || !h.range_ok(o, s, target) || s.projectile < 0) return false;
@@ -35,7 +44,7 @@ void parse(const ClassParse& p, SpecialAbilityDesc& s) {
 }  // namespace
 
 // The accept does not read +0x3b4 (HERO_CLASH §5.2 table).
-const ClassRules kInfectionRules{.accepts = accepts_enemy, .apply = apply, .parse = parse};
+const ClassRules kInfectionRules{.accepts = accepts, .apply = apply, .parse = parse};
 
 void link_infection(const AbilityObjectDesc& d, std::span<const SpecialAbilityDesc> specials, combat::UnitDesc& ud) {
     ud.infection = combat::InfectionDesc{};

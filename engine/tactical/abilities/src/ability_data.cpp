@@ -282,6 +282,9 @@ SpecialAbilityDesc parse_special_ability(const AbilityElement& e, const AbilityR
     const ClassParse p{e, r, diag};
     const std::string_view style = e.text("Activation_Style");
     s.style = objects::parse_activation_style(style);
+    // Arc sweep (0x6eeae0) and generic attack (0x6ffff0) initialize +0x3c to Special_Attack before reading XML.
+    if (style.empty() && (s.cls == SpecialClass::ArcSweep || s.cls == SpecialClass::GenericAttack))
+        s.style = ActivationStyle::SpecialAttack;
     if (!style.empty() && s.style == ActivationStyle::None) note(diag, e.line(), "unknown Activation_Style '" + std::string(style) + "'");
     s.initially_enabled = e.bool_or("Initially_Enabled", true);
     s.applicable_categories = parse_category_mask(e.text("Applicable_Unit_Categories"), r, diag);

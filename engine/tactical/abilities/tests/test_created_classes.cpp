@@ -214,7 +214,19 @@ void test_cluster_bomb() {
 void test_infection() {
     SpecialAbilityDesc s = creator(SpecialClass::Infection);
     s.fields = InfectionFields{70.0f, 2.0f, 30.0f, 3.0f, 4};
+    s.applicable_categories = 0;
     Thrower h(s, kInfection);
+    combat::UnitDesc& victim = h.units.units[h.plain];
+    victim.has_locomotor = true;
+    CHECK(!h.accepts(1, 2));
+    victim.category_mask = 4;
+    CHECK(h.accepts(1, 2));
+    victim.has_locomotor = false;
+    CHECK(!h.accepts(1, 2));
+    victim.has_locomotor = true;
+    h.combat().set_flag(2, combat::kUnitGarrisoned, true);
+    CHECK(!h.accepts(1, 2));
+    h.combat().set_flag(2, combat::kUnitGarrisoned, false);
     CHECK(h.apply(1, 2) && h.shots() == 1 && h.combat().projectile(0).target == 2 && h.obj(1)->cd.recharging(kInfection));
     CHECK(h.events[0].value == kStopHold && !h.special(1).applied);
     combat::UnitDesc u;

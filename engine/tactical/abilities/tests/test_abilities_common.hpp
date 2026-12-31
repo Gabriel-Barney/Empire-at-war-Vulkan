@@ -1911,6 +1911,7 @@ inline void test_maximum_firepower_incognito() {
     const uint32_t ms = add_special(w.ad, mf);
     AbilityObjectDesc a;
     a.unit_abilities = {oi_gui(kMaximumFirepower, 5.0f, 10.0f, "MF")};
+    a.unit_abilities.front().projectile_override = {7, 8};
     a.specials = {ms};
     const uint32_t ad = push(w.cd, w.ad, oi_unit("User", 100.0f), a);
     const uint32_t td = push(w.cd, w.ad, oi_unit("Target", 100.0f), AbilityObjectDesc{});
@@ -1921,12 +1922,17 @@ inline void test_maximum_firepower_incognito() {
     CHECK(w.ab->targeted_ability(one, kMaximumFirepower, 2, -1, w.frame) == 1);
     w.tick();
     CHECK(w.ab->special_applied(1, name_crc("MF")));
+    int32_t projectile = 3;
+    CHECK(w.ab->shot_allowed(1, kNoObject, -1, projectile) && projectile == 3);
+    CHECK(w.ab->shot_allowed(1, 2, -1, projectile) && projectile == 7);
     w.sys->set_flag(1, kUnitIncognito | kUnitStolenVehicle, true);
     w.tick();
     CHECK(w.sys->flags(1) & kUnitIncognito);  // still running
     w.sys->kill_unit(2, kNoObject, kKindNormal, w.frame);
     for (int i = 0; i < 3; ++i) w.tick();
     CHECK(!w.ab->special_applied(1, name_crc("MF")));
+    projectile = 3;
+    CHECK(w.ab->shot_allowed(1, 2, -1, projectile) && projectile == 3);
     CHECK(!(w.sys->flags(1) & kUnitIncognito) && (w.sys->flags(1) & kUnitStolenVehicle));
 }
 
