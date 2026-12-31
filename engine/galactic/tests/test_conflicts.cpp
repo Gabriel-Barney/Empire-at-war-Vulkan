@@ -1918,6 +1918,63 @@ void test_p4_resolve_battle() {
     CHECK(std::count(reported.begin(), reported.end(), std::pair{pEmpire, static_cast<uint32_t>(tSB1)}) == 1);
 }
 
+// #2528: reserves belong to the invasion record too. A victory should leave excess companies in orbit.
+void test_invasion_survivor_limit() {
+    for (bool tactical : {false, true}) {
+        // Vary both the cap and the number of slots occupied before the battle.
+        for (const auto& [limit, present] : {std::pair{10, 0}, std::pair{5, 1}, std::pair{1, 1}, std::pair{0, 0}}) {
+            std::vector<StartingForce> forces{{pEmpire, rB, tBarracks}};
+            for (int i = 0; i < 11; ++i) forces.push_back({pUnder, rB, tInfantry});
+            World w(forces, tactical);
+            w.rules.constants.max_ground_forces_on_planet = limit;
+            w.rules.types[tInfantry].ai_combat_power = 1000.0f;
+            auto& sim = w.sim;
+            const auto& planet = sim.planets()[rB];
+            std::vector<ObjectHandle> troops = planet.surface;
+            CHECK(troops.size() == 11);
+            if (present) troops.pop_back();
+            const int32_t slots = limit - present;
+            CHECK(sim.launch_units(pUnder, rB, troops) == commands::RejectReason::None);
+            w.cm->config().human_choice = BattleChoice::Fight;
+            w.cm->start_battle = [](const BattleRequest&) { return true; };
+            CHECK(sim.invade(pUnder, rB, troops) == commands::RejectReason::None);
+            CHECK(w.cm->land_queue().size() == 1);
+            const auto invaders = w.cm->land_queue().front().units;
+            CHECK(invaders.size() == troops.size());
+            sim.update();
+            if (tactical) {
+                CHECK(w.cm->battle_active());
+                BattleResult result;
+                result.winner = pUnder;
+                result.destroyed = planet.structures;
+                result.landed = {invaders.front()};
+                w.cm->finish_battle(result);
+            }
+            CHECK(w.cm->log().size() == 1 && w.cm->log().front().winner == pUnder);
+            CHECK(sim.surface_forces(rB) == limit);
+            int32_t landed = 0;
+            for (const auto& event : sim.events())
+                if (event.kind == GalacticEventKind::UnitsLanded && event.planet == rB && event.player == pUnder)
+                    landed += event.value;
+            CHECK(landed == slots);
+            for (size_t i = 0; i < invaders.size(); ++i) {
+                const ObjectHandle unit = invaders[i];
+                CHECK(w.store.alive(unit) && w.store.owner(unit) == pUnder);
+                const bool on_ground = i < static_cast<size_t>(slots);
+                CHECK(std::count(planet.surface.begin(), planet.surface.end(), unit) == (on_ground ? 1 : 0));
+                int in_orbit = 0;
+                for (uint32_t f : sim.fleets_at(rB, pUnder)) {
+                    const auto& members = sim.fleets()[f].contents;
+                    if (std::find(members.begin(), members.end(), unit) != members.end()) ++in_orbit;
+                }
+                CHECK(in_orbit == (on_ground ? 0 : 1));
+            }
+            sim.update();
+            if (limit > 0) CHECK(planet.owner == pUnder);
+        }
+    }
+}
+
 void test_land_invasion() {
     World w({{pEmpire, rB, tInfantry}, {pUnder, rB, tFrigate}, {pUnder, rB, tInfantry}, {pUnder, rB, tInfantry},
              {pUnder, rB, tInfantry}},
@@ -2773,6 +2830,7 @@ ALAMO_TEST_MAIN("alamo_galactic_conflict_tests") {
     test_change_owner_evacuates_local_player();  // #189
     std::printf("land invasion\n");
     test_land_invasion();
+    test_invasion_survivor_limit();
     test_land_planet_combatant();  // #558
     test_fleet_land_on_foreign_surface();
     test_garrison_lift();
