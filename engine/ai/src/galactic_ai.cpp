@@ -38,8 +38,8 @@ GalacticAiWorld::GalacticAiWorld(gal::GalacticSim& sim, objects::ObjectStore& st
         return h;
     };
     setup.prepare = [&w](lua::LuaVm& vm) {
-        if (w.story_table) lua::attach_story_table(vm, w.story_table);  // storyb t10
-        if (w.story_model) lua::attach_story(vm, w.story_model);
+        if (w.story.table) lua::attach_story_table(vm, w.story.table);  // storyb t10
+        if (w.story.model) lua::attach_story(vm, w.story.model);
         lua::attach_player_world(vm, &w.world);
         lua::attach_ai_host(vm, &w, -1);
         lua::attach_markup_host(vm, &w);
@@ -464,9 +464,8 @@ double GalacticAiWorld::survival_ratio(int32_t player, uint32_t type) const {
     return p ? p->ctx.learning.survival_ratio(impl_->survival_key(type)) : 1.0;
 }
 
-void GalacticAiWorld::attach_story(lua::StoryTable* table, lua::StoryModel* model) {
-    impl_->story_table = table;
-    impl_->story_model = model;
+void GalacticAiWorld::attach_story(lua::StoryTable* table, lua::StoryModel* model, lua::ObjectBridge* objects) {
+    impl_->story = {table, model, objects};
     if (impl_->runtime) impl_->runtime->clear_staged();
 }
 

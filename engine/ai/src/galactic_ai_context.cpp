@@ -2,6 +2,7 @@
 
 #include <span>
 #include "alamo/core/ascii.hpp"
+#include "alamo/lua/object_bridge.hpp"
 
 namespace alamo::ai {
 
@@ -69,7 +70,7 @@ GalacticSimTokenResolver::Hooks GalacticAiWorld::Impl::make_hooks() {
     // storyb t10 (legacy docs/re/STORYB_T10_TRIGGER_AI.md): StoryTrigger reads an AI story flag without clearing it.
     // the planet root passes the planet's object id as the flag's target (-1 = none on a player root).
     h.story_flag = [this](int32_t p, std::string_view name, int32_t location) {
-        return story_model != nullptr && story_model->check_ai_flag(p, name, location, false);
+        return story.model != nullptr && story.model->check_ai_flag(p, name, location, false);
     };
     h.interventions_enabled = cfg.interventions_enabled;  // mcx8 t07 Game.InterventionsEnabled
     h.active_goals = [this](int32_t p, std::string_view cat, int32_t& n) { return active_goals(p, cat, n); };
@@ -411,24 +412,32 @@ PlanetIndex GalacticAiWorld::Impl::planet_of_unit(ObjectHandle u) const {
     return sim.surface_planet_of(u);
 }
 
-bool GalacticAiWorld::Impl::tf_owns(ObjectHandle u) const {
+// Prevent_AI_Usage(true) removes a unit from the owner's free store (0x57edbc).
+// The galactic store is derived, so use the flag already saved with the story object.
+bool GalacticAiWorld::Impl::script_prevents_ai(ObjectHandle u) const {
+    const auto* state = story.objects ? story.objects->find_state(store.id(u)) : nullptr;
+    return state && state->prevent_ai_usage;
+}
+
+bool GalacticAiWorld::Impl::is_free_unit(ObjectHandle u, int32_t player) const {
+    if (!store.alive(u) || (player >= 0 && store.owner(u) != player) || script_prevents_ai(u)) return false;
     for (const auto& [id, t] : tfs)
-        if (t.alive && std::find(t.units.begin(), t.units.end(), u) != t.units.end()) return true;
-    return false;
+        if (t.alive && std::find(t.units.begin(), t.units.end(), u) != t.units.end()) return false;
+    return true;
 }
 
 std::vector<ObjectHandle> GalacticAiWorld::Impl::free_units(int32_t p) const {
     std::vector<ObjectHandle> out;
     const std::vector<ObjectHandle> units = player_units(p);
     if (units.empty()) return out;
-    // tf_owns for every unit: the alive task forces' units gathered once (Thrawn's Revenge: hundreds of units each)
+    // Batch the task-force check in is_free_unit. Large mods have hundreds of units per player.
     std::vector<uint64_t> owned;
     for (const auto& [id, t] : tfs)
         if (t.alive)
             for (const ObjectHandle u : t.units) owned.push_back(u.value);
     std::sort(owned.begin(), owned.end());
     for (const ObjectHandle u : units)
-        if (!std::binary_search(owned.begin(), owned.end(), u.value)) out.push_back(u);
+        if (!std::binary_search(owned.begin(), owned.end(), u.value) && !script_prevents_ai(u)) out.push_back(u);
     return out;
 }
 

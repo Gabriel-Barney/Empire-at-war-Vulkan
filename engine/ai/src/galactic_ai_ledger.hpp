@@ -25,8 +25,7 @@
     SAVED(markup, hashed) \
     REBUILT(player_hints, "campaign markup") \
     SAVED(world, unhashed) \
-    REBUILT(story_table, "attached session state") \
-    REBUILT(story_model, "attached session state") \
+    REBUILT(story, "plot table, story model and object bridge attached by the session") \
     REBUILT(story_world, "attached session state") \
     CHECKED(library, "plan count and indices") \
     SAVED(runtime, unhashed) \
