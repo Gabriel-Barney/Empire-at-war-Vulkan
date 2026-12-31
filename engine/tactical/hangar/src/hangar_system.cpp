@@ -7,6 +7,7 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::tactical::hangar {
 

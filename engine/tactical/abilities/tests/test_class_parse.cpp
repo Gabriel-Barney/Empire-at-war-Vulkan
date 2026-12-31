@@ -8,6 +8,7 @@
 
 #include "alamo/core/hash.hpp"
 #include "alamo/data/xml.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/test/support.hpp"
 #include "class_rules.hpp"
 #include "classes/absorb_blaster.hpp"

@@ -12,6 +12,7 @@
 #include "alamo/jobs/job_system.hpp"  // #109: the battle setup's background job
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/battle_catalog.hpp"
+#include "alamo/sim/battle_tables.hpp"
 #include "alamo/sim/campaign_missions.hpp"
 #include "alamo/sim/l1_loaders.hpp"
 #include "alamo/sim/sim_anim.hpp"  // L1/S4 wave 2a story hookup (SimAnimation::world)
@@ -23,6 +24,7 @@
 #include "alamo/sim/battle_object_bridge.hpp"  // ref2 t04
 #include "alamo/sim/battle_script_hooks.hpp"  // #815
 #include "alamo/lua/object_bridge.hpp"  // script_bridges
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 

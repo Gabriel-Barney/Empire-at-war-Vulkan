@@ -31,6 +31,7 @@
 #include <functional>
 #include <thread>
 
+#include "alamo/tactical/hangar/hangar_system.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "tactical_battle_test_access.hpp"
 #include "alamo/test/runner.hpp"

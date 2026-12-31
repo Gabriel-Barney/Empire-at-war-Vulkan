@@ -4,12 +4,21 @@
 #include <vector>
 
 #include "alamo/core/dmath.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/tactical/category_reduce.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "class_rules.hpp"
 
 namespace alamo::tactical::abilities {
 
 using combat::ModList;
+
+const AbilityObjectDesc& ClassHost::desc(const AbilityObject& o) const { return data().objects[o.desc]; }
+const SpecialAbilityDesc& ClassHost::desc(const SpecialState& sp) const { return data().specials[sp.desc]; }
+
+bool ClassHost::alive_unit(ObjectId id) const { return combat().alive(id); }
+bool ClassHost::enemy(int32_t a, int32_t b) const { return combat().is_enemy(a, b); }
+bool ClassHost::not_enemy(int32_t a, int32_t b) const { return a == b || (a >= 0 && b >= 0 && !combat().is_enemy(a, b)); }
 
 const UnitAbilityRecord* ClassHost::own_record(const AbilityObject& o, uint32_t t) const {
     if (t >= kAbilitySlots) return nullptr;

@@ -1,4 +1,6 @@
 // The classes that put something into the battle (mines, objects, thrown bombs, projectiles) on a fake host.
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/test/support.hpp"
 #include "classes/buzz_droids.hpp"
 #include "classes/cluster_bomb.hpp"

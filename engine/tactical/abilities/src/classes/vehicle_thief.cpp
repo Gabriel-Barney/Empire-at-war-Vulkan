@@ -1,6 +1,7 @@
 // Vehicle_Thief_Ability (TACTICAL_GAPS §2.3.10, HERO_CLASH §8.4.3): the victim is replaced by its capture variant, which the user boards.
 #include "vehicle_thief.hpp"
 
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "../class_parse.hpp"
 #include "../class_rules.hpp"
 #include "class_tools.hpp"

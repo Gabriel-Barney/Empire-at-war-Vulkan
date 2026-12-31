@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <string_view>
 
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 #include "classes/berserker.hpp"

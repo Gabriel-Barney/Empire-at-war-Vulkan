@@ -1,6 +1,8 @@
 // Sensor_Jamming_Ability (3.8): enemy missiles near the user lose their targets.
 #include "sensor_jamming.hpp"
 
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "../class_parse.hpp"
 #include "../class_rules.hpp"
 #include "class_tools.hpp"

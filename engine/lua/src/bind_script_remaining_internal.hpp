@@ -23,9 +23,6 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "vm_internal.hpp"
 
-#if ALAMO_LUA_HAVE_ABILITIES
-#include "alamo/tactical/abilities/ability_system.hpp"  // the battle's CombatSystem
-#endif
 #if ALAMO_LUA_PLAYERS
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/lua/players.hpp"

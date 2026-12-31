@@ -1,5 +1,7 @@
 // mcx4 (Stage 9, box MCX2): ability tags base FoC sets that the port stored without using. Expected values from
 // legacy docs/re/MCX4_RE_ANSWERS_TACTICAL.md.
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
 #include "test_abilities_common.hpp"
 
 #include <cmath>

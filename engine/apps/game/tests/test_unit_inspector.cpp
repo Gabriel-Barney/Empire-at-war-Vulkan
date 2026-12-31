@@ -5,6 +5,7 @@
 
 #include "alamo/game/world_pick.hpp"
 #include "alamo/render/sim_snapshot.hpp"
+#include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/test/stub_battle_view.hpp"
 #include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"

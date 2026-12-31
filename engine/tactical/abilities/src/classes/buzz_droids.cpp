@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "../class_parse.hpp"
 #include "class_tools.hpp"
 #include "creations.hpp"

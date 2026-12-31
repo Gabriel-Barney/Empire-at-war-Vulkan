@@ -13,6 +13,8 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/sim/reinforcement.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/ui/camera.hpp"
 #include "alamo/test/memory_files.hpp"
 #include "alamo/test/stub_battle_view.hpp"

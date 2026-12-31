@@ -7,6 +7,8 @@
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/core/run_coverage.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "class_rules.hpp"
 #include "classes/sensor_jamming.hpp"
 
@@ -57,6 +59,11 @@ void squad_joint_half_extents(std::span<const SquadSlot> slots, float jiggle, fl
     }
     hx = (ux - lx) * 0.5f + jiggle;
     hy = (uy - ly) * 0.5f + jiggle;
+}
+
+void AbilitySystem::tick(uint32_t frame, const TreeSet& trees, SimRng& rng, const ParallelFor& pf) {
+    combat_->tick(frame, trees, rng, pf);
+    anim_follow_ups(frame, rng);  // the clips that follow a finished one-shot (hold loop / idle)
 }
 
 void AbilitySystem::reserve(uint32_t objects, uint32_t events) {

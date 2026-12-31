@@ -14,6 +14,7 @@
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/game/game_data.hpp"
+#include "alamo/objects/ability_element.hpp"
 #include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"

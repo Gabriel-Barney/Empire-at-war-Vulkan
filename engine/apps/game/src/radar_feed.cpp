@@ -7,7 +7,8 @@
 #include "alamo/data/values.hpp"
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/battle_records.hpp"
-#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/abilities/space_fields.hpp"
+#include "alamo/tactical/combat/combat_events.hpp"
 #include "alamo/lua/story_model.hpp"
 
 namespace alamo::game {

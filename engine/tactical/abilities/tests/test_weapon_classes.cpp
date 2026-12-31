@@ -1,4 +1,6 @@
 // The classes that act on a chosen target with the user's own weapons, tools or money, on a fake host.
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/test/support.hpp"
 #include "classes/blast.hpp"
 #include "classes/cable.hpp"

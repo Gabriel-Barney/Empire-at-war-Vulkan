@@ -12,6 +12,7 @@
 #include "alamo/sim/story_session.hpp"
 #include "alamo/ai/perception_equations.hpp"
 #include "alamo/sim/battle_ai.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/test/runner.hpp"
 
 namespace {

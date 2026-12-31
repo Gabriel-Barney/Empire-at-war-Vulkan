@@ -1,6 +1,7 @@
 #include "tactical_battle_internal.hpp"
 #include "alamo/sim/reinforcement.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 

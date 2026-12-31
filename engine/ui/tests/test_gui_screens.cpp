@@ -1,6 +1,12 @@
 // test_gui_screens: main and the tests that stayed (see test_gui_screens_common.hpp; the others are in test_gui_screens_*.cpp).
 #include "test_gui_screens_common.hpp"
 #include "alamo/test/runner.hpp"
+#ifdef ALAMO_UI_HAVE_ABILITIES
+#include "alamo/core/sim_rng.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
+#endif
 
 namespace test_gui_screens_t {
 

@@ -18,6 +18,7 @@
 #include "alamo/render/sim_beams.hpp"
 #include "alamo/sim/battle_catalog.hpp"
 #include "alamo/sim/battle_income.hpp"
+#include "alamo/sim/battle_tables.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/test/memory_files.hpp"
 #include "alamo/test/runner.hpp"

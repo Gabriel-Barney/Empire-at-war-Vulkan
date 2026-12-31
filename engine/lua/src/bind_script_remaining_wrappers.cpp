@@ -1,4 +1,8 @@
 #include "bind_script_remaining_internal.hpp"
+#if ALAMO_LUA_HAVE_ABILITIES
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
+#endif
 
 namespace alamo::lua {
 

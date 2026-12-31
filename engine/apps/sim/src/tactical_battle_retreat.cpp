@@ -3,6 +3,8 @@
 // ATTACKER ENTRY POSITION marker and fly off one by one while the retreat cinematic runs. Serial code, no synced draws.
 #include "tactical_battle_internal.hpp"
 #include "alamo/galactic/campaign.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 

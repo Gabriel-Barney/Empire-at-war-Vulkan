@@ -1,6 +1,8 @@
 // Grenade_Attack_Ability (TACTICAL_GAPS §2.3.5): the user stops, faces the target and lobs one Grenade_Type at it.
 #include "grenade_attack.hpp"
 
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "class_tools.hpp"
 #include "creations.hpp"
 

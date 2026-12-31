@@ -5,6 +5,7 @@ template<class T>
 concept CompleteBattleType = requires { sizeof(T); };
 static_assert(!CompleteBattleType<alamo::sim::TacticalBattle>);
 
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/test/support.hpp"
 

@@ -7,6 +7,7 @@
 
 #include "alamo/ai/tactical/tactical_ai.hpp"  // kTfAttackMoveIssueAttack
 #include "alamo/lua/object_bridge.hpp"        // LuaOrder
+#include "alamo/tactical/combat/combat_system.hpp"
 
 namespace alamo::sim {
 

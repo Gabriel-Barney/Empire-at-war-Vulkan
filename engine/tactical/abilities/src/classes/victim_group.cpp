@@ -1,5 +1,7 @@
 #include "victim_group.hpp"
 
+#include "alamo/tactical/combat/combat_system.hpp"
+
 namespace alamo::tactical::abilities {
 
 void collect_victims(const ClassCall& c, const VictimGroup& g, ObjectId primary, std::vector<ObjectId>& out) {

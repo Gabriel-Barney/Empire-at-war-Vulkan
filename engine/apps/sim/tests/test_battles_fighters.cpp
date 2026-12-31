@@ -7,6 +7,8 @@
 #include "alamo/lua/script_remaining.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/sim_crc.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/test/galactic_dummies.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"  // SP5 t03
 #include "alamo/test/runner.hpp"

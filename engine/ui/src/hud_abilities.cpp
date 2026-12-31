@@ -6,7 +6,6 @@
 #include "alamo/ui/targeting.hpp"
 
 #ifdef ALAMO_UI_HAVE_ABILITIES
-#include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #endif
 

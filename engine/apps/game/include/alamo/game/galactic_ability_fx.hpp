@@ -16,7 +16,7 @@
 #include <vector>
 
 #include "alamo/objects/game_object_types.hpp"
-#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/abilities/special_ability.hpp"
 
 namespace alamo::game {
 

@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/tactical/abilities/special_weapons.hpp"
 #include "alamo/core/file_provider.hpp"
 #include "alamo/game/hud_feeds.hpp"

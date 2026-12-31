@@ -1,5 +1,6 @@
 // What a class puts into the battle: a projectile, or an object the host creates.
 #pragma once
+#include "alamo/tactical/combat/combat_events.hpp"
 #include "../class_rules.hpp"
 
 namespace alamo::tactical::abilities {

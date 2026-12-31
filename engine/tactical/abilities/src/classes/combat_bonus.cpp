@@ -2,6 +2,8 @@
 // ones that exist when it starts and each one added later.
 #include "combat_bonus.hpp"
 
+#include "alamo/tactical/abilities/ability_data.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
 #include "../class_parse.hpp"
 #include "aura.hpp"
 
