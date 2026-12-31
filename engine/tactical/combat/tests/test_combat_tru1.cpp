@@ -51,6 +51,54 @@ struct ImmuneWorld {
 };
 }  // namespace
 
+void test_area_damage_timing() {
+    World w;
+    ProjectileDesc wave;
+    wave.blast_area_damage = 10.0f;
+    wave.blast_area_range = 20.0f;
+    w.data.projectiles.push_back(wave);
+    wave.blast.max_delay_secs = 0.75f;
+    w.data.projectiles.push_back(wave);
+    wave.blast.max_delay_secs = 1.0f;
+    w.data.projectiles.push_back(wave);
+    UnitDesc body;
+    body.tactical_health = 1000.0f;
+    body.radius = 1.0f;
+    const uint32_t plain = push_unit(w.data, body);
+    HardpointDesc hp;
+    hp.health = 1000.0f;
+    hp.destroyable = true;
+    hp.attach_offset = {5.0f, 0.0f, 0.0f};
+    w.data.hardpoints.push_back(hp);
+    body.hardpoints = {0};
+    const uint32_t ship = push_unit(w.data, body);
+    w.make();
+    w.add(1, plain, 0, {-100, 0, 0});
+    w.add(2, plain, 1, {0.5f, 0, 0});  // d < 1 bypasses the timer
+    w.add(3, plain, 1, {10, 0, 0});
+    w.add(4, ship, 1, {5, 0, 0});  // hardpoint at d = 10, independent of hull distance
+    const float health = w.sys->health(3);
+    const float hardpoint = w.sys->hardpoint_health(4, 0);
+    for (uint32_t i = 0; i < 3; ++i) {
+        ProjectileLaunch shot;
+        shot.shooter = 1;
+        shot.owner = 0;
+        shot.projectile = i;
+        shot.fuse_seconds = 0.0f;
+        CHECK(w.sys->launch_projectile(shot, w.frame));
+    }
+    for (int i = 0; i < 4 && w.sys->projectile_count(); ++i) w.tick();
+    CHECK(w.sys->projectile_count() == 0);
+    CHECK_F(w.sys->health(2), health - 30.0f);
+    // At half radius the three hits resolve immediately, at 11 frames, and at 15 frames.
+    for (int elapsed = 0; elapsed <= 15; ++elapsed) {
+        if (elapsed) w.tick();
+        const float damage = elapsed < 11 ? 10.0f : elapsed < 15 ? 20.0f : 30.0f;
+        CHECK_F(w.sys->health(3), health - damage);
+        CHECK_F(w.sys->hardpoint_health(4, 0), hardpoint - damage);
+    }
+}
+
 void test_area_immune_faction() {
     // tru1 t04 (TACTICAL_COMBAT §3.5 area damage step 2): without Projectile_Blast_Area_Immune_Faction only enemies of the
     // owner are visited; with it every player is, the owner and neutrals included, except members of the named faction.

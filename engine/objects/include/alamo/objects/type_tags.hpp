@@ -305,6 +305,7 @@ struct SubObjectsTag {
     X(Float, Projectile_Max_Lifetime, 0.0f)                                                                           \
     X(Float, Projectile_Blast_Area_Damage, 0.0f)                                                                      \
     X(Float, Projectile_Blast_Area_Range, 0.0f)                                                                       \
+    X(Float, Max_Secs_For_AE_Delayed_Damage, 0.0f)                                                                    \
     X(Bool, Projectile_Blast_Area_Dropoff, false)                                                                     \
     X(Int, Projectile_Blast_Area_Dropoff_Tiers, 5)                                                                    \
     X(Float, Projectile_Bomb_Fall_Accel_Rate, 0.0f)                                                                   \

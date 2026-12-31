@@ -337,8 +337,9 @@ tc::ProjectileDesc BattleCatalog::projectile_desc(uint32_t t, bool full) const {
     p.max_lifetime = ty.get(t, objects::tags::Projectile_Max_Lifetime);
     p.blast_area_damage = ty.get(t, objects::tags::Projectile_Blast_Area_Damage);
     p.blast_area_range = ty.get(t, objects::tags::Projectile_Blast_Area_Range);
-    p.blast_dropoff = ty.get(t, objects::tags::Projectile_Blast_Area_Dropoff);  // mcx4 t03 (TACTICAL_COMBAT §3.5)
-    p.blast_dropoff_tiers = ty.get(t, objects::tags::Projectile_Blast_Area_Dropoff_Tiers);
+    p.blast.max_delay_secs = ty.get(t, objects::tags::Max_Secs_For_AE_Delayed_Damage);
+    p.blast.dropoff = ty.get(t, objects::tags::Projectile_Blast_Area_Dropoff);  // mcx4 t03 (TACTICAL_COMBAT §3.5)
+    p.blast.dropoff_tiers = ty.get(t, objects::tags::Projectile_Blast_Area_Dropoff_Tiers);
     p.bomb_fall_accel = ty.get(t, objects::tags::Projectile_Bomb_Fall_Accel_Rate);  // mcx4 t18 (MCX4_RE_ANSWERS_TACTICAL §12)
     // ref5 t01 (TACTICAL_COMBAT §3.5 area damage step 8): the blast stops at this many victims, for every projectile
     // (unit weapons, hard points, death projectiles, land strikes); 0 = no cap. Converter 0x6 (int): "1.0" reads 1.

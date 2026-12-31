@@ -133,6 +133,7 @@ int main(int argc, char** argv) {
         test_clash_special_ability_action();
         test_clash_action_end_and_save();
         test_area_immune_faction();  // tru1 t04
+        test_area_damage_timing();
         test_fires_forward();         // mcx4 t03
         test_mode_weapon_delay();     // mcx4 t10
         test_deployed_attack_distance();

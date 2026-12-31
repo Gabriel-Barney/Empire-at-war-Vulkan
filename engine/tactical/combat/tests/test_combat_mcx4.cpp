@@ -129,8 +129,8 @@ void test_blast_dropoff() {
         ProjectileDesc b;
         b.blast_area_damage = 400.0f;
         b.blast_area_range = 100.0f;
-        b.blast_dropoff = dropoff;
-        b.blast_dropoff_tiers = tiers;
+        b.blast.dropoff = dropoff;
+        b.blast.dropoff_tiers = tiers;
         w.data.projectiles.push_back(b);
         UnitDesc u;
         u.tactical_health = 1000.0f;
@@ -161,7 +161,7 @@ void test_blast_dropoff() {
     CHECK_F(d[2], 200.0f);
     run(false, 3, f);  // no Dropoff: the tiers are not read
     CHECK(f[0] == 400.0f && f[1] == 400.0f && f[2] == 400.0f);
-    CHECK(ProjectileDesc{}.blast_dropoff_tiers == 5);  // type ctor 0x367250 default
+    CHECK(ProjectileDesc{}.blast.dropoff_tiers == 5);  // type ctor 0x367250 default
 }
 
 // ledger: verifies GameObjectType.Projectile_Bomb_Fall_Accel_Rate

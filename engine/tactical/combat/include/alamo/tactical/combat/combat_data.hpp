@@ -72,6 +72,14 @@ enum class ProjectileCategory : uint8_t {
     ClusterBomb = 9,
 };
 
+// Distance from the blast center determines when and how much damage each victim takes.
+struct BlastPropagation {
+    bool operator==(const BlastPropagation&) const = default;
+    float max_delay_secs = 0.0f;  // Max_Secs_For_AE_Delayed_Damage (0x4c800b reads type +0x2460 as float seconds)
+    bool dropoff = false;         // Projectile_Blast_Area_Dropoff (+0xaa): the tiered falloff below applies
+    int32_t dropoff_tiers = 5;    // Projectile_Blast_Area_Dropoff_Tiers (+0x488); type ctor 0x367250 default 5
+};
+
 struct ProjectileDesc {
     std::string name;
     float max_speed = 0.0f;                // Max_Speed, per frame
@@ -96,13 +104,12 @@ struct ProjectileDesc {
     float max_lifetime = 0.0f;             // Projectile_Max_Lifetime (seconds)
     float blast_area_damage = 0.0f;        // Projectile_Blast_Area_Damage
     float blast_area_range = 0.0f;         // Projectile_Blast_Area_Range
+    BlastPropagation blast;
     int32_t blast_max_victims = 0;         // Projectile_Blast_Area_Max_Victims (0 = no cap)
     // tru1 t04 (TACTICAL_COMBAT §3.5 area damage step 2, TACTICAL_GAPS §6.5 field 0x43): Projectile_Blast_Area_Immune_Faction
     // as name_crc of the trimmed faction name, 0 = unset. Set: the blast visits every player (own, allied, neutral)
     // except those whose faction it names; unset: enemies only.
     uint32_t blast_immune_faction = 0;
-    bool blast_dropoff = false;            // Projectile_Blast_Area_Dropoff (+0xaa): the tiered falloff below applies
-    int32_t blast_dropoff_tiers = 5;       // Projectile_Blast_Area_Dropoff_Tiers (+0x488); type ctor 0x367250 default 5
     // mcx4 t18 (Projectile_Bomb_Fall_Accel_Rate +0x1e88, MCX4_RE_ANSWERS_TACTICAL §12): a BOMB / CLUSTER_BOMB shot's fall
     // speed grows by this many units per frame each move (units per frame squared; 0 = straight flight).
     float bomb_fall_accel = 0.0f;
@@ -595,7 +602,6 @@ struct CombatConfig {
     float base_shield_vulnerability = 1.0f;        // Base_Shield_Vulnerability_Modifier (FoC 2.0)
     float base_shield_delay_time = 10.0f;          // Base_Shield_Delay_Time (GC +0x1189c): off -> on wait
     float base_shield_speed = 0.5f;                // Base_Shield_Speed_Modifier (GC +0x11840): straddling speed
-    float max_secs_for_ae_delayed_damage = 0.0f;   // Max_Secs_For_AE_Delayed_Damage
     // refixf t06 (TACTICAL_COMBAT §2.9 Q1 step 1, port difference 1) [port]: a space hit on a non-target keeps the render
     // mesh it struck; the port has no collision meshes, so the hit goes to the closest live hardpoint whose bone lies
     // within this distance of the impact point (a stand-in for the hardpoint's Collision_Mesh extent), else the hull.
@@ -641,7 +647,7 @@ struct CombatConfig {
 // Diminishing_Firepower (flat number list read as (x, y) pairs); Base_Shield_Vulnerability_Modifier,
 // Hull_Vs_Hard_Points_Health_Constraint, Under_Construction_Damage_Multiplier, Depleted_Shield_Regen_Cap,
 // Depleted_Shield_Disable_Time, ShieldRechargeIntervalInSecs, EnergyRechargeIntervalInSecs, EnergyToShieldExchangeRate,
-// Sensor_Jamming_Time, Max_Secs_For_AE_Delayed_Damage (TACTICAL_COMBAT §3.6 / §3.7). Absent tags keep the current values.
+// Sensor_Jamming_Time (TACTICAL_COMBAT §3.6 / §3.7). Absent tags keep the current values.
 void apply_game_constants(CombatConfig& c, const data::GameConstants& gc);
 
 }  // namespace alamo::tactical::combat

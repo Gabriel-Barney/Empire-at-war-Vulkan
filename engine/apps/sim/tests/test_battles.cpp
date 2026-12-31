@@ -4089,6 +4089,8 @@ void test_catalog_weapon_damage() {
         patches.types = [](std::string xml) {
             const std::string guns = "HP_S10_Laser_A, HP_S10_Laser_B";
             xml.replace(xml.find(guns), guns.size(), "HP_Test, HP_S10_Laser_B");
+            xml.insert(xml.find("</Projectile>"), "<Max_Secs_For_AE_Delayed_Damage>0</Max_Secs_For_AE_Delayed_Damage>"
+                                                 "<Max_Secs_For_AE_Delayed_Damage>0.75</Max_Secs_For_AE_Delayed_Damage>");
             return xml;
         };
         const auto d = make_data({}, patches);
@@ -4100,6 +4102,8 @@ void test_catalog_weapon_damage() {
         const auto& hp = bt.combat.hardpoints[guns.front()];
         CHECK(hp.projectile >= 0);
         if (hp.projectile < 0) return;
+        CHECK(bt.combat.projectiles[static_cast<size_t>(hp.projectile)].blast.max_delay_secs == 0.75f);
+        CHECK(d->catalog->projectile_desc(type_of(*d, "S10_Blaster_Proj")).blast.max_delay_secs == 0.0f);
         CHECK(hp.projectile_damage == expected && hp.damage_type == bt.combat.damage.damage_index("Damage_Laser"));
         tc::CombatConfig cfg;
         cfg.mode = tc::GameMode::Space;
