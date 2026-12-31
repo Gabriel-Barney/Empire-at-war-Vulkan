@@ -10,32 +10,42 @@ Retail reverse-engineering notes and other documents that are not in this reposi
 
 ## Comparing retail and the port
 
-Run one game at a time on Windows. Use the same monitor for both runs. From the checkout,
-start retail and capture the visible game window once the scene is ready.
+Use the Windows desktop with Steam and the same installed data for both games. Run one game at a time.
+Choose a monitor with `dev.cmd ab list-monitors`. Record the scenario, faction, difficulty and inputs so
+that you can match the same event in the port. For example, capture the main menu in separate runs.
 
 ```powershell
-dev.cmd retail-tr -Monitor 1
-dev.cmd retail-tr -Snap -SnapLabel menu
-dev.cmd retail-tr -Stop
+dev.cmd ab start retail --mod tr --monitor 1
+dev.cmd ab snap --label menu --bring-to-front
+dev.cmd ab stop
+dev.cmd ab start port --mod tr --monitor 1 --audio off
+dev.cmd ab snap --label menu --bring-to-front
+dev.cmd ab stop
 ```
 
-After retail exits, repeat the sequence in the port.
+Both default to Thrawn's Revenge. Use `--mod vanilla` for base FoC, a corpus alias (`tr`, `fotr`, `remake`, `aol`),
+a Workshop ID or a folder. Repeat in load order, submod first, for example `--mod MODPATH=Mods/Patch --mod tr`.
+Build the catalog with `dev.cmd build alamo_mod_check` for mod versions and reference promotion.
+Use `--build` for a missing or stale port and `--preset fast|package|debug` to choose the tree. Pass
+`--seed N` to repeat a port run or find its generated seed in `session.json`. The port skips
+intros unless you add `--with-intro`. Its isolated borderless video profile uses 100% UI and render scales,
+neutral gamma (slider 50), and disables upscaling, antialiasing and ambient occlusion. Check warnings against
+the retail registry settings. Use `--inherit-video-options` to start from your personal settings.
 
-```powershell
-dev.cmd port-tr -Monitor 1 -UiScale 100
-dev.cmd port-tr -Snap -SnapLabel menu
-dev.cmd port-tr -Stop
-```
+`dev.cmd ab status` shows running games and the local session directory. The desktop slot stays with that
+checkout until the game exits. Use `start retail --attach` or `start port --attach` to place an existing game.
+Save progress before `stop` or `start ... --restart`. Only a game launched here can be closed.
+`stop --force` can discard unsaved progress if the game ignores the close request.
 
-Both launchers default to Thrawn's Revenge. Use `-ModId` to choose another workshop item,
-`-List` for monitor numbers, `-Status` for running windows, or `-Attach` to place an existing window.
-`-Stop` and `-Restart` can close only a game started by that launcher. Save progress first.
-The port launcher uses Python to start the game without a console window. It writes output
-to `build\ab\port-<timestamp>.log`, uses a copy of video settings and accepts `-PortAudio off`.
-Use `-UiScale 100` for the retail HUD scale or omit it to keep the saved scale. The override
-only affects the copy under `build\ab`.
-Keep the game visible and unobstructed during capture. Add `-SnapEvery 1 -SnapCount 5` to
-sample five frames a second apart. Find the PNGs and `snaps.jsonl` in `build\ab\shots`.
+Keep the game unobstructed. Use `snap --every 1 --count 5 --dedup` to keep changed frames and `--keep-cursor`
+for hover states. Inspect the PNGs under `build\ab\<session>\shots` alongside `snaps.jsonl`, `session.json`
+and, for the port, `port.log`. After checking an owned retail capture set, run
+`dev.cmd ab refs promote <session-dir> <scenario-id>`. Use `dev.cmd ab refs list` or
+`dev.cmd ab refs show <scenario-id>` in any worktree to find it. The store defaults to
+`%LOCALAPPDATA%\alamo-dev\ab-refs` and accepts an `ALAMO_AB_REF_DIR` override. Keep all captures local.
+
+`dev.cmd retail-tr` and `dev.cmd port-tr` still accept `-Monitor`, `-ModId`, `-List`, `-Status`, `-Attach`,
+`-Snap -SnapLabel menu`, `-Stop` and the other legacy flags. Use `dev.cmd ab start --help` for details.
 
 ## The agnostic-loading rule
 

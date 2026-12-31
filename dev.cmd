@@ -20,7 +20,16 @@ if not exist "%ALAMO_DEV_PY%" (
   echo Install 64-bit Python 3.10 or newer, then run toolchain\2_setup.cmd ^(docs/DEVELOPMENT.md "Build and test"^).
   exit /b 1
 )
-"%ALAMO_DEV_PY%" -I "%~dp0tools\dev.py" %*
+rem The Windows venv redirector ends nested jobs on exit, including games handed off by dev_job.
+rem A/B needs only the standard library. Run the same interpreter directly for those commands.
+set "ALAMO_DEV_FLAGS=-I"
+for %%X in (ab retail-tr port-tr) do if "%~1"=="%%X" (
+  for %%V in ("%ALAMO_DEV_PY%") do for /f "usebackq tokens=1,2,*" %%A in ("%%~dpV..\pyvenv.cfg") do if "%%A"=="home" (
+    set "ALAMO_DEV_PY=%%C\python.exe"
+    set "ALAMO_DEV_FLAGS=-I -S"
+  )
+)
+"%ALAMO_DEV_PY%" %ALAMO_DEV_FLAGS% "%~dp0tools\dev.py" %*
 exit /b %ERRORLEVEL%
 
 :find_main

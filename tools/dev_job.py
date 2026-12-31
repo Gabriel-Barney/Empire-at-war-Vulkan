@@ -39,7 +39,8 @@ _kernel.AssignProcessToJobObject.argtypes = [HANDLE, HANDLE]
 _kernel.Process32FirstW.argtypes = _kernel.Process32NextW.argtypes = [HANDLE, c.POINTER(_ProcessEntry)]
 
 
-def _parents():
+def process_tree():
+    """Return one snapshot of PID to (parent PID, lowercase executable name)."""
     snapshot = _kernel.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
     if snapshot == HANDLE(-1).value:
         raise c.WinError(c.get_last_error())
@@ -60,7 +61,7 @@ def _parents():
 def _watch_launchers():
     # Stopping the shell alone leaves both cmd and the venv's python.exe redirector alive.
     # Wait on the original process handles. Never terminate a launcher or look up its PID again.
-    parents = _parents()
+    parents = process_tree()
     pid = parents[os.getpid()][0]
     # A background task may lose either cmd or the process that started cmd
     # before Python gets here. An interactive shell can outlive its own parent.

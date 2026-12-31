@@ -57,8 +57,11 @@ Open PowerShell in the project root.
 A failed step prints the first meaningful diagnostic, the toolchain and commit, a command that reproduces it, the elapsed time and the log path. Every run's log is in `build\logs\`, and `build\logs\dev-last.json` holds the last result.
 
 On Windows each development command owns a job containing its workers. Cancelling the command or stopping a
-shell it watches ends that job and frees its test slot. Other runs keep going. A successful `play`, `port-tr` or
+shell it watches ends that job and frees its test slot. Other runs keep going. A successful `play`, `ab start`, `port-tr` or
 `retail-tr` leaves the interactive session running. The standalone suite runner also owns its workers.
+For A/B commands the shim selects the base interpreter from the venv's `pyvenv.cfg`. On Windows the venv
+redirector ends the nested job on exit, including a game handed off by `dev_job`. Arguments still go to
+`tools/dev.py` unchanged.
 
 Project code compiles with `/WX`. Configure with `-DALAMO_WARNINGS_AS_ERRORS=OFF` to see a warning backlog without stopping.
 

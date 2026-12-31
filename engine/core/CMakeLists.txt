@@ -135,6 +135,7 @@ if(ALAMO_LINT_PYTHON)
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/check_doc_refs.py --selftest)
   # The dev.cmd implementation's own unit tests (diagnostic extraction, presets, argument handling).
   add_test(NAME alamo_dev_selftest COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/dev.py selftest)
+  add_test(NAME alamo_ab_selftest COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/ab.py selftest)
   # dev.cmd build-report's .ninja_log reading: runs, steps with several outputs, the summary (tools/build_report.py).
   add_test(NAME alamo_build_report_selftest
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/build_report.py selftest)
@@ -176,7 +177,7 @@ if(ALAMO_LINT_PYTHON)
   # deletable (tools/worktree_pool.py; docs/DEVELOPMENT.md "Worktree pool").
   add_test(NAME alamo_worktree_pool_selftest
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/worktree_pool.py selftest)
-  set_tests_properties(alamo_dev_selftest alamo_landing_gate_selftest alamo_land_selftest alamo_pr_cache_selftest alamo_prune_slim_selftest alamo_skills_check alamo_skills_selftest
+  set_tests_properties(alamo_ab_selftest alamo_dev_selftest alamo_landing_gate_selftest alamo_land_selftest alamo_pr_cache_selftest alamo_prune_slim_selftest alamo_skills_check alamo_skills_selftest
                        alamo_claude_hooks_selftest
                        alamo_analyze_selftest alamo_nightly_record_selftest
                        alamo_roadmap_flow_selftest alamo_package_smoke_selftest PROPERTIES TIMEOUT 120)
