@@ -154,7 +154,7 @@ Follow [the verification rules](../AGENTS.md) for retail, Vulkan and launcher wo
 
 The inventory measured **1,534 files and 669,804 physical lines**. Of 165 files over 1,000 lines,
 79 are in test or test-support directories. Size is a lead. Existing file splits follow
-[the project convention](DECISIONS.md#big-file-splits-are-by-position-with-named-namespace-helpers).
+[the project convention](decisions/code-structure.md#big-file-splits-are-by-position-with-named-namespace-helpers).
 For example, the 809-line `app_hud.cpp` changed in 19 of the last 100 engine commits, compared with
 11 for the 2,675-line `gui_menus.cpp`. The repeated lookup in the smaller file ranks higher.
 

@@ -42,7 +42,7 @@ import unittest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # Only prose checked by the doc lint. docs/re/*.md feeds the tag-ledger lint and stays on the engine path.
-_PROSE = re.compile(r"(?:README|AGENTS|CLAUDE|docs/(?:(?:agents|research|evidence)/)?[^/]+)\.md")
+_PROSE = re.compile(r"(?:README|AGENTS|CLAUDE|docs/(?:(?:agents|decisions|research|evidence)/)?[^/]+)\.md")
 _SKILLS = ("workflow/skills/", ".agents/skills/", ".claude/skills/")
 _GLOBAL_REBUILD_FILES = frozenset({"CMakeLists.txt", "CMakePresets.json", "engine/CMakeLists.txt"})
 _GLOBAL_REBUILD_PREFIXES = ("cmake/", "engine/pch/", "toolchain/")
@@ -715,7 +715,8 @@ class _Tests(_RunsMain, unittest.TestCase):
             self.assertIn("split=true\nshards=16\nsplit_scope=affected\naffected_tus=500\n", flags)
 
     def test_docs_only_change_needs_docs_job(self):
-        self.assertFalse(needs_code(["README.md", "docs/DECISIONS.md", "docs/agents/preplanning.md"]))
+        self.assertFalse(needs_code(["README.md", "docs/DECISIONS.md", "docs/decisions/build.md",
+                                     "docs/agents/preplanning.md"]))
 
     def test_skills_and_prose_require_the_docs_checks(self):
         files = ["workflow/skills/manifest.json", "workflow/skills/local/suite-record/SKILL.md",

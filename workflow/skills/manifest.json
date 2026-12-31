@@ -13,7 +13,7 @@
       "path": "skills/engineering/setup-matt-pocock-skills",
       "invocation": "user",
       "adaptations": [
-        {"file": "SKILL.md", "append": "## In this repository\n\nThis repository is already set up: `docs/agents/issue-tracker.md` (GitHub Issues), `docs/agents/triage-labels.md` (the five default labels) and `docs/agents/domain.md` exist, and `AGENTS.md` has the `## Agent skills` block. Decisions are sections of `docs/DECISIONS.md`, not files under `docs/adr/` (`docs/DECISIONS.md` \"Decisions live in DECISIONS.md\"), so never create `docs/adr/`. Re-run this skill only to change the tracker or the label names, and edit the existing files in place."}
+        {"file": "SKILL.md", "append": "## In this repository\n\nThis repository is already set up: `docs/agents/issue-tracker.md` (GitHub Issues), `docs/agents/triage-labels.md` (the five default labels) and `docs/agents/domain.md` exist, and `AGENTS.md` has the `## Agent skills` block. Decisions are sections of `docs/decisions/<topic>.md`, not files under `docs/adr/` (`docs/DECISIONS.md` \"Decisions live in DECISIONS.md\"), so never create `docs/adr/`. Re-run this skill only to change the tracker or the label names, and edit the existing files in place."}
       ]
     },
     "triage": {"path": "skills/engineering/triage", "invocation": "user"},
@@ -25,11 +25,11 @@
       "adaptations": [
         {"file": "ADR-FORMAT.md",
          "find": "ADRs live in `docs/adr/` and use sequential numbering: `0001-slug.md`, `0002-slug.md`, etc.\n\nCreate the `docs/adr/` directory lazily: only when the first ADR is needed.",
-         "replace": "In this repository an ADR is a `## Title` section of `docs/DECISIONS.md` (`docs/DECISIONS.md` \"Decisions live in DECISIONS.md\"), in the format its introduction gives: who decided and when, the rule, then why. There is no `docs/adr/` directory. Only Gabriel adds or changes a decision, so offer the section and write it once they agree."},
+         "replace": "In this repository an ADR is a `## Title` section of `docs/decisions/<topic>.md` with a line in the index, `docs/DECISIONS.md` (`docs/DECISIONS.md` \"Decisions live in DECISIONS.md\"), in the format the index's introduction gives: who decided and when, the rule, then why. There is no `docs/adr/` directory. Only Gabriel adds or changes a decision, so offer the section and write it once they agree."},
         {"file": "ADR-FORMAT.md",
          "find": "Scan `docs/adr/` for the highest existing number and increment by one.",
          "replace": "Sections are not numbered. Give each a unique heading, and never rename a heading that code cites."},
-        {"file": "SKILL.md", "append": "## In this repository\n\nRead `docs/agents/domain.md` first. Decisions are sections of `docs/DECISIONS.md`, not files under `docs/adr/`; simulation and determinism rules are in `docs/SIMULATION.md`, mod rules in `docs/MODS.md`. Wherever this skill says to create or update an ADR, offer a `docs/DECISIONS.md` section instead (see ADR-FORMAT.md)."}
+        {"file": "SKILL.md", "append": "## In this repository\n\nRead `docs/agents/domain.md` first. Decisions are sections of `docs/decisions/<topic>.md`, indexed by `docs/DECISIONS.md`, not files under `docs/adr/`; simulation and determinism rules are in `docs/SIMULATION.md`, mod rules in `docs/MODS.md`. Wherever this skill says to create or update an ADR, offer a `docs/decisions/<topic>.md` section instead (see ADR-FORMAT.md)."}
       ]
     },
     "research": {"path": "skills/engineering/research", "invocation": "model"},
@@ -101,7 +101,7 @@
         {"file": "SKILL.md",
          "find": "**Standards sub-agent prompt** should include:",
          "replace": "**Standards sub-agent prompt** should include:\n\n- For code changes, use the `thermo-nuclear-code-quality-review` skill in read-only diff mode on this same scope. Fold the strongest findings into Standards, deduplicated against the smell baseline and within the same word budget."},
-        {"file": "SKILL.md", "append": "## In this repository\n\n- Standards sources: `AGENTS.md`, `docs/DECISIONS.md`, `docs/SIMULATION.md` (determinism rules) and `docs/MODS.md`. A breach of one of them is a hard violation; cite the heading.\n- `/WX`, the lints in `tools/lint/` and `dev.cmd check` already enforce what they cover; skip those findings.\n- The spec is the GitHub issue the branch or pull request names (`docs/agents/issue-tracker.md`)."}
+        {"file": "SKILL.md", "append": "## In this repository\n\n- Standards sources: `AGENTS.md`, the `docs/decisions/` topics the diff touches (index: `docs/DECISIONS.md`), `docs/SIMULATION.md` (determinism rules) and `docs/MODS.md`. A breach of one of them is a hard violation; cite the heading.\n- `/WX`, the lints in `tools/lint/` and `dev.cmd check` already enforce what they cover; skip those findings.\n- The spec is the GitHub issue the branch or pull request names (`docs/agents/issue-tracker.md`)."}
       ]
     },
     "pr": {

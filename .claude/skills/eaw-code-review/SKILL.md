@@ -96,6 +96,6 @@ Reporting them separately stops one axis from masking the other.
 
 ## In this repository
 
-- Standards sources: `AGENTS.md`, `docs/DECISIONS.md`, `docs/SIMULATION.md` (determinism rules) and `docs/MODS.md`. A breach of one of them is a hard violation; cite the heading.
+- Standards sources: `AGENTS.md`, the `docs/decisions/` topics the diff touches (index: `docs/DECISIONS.md`), `docs/SIMULATION.md` (determinism rules) and `docs/MODS.md`. A breach of one of them is a hard violation; cite the heading.
 - `/WX`, the lints in `tools/lint/` and `dev.cmd check` already enforce what they cover; skip those findings.
 - The spec is the GitHub issue the branch or pull request names (`docs/agents/issue-tracker.md`).
