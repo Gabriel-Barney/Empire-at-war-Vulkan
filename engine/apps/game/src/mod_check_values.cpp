@@ -213,10 +213,20 @@ struct CensusRows {
 
 struct Value {
     uint32_t row;
-    std::string_view text, entry;
+    std::string_view text, entry, element;  // element: ValueCensusFinding::element
     const std::string& file;
     uint32_t line;
 };
+
+// The XML element holding `field`: the ability when it is anywhere below an Abilities list, else its direct parent.
+std::string_view holder(const objects::ObjectTypeDatabase& db, objects::FieldIndex field) {
+    const objects::FieldColumns& f = db.fields();
+    const auto parent = f.parent[field];
+    if (parent == objects::kNone) return db.tags().name[db.types().element[f.type[field]]];
+    for (auto e = parent; f.parent[e] != objects::kNone; e = f.parent[e])
+        if (iequals(db.tag_name(f.parent[e]), "Abilities")) return db.tag_name(e);
+    return db.tag_name(parent);
+}
 
 template <class Fn>
 void for_each_value(const vfs::Vfs& tree, const objects::ObjectTypeDatabase& db, const CensusRows& schema, bool mod_only, Fn&& fn) {
@@ -230,15 +240,17 @@ void for_each_value(const vfs::Vfs& tree, const objects::ObjectTypeDatabase& db,
         const auto parent = f.parent[i];
         uint32_t row = f.schema[i];
         std::string_view text = f.text[i];
+        auto field = i;
         if (parent != objects::kNone && iequals(db.tag_name(parent), "Abilities")) {
             row = f.schema[parent];
             text = db.tag_name(i);
+            field = parent;  // the value is a name in the Abilities list
         } else {
             if (f.child_count[i] || text.empty()) continue;
             if (parent != objects::kNone && iequals(db.tag_name(parent), "Unit_Ability") && iequals(db.tag_name(i), "Type"))
                 row = schema.ability_type;
         }
-        if (row < schema.rows.size()) fn(Value{row, text, db.types().name[type], db.file_of(type), f.line[i]});
+        if (row < schema.rows.size()) fn(Value{row, text, db.types().name[type], holder(db, field), db.file_of(type), f.line[i]});
     }
     std::vector<uint8_t> bytes;
     for (const XmlDatabase& table : xml_databases()) {
@@ -252,14 +264,14 @@ void for_each_value(const vfs::Vfs& tree, const objects::ObjectTypeDatabase& db,
                 const uint32_t row = schema.find(table, field.name());
                 if (row == objects::kNoSchema) continue;
                 const auto name = ascii_trim(entry.attribute("Name"));
-                fn(Value{row, text, name.empty() ? entry.name() : name, path, field.line()});
+                fn(Value{row, text, name.empty() ? entry.name() : name, entry.name(), path, field.line()});
             }
         }
     }
 }
 
 // The base XML lists (including their order and duplicates), the files they name and every checked row determine
-// the summary. Bump the prefix when changing the summary's meaning or encoding.
+// the summary. It holds totals per schema row and no examples. Bump the prefix when changing the summary's meaning or encoding.
 std::filesystem::path cache_path(const std::string& dir, const vfs::Vfs& tree, const CensusRows& schema) {
     if (dir.empty()) return {};
     ByteWriter key;
@@ -407,6 +419,7 @@ void check_value_census(const GameData& d, ModCheckReport& r, const std::string&
             a.f.factor = verdict.factor;
             a.f.mod_items = verdict.items;
             a.f.mod_value = one_line(example);
+            a.f.element = v.element;
             a.f.type = v.entry.empty() ? "(unnamed)" : std::string(v.entry);
             a.f.file = v.file;
             a.f.line = v.line;

@@ -1029,6 +1029,8 @@ std::string format_mod_report_json(const ModCheckReport& r) {
         count(j, "mod_items", v.mod_items);
         j.key("factor");
         j.number(v.factor);
+        j.key("element");
+        j.str(v.element);
         j.key("type");
         j.str(v.type);
         j.key("file");

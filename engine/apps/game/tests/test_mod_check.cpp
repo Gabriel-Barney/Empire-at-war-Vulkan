@@ -578,6 +578,79 @@ void test_value_census() {
     fs::remove_all(root, ec);
 }
 
+// The census groups by schema owner. An ability class without its own descriptor row shares the first owner's slot, so
+// the example also names the XML element that holds it (#2534).
+void test_value_census_element() {
+    const fs::path root = fs::temp_directory_path() / "alamo_game_mod_check_census_element";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const fs::path foc = root / "corruption", mod = root / "Mods" / "Elements";
+    write_base(foc);
+    write_file(foc / "Data/XML/GameObjectFiles.xml", "<GameObjectFiles><File>MCPlanets.xml</File><File>MCUnits.xml</File></GameObjectFiles>\n");
+    write_file(foc / "Data/XML/HardPointDataFiles.xml", "<Files><File>MCGuns.xml</File></Files>");
+    write_file(foc / "Data/XML/MCGuns.xml",
+               "<Guns><HardPoint Name='A'><Fire_Range_Distance>20</Fire_Range_Distance></HardPoint>"
+               "<HardPoint Name='B'><Fire_Range_Distance>40</Fire_Range_Distance></HardPoint></Guns>");
+    write_file(foc / "Data/XML/MCUnits.xml",
+               "<Units>\n"
+               "<SpaceUnit Name='U_A'><Tactical_Health>100</Tactical_Health><Abilities>"
+               "<Absorb_Blaster_Ability><Damage_Range>50</Damage_Range></Absorb_Blaster_Ability></Abilities></SpaceUnit>\n"
+               "<SpaceUnit Name='U_B'><Variant_Of_Existing_Type>U_A</Variant_Of_Existing_Type><Tactical_Health>300</Tactical_Health><Abilities>"
+               "<Force_Whirlwind_Ability><Damage_Range>100</Damage_Range></Force_Whirlwind_Ability></Abilities></SpaceUnit>\n"
+               "</Units>\n");
+    write_file(mod / "Data/XML/MCGuns.xml",
+               "<Guns><HardPoint Name='C'><Fire_Range_Distance>200</Fire_Range_Distance></HardPoint></Guns>");
+    const auto units = [&](const std::string& body) { write_file(mod / "Data/XML/MCUnits.xml", "<Units>\n" + body + "</Units>\n"); };
+    alamo::game::ModCheckOptions opt;
+    opt.assets = false;
+    opt.asset_cache_dir = (root / "cache").string();
+    const auto check = [&] { return alamo::game::check_mod_data(foc.string(), {"MODPATH=" + mod.string()}, opt); };
+
+    units("<SpaceUnit Name='U_Absorb'><Tactical_Health>3000</Tactical_Health><Abilities>\n"
+          "<Absorb_Blaster_Ability><Damage_Range>200</Damage_Range></Absorb_Blaster_Ability></Abilities></SpaceUnit>\n"
+          "<GroundInfantry Name='U_Whirl'><Variant_Of_Existing_Type>U_Absorb</Variant_Of_Existing_Type><Abilities>\n"
+          "<Force_Whirlwind_Ability><Damage_Range>400</Damage_Range></Force_Whirlwind_Ability>\n"
+          "<Combat_Bonus_Ability/></Abilities></GroundInfantry>\n");
+    const ModCheckReport r = check();
+    CHECK(r.audit.check_errors.empty());
+    const auto& v = r.audit.value_census;
+    CHECK(v.size() == 4);
+    if (v.size() == 4) {
+        // One finding for both abilities. The class stays the slot's owner and the example is the larger value.
+        CHECK(v[0].cls == "Absorb_Blaster_Ability" && v[0].tag == "Damage_Range" && v[0].kind == "range" && v[0].values == 2 &&
+              v[0].base_values == 2 && v[0].factor == 4 && v[0].type == "U_Whirl" && v[0].line == 5);
+        CHECK(v[0].element == "Force_Whirlwind_Ability");
+        // The example of an Abilities token is the child's name. Its holder is the type, not a sibling ability.
+        CHECK(v[1].tag == "Abilities" && v[1].mod_value == "Combat_Bonus_Ability" && v[1].element == "GroundInfantry");
+        CHECK(v[2].tag == "Tactical_Health" && v[2].cls == "GameObjectType" && v[2].element == "SpaceUnit");
+        CHECK(v[3].cls == "HardPoint" && v[3].element == "HardPoint");
+    }
+    const std::string js = alamo::game::format_mod_report_json(r), text = alamo::game::format_mod_report(r);
+    CHECK(js.find("\"element\": \"Force_Whirlwind_Ability\"") != std::string::npos);
+    CHECK(text.find("Absorb_Blaster_Ability.Damage_Range = 400 (in <Force_Whirlwind_Ability>, U_Whirl, ") != std::string::npos);
+    CHECK(text.find("HardPoint.Fire_Range_Distance = 200 (C, ") != std::string::npos);
+
+    // The cached base summary holds no examples, so the element follows the mod's own XML on a hit.
+    units("<SpaceUnit Name='U_Absorb'><Abilities>\n"
+          "<Absorb_Blaster_Ability><Damage_Range>400</Damage_Range></Absorb_Blaster_Ability></Abilities></SpaceUnit>\n");
+    const auto hit = check().audit.value_census;
+    CHECK(hit.size() == 2 && hit[0].cls == "Absorb_Blaster_Ability" && hit[0].values == 1 && hit[0].element == "Absorb_Blaster_Ability");
+
+    // A field in a container inside an ability still belongs to the ability.
+    units("<SpaceUnit Name='U_Nested'><Abilities>\n"
+          "<Force_Whirlwind_Ability><Group><Damage_Range>400</Damage_Range></Group></Force_Whirlwind_Ability></Abilities></SpaceUnit>\n");
+    const auto nested = check().audit.value_census;
+    CHECK(nested.size() == 2 && nested[0].tag == "Damage_Range" && nested[0].element == "Force_Whirlwind_Ability");
+
+    // Outside Abilities the holder is the direct parent.
+    units("<SpaceUnit Name='U_Slot'><Unit_Abilities_Data><Unit_Ability><Type>DEPLOY</Type></Unit_Ability></Unit_Abilities_Data></SpaceUnit>\n");
+    const auto slot = check().audit.value_census;
+    CHECK(slot.size() >= 1 && std::any_of(slot.begin(), slot.end(), [](const auto& f) {
+        return f.cls == "Unit_Ability" && f.tag == "Type" && f.element == "Unit_Ability";
+    }));
+    fs::remove_all(root, ec);
+}
+
 void test_call_shapes() {
     const auto root = fs::temp_directory_path() / "alamo_game_mod_check_shapes";
     std::error_code ec;
@@ -702,6 +775,7 @@ ALAMO_TEST_MAIN("alamo_game_mod_check_tests") {
         test_fake_install();
         test_quirk_comments();
         test_value_census();
+        test_value_census_element();
         test_call_shapes();
         test_run_inventory();
     }
