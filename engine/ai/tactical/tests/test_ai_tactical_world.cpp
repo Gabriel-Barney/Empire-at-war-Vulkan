@@ -629,9 +629,17 @@ end
 function MainForce_Thread()
   MainForce.Set_As_Goal_System_Removable(false)
   BlockOnCommand(MainForce.Produce_Force())
-  local unit = FindTarget(MainForce, "One", "Enemy_Unit", 1.0)
-  assert(unit and unit ~= Target)
-  BlockOnCommand(MainForce.Attack_Move(unit))
+  if Guarding then
+    local home = FindTarget(MainForce, "One", "Friendly_Structure", 1.0)
+    if not home or PlayerObject.Get_ID() == 1 then ScriptExit() return end
+    Movement = MainForce.Guard_Target(home)
+  else
+    local unit = FindTarget(MainForce, "One", "Enemy_Unit", 1.0)
+    assert(unit and unit ~= Target)
+    Movement = MainForce.Attack_Move(unit)
+  end
+  local result = BlockOnCommand(Movement)
+  error("move result " .. tostring(result))
 end
 function GuardForce_Thread()
   while true do Sleep(10) end
@@ -648,6 +656,17 @@ end
 function MainForce_Original_Target_Owner_Changed(tf, before, after)
   assert(tf == MainForce and before ~= after)
   error("owner changed")
+end
+function MainForce_Current_Target_Destroyed(tf, ...)
+  assert(tf == MainForce and arg.n == 0 and TestValid(Target))
+  assert(Movement.IsFinished())
+  if Guarding then assert(Movement.Result() == nil) else assert(Movement.Result() == true) end
+  error("current main")
+end
+function Default_Current_Target_Destroyed(tf, ...)
+  assert(tf == GuardForce and arg.n == 0 and TestValid(Target))
+  ScriptExit()
+  error("current guard")
 end
 )";
 // aitac t07 (L1_S4_REMAINING §2.3.1, variant 12): the task force explores its target's area.
@@ -1607,7 +1626,7 @@ RunResult run(int32_t frames, int32_t difficulty0, int variant = 0, std::vector<
     for (auto& goal : defs.goals) {
         if (goal.name != "Syn_Destroy_Unit") continue;
         if (variant == 4 || variant == 14) goal.application = app::EnemyUnit;
-        if (variant == 15 || variant == 16) goal.application = app::EnemyStructure;
+        if (variant == 15 || variant == 16 || variant == 17) goal.application = app::EnemyStructure;
     }
     if (variant == 2) files.add("Data\\Scripts\\AI\\SpaceMode\\SynBuild.lua", kPlanProduce);
     if (variant == 4) files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", kPlanGroupAttack);
@@ -1634,6 +1653,7 @@ RunResult run(int32_t frames, int32_t difficulty0, int variant = 0, std::vector<
     if (variant == 13) files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", kPlanSameFrame);     // ref5 t07
     if (variant == 14) files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", kPlanTypeList);      // #1403
     if (variant == 16) files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", kPlanTargetEvents);
+    if (variant == 17) files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", std::string("Guarding = true\n") + kPlanTargetEvents);
     if (variant == 8) files.add("Data\\Scripts\\AI\\LandMode\\SynLandOnly.lua", kPlanLanding);  // replaces kPlanLandOnly
     if (variant == 9) {  // a1k t01
         files.add("Data\\Scripts\\AI\\SpaceMode\\SynSweep.lua", kPlanCollect);
@@ -4169,35 +4189,43 @@ void test_attack_move_result() {
 }
 
 void test_target_events() {
+    enum class Change { Original, Capture, Current, Unrelated, Guard };
     for (const bool land : {false, true}) {
         g_land = land;
-        for (const bool capture : {false, true}) {
+        for (const Change change : {Change::Original, Change::Capture, Change::Current, Change::Unrelated, Change::Guard}) {
+            const bool guard = change == Change::Guard;
+            if (guard && land) continue;
+            const bool movement_death = change == Change::Current || guard;
+            const char* order = guard ? "tf MainForce guard " : "tf MainForce attack-move ";
             int32_t changed = -1;
-            const RunResult r = run(land ? 500 : 100, 1, 16, nullptr, false, [&](int32_t f, MockHost& host, TacticalAiWorld& world) {
+            const RunResult r = run(land ? 500 : 100, 1, guard ? 17 : 16, nullptr, false, [&](int32_t f, MockHost& host, TacticalAiWorld& world) {
                 if (changed >= 0) return;
                 for (const auto& d : world.decision_log()) {
-                    if (d.text.find("tf MainForce attack-move ") == std::string::npos) continue;
+                    const auto obj = d.text.find(" obj ");
+                    if (obj == std::string::npos || d.text.find(order) == std::string::npos) continue;
+                    const int32_t current = std::atoi(d.text.c_str() + obj + 5);
+                    CHECK(host.unit(current) && (host.unit(current)->type == tStation) == guard);
+                    changed = f;
+                    if (movement_death) return host.kill_id(current);
+                    if (change == Change::Unrelated) return host.kill_type(0, tPad);
                     for (MockUnit& u : host.units_) {
                         if (u.type != tStation || u.owner == d.player) continue;
-                        if (capture) {
-                            host.capture(u, d.player);
-                        } else {
-                            host.kill_id(u.id);
-                        }
-                        changed = f;
-                        return;
+                        if (change == Change::Capture) return host.capture(u, d.player);
+                        return host.kill_id(u.id);
                     }
+                    CHECK(false);
                 }
             });
-            std::printf("target events land=%d capture=%d changed=%d\n", land, capture, changed);
+            std::printf("target events land=%d change=%d frame=%d\n", land, static_cast<int>(change), changed);
             for (const auto& line : r.errors) std::printf("  %s\n", line.c_str());
             CHECK(changed >= 0);
-            const auto reports = [&](const char* text) {
-                return std::count_if(r.errors.begin(), r.errors.end(), [&](const auto& line) { return line.find(text) != std::string::npos; });
-            };
-            CHECK(reports("original main") == !capture);
-            CHECK(reports("original guard") == !capture);
-            CHECK(reports("owner changed") == capture);
+            std::vector<std::string> expected;
+            if (change == Change::Original) expected = {"original main", "original guard"};
+            if (change == Change::Capture) expected = {"owner changed"};
+            if (movement_death && !land) expected = {"current main", "current guard"};
+            if (movement_death && land) expected = {"move result nil"};
+            CHECK(r.errors.size() == expected.size());
+            for (size_t i = 0; i < std::min(r.errors.size(), expected.size()); ++i) CHECK(r.errors[i].ends_with(expected[i]));
         }
     }
     g_land = false;

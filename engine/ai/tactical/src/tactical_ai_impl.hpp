@@ -709,6 +709,7 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
     void unit_damaged_events(const std::vector<UnitDamagedSignal>& events);      // signal 0x18
     void service_statuses(int32_t player);
     bool step_status(StatusRec& s);
+    bool movement_target_destroyed(StatusRec& s);
     bool step_object_block(StatusRec& s, const TfRec& t);
     void block_end_log(const StatusRec& s, const TfRec& t, const char* why);
     void space_reinforce_poll(StatusRec& s);  // SpaceReinforceBlockStatus IsFinished (AI_TACTICAL §7.4)
