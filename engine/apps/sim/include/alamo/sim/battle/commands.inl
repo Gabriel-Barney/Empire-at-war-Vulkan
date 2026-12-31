@@ -14,10 +14,15 @@
     // (garrisons, sell, build, abilities, special weapons, setup phase); Unhandled only when no battle system takes it.
     commands::RejectReason apply_order(TacticalMode& mode, uint8_t player, const commands::EventData& ev,
                                        std::span<const objects::ObjectId> selection, SimRng& rng, AiOrderIssuer* ai = nullptr);
-    // Single-object Lua Attack_Move and Stop. The optional issuer tracks follows, even for human-owned units.
+    // An object script's order: Lua Move_To (position), Attack_Move, Guard_Target and Stop by lua_order's rules; Facing,
+    // MoveToObject and Attack through apply_order. A TEAM container stands for its live members. The optional issuer tracks
+    // follows, even for human-owned units. Other events (is_script_order): Unhandled.
+    static bool is_script_order(const commands::EventData& ev);
     commands::RejectReason script_order(TacticalMode& mode, uint8_t player, const commands::EventData& ev, SimRng& rng,
                                         AiOrderIssuer* ai = nullptr);
 private:
+    commands::RejectReason script_unit_order(TacticalMode& mode, uint8_t player, const commands::EventData& ev, const char* units,
+                                             SimRng& rng);
     commands::RejectReason lua_order(TacticalMode& mode, uint8_t player, const commands::EventData& ev,
                                      const std::vector<objects::ObjectId>& ids, SimRng& rng, AiOrderIssuer* ai);
 public:
@@ -28,6 +33,9 @@ public:
                                     SimRng& rng);
     // battle host: `player`'s live unit with this wire id, or a TEAM container's live members of `player` (ascending id)
     std::vector<objects::ObjectId> team_units(const TacticalMode& mode, uint8_t player, uint32_t wire);
+    // The movement state of a movement unit (a land container is one), else of each live member of a container: what "its move
+    // finished" (signal 10) looks at. [port] Retail raises the signal on the container that moves as one.
+    std::vector<::alamo::tactical::movement::UnitView> mover_views(objects::ObjectId id) const;
     // One AI move of a unit to (x, y) clamped to the mode bounds; false when it cannot move (dead, retreated, immobile).
     // A movement-locked unit keeps its order (OI follow-up t03, A1_READINGS §28.9) and counts as moved. `flags` the block
     // flags (0x01 attack-move / 0x02 guard), `goal_object` the object block; s78n t20 fix: `object_block` - the move stands

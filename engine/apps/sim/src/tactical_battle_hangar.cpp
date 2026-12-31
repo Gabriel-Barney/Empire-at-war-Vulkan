@@ -629,20 +629,20 @@ void TacticalBattle::hg_tick(TacticalMode& mode, SimRng& rng) {
     hg_works(host).launches(mode.primary(), rng);
 }
 
-bool TacticalBattle::hg_move_done(objects::ObjectId id) const {
-    // [port] signal 10 = the object's move finished: no goal left on the mover, or on every live member of a container.
-    if (!movement_) return true;
-    if (movement_->has_unit(id)) {
-        const mv::UnitView v = movement_->view(id);
-        return !v.has_goal && !v.pushed;
-    }
+std::vector<mv::UnitView> TacticalBattle::mover_views(objects::ObjectId id) const {
+    std::vector<mv::UnitView> out;
+    if (!movement_) return out;
+    if (movement_->has_unit(id)) return {movement_->view(id)};
     for (const Unit& u : units_) {
         if (!u.alive || u.retreated || u.container >= teams_.containers.size() || teams_.containers[u.container].id != id) continue;
-        if (!movement_->has_unit(u.id)) continue;
-        const mv::UnitView v = movement_->view(u.id);
-        if (v.has_goal || v.pushed) return false;
+        if (movement_->has_unit(u.id)) out.push_back(movement_->view(u.id));
     }
-    return true;
+    return out;
+}
+
+bool TacticalBattle::hg_move_done(objects::ObjectId id) const {
+    // [port] signal 10 = the object's move finished: no goal left on the mover, or on every live member of a container.
+    return std::ranges::none_of(mover_views(id), [](const mv::UnitView& v) { return v.has_goal || v.pushed; });
 }
 
 // ---- station contents / skirmish tactical production (contents.hpp HOST WIRING) ----

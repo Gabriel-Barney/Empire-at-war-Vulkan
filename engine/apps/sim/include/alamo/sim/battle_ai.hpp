@@ -440,6 +440,7 @@ private:
         struct Team {
             objects::ObjectId id = objects::kNoObjectId;
             uint8_t removed = 0, target = 0;
+            uint8_t moving = 0;  // one of TacticalBattle::mover_views has a goal
             objects::TypeIndex rep_type = objects::kNone;  // slice 4e: TacticalBattle::representative_type
             objects::TypeIndex company_type = objects::kNone;  // TacticalBattle::team_company_type
         };

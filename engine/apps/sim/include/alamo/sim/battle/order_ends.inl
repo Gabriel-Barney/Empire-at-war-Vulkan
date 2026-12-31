@@ -21,6 +21,7 @@
         LuaAttackMove,
         LuaLandGuard,
         LuaLandAttack,
+        ScriptMove,
     };
     enum class OrderStage : uint8_t {
         Given,    // the order reaches the unit, which may be locked or may queue it

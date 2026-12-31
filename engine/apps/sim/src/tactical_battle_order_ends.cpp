@@ -35,23 +35,23 @@ TacticalBattle::OrderEnds TacticalBattle::order_ends(NewOrder order, bool space)
         case NewOrder::Move:  // the group move 0x4f6b60. A position block has no attack goal (TACTICAL_COMBAT §2.8)
             return {.given = kModes | kMoveEffects,
                     .taken = kQueue | kSignal,
-                    .started = kGarrisonEntry | kObjectAttack | kCombatOrder | kSquadTargets | kAttackGoal};
+                    .started = kFollow | kGarrisonEntry | kObjectAttack | kCombatOrder | kSquadTargets | kAttackGoal};
         case NewOrder::AttackMove:  // Unexplained: the ordered target and the squadron's targets stay
             return {.given = kModes | kMoveEffects,
                     .taken = kQueue | kSignal,
-                    .started = kGarrisonEntry | kObjectAttack | kAttackGoal};
+                    .started = kFollow | kGarrisonEntry | kObjectAttack | kAttackGoal};
         case NewOrder::Attack:  // then sets its own target, goal and formation
-            return {.given = kModes, .taken = kQueue | kSignal, .started = kGarrisonEntry | kObjectAttack};
+            return {.given = kModes, .taken = kQueue | kSignal, .started = kFollow | kGarrisonEntry | kObjectAttack};
         case NewOrder::QueuedMoveToObject:  // starts as Move or AttackMove. Unexplained: modes and move effects stay
             return {.taken = kQueue | kSignal};
         case NewOrder::QueuedAttack:  // the queue starts it. Unexplained: the attack on a TEAM container stays
-            return {.started = kGarrisonEntry};
+            return {.started = kFollow | kGarrisonEntry};
         case NewOrder::Face:  // [port] a move on the spot that keeps attack orders and queue (orders.inl). Unexplained: the
                               // attack goal goes in space only, and move effects stay
-            return {.given = kModes, .taken = kSignal, .started = kGarrisonEntry | kObjectAttack | (space ? kAttackGoal : 0u)};
+            return {.given = kModes, .taken = kSignal, .started = kFollow | kGarrisonEntry | kObjectAttack | (space ? kAttackGoal : 0u)};
         case NewOrder::Stop:  // [port] Stop clears the queue. Not one of the orders of 0x38f5d0, so modes stay.
                               // Unexplained: no signal 0xb, and a squadron's targets stay
-            return {.taken = kQueue, .started = kGarrisonEntry | kObjectAttack | kCombatOrder | kAttackGoal | kFormation};
+            return {.taken = kQueue, .started = kFollow | kGarrisonEntry | kObjectAttack | kCombatOrder | kAttackGoal | kFormation};
         case NewOrder::EnterGarrison:  // the approach then starts as Move. Unexplained: modes and move effects stay
             return {.taken = kQueue | kSignal};
         case NewOrder::LeaveGarrison:
@@ -79,6 +79,9 @@ TacticalBattle::OrderEnds TacticalBattle::order_ends(NewOrder order, bool space)
             return {.taken = kFollow | kObjectAttack, .started = kGarrisonEntry | kCombatOrder};
         case NewOrder::LuaLandAttack:  // an attack block on an object (MOVEMENT §4.3.2). Unexplained: move effects stay
             return {.taken = kFollow | kObjectAttack, .started = kGarrisonEntry};
+        case NewOrder::ScriptMove:  // an object script's Move_To, Attack_Move or Guard_Target, before its Lua row: Move_Internal
+                                    // 0x57da90 calls 0x38f5d0 on each object. [port] the player's queue goes too
+            return {.given = kModes, .taken = kQueue};
     }
     return {};
 }
@@ -93,8 +96,13 @@ void TacticalBattle::end_for_order(NewOrder order, OrderStage stage, std::span<c
         }
     if (ends & kQueue) fleet_state_.clear_queues(ids);
     if (ends & kSignal) raise_order_replaced(ids);
-    // Object scripts can issue Lua orders in a battle with no AI follow records.
-    if (ai && (ends & kFollow)) ai->follow_drop({ids.begin(), ids.end()});
+    if (ends & kFollow) {
+        // A script can make the AI host follow an object with any unit, so an order without the issuer ends that as well.
+        // No AI host: no follows.
+        if (ai) ai->follow_drop({ids.begin(), ids.end()});
+        else if (callbacks_.formation_leave)
+            for (const objects::ObjectId id : ids) callbacks_.formation_leave(id);
+    }
     if (ends & kGarrisonEntry) s4_cancel(ids);
     if (ends & kObjectAttack) team_attack_drop(ids);
     if (combat_ && (ends & (kCombatOrder | kSquadTargets | kAttackGoal)))

@@ -1,6 +1,7 @@
 // #815 (ARCH3): one wiring of the battle script hooks (battle_script_hooks.hpp).
 #include "alamo/sim/battle_script_hooks.hpp"
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -217,7 +218,7 @@ void wire_battle_script_hooks(BattleVm vm, BattleScriptHookSource source, const 
     if (wired("ObjectBridge.order_finished"))
         b.order_finished = [src](objects::ObjectId id, uint32_t) {
             TacticalBattle* bt = src->battle();
-            return !bt || !bt->movement().has_unit(id) || !bt->movement().view(id).has_goal;
+            return !bt || std::ranges::none_of(bt->mover_views(id), &tactical::movement::UnitView::has_goal);
         };
     // q6 (OBJECT_SCRIPTS §10.1-10.3): Make_Invulnerable -> combat's damage-kind gate, Prevent_AI_Usage -> the owner's AI free
     // store, Hide -> the model test.

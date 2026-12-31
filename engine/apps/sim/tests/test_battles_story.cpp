@@ -977,8 +977,9 @@ void test_relation_change(const Data& d) {
     CHECK(!first_divergence(a, run_relation_change(d, 4)).diverged);
 }
 
-// #2550: a game-object script orders the human defender with no tactical AI installed.
-void test_object_script_orders(int32_t workers) {
+// #2550, #2611, #2612: a tactical object script orders its unit in a running battle, with and without an AI host. No game order
+// hook is installed, as in the headless runners.
+CrcLog run_object_script_orders(int32_t workers, bool with_ai) {
     WorldPatches patches;
     patches.types = [](std::string xml) {
         const std::string tag = "<SpaceUnit Name=\"S10_Frigate\">";
@@ -990,19 +991,53 @@ void test_object_script_orders(int32_t workers) {
 function Base_Definitions() ServiceRate = 0 end
 function main()
     if Get_Game_Mode() ~= "Space" or Object.Get_Owner() ~= Find_Player("Empire") then return end
+    if Object.Get_Type() ~= Find_Object_Type("S10_Frigate") then return end  -- the corvette is a variant of it
     for i=1,60 do coroutine.yield(true) end
     local block = Object.Attack_Move(Create_Position(0, 0, 0))
     if block.IsFinished() then return end
     GlobalValue.Set("OrderPhase", "moving")
     for i=1,20 do coroutine.yield(true) end
     Object.Stop()
-    if block.IsFinished() then GlobalValue.Set("OrderPhase", "stopped") end
+    if not block.IsFinished() then return end
+    GlobalValue.Set("OrderPhase", "stopped")
+
+    -- then the orders the test names, one at a time
+    local friend, foe
+    for _, unit in pairs(Find_All_Objects_Of_Type("S10_Corvette")) do
+        if unit.Get_Owner() == Object.Get_Owner() then friend = unit end
+    end
+    for _, unit in pairs(Find_All_Objects_Of_Type("S10_Frigate")) do
+        if unit.Get_Owner() ~= Object.Get_Owner() then foe = unit end
+    end
+    local issue = {
+        move_to_object = function() return Object.Move_To(friend) end,
+        move_to_position = function() return Object.Move_To(friend.Get_Position()) end,
+        guard_target = function() return Object.Guard_Target(friend) end,
+        squad_move = function()
+            local squad = Spawn_Unit(Find_Object_Type("S10_TIE_Squadron"), Object, Object.Get_Owner())[1]
+            return squad.Move_To(friend.Get_Position())
+        end,
+        attack_move_object = function() return Object.Attack_Move(friend) end,
+        turn_to_face = function() return Object.Turn_To_Face(friend) end,
+        attack_target = function() return Object.Attack_Target(foe) end,
+        stop = function() Object.Stop() end,
+    }
+    block = nil
+    while true do
+        local name = GlobalValue.Get("Order")
+        if name and name ~= "" then
+            block = issue[name]()
+            GlobalValue.Set("Order", "")
+        end
+        GlobalValue.Set("OrderBlock", (block and not block.IsFinished()) and "waiting" or "finished")
+        coroutine.yield(true)
+    end
 end
 )");
     };
     const char* const prefix = g_temp_prefix;
     g_temp_prefix = "alamo_sim_battle_story_tests_orders";
-    const auto dp = make_data({}, patches);
+    const auto dp = make_data({.fighters = true}, patches);
     g_temp_prefix = prefix;
     const Data& d = *dp;
     jobs::JobSystem js(jobs::JobSystemConfig{workers});
@@ -1013,9 +1048,22 @@ end
     host.set_object_script_files(d.files.get());
     auto* gs = host.start_galactic(d.rules, make_setup(d, false));
     CHECK(gs);
-    if (!gs) return;
+    if (!gs) return {};
     CampaignBattleOptions opt;
     opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    opt.battle.order_interval = 0;  // the test gives every order
+    opt.battle.skip_human_units = true;
+    ai::AiDefinitions defs;
+    defs.add_players("<AIPlayerType><Name>None</Name></AIPlayerType>", "None.xml");
+    const ai::EquationSet equations;
+    if (with_ai) {  // an AI host for the enemy side, without plans
+        auto setup = std::make_shared<TacticalAiSetup>();
+        setup->defs = &defs;
+        setup->equations = &equations;
+        setup->files = d.files.get();
+        setup->ai_type = [](int32_t p, const galactic::GalacticSim&) { return std::string(p == 1 ? "None" : ""); };
+        opt.tactical_ai = setup;
+    }
     CampaignBattles battles(host, d.crules, *d.catalog, [](const std::string&, terrain::MapData& m) {
         m = space_map();
         return true;
@@ -1036,26 +1084,33 @@ end
     for (int i = 0; i < 2500 && (!battles.battle() || battles.battle()->frame() < 90) && phase().empty(); ++i)
         host.tick_once();
     auto* b = battles.battle();
-    CHECK(b && host.tactical() && !battles.tactical_ai());
+    CHECK(b && host.tactical() && (battles.tactical_ai() != nullptr) == with_ai);
     CHECK(phase() == "moving");
-    if (!b || !host.tactical() || phase() != "moving") return;
+    if (!b || !host.tactical() || phase() != "moving") return {};
     const auto& st = host.tactical()->primary();
     objects::ObjectId ship = objects::kNoObjectId, base = objects::kNoObjectId;
+    objects::ObjectId escort = objects::kNoObjectId, foe = objects::kNoObjectId, other_foe = objects::kNoObjectId;
     for (const auto& u : b->units()) {
-        if (!u.alive || st.owner(u.h) != 0) continue;
+        if (!u.alive) continue;
+        b->script_invulnerable(u.id, true);  // the orders are under test, not the fight
+        if (st.owner(u.h) != 0) {
+            (u.type == type_of(d, "S10_Frigate") ? foe : other_foe) = u.id;
+            continue;
+        }
         if (u.type == type_of(d, "S10_Frigate")) ship = u.id;
+        if (u.type == type_of(d, "S10_Corvette")) escort = u.id;
         if (!u.movable) base = u.id;
     }
     CHECK(base != objects::kNoObjectId);
     CHECK(b->movement().has_unit(ship));
-    if (!b->movement().has_unit(ship)) return;
+    if (!b->movement().has_unit(ship)) return {};
     CHECK(b->movement().view(ship).has_goal);
     const auto stop = order(Order::Stop, ship);
     for (const Source source : {Source::Player, Source::Network, Source::AI})
         CHECK(host.execute_direct(0, source, stop) == R::Unhandled);
     CHECK(host.execute_direct(1, Source::Script, stop) == R::InvalidUnit);
     const auto issue = [&](const commands::EventData& ev) { return host.execute_direct(0, Source::Script, ev); };
-    CHECK(issue(order(Order::Guard, ship)) == R::Unhandled);
+    CHECK(issue(order(Order::HyperspaceAway, ship)) == R::Unhandled);
     CHECK(issue(order(Order::Stop, ship, base)) == R::Malformed);
     CHECK(issue(order(Order::Stop, objects::kNoObjectId)) == R::InvalidUnit);
     CHECK(issue(order(Order::Stop, base)) == R::InvalidUnit);
@@ -1063,6 +1118,15 @@ end
     CHECK(issue(order(Order::AttackMove, ship, 0x7FFFFFFF)) == R::InvalidTarget);
     CHECK(issue(order(Order::AttackMove, ship, objects::kNoObjectId, std::numeric_limits<float>::infinity())) == R::InvalidPosition);
     CHECK(issue(order(Order::AttackMove, ship, objects::kNoObjectId, 0.0f, 1)) == R::Malformed);
+    for (const Order kind : {Order::MoveTo, Order::Guard}) {
+        CHECK(host.execute_direct(1, Source::Script, order(kind, ship)) == R::InvalidUnit);
+        CHECK(issue(order(kind, base)) == R::InvalidUnit);
+        CHECK(issue(order(kind, ship, 0x7FFFFFFF)) == R::InvalidTarget);
+        CHECK(issue(order(kind, ship, objects::kNoObjectId, std::numeric_limits<float>::quiet_NaN())) == R::InvalidPosition);
+    }
+    CHECK(issue(order(Order::Guard, ship, objects::kNoObjectId, 0.0f, 1)) == R::Malformed);
+    const uint32_t no_threshold = std::bit_cast<uint32_t>(std::numeric_limits<float>::infinity());  // Move_To's threat limit
+    CHECK(issue(order(Order::MoveTo, ship, objects::kNoObjectId, 0.0f, no_threshold)) == R::Malformed);
     auto bad = stop;
     bad.set_bytes("data", {});
     CHECK(issue(bad) == R::Malformed);
@@ -1078,6 +1142,134 @@ end
     for (int i = 0; i < 10 && phase() != "stopped"; ++i) host.tick_once();
     CHECK(phase() == "stopped");
     CHECK(!b->movement().view(ship).has_goal);
+
+    // #2611: Move_To(object), Turn_To_Face and Attack_Target reach the battle's movement and combat, not the mode's stub.
+    namespace ev = commands::ev;
+    auto& tm = *host.tactical();
+    const auto at = [&](objects::ObjectId id) { return st.position(st.find(id)); };
+    const auto run = [&](int ticks) {
+        for (int i = 0; i < ticks; ++i) host.tick_once();
+    };
+    const auto ask = [&](const char* name) {  // the script gives the order; its block's state on that tick
+        lua::AiGlobalValue value;
+        value.kind = lua::AiGlobalValue::String;
+        value.text = name;
+        host.global_values()->set("Order", value);
+        for (int i = 0; i < 5 && !host.global_values()->get("Order").text.empty(); ++i) host.tick_once();
+        CHECK(host.global_values()->get("Order").text.empty());
+        return host.global_values()->get("OrderBlock").text;
+    };
+    const auto off = [&](objects::ObjectId id, Vec3 to) {  // the distance from the unit's goal to a point
+        const auto goal = b->movement().view(id).goal;
+        return std::hypot(goal.x - to.x, goal.y - to.y);
+    };
+    const auto bearing_error = [&] {  // degrees between the ship's heading and its escort
+        const Vec3 from = at(ship), to = at(escort);
+        const float want = std::atan2(to.y - from.y, to.x - from.x) * 57.29578f;
+        return std::fabs(std::remainder(b->movement().view(ship).yaw - want, 360.0f));
+    };
+    // The escort goes to a point the ship is not facing.
+    const Vec3 home = at(ship);
+    const Vec3 post{home.x > 0 ? home.x - 2500.0f : home.x + 2500.0f, home.y, 0.0f};
+    CHECK(issue(order(Order::AttackMove, escort, objects::kNoObjectId, post.x)) == R::None);
+    run(700);
+
+    CHECK(ask("move_to_object") == "waiting");
+    CHECK(b->movement().view(ship).has_goal && off(ship, at(escort)) < 300.0f);
+    CHECK(!tm.order(ship));
+    CHECK(ask("stop") == "finished");
+
+    // #2612: Move_To(position) goes to the point, Guard_Target to the unit it guards; each block waits for the move.
+    CHECK(ask("move_to_position") == "waiting");
+    CHECK(b->movement().view(ship).has_goal && off(ship, at(escort)) < 300.0f);
+    CHECK(ask("stop") == "finished");
+    CHECK(issue(order(Order::MoveTo, ship, objects::kNoObjectId, home.x, std::bit_cast<uint32_t>(50.0f))) == R::None);
+    CHECK(b->movement().view(ship).has_goal);
+    (void)ask("stop");
+    const Vec3 guard_from = at(ship);
+    CHECK(ask("guard_target") == "waiting");
+    CHECK(b->movement().view(ship).has_goal);
+    run(60);
+    CHECK(std::hypot(at(ship).x - at(escort).x, at(ship).y - at(escort).y) <
+          std::hypot(guard_from.x - at(escort).x, guard_from.y - at(escort).y));
+    // The player takes the ship back: the guard's follow must not fetch it again.
+    const objects::ObjectId taken[] = {ship};
+    CHECK(b->order_move(tm, 0, taken, home.x, home.y, host.random().synced()) == R::None);
+    run(90);
+    CHECK(b->movement().view(ship).has_goal && off(ship, home) < 100.0f);
+    (void)ask("stop");
+
+    // The attack-move's follow must not outlive the turn: with an AI host it would fly after the moved escort.
+    (void)ask("attack_move_object");
+    const Vec3 turned_at = at(ship);
+    CHECK(ask("turn_to_face") == "waiting");
+    CHECK(issue(order(Order::AttackMove, escort, objects::kNoObjectId, -post.x)) == R::None);
+    run(400);
+    CHECK(std::hypot(at(ship).x - turned_at.x, at(ship).y - turned_at.y) < 200.0f);
+    CHECK(ask("turn_to_face") == "waiting" || bearing_error() < 5.0f);
+    run(400);
+    CHECK(bearing_error() < 5.0f);
+
+    (void)ask("attack_target");
+    CHECK(b->combat().ordered_target(ship) == foe);
+    CHECK(b->movement().view(ship).has_goal);  // out of range: it closes in
+    CHECK(!tm.order(ship));
+    (void)ask("stop");
+
+    // A squadron's TEAM object orders its members.
+    using Access = TacticalBattleTestAccess;
+    CHECK(ask("squad_move") == "waiting");  // until every member has arrived
+    std::vector<objects::ObjectId> fighters;
+    for (const auto& u : b->units())
+        if (u.type == type_of(d, "S10_TIE")) fighters.push_back(u.id);
+    CHECK(fighters.size() == 3);
+    if (fighters.empty()) return {};
+    const objects::ObjectId squad = Access::container_of(*b, fighters.front());
+    const auto wire = [](objects::ObjectId id) { return static_cast<uint32_t>(id); };
+    for (const auto id : fighters) CHECK(b->movement().view(id).has_goal);
+    CHECK(issue(order(Order::Stop, squad)) == R::None);
+    for (const auto id : fighters) CHECK(!b->movement().view(id).has_goal);
+    host.tick_once();
+    host.tick_once();
+    CHECK(host.global_values()->get("OrderBlock").text == "finished");
+    CHECK(issue(ev::move_to_object(wire(escort), {wire(squad)})) == R::None);
+    for (const auto id : fighters) CHECK(b->movement().view(id).has_goal);
+    CHECK(issue(ev::attack(wire(foe), {wire(squad)})) == R::None);
+    for (const auto id : fighters) CHECK(b->combat().ordered_target(id) == foe);
+
+    // Each refusal has its own reason and leaves the ship alone.
+    const auto face = [&](objects::ObjectId id, float angle) {
+        commands::EventData e(commands::EventType::Facing);
+        e.set_f("angle", angle).set_ids("units", {wire(id)});
+        return e;
+    };
+    const auto move_to = [&](objects::ObjectId target, objects::ObjectId id) { return ev::move_to_object(wire(target), {wire(id)}); };
+    const auto attack = [&](objects::ObjectId target, objects::ObjectId id) { return ev::attack(wire(target), {wire(id)}); };
+    CHECK(issue(attack(escort, ship)) == R::InvalidTarget);
+    for (const auto& e : {face(base, 90.0f), move_to(escort, base)}) CHECK(issue(e) == R::InvalidUnit);  // it cannot move
+    for (const auto& e : {face(ship, 90.0f), move_to(escort, ship), attack(escort, ship)})  // another player's unit
+        CHECK(host.execute_direct(1, Source::Script, e) == R::InvalidUnit);
+    // Other senders keep the host's own path.
+    CHECK(host.execute_direct(0, Source::Player, face(ship, 90.0f)) == R::Unhandled);
+    CHECK(host.execute_direct(0, Source::AI, attack(foe, ship)) == R::None);
+    CHECK(tm.order(ship) && b->combat().ordered_target(ship) == objects::kNoObjectId);
+    tm.clear_order(ship);
+    Access::kill(*b, tm, other_foe);
+    Access::kill(*b, tm, escort);
+    CHECK(issue(attack(other_foe, ship)) == R::InvalidTarget);
+    CHECK(issue(move_to(escort, ship)) == R::InvalidTarget);
+    for (const auto& e : {face(escort, 90.0f), move_to(ship, escort), attack(foe, escort)}) CHECK(issue(e) == R::InvalidUnit);
+    CHECK(!b->movement().view(ship).has_goal);
+    for (const auto& [text, count] : host.object_scripts()->error_counts()) std::printf("  script error x%d: %s\n", int(count), text.c_str());
+    CHECK(host.object_scripts()->error_counts().empty());
+    return host.crc_log();
+}
+
+void test_object_script_orders() {
+    for (const bool with_ai : {false, true}) {
+        const auto serial = run_object_script_orders(0, with_ai);
+        CHECK(!first_divergence(serial, run_object_script_orders(4, with_ai)).diverged);
+    }
 }
 
 // #1778: the TR object script cancels the original flight, reads its destination synchronously,
@@ -1258,8 +1450,7 @@ void test_story_victory_rewards(const Data& d) {
     CHECK(r.log.find("Unable to find faction Nobody to force victory") != std::string::npos);
     CHECK(r.plots == std::vector<TacticalPlots>({{2, "Story_Plots_VOther_Tac.xml"}, {0, "Story_Plots_VTac.xml"}}));
     test_arrival_hold();
-    test_object_script_orders(0);
-    test_object_script_orders(4);
+    test_object_script_orders();
     test_scripted_arrival(0);
     test_scripted_arrival(4);
 }

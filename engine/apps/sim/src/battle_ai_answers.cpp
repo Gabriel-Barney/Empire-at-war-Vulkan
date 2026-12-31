@@ -120,10 +120,15 @@ void BattleAi::capture_lane_view() {
         view_.teams.resize(b_->containers().size());
         for (size_t i = 0; i < b_->containers().size(); ++i) {
             const TacticalBattle::Container& c = b_->containers()[i];
+            const bool moving = bt->movement_system() && bt->movement_system()->has_unit(c.id) && bt->movement_system()->view(c.id).has_goal;
             view_.teams[i] = {c.id, static_cast<uint8_t>(c.removed ? 1 : 0), static_cast<uint8_t>(c.team && !c.removed && c.alive > 0 ? 1 : 0),
+                              static_cast<uint8_t>(moving ? 1 : 0),
                               c.team && c.type != 0xFFFFFFFFu ? static_cast<objects::TypeIndex>(c.type) : objects::kNone,
                               c.team && c.squad_type != 0xFFFFFFFFu ? static_cast<objects::TypeIndex>(c.squad_type) : objects::kNone};
         }
+        for (const LaneView::Unit& u : view_.units)  // a container that is no mover itself moves with its live members
+            if (u.live && u.has_goal && u.container < view_.teams.size() && !bt->movement_system()->has_unit(view_.teams[u.container].id))
+                view_.teams[u.container].moving = 1;
         view_.finished = b_->finished();  // #634
         view_.drop_facing.resize(np + 1);
         for (size_t p = 0; p <= np; ++p) view_.drop_facing[p] = b_->player_drop_facing(p < np ? static_cast<int32_t>(p) : -1);
