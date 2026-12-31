@@ -2786,10 +2786,15 @@ void test_copied_order_feedback_1914() {
 
     // Mutate and destroy every live object after capture to prove respond() never touches live state.
     store.destroy(hf);
+    // #2477: until the next select command the sim can still name dead or lost units.
+    const std::vector<objects::ObjectId> stale = {store.id(hb), synced_sel.front(), store.id(he)};
+    const auto selected = [&] { return capture_order_facts(store, &battle, types, 0, stale).synced_selection; };
+    CHECK(selected() == std::vector<uint32_t>{b_id});
     store.destroy(hb);
     store.destroy(hp);
     store.destroy(he);
     store.flush();
+    CHECK(selected().empty());
     battle.fields.clear();
 
 #ifdef ALAMO_GAME_HAVE_AUDIO
