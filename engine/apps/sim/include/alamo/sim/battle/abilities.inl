@@ -24,6 +24,9 @@
     // appended to tables_state_.types_used and built onto the live tables (tables_extend on the kept setup build), then the ability /
     // survivor types they name and what they build or launch (hg_add_script_types).
     void script_add_types(std::span<const uint32_t> types);
+    // consume_events: this tick's AbilityEventKind::SpawnObject events (Spawned_Object_Type at the target).
+    void spawn_ability_objects(TacticalMode& mode);
+    void spawn_ability_object(TacticalMode& mode, const tactical::abilities::AbilityEvent& e);
     // script_add_types for a galactic type a script brings in whole (Spawn_Unit of a company, Reinforce_Unit): its spawn
     // members, the type itself and, for a company, its TEAM object / behaviour types (as the constructor adds them).
     void script_add_company_types(uint32_t type);

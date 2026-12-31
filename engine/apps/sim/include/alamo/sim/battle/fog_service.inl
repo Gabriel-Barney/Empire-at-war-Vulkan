@@ -27,9 +27,6 @@ private:
     void fog_owner_changed(TacticalMode& mode, objects::ObjectHandle h, int32_t old_owner);  // change_owner()
     // fog follow-up: a FOW_REVEAL_PING object spawned this tick (REVEAL source while it lives).
     void fog_ping(objects::ObjectId id);
-    // consume_events: this tick's S9 AbilityEventKind::SpawnObject events (Spawned_Object_Type at the target).
-    void spawn_ability_objects(TacticalMode& mode);
-    void spawn_ability_object(TacticalMode& mode, const tactical::abilities::AbilityEvent& e);
     tactical::fog::FogObject fog_object_of(const objects::ObjectStore& store, objects::ObjectHandle h) const;
     std::vector<tactical::fog::FogSetupObject> fog_setup_objects() const;              // OI fog
     std::vector<tactical::fog::PreventionCircle> fog_prevention_circles() const;       // OI fog

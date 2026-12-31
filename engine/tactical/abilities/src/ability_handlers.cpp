@@ -215,7 +215,7 @@ void AbilitySystem::h_instant(Obj& o, uint32_t t, ObjectId target, uint32_t fram
                              !(combat_->flags(target) & combat::kUnitSkipTargeting);
     const Vec3 at = (target != kNoObject && combat_->has_unit(target)) ? combat_->position(target) : position(o);
     if (t == kFowRevealPing || r->spawned_projectile < 0) {
-        // fog follow-up path: the host spawns the record's type (FOW ping projectiles reveal through REVEAL) [M].
+        // the host spawns the record's type (FOW ping projectiles reveal through REVEAL) [M].
         if (!r->spawned_object_type.empty())
             event(AbilityEventKind::SpawnObject, static_cast<uint8_t>(t), o.id, target != kNoObject ? target : o.id, frame);
     } else {

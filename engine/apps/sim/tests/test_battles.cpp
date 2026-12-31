@@ -4381,9 +4381,10 @@ std::string ability_spawn_types(std::string t) {
              " <Particle Name=\"S10_Flash\"><Behavior>PARTICLE</Behavior><Particle_Lifetime_Frames>20</Particle_Lifetime_Frames></Particle>\n"
              " <DummyStructure Name=\"S10_Marker\"><Victory_Relevant>No</Victory_Relevant><Tactical_Health>700</Tactical_Health>"
              "<CategoryMask>Structure</CategoryMask><Behavior>SELECTABLE</Behavior>"
-             "<SpaceBehavior>REVEAL, HIDE_WHEN_FOGGED, UNIT_AI</SpaceBehavior><Space_FOW_Reveal_Range>200</Space_FOW_Reveal_Range>"
+             "<SpaceBehavior>SIMPLE_SPACE_LOCOMOTOR, REVEAL, HIDE_WHEN_FOGGED, UNIT_AI</SpaceBehavior><Space_FOW_Reveal_Range>200</Space_FOW_Reveal_Range>"
              "<Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living></DummyStructure>\n"
-             " <DummyStructure Name=\"S10_Wreck_Marker\"><Variant_Of_Existing_Type>S10_Marker</Variant_Of_Existing_Type></DummyStructure>\n");
+             " <DummyStructure Name=\"S10_Wreck_Marker\"><Variant_Of_Existing_Type>S10_Marker</Variant_Of_Existing_Type>"
+             "<SpaceBehavior>REVEAL</SpaceBehavior></DummyStructure>\n");
     return t;
 }
 
@@ -4538,18 +4539,20 @@ void test_ability_spawned_objects() {
     const AbilitySpawnRun wide = run_ability_spawns(*d, 4);
     CHECK(!first_divergence(serial.crc, wide.crc).diverged && serial.end == wide.end);
     // a save with live markers continues as the run it was taken from
-    AbilitySpawnSession loaded(*d, 0, false);
-    std::string why;
-    const bool ok = loaded.host.load(serial.save, &why) && loaded.battles->battle() && loaded.host.tactical();
-    CHECK(ok);
-    if (!ok) {
-        std::printf("  load: %s\n", why.c_str());
-        return;
+    for (const int32_t workers : {0, 4}) {
+        AbilitySpawnSession loaded(*d, workers, false);
+        std::string why;
+        const bool ok = loaded.host.load(serial.save, &why) && loaded.battles->battle() && loaded.host.tactical();
+        CHECK(ok);
+        if (!ok) {
+            std::printf("  load: %s\n", why.c_str());
+            continue;
+        }
+        CHECK(loaded.live(type_of(*d, "S10_Marker")).size() == 1 && loaded.live(type_of(*d, "S10_Wreck_Marker")).size() == 1);
+        CHECK(find_nearest_marker(*d, loaded, "S10_Marker"));
+        for (int i = 0; i < 100; ++i) CHECK(loaded.tick());
+        CHECK(loaded.digest() == serial.end);
     }
-    CHECK(loaded.live(type_of(*d, "S10_Marker")).size() == 1 && loaded.live(type_of(*d, "S10_Wreck_Marker")).size() == 1);
-    CHECK(find_nearest_marker(*d, loaded, "S10_Marker"));
-    for (int i = 0; i < 100; ++i) CHECK(loaded.tick());
-    CHECK(loaded.digest() == serial.end);
 }
 
 void test_battle_preload_gaps() {

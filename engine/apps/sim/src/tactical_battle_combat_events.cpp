@@ -319,7 +319,8 @@ void TacticalBattle::death_effects(TacticalMode& mode, Unit& unit, const tc::Dea
 // S9 SpawnObject (0x3a3e20 [H]): the record's Spawned_Object_Type at the target's position (the user's without one), with
 // the user's owner and facing. Retail creates it with the general creator (0x29f810), as Lua Spawn_Unit's single path does,
 // and sets no lifetime: the object ends by its own type's behaviours. Read by index: a spawned unit may add events.
-// [port] BOMB objects are not armed with Bomb_Countdown_Seconds here (no shipped or surveyed mod type needs it).
+// [port] Two gaps, harmless because no shipped or surveyed mod type has them: BOMB objects are not armed with
+// Bomb_Countdown_Seconds, and an Active_By_Default ability of the spawned unit that spawns an object itself does nothing.
 void TacticalBattle::spawn_ability_objects(TacticalMode& mode) {
     const size_t count = abilities_->events().size();
     for (size_t i = 0; i < count; ++i) {
@@ -348,7 +349,8 @@ void TacticalBattle::spawn_ability_object(TacticalMode& mode, const ta::AbilityE
     p.facing = store.facing(user);
     if (types.has_behavior(t, objects::BehaviorSet::Union, objects::beh::Projectile)) {
         // The shipped FOW_REVEAL_PING projectiles have no speed, range or Projectile_Max_Lifetime, so retail ends them at
-        // their first service (0x4c7050). Combat does not know this one: it expires next tick and reveals until then.
+        // their first service (0x4c7050). [port] Combat does not know this one: it expires next tick, the same end, and
+        // reveals until then.
         const objects::ObjectHandle h = spawn_prop(mode, static_cast<int32_t>(t), p.position, p.facing, p.owner);
         if (!h) return;
         visuals_.particles.push_back({store.id(h), h, frame_ + 1});

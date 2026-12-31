@@ -214,7 +214,7 @@ void TacticalBattle::collect_preload_types(size_t first_used, size_t first_proj,
             const ta::AbilityObjectDesc& ab = tables_state_.data->abilities.objects[d];
             for (const ta::UnitAbilityRecord& r : ab.unit_abilities) {
                 if (r.type == ta::kLure) add_name(r.particle_effect);
-                else if (r.type == ta::kFowRevealPing) add_name(r.spawned_object_type);
+                else if (r.type == ta::kFowRevealPing || r.spawned_projectile < 0) add_name(r.spawned_object_type);
             }
         }
     }
