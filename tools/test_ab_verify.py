@@ -418,6 +418,34 @@ class VerifyTests(unittest.TestCase):
         output = self.verify_args("menu", "skirmish_c", code=1)
         self.assertIn("In progress: scenario 'skirmish_c' (waiting for shot 'battle').", output)
 
+    def test_verify_writes_report_json_and_supports_compare_report(self):
+        self.verify("menu", "--both-threads")
+        first_report, = (self.root / "reports").iterdir()
+        first_json = first_report / "report.json"
+        self.assertTrue(first_json.is_file())
+        doc1 = json.loads(first_json.read_text(encoding="utf-8"))
+        self.assertEqual(doc1["schema"], "alamo.ab_report")
+        self.assertEqual(doc1["version"], 1)
+        self.assertEqual([s["title"] for s in doc1["sections"]],
+                         ["retail vs inline", "retail vs dedicated", "inline vs dedicated"])
+
+        out = self.verify("menu", "--both-threads", "--compare-report", str(first_json))
+        self.assertIn("0 regressed, 0 improved, 3 unchanged", out)
+        second_report = sorted((self.root / "reports").iterdir())[-1]
+        doc2 = json.loads((second_report / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(doc2["compared_against"], str(first_json.resolve()))
+        for sec in doc2["sections"]:
+            self.assertEqual(sec["shots"][0]["delta"]["status"], "unchanged")
+            self.assertEqual(sec["shots"][0]["delta"]["prev_section"], sec["title"])
+
+        # Invalid --compare-report fails before launching the game.
+        self.calls.clear()
+        bad = self.root / "not_a_report.json"
+        bad.write_text("{}", encoding="utf-8")
+        err = self.verify("menu", "--compare-report", str(bad), code=1)
+        self.assertIn("--compare-report", err)
+        self.assertEqual(self.calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()

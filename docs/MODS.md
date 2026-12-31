@@ -84,9 +84,12 @@ dimensions, output dimensions, requested times and decoded frame times. Settings
 
 `compare` pairs labels in occurrence order and lists unmatched frames and settings differences.
 Integer probe coordinates are pixels. Use decimals for normalized positions from 0.0 to 1.0.
-Open `report.html` under `build\ab\reports\<stamp>` for the contact sheets, heatmaps and native crops.
-`report.md` summarizes the results for issues. `--fail-mae N` limits mean absolute error in RGB byte
-values. `--fail-ssim S` sets a minimum structural similarity on 8×8 luma windows. Both apply per full frame.
+Open `report.html` under `build\ab\reports\<stamp>` for the top-level summary matrix, interactive
+wipe/flicker/1:1 zoom comparator, contact sheets, heatmaps and native crops. `report.md` summarizes the
+results for issues, and `report.json` (`alamo.ab_report` v1) records machine-readable per-shot metrics and
+warnings. Pass `--compare-report <prev/report.json>` to `compare` or `verify` to compute per-shot
+regression deltas against a previous run. `--fail-mae N` limits mean absolute error in RGB byte values.
+`--fail-ssim S` sets a minimum structural similarity on 8×8 luma windows. Both apply per full frame.
 
 ### Hidden recipes and live GPU capture
 
@@ -504,6 +507,7 @@ C++ tools; each starts with `schema` and `version`, and the versioning rule abov
 |---|---|---|---|
 | `alamo.ab_capture` | 1 | `ab_tool capture` (one record per saved frame) | `dev.cmd ab snap` |
 | `alamo.ab_diff` | 1 | `ab_tool diff` | `dev.cmd ab compare` |
+| `alamo.ab_report` | 1 | `dev.cmd ab compare` and `verify` (`report.json`) | `dev.cmd ab compare` / `verify --compare-report`, scripts |
 | `alamo.ab_shot` | 1 | Development `alamo_game` GPU readback | `dev.cmd ab compare` and `verify` |
 | `alamo.mod_report` | 5 | `alamo_mod_check [--resolve] --json` | corpus runner, Command Center (`stack.rs`) |
 | `alamo.mod_list` | 1 | `alamo_mod_check --list-mods` | corpus runner (discovery) |
