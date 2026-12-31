@@ -119,6 +119,8 @@ ALAMO_TEST_MAIN_ARGS("alamo_sim_battle_ai_tests") {
     test_ai_hardpoint_range();
     test_ai_ability_recovery();
     test_ai_weapon_online();
+    std::printf("#2585: Divert on the AI lane\n");
+    test_ai_lane_divert();
     std::printf("q6: an attack ordered on a TEAM container (AI host and human order; nearest member, order ends with the container)\n");
     test_battle_attack_team();
     std::printf("a1g t04 follow-up: BattleAi::land_drop_ok (impassable / fogged / movers / enabling radius)\n");

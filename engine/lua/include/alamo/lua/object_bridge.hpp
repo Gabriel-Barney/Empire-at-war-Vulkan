@@ -533,27 +533,32 @@ private:
 // and answers its movement lock from the copy.
 struct ScriptLockFact {
     objects::ObjectId id = objects::kNoObjectId;
-    uint8_t locked = 0, diverted = 0;
+    uint8_t locked = 0;
+    Diversion diversion = Diversion::None;
     Vec3 goal{};
 };
+// A Pending Divert does not lock here: the battle would refuse the queued order itself.
 inline bool script_movement_locked(std::span<const ScriptLockFact> facts, objects::ObjectId id,
                                    const std::function<bool(objects::ObjectId, Vec3&)>& goal) {
     const auto it = std::lower_bound(facts.begin(), facts.end(), id, [](const ScriptLockFact& f, objects::ObjectId v) { return f.id < v; });
     if (it == facts.end() || it->id != id) return false;
     if (it->locked) return true;
-    if (!it->diverted || !goal) return false;
+    if (it->diversion != Diversion::Active || !goal) return false;
     Vec3 g{};
     return goal(id, g) && g.x == it->goal.x && g.y == it->goal.y;
 }
 
 // OI follow-up t03 (A1_READINGS §28.9): this bridge's shares of the obj +0x3a8 movement lock (0x39ad40) - a script
 // Lock_Current_Orders, or the locomotor's forced-move term while the unit's current move is the one a Divert started
-// (`goal` reports the unit's current move goal in XY, false when it has none). The abilities hold the other share.
+// (`goal` reports the unit's current move goal in XY, false when it has none) or while a Divert is Pending. The abilities
+// hold the other share.
 inline bool script_movement_locked(const ObjectBridge& b, objects::ObjectId id,
                                    const std::function<bool(objects::ObjectId, Vec3&)>& goal) {
     if (const ScriptObjectState* s = b.find_state(id); s && s->orders_locked) return true;
     const RemainingObjectState* r = b.find_remaining_state(id);
-    if (!r || !r->diverted || !goal) return false;
+    if (!r) return false;
+    if (r->diversion == Diversion::Pending) return true;
+    if (r->diversion != Diversion::Active || !goal) return false;
     Vec3 g{};
     return goal(id, g) && g.x == r->divert_goal.x && g.y == r->divert_goal.y;
 }

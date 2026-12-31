@@ -33,6 +33,7 @@ void test_ai_station_hooks();   // #816
 void test_ai_hardpoint_range();
 void test_ai_ability_recovery();
 void test_ai_weapon_online();
+void test_ai_lane_divert();  // #2585
 void test_battle_attack_team();
 void test_land_team_targeting();
 void test_team_speed_and_owner();

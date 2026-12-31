@@ -579,6 +579,22 @@ static void test_object_methods(const Db& db) {
     CHECK(run(vm, "od = Ship.Is_On_Diversion()") == "" && !gtrue(vm, "od"));
     report = false;  // the host reports no goal after the move (it ended at once)
     CHECK(run(vm, "dv = Ship.Divert(Pad); has = Ship.Is_On_Diversion()") == "" && gtrue(vm, "dv") && !gtrue(vm, "has"));
+    {  // #2585: a host that queues the move
+        const auto now = e.hooks.move_to;
+        RemainingObjectState& state = e.bridge.remaining_state(e.store.id(ship));
+        e.hooks.move_to = [&state](ObjectHandle, Vec3) {
+            state.diversion = Diversion::Pending;
+            return true;
+        };
+        CHECK(run(vm, "dv = Ship.Divert(Pad); od = Ship.Is_On_Diversion(); again = Ship.Divert(Pad)") == "");
+        CHECK(gtrue(vm, "dv") && gtrue(vm, "od") && !gtrue(vm, "again") && state.diversion == Diversion::Pending);
+        const auto facts = e.bridge.script_lock_facts();
+        const auto at_goal = [](objects::ObjectId, Vec3&) { return true; };  // the unit's move happens to have the fact's goal
+        CHECK(facts.size() == 1 && !script_movement_locked(facts, facts[0].id, at_goal));
+        CHECK(script_movement_locked(e.bridge, facts[0].id, at_goal));
+        state.diversion = Diversion::None;
+        e.hooks.move_to = now;
+    }
     CHECK(run(vm, "pt = Ship.Get_All_Projectile_Types(); n = table.getn(pt); p1 = pt[1].Get_Name(); p3 = pt[3].Get_Name()") == "");
     CHECK(gnum(vm, "n") == 3.0 && gstr(vm, "p1") == "MISSILE_P" && gstr(vm, "p3") == "MISSILE_P");  // duplicates kept
     // Locked movement.

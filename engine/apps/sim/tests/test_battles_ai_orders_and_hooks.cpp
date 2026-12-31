@@ -3386,6 +3386,206 @@ end
     }
 }
 
+// #2585: Divert from a script on the AI lane. The order is applied k_ai ticks after the call.
+namespace {
+enum class DivertCase { Idle, Moving, Replaced, Rejected, Ordinary };
+constexpr const char* kDivertPlans[] = {"Idle", "Moving", "Replaced", "Rejected", "Ordinary"};
+constexpr int kDivertTicks = 680;       // the enemy fleet reaches the ship soon after
+constexpr float kDivertOutside = 9000;  // past the map, so the battle picks another spot
+
+struct DivertRun {
+    CrcLog log;
+    int issued = 0, started = 0, ended = 0;  // ticks: the call, the apply, the first tick off the diversion
+    int events = 0;
+    bool moved = false;
+    SaveFile queued, moving;
+};
+
+std::unique_ptr<Data> divert_data() {
+    return weapon_data([](const fs::path& root) {
+        for (const char* plan : kDivertPlans)
+            write_file(root / "Data/Scripts/AI/SpaceMode" / (std::string(plan) + ".lua"), "Case = \"" + std::string(plan) + "\"" + R"(
+function Base_Definitions()
+    Category = "Shoot"
+    IgnoreTarget = true
+    TaskForce = {{"MainForce", "S10_Corvette = 1"}, {"OtherForce", "TaskForceRequired"}}
+end
+function MainForce_Thread()
+    MainForce.Set_As_Goal_System_Removable(false)
+    local build = MainForce.Produce_Force()
+    while not build.IsFinished() do coroutine.yield(true) end
+    ship = MainForce.Get_Unit_Table()[1]
+    events = 0
+    local x, y = ship.Get_Position().Get_XYZ()
+    local aside = Create_Position(x + 900, y, 0)
+    if Case ~= "Idle" then
+        ship.Move_To(aside)
+        for i = 1, 20 do coroutine.yield(true) end
+    end
+    if Case ~= "Ordinary" then
+        assert(ship.Divert(Create_Position(9000, y, 0)), "refused")
+        assert(ship.Is_On_Diversion(), "not on a diversion after the call")
+        assert(not ship.Divert(aside), "diverted twice")
+        ship.Move_To(aside)
+        ship.Set_Importance(1)
+    end
+    while true do
+        if not ship.Is_On_Diversion() then ship.Set_Importance(2) end
+        coroutine.yield(true)
+        local event = GetEvent()  -- as PGBase's PumpEvents
+        while event do
+            event(unpack(GetEvent.Params()))
+            event = GetEvent()
+        end
+    end
+end
+function OtherForce_Thread()
+    while true do coroutine.yield(true) end
+end
+function MainForce_Unit_Diversion_Finished(tf, unit, ...)
+    assert(tf == MainForce and unit == ship and arg.n == 0 and not unit.Is_On_Diversion())
+    events = events + 1
+    unit.Override_Max_Speed(events)
+end
+function OtherForce_Unit_Diversion_Finished()
+    error("wrong force")
+end
+)");
+    });
+}
+
+// `first`: the serial run whose ticks to act on. Such a run leaves the lane's job alone, so it overlaps the next tick.
+DivertRun run_divert(const Data& d, DivertCase c, uint32_t k_ai, const DivertRun* first = nullptr, const SaveFile* load = nullptr) {
+    DivertRun out;
+    ai::AiDefinitions defs;
+    ai::EquationSet eqs;
+    const auto setup = weapon_plan(d, defs, eqs);
+    setup->space_plans = {"Data\\Scripts\\AI\\SpaceMode\\" + std::string(kDivertPlans[static_cast<size_t>(c)]) + ".lua"};
+    setup->ai_lane = true;
+    setup->k_ai = k_ai;
+    jobs::JobSystem js(jobs::JobSystemConfig{first ? 2 : 0});
+    SimHost host(d.types, js, campaign_sim_config());
+    auto* gs = host.start_galactic(d.rules, make_setup(d, false));
+    CHECK(gs);
+    if (!gs) return out;
+    CampaignBattleOptions opt;
+    opt.tactical_ai = setup;
+    opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    opt.battle.order_interval = 0;
+    opt.battle.fog = false;
+    CampaignBattles battles(host, d.crules, *d.catalog, load_space_b, opt);
+    CHECK(battles.attach(nullptr));
+    std::string why;
+    if (load) {
+        CHECK(host.load(*load, &why));
+    } else {
+        const auto fleets = gs->fleets_at(2, 1);
+        CHECK(!fleets.empty());
+        if (fleets.empty()) return out;
+        CHECK(gs->move_fleet(1, fleets.front(), 1) == commands::RejectReason::None);
+    }
+    if (first) {
+        out.issued = first->issued;
+        out.started = first->started;
+    }
+    const auto corvette = type_of(d, "S10_Corvette");
+    const auto k = static_cast<int>(k_ai);
+    objects::ObjectId ship = objects::kNoObjectId;
+    mv::V2 before, goal;
+    bool on = true;
+    while (static_cast<int>(host.frame()) < kDivertTicks) {
+        host.tick_once();
+        const auto tick = static_cast<int>(host.frame());
+        auto* battle = battles.battle();
+        auto* ai = battles.tactical_ai();
+        if (!battle || !ai || battle->finished()) continue;
+        if (ship == objects::kNoObjectId) {
+            const auto& st = host.tactical()->primary();
+            for (const auto h : st.all_objects())
+                if (st.owner(h) == 0 && st.type(h) == corvette) ship = st.id(h);
+        }
+        const auto view = battle->movement().view(ship);
+        out.moved |= view.has_goal;
+        if (!first) {
+            ai->lane_sync();
+            const auto* state = ai->world().object_bridge().find_state(ship);
+            const int importance = state ? state->importance : 0;
+            if (state && state->max_speed_override > 0) out.events = static_cast<int>(state->max_speed_override);
+            if (!out.issued && importance == 1) out.issued = tick;
+            on = importance == 1;
+        }
+        if (!out.issued) continue;
+        if (tick < out.issued + k) {
+            CHECK(on && battle->movement_locked(ship) == (c == DivertCase::Rejected && tick > out.issued));
+            before = view.goal;
+        } else if (tick == out.issued + k) {
+            goal = view.goal;
+            if (c == DivertCase::Rejected) {
+                CHECK(goal.x == before.x && goal.y == before.y);
+                CHECK(TacticalBattleTestAccess::abilities(*battle).lock_movement(ship, false, battle->frame()));
+            } else {
+                out.started = tick;
+                CHECK(on && view.has_goal && battle->movement_locked(ship));
+                CHECK(goal.x != before.x && goal.x < kDivertOutside);
+            }
+        } else if (!first) {
+            const bool running = c != DivertCase::Rejected && view.has_goal && view.goal.x == goal.x && view.goal.y == goal.y;
+            if (!running && !out.ended) out.ended = tick;
+            CHECK(running ? on : !on || tick < out.ended + 3);  // the plan's threads run every third tick
+        }
+        if (tick == out.issued && c == DivertCase::Rejected)
+            CHECK(TacticalBattleTestAccess::abilities(*battle).lock_movement(ship, true, battle->frame()));
+        if (out.started && tick == out.started + 5 && c == DivertCase::Replaced) {
+            mv::MoveOrder o;
+            o.units = {ship};
+            o.destination = {2000, 1500};
+            TacticalBattleTestAccess::movement(*battle).move(o, host.random().synced(), battle->frame());
+        }
+        if (!load && tick == out.issued) CHECK(host.save(out.queued, &why));
+        if (!load && out.started && tick == out.started + 3) CHECK(host.save(out.moving, &why));
+    }
+    auto* ai = battles.tactical_ai();
+    CHECK(ai);
+    if (!ai) return out;
+    ai->lane_sync();
+    for (const auto& e : ai->world().lua_errors()) std::printf("  %s\n", e.c_str());
+    CHECK(ai->world().lua_errors().empty());
+    const auto* state = ai->world().object_bridge().find_state(ship);
+    out.events = state && state->max_speed_override > 0 ? static_cast<int>(state->max_speed_override) : 0;
+    out.log = host.crc_log();
+    return out;
+}
+}  // namespace
+
+void test_ai_lane_divert() {
+    const auto d = divert_data();
+    const uint64_t reads = ai_lane_live_reads();
+    for (const uint32_t k_ai : {1u, 4u}) {
+        for (const auto c : {DivertCase::Idle, DivertCase::Moving, DivertCase::Replaced, DivertCase::Rejected, DivertCase::Ordinary}) {
+            const DivertRun serial = run_divert(*d, c, k_ai);
+            std::printf("  %s k_ai=%u: issued %d, started %d, ended %d, %d event(s)\n", kDivertPlans[static_cast<size_t>(c)], k_ai,
+                        serial.issued, serial.started, serial.ended, serial.events);
+            const bool diverted = c != DivertCase::Rejected && c != DivertCase::Ordinary;
+            CHECK((serial.issued > 0) == (c != DivertCase::Ordinary));
+            CHECK((serial.started > 0) == diverted);
+            CHECK(serial.moved && serial.events == (diverted ? 1 : 0));
+            if (diverted) CHECK(serial.ended > serial.started);
+            const uint64_t jobs = ai_lane_counts().threaded_jobs;
+            const DivertRun threaded = run_divert(*d, c, k_ai, &serial);
+            CHECK(ai_lane_counts().threaded_jobs > jobs);
+            CHECK(!first_divergence(serial.log, threaded.log).diverged && threaded.events == serial.events);
+            if (!diverted) continue;
+            for (const SaveFile* save : {&serial.queued, &serial.moving}) {
+                const DivertRun loaded = run_divert(*d, c, k_ai, &serial, save);
+                CHECK(loaded.events == 1 && !loaded.log.records.empty());
+                if (!loaded.log.records.empty() && !serial.log.records.empty())
+                    CHECK(loaded.log.records.back() == serial.log.records.back());
+            }
+        }
+    }
+    CHECK(ai_lane_live_reads() == reads);
+}
+
 void test_ai_station_hooks() {
     const char* prefix = g_temp_prefix;
     g_temp_prefix = "alamo_sim_battle_ai_tests_816_station";

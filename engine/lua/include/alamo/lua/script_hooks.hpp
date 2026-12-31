@@ -71,6 +71,8 @@ struct ScriptMovementHooks {
     // The binding keeps the diversion flag (move flag 0x40) itself: Divert issues a plain move through move_to and
     // records the goal move_goal reports right after; Is_On_Diversion = that goal is still the unit's current goal.
     // move_to: a position move of one unit (type 1, mask 0x3f) -> accepted. Unset: Divert answers false.
+    // A host that queues the move sets the unit's diversion to Pending itself, and to Active with the goal, or None, once
+    // it has applied the order.
     std::function<bool(objects::ObjectHandle unit, Vec3 position)> move_to;
     // The unit's current (last) move goal: false when it has none (idle / arrived).
     std::function<bool(objects::ObjectHandle unit, Vec3& goal)> move_goal;
