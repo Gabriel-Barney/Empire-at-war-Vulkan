@@ -463,6 +463,7 @@ struct SubObjectsTag {
     X(Bool, MoveAttackWhileStopped, false)                                                                            \
     X(List, Space_Escort_Unit_Types, 0)                                                                               \
     X(Bool, Is_Decoration, false)                                                                                     \
+    X(Bool, Is_Discardable, true)                                                                                     \
     X(Text, Tactical_Additional_Structure_Type, "")                                                                   \
     X(Text, Place_Other_Type_At_Every_Specific_Marker_Position, "")                                                   \
     X(Text, Base_Position, "")                                                                                        \

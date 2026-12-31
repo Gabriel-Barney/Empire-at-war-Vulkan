@@ -43,7 +43,7 @@
 {"GameObjectType", "Is_Force_Sensitive", 0x0, LedgerState::Verified, "docs/re/xml_reference_index.md", 20, 1},
 {"GameObjectType", "Is_Escort", 0x0, LedgerState::RetailUnused, "docs/re/xml_reference_index.md GameObjectType.Is_Escort", 193, 1},
 {"GameObjectType", "Is_Decoration", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1080, 1},
-{"GameObjectType", "Is_Discardable", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 473, 1},
+{"GameObjectType", "Is_Discardable", 0x0, LedgerState::Verified, "docs/re/xml_reference_index.md", 473, 1},
 {"GameObjectType", "Is_Stealth_Company", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 29, 1},
 {"GameObjectType", "Allow_Particle_Model_Culling", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 8, 1},
 {"GameObjectType", "Is_Squashable", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 122, 1},
