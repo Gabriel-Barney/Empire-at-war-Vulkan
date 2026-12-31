@@ -3500,15 +3500,21 @@ static void test_space_attack_arc() {
 static void test_space_attack_crowds() {
     SimRng r(2305);
     const auto rf = [&r](float lo, float hi) { return r.range_float(lo, hi); };
-    const auto anywhere = [&rf] { return V2{rf(-4000.0f, 4000.0f), rf(-4000.0f, 4000.0f)}; };
+    const auto offset = [&rf](float most) {
+        const float x = rf(-most, most);
+        return V2{x, rf(-most, most)};
+    };
+    const auto anywhere = [&offset] { return offset(4000.0f); };
     const MovementConstants k;
     StateHasher places;
-    size_t placed = 0, unplaced = 0, inner = 0;
+    size_t placed = 0, unplaced = 0, behind = 0;
     for (int n = 0; n < 300; ++n) {
         SpaceOccupancy occ;
         occ.set_box({-5000.0f, -5000.0f}, {5000.0f, 5000.0f});
-        for (int32_t i = 0; i < 12; ++i)
-            occ.add_static(-1 - i, anywhere(), rf(50.0f, 700.0f), i % 3 == 0 ? kSpaceAsteroid : kSpaceStatic);
+        for (int32_t i = 0; i < 12; ++i) {
+            const V2 at = anywhere();
+            occ.add_static(-1 - i, at, rf(50.0f, 700.0f), i % 3 == 0 ? kSpaceAsteroid : kSpaceStatic);
+        }
         for (int32_t i = 0; i < 40; ++i) {
             std::vector<SpaceWaypoint> way(static_cast<size_t>(r.range_int(1, 4)));
             V2 at = anywhere();
@@ -3516,7 +3522,7 @@ static void test_space_attack_crowds() {
             for (SpaceWaypoint& w : way) {
                 w.pos = at;
                 w.time = time;
-                at = at + V2{rf(-900.0f, 900.0f), rf(-900.0f, 900.0f)};
+                at = at + offset(900.0f);
                 time += rf(10.0f, 200.0f);
             }
             occ.set_track(1 + i, i % 2 ? kLayerFrigate : kLayerCapital, rf(20.0f, 300.0f), static_cast<uint32_t>(i), way);
@@ -3537,6 +3543,13 @@ static void test_space_attack_crowds() {
         }
         const V2 target = anywhere();
         std::vector<ReservedSpot> taken{{target + V2{-1500.0f, 0.0f}, 200.0f}};
+        float outermost = 0.0f;
+        V2 centre{};
+        for (const SpaceAttackShip& s : ships) {
+            outermost = std::max(outermost, s.stand_off);
+            centre = centre + s.ship.pos * (1.0f / static_cast<float>(ships.size()));
+        }
+        (void)occ.covered_near(100, target, outermost * 0.5f);  // what it keeps reaches the ships' places, but not their room
         for (const auto& at : place_space_attack(occ, k, target, {}, ships, 100, taken)) {
             places.boolean(at.has_value());
             if (!at) {
@@ -3546,13 +3559,13 @@ static void test_space_attack_crowds() {
             places.f32(at->x);
             places.f32(at->y);
             ++placed;
-            inner += distance(*at, target) < 450.0f ? 1u : 0u;
+            behind += dot(*at - target, centre - target) < 0.0f ? 1u : 0u;
         }
     }
-    constexpr uint64_t kPlaces = 0x9062a43a5af74b7aull;
-    std::printf("attack crowds: %zu placed, %zu near the target, %zu not, 0x%016llx\n", placed, inner, unplaced,
+    constexpr uint64_t kPlaces = 0x3367ae97e91fe68dull;
+    std::printf("attack crowds: %zu placed, %zu behind the target, %zu not, 0x%016llx\n", placed, behind, unplaced,
                 static_cast<unsigned long long>(places.digest()));
-    CHECK(placed > 1000 && inner > 20 && unplaced > 20);
+    CHECK(placed > 1000 && behind > 20 && unplaced > 20);
     CHECK(places.digest() == kPlaces);
 }
 

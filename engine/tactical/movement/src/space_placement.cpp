@@ -44,12 +44,15 @@ static float group_room(const MovementConstants& k, const SpaceGroupShip& s) {
     return s.footprint * k.occupation_radius_coefficient_space + turn_radius * k.wait_operator_speed_coefficient;
 }
 
+// Whether a circle of `room` around `p` is off the spots given out.
+static bool off_taken(std::span<const ReservedSpot> taken, V2 p, float room) {
+    return std::none_of(taken.begin(), taken.end(), [&](const ReservedSpot& r) { return distance(p, r.pos) < r.radius + room; });
+}
+
 // Whether a ship with `room` around it can stand at `p`: inside the box, off the spots given out and off what it avoids.
 static bool spot_free(SpaceOccupancy& occ, const SpaceGroupShip& s, V2 p, float room, uint32_t now,
                       std::span<const ObjectId> group, std::span<const ReservedSpot> taken) {
-    if (!occ.inside_box(p)) return false;
-    for (const ReservedSpot& r : taken)
-        if (distance(p, r.pos) < r.radius + room) return false;
+    if (!occ.inside_box(p) || !off_taken(taken, p, room)) return false;
     for (const SpaceOccupancy::Covered& c : occ.covered_near(now, p, room))
         if (c.within(p, room) && blocks_spot(c, s.layer, s.id, group, s.mask)) return false;
     return true;
@@ -96,9 +99,7 @@ std::vector<SpaceGroupMove> place_space_group(SpaceOccupancy& occ, const Movemen
             base = goal + (spot - want);
         } else {  // 0x5d0d90: outward from the group's goal along the ship's own side of the group
             const auto free = [&](V2 p) {
-                if (validate) return spot_free(occ, s, p, room, now, group, taken);
-                return std::none_of(taken.begin(), taken.end(),
-                                    [&](const ReservedSpot& r) { return distance(p, r.pos) < r.radius + room; });
+                return validate ? spot_free(occ, s, p, room, now, group, taken) : off_taken(taken, p, room);
             };
             const V2 step = dir * std::max(50.0f, room * 0.25f);
             constexpr int kSteps = 30;
@@ -120,21 +121,32 @@ std::vector<SpaceGroupMove> place_space_group(SpaceOccupancy& occ, const Movemen
 
 namespace {
 
+// Something that covers ground near an attacked target, on any layer.
+struct Ground {
+    SpaceOccupancy::Covered covered;
+    float nearest, farthest;  // from the target, a little generous
+};
+
+// All that can stand in the way of an arc up to `farthest` from the target. Collected once for an order: the scans of an arc
+// jump from side to side, and covered_near keeps one neighbourhood only.
+static std::vector<Ground> ground_near(SpaceOccupancy& occ, uint32_t now, V2 target, float farthest) {
+    const float slack = rounding_slack(target, farthest);
+    std::vector<Ground> out;
+    for (const SpaceOccupancy::Covered& c : occ.covered_near(now, target, farthest + slack))
+        out.push_back({c, c.distance_to(target) - c.r - slack, std::max(distance(c.a, target), distance(c.b, target)) + c.r + slack});
+    return out;
+}
+
 // One arc of an attacking group (0x5d31e0) around the target. Its radius is negative on the far side. An angle is counted
 // from the side the group comes from, clockwise as the group looks at the target.
 struct AttackArc {
-    SpaceOccupancy& occ;
+    const SpaceOccupancy& occ;
     const MovementConstants& k;
     V2 target, centre;
-    uint32_t now;
+    std::span<const Ground> ground;
     std::span<const ObjectId> group;
     std::vector<ReservedSpot>& taken;
     float radius = 0.0f;
-    struct Ground {
-        SpaceOccupancy::Covered covered;
-        float nearest, farthest;  // from the target, a little generous
-    };
-    std::vector<Ground> ground{};  // of any layer, without the group's own
 
     static constexpr float kGap = 1.02f;  // between two neighbours
 
@@ -144,36 +156,22 @@ struct AttackArc {
         const float c = dmath::cos(angle), s = dmath::sin(angle);
         return target + V2{out.x * c - out.y * s, out.x * s + out.y * c};
     }
-    // The scans jump from side to side, so everything that can stand in the way of an arc up to `farthest` from the target is
-    // collected once for the order.
-    void collect_ground(float farthest) {
-        const float slack = rounding_slack(target, farthest);
-        const auto near = occ.covered_near(now, target, farthest + slack);
-        ground.reserve(near.size());
-        for (const SpaceOccupancy::Covered& c : near)
-            if (std::find(group.begin(), group.end(), c.id) == group.end())
-                ground.push_back({c, c.distance_to(target) - c.r - slack,
-                                  std::max(distance(c.a, target), distance(c.b, target)) + c.r + slack});
-    }
-    // The places of one ship on the arc, `room` around each.
+    // The places of one ship on the arc as it is now, `room` around each.
     struct Places {
         const AttackArc& arc;
         float room;
         Blockers blockers;
 
-        Places(const AttackArc& on, const SpaceAttackShip& s, float need) : arc(on), room(need) {
+        Places(const AttackArc& on, const SpaceAttackShip& s, float around) : arc(on), room(around) {
             const float circle = distance(on.at(0.0f), on.target);
-            blockers.entries.reserve(on.ground.size());
             for (const Ground& g : on.ground)
-                if (g.nearest < circle + need && g.farthest > circle - need &&
-                    blocks_spot(g.covered, s.ship.layer, s.ship.id, {}, s.ship.mask))
+                if (g.nearest < circle + room && g.farthest > circle - room &&
+                    blocks_spot(g.covered, s.ship.layer, s.ship.id, on.group, s.ship.mask))
                     blockers.entries.push_back(g.covered);
         }
         bool free(float angle) {
             const V2 p = arc.at(angle);
-            return arc.occ.inside_box(p) && !blockers.at(p, room) &&
-                   std::none_of(arc.taken.begin(), arc.taken.end(),
-                                [&](const ReservedSpot& r) { return distance(p, r.pos) < r.radius + room; });
+            return arc.occ.inside_box(p) && !blockers.at(p, room) && off_taken(arc.taken, p, room);
         }
     };
     // The angle between two ships that stand `room` apart.
@@ -313,14 +311,14 @@ std::vector<std::optional<V2>> place_space_attack(SpaceOccupancy& occ, const Mov
         centre = centre + s.pos;
     }
     centre = centre * (1.0f / static_cast<float>(ships.size() + holding.size()));
-    AttackArc arc{occ, k, target, centre, now, group, taken};
     float outermost = 0.0f, roomiest = 0.0f;
     for (const SpaceAttackShip& s : ships) {
         outermost = std::max({outermost, s.stand_off, s.nearest});
-        roomiest = std::max(roomiest, arc.room(s));
+        roomiest = std::max(roomiest, group_room(k, s.ship));
     }
     // A scan asks for at most kGap rooms, and AttackArc::at is off by less than a hundredth of the radius.
-    arc.collect_ground(outermost * 1.01f + roomiest * AttackArc::kGap);
+    const std::vector<Ground> ground = ground_near(occ, now, target, outermost * 1.01f + roomiest * AttackArc::kGap);
+    AttackArc arc{occ, k, target, centre, ground, group, taken};
     // 0x5d0740: the farthest from the target first
     std::stable_sort(left.begin(), left.end(), [&](const SpaceAttackShip* a, const SpaceAttackShip* b) {
         return dot(a->ship.pos - b->ship.pos, centre - target) > 0.0f;
@@ -396,7 +394,8 @@ V2 find_space_destination(SpaceOccupancy& occ, const MovementConstants& k, V2 go
     // Most candidates lie deep inside the hull at the goal. An estimate of the point (the angle advanced by one rotation per
     // step instead of the sines below) settles those: it is off by less than `slack`, so what it rejects the point itself
     // would be rejected for, and every other candidate gets the exact test. Two candidates of a ring are at most `r` times
-    // the angle between them apart, so an estimate deep in the ground also settles those that follow within its depth.
+    // the angle between them apart, so an estimate deep in the ground also settles those that follow within its depth (a
+    // `slack` less for each of the two); the estimate then starts afresh behind them.
     const V2 fwd = dir_from_deg(base);
     for (int ring = 0; ring < kRings; ++ring, r += k.destination_search_radius_increment_space) {
         const uint32_t count = static_cast<uint32_t>(std::floor(kTwoPi * r / clear)) + 1u;
