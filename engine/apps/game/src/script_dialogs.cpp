@@ -275,30 +275,50 @@ ScriptStep step_click_row(std::string dialog, std::string control, std::function
 }
 
 ScriptStep step_shot(std::string file) {
-    auto st = std::make_shared<int>(0);
+    using Clock = std::chrono::steady_clock;
+    struct State {
+        bool started = false;
+        int settled_frames = 0;
+        Clock::time_point deadline{};
+    };
+    auto st = std::make_shared<State>();
     return {"shot " + file, [st, file](AppProbe& a, ui::InputFrame&) {
                 if (a.options().png_dir.empty()) return true;
-                if (*st == 0) {  // hold the sim while models stream and pipelines compile (presentation-only pause)
+                if (!st->started) {  // hold the sim while models stream and pipelines compile (presentation-only pause)
                     a.control().hold_sim = true;
                     a.control().shot_done = false;
-                    *st = 1;
-                    return false;
-                }
-                if (*st < 1000 && !(a.present_settled() && *st > 3)) {
-                    ++*st;
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    st->started = true;
+                    st->deadline = Clock::now() + std::chrono::seconds(20);
                     return false;
                 }
                 if (a.control().shot_path.empty() && !a.control().shot_done) {
-                    if (!a.present_settled()) a.control().notes.push_back(file + ": taken before everything settled" + std::string(a.galactic_settled() ? " (models ok" : " (models pending") + ", pipelines " + std::to_string(a.draw_stats().pending_pipeline) + ", translation " + std::to_string(a.draw_stats().translation_pending) + ")");
+                    if (a.present_settled()) {
+                        if (++st->settled_frames < 2) return false;
+                    } else {
+                        st->settled_frames = 0;
+                        if (Clock::now() < st->deadline) {
+                            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                            return false;
+                        }
+                        a.control().notes.push_back(file + ": taken before everything settled" + std::string(a.galactic_settled() ? " (models ok" : " (models pending") + ", pipelines " + std::to_string(a.draw_stats().pending_pipeline) + ", translation " + std::to_string(a.draw_stats().translation_pending) + ")");
+                    }
                     a.control().shot_path = a.options().png_dir + "/" + file;
+                    st->deadline = Clock::now() + std::chrono::seconds(10);
                     return false;
                 }
-                if (!a.control().shot_done) return false;
+                if (!a.control().shot_done) {
+                    if (Clock::now() < st->deadline) return false;
+                    alamo::log::errorf("script", "shot '%s' timed out waiting for capture", file.c_str());
+                    a.control().smoke_ok = false;
+                    a.control().failed = true;
+                    a.control().hold_sim = false;
+                    a.quit();
+                    return true;
+                }
                 a.control().hold_sim = false;
                 return true;
             },
-            1200};
+            UINT32_MAX};
 }
 
 ScriptStep step_ticks(std::string name, uint64_t n) {

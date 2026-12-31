@@ -210,6 +210,26 @@ def terminate(pid, expected_identity):
         _winapi.TerminateProcess(handle, 1)
 
 
+def wait_exit(pid, expected_identity, timeout_sec):
+    """Wait for a verified process to exit. Return True if it exited or the PID was reused."""
+    if not expected_identity:
+        return True
+    if timeout_sec is None:
+        ms = _winapi.INFINITE
+    elif timeout_sec <= 0:
+        ms = 0
+    else:
+        ms = max(1, int(timeout_sec * 1000))
+    try:
+        # Hold one handle across identity check and wait so PID reuse cannot block on another process.
+        with _process(pid, _QUERY | _winapi.SYNCHRONIZE) as handle:
+            if _identity(handle) != expected_identity:
+                return True
+            return _winapi.WaitForSingleObject(handle, ms) == _winapi.WAIT_OBJECT_0
+    except OSError:
+        return True
+
+
 def launch_retail(exe, args):
     import subprocess
 

@@ -402,7 +402,17 @@ cmd::RejectReason TacticalBattle::lua_order(TacticalMode& mode, uint8_t player, 
         for (const objects::ObjectId id : group.units)
             if (fobj == objects::kNoObjectId || !ai_fighter(id)) fu.push_back(id);
         ai->follow_add(fu, static_cast<objects::ObjectId>(tw), tp.x, tp.y, tt,
-                      ship_attack_move ? FollowKind::SpaceAttack : land_guard ? FollowKind::Guard : FollowKind::Default);
+                      ship_attack_move ? FollowKind::SpaceAttack : order == lua::LuaOrder::Guard ? FollowKind::Guard : FollowKind::Default);
+    }
+    if (space_ && order == lua::LuaOrder::Guard && object_block &&
+        std::any_of(group.units.begin(), group.units.end(), [&](auto id) { return !ai_fighter(id); })) {
+        drop_locked(group.units);
+        if (group.units.empty()) return R::None;
+        const Vec3 tp = st.position(st.find(fobj));
+        end_for_order(ends, OrderStage::Started, group.units);
+        plan_space_guard(mode, group.units, fobj, tp, rng, SpaceGuardPlan::Order);
+        fighter_order(group.units, fflags, tp, fobj);
+        return R::None;
     }
     if (land_guard) {
         // s78n t25.4 (MOVEMENT §4.3.2 items 1 / 2 / 6 / 7): a land Guard_Target on an object is one movement order
@@ -492,6 +502,40 @@ std::vector<objects::ObjectId> TacticalBattle::team_units(const TacticalMode& mo
         break;
     }
     return out;
+}
+
+// 0x5d2060 and 0x5d55f0: ship placement uses the full base attack range capped by Space_Guard_Range.
+// The formation's displacement test (0x4192b0) can separately request a path to a moved object.
+bool TacticalBattle::plan_space_guard(TacticalMode& mode, std::span<const objects::ObjectId> ships, objects::ObjectId target,
+                                      Vec3 point, SimRng& rng, SpaceGuardPlan plan) {
+    const auto& bounds = mode.bounds();
+    mv::MoveOrder order;
+    order.destination = {std::clamp(point.x, bounds.min.x, bounds.max.x), std::clamp(point.y, bounds.min.y, bounds.max.y)};
+    order.goal_object = target;
+    order.flags = mv::kMoveFlagGuardMove;
+    order.skip_destination_check = true;
+    for (const auto id : ships) {
+        if (movement_locked(id)) continue;
+        if (!ai_fighter(id)) {
+            const float r = std::min(combat_->base_attack_range_of(id), movement_->constants().space_guard_range);
+            const auto near = [&](mv::V2 p) {
+                const float x = p.x - point.x, y = p.y - point.y;
+                return x * x + y * y <= r * r;
+            };
+            if (near(movement_->view(id).pos)) {
+                if (plan == SpaceGuardPlan::Order) movement_->stop(std::span{&id, 1});
+                continue;
+            }
+            if (plan == SpaceGuardPlan::Recheck) {
+                const auto end = movement_->space_path_end(id);
+                if (!end || near(*end)) continue;
+            }
+        }
+        order.units.push_back(id);
+    }
+    if (order.units.empty()) return false;
+    movement_->move(order, rng, frame_);
+    return true;
 }
 
 void TacticalBattle::ai_follow_move(TacticalMode& mode, const std::vector<objects::ObjectId>& units, Vec3 tp, float threat, SimRng& rng) {

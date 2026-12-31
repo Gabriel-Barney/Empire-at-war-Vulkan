@@ -325,6 +325,7 @@ bool App::init() {
         sync_detail(display_.profile);  // t43
         std::printf("video options: %s\n", display_.profile_path.c_str());
     }
+    if (opt_.hidden && !opt_.ab_script.empty() && !opt_.mode_set) opt_.mode = rhi::PresentMode::Immediate;
     if (bench_active()) bench_apply_video();
     rhi::SwapchainDesc sd;
     sd.hinstance = win_.native_instance();
@@ -877,11 +878,12 @@ int App::run() {
         tools_.overlay.add_frame(ft_);
         frame_t0_ = {};
     }
-    if (!bench_active() && tools_.overlay.capturing()) {
-        toggle_profile_capture();
-    }
+    if (!bench_active() && tools_.overlay.capturing()) toggle_profile_capture();
     const bool profiling = profile::enabled();
     if (profiling) profile::stop();  // the CRC check's replays below are not part of the run
+#ifdef ALAMO_DEV_TOOLS
+    if (!tools_.ab_control.flush_shots()) script_.control.smoke_ok = false;
+#endif
     int rc = bench_live_battle() ? bench_finish() : 0;  // drain the measured GPU slots before formatting the profile
     if (profiling && opt_.profile) {
         if (!bench_active()) live_gpu_flush();
@@ -964,6 +966,7 @@ int App::run() {
         if (!finished || !crc || !script_.control.smoke_ok) rc = 1;
     }
 #ifdef ALAMO_DEV_TOOLS
+    if (bench_active() && !script_.control.smoke_ok) rc = 1;
     if (tools_.timeline && (!script_.control.smoke_ok || (!opt_.png_dir.empty() && !script_.control.shot_done))) rc = 1;
     if (!opt_.ab_script.empty() && (!script_.done() || script_.control.failed || !script_.control.smoke_ok)) rc = 1;
     if (!opt_.environment.empty() && script_.control.failed) rc = 1;

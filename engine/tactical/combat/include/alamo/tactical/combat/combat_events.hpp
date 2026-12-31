@@ -170,6 +170,8 @@ public:
     // The targeting service turned `id` (the facing snap 0x394440 or the [port] turn step): the new facing (a level unit
     // vector) for the host's locomotor (serial phase D). Default: nothing.
     virtual void facing_set(ObjectId /*id*/, Vec3 /*facing*/) {}
+    // 0x62d400: the turn request alone uses the bonus on a crush-flee path.
+    virtual float infantry_turn_multiplier(ObjectId /*id*/) const { return 1.0f; }
     // #1248 (Service_Space 0x633ae0 [H]): the space targeting service asks the locomotor (behaviour 1) to turn in place to
     // `yaw_deg` (vf +0x218, the direction (cos, sin, 0) of the yaw). The host skips a suspended locomotor (vf +0x210
     // 0x42cd10: pack +0x260; [port] speed factor 0) and otherwise hands it to its turn-in-place (MovementSystem::

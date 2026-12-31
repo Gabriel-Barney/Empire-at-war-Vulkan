@@ -675,14 +675,15 @@ void CombatSystem::face_toward(Unit& u, Vec3 p, float max_step) {
     // max_step < 0: the facing snap 0x394440 (yaw to the target; [port] no pitch: port units stay level, so
     // Targeting_Land_Model_Stay_Horiz_Flat changes nothing). Else the turn request, locomotor vf +0x2e8 (s78f t08 [H]:
     // Walk / LandTeamInfantry 0x42d7b0 -> vf +0x2f0 0x620710 / 0x62d400): the yaw moves by clamp(wrapped error, +-R) at
-    // once, R = `max_step` (the rate slot 48 measures against) [port: the Fleeing_Infantry_Speed_Bonus factor of 0x62d400
-    // is not modelled]. An object without a locomotor gets the snap (0x394440 writes the object) but no turn request
+    // once. LandTeamInfantry scales this request by its crush-flee bonus (0x62d440). Slot 48 uses the base rate.
+    // An object without a locomotor gets the snap (0x394440 writes the object) but no turn request
     // (there is no locomotor to call).
     if (max_step >= 0.0f && !desc_of(u).has_locomotor) return;
     const float dx = p.x - u.pos.x, dy = p.y - u.pos.y;
     const float to = (dx == 0.0f && dy == 0.0f) ? 0.0f : dmath::atan2(dy, dx) * kRadToDeg;
     float yaw = to;
     if (max_step >= 0.0f) {
+        if (hooks_ && cfg_.mode == GameMode::Land) max_step *= hooks_->infantry_turn_multiplier(u.id);
         const float cur = dmath::atan2(u.facing.y, u.facing.x) * kRadToDeg;
         const float d = wrap_deg(to - cur);
         yaw = abs_f(d) <= max_step ? to : cur + (d > 0.0f ? max_step : -max_step);

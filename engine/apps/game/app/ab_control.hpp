@@ -36,8 +36,19 @@ struct AbShot {
     bool write(const std::string& path, std::span<const uint8_t> rgba, bool exclusive) const;
 };
 
+// Owned frame payload ready to encode and write off the presentation thread.
+struct PendingAbShot {
+    std::string path;
+    uint32_t width = 0, height = 0;
+    std::vector<uint8_t> rgba;
+    std::string json;
+    std::string screen;
+    uint32_t draws = 0, instances = 0;
+};
+
 // One line and one response per connection. The render thread calls poll only on frames
-// available for readback, then finish after both files have been closed.
+// available for readback, then finish after both files have been closed. Also owns the
+// single-worker FIFO PNG writer for asynchronous local shots.
 class AbControl {
 public:
     AbControl();
@@ -47,9 +58,14 @@ public:
     std::string poll();
     void finish(bool success);
 
+    void enqueue_shot(PendingAbShot shot);
+    bool flush_shots();
+
 private:
     struct Server;
+    struct Writer;
     std::unique_ptr<Server> server_;
+    std::unique_ptr<Writer> writer_;
 };
 
 }  // namespace alamo_game_app

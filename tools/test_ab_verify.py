@@ -96,6 +96,90 @@ class VerifyTests(unittest.TestCase):
         self.game = lambda *args: None
         self.assertIn("menu_port", self.verify("menu", code=1))
 
+    def test_both_threads_overlaps_inline_diff_with_dedicated_run(self):
+        import ab_compare
+
+        started = []
+        seen_during_dedicated = []
+        batch_job_counts = []
+        real_start = ab_compare.start_section_diff
+        real_batch = ab_compare._diff_batch
+        base_game = self.game
+
+        def spy_start(a, tool, report, index, title, baseline, port):
+            started.append((index, title))
+            return real_start(a, tool, report, index, title, baseline, port)
+
+        def spy_batch(tool, jobs):
+            batch_job_counts.append(len(jobs))
+            return real_batch(tool, jobs)
+
+        def observing_game(command, log, timeout):
+            mode = command[command.index("--sim-thread") + 1]
+            if mode == "dedicated":
+                seen_during_dedicated.extend(started)
+            return base_game(command, log, timeout)
+
+        self.game = observing_game
+        with (patch.object(ab_compare, "start_section_diff", side_effect=spy_start),
+              patch.object(ab_compare, "_diff_batch", side_effect=spy_batch)):
+            self.verify("menu", "--both-threads")
+        self.assertEqual(seen_during_dedicated, [(1, "retail vs inline")])
+        # Final compare only diffs retail-vs-dedicated and inline-vs-dedicated, never recomputing retail-vs-inline.
+        self.assertEqual(batch_job_counts, [2])
+        folder, = (self.root / "reports").iterdir()
+        self.assertEqual(len(list(folder.rglob("overview.png"))), 3)
+
+    def test_both_threads_cancels_overlapped_diff_when_dedicated_fails(self):
+        import subprocess
+        import sys
+        import ab_compare
+
+        spawned = []
+        real_popen = ab_compare.subprocess.Popen
+        base_game = self.game
+
+        def slow_popen(*args, **kwargs):
+            proc = real_popen(
+                [sys.executable, "-I", "-c", "import time; time.sleep(30)"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                encoding="utf-8",
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            spawned.append(proc)
+            return proc
+
+        def failing_dedicated(command, log, timeout):
+            mode = command[command.index("--sim-thread") + 1]
+            if mode == "dedicated":
+                self.assertEqual(len(spawned), 1)
+                self.assertIsNone(spawned[0].poll())
+                raise RuntimeError("dedicated crashed")
+            return base_game(command, log, timeout)
+
+        self.game = failing_dedicated
+        with patch.object(ab_compare.subprocess, "Popen", side_effect=slow_popen):
+            output = self.verify("menu", "--both-threads", code=1)
+        self.assertIn("dedicated crashed", output)
+        self.assertEqual(len(spawned), 1)
+        self.assertIsNotNone(spawned[0].poll())
+        self.assertEqual(list((self.root / "reports").iterdir()), [])
+
+    def test_both_threads_queries_git_revision_once(self):
+        from unittest.mock import call
+
+        sha = "b" * 40
+        with patch("ab_refs._git", side_effect=[sha, ""]) as git_mock:
+            self.verify("menu", "--both-threads")
+        self.assertEqual(git_mock.call_args_list, [call("rev-parse", "HEAD"), call("status", "--porcelain")])
+        sessions = [json.loads(p.read_text(encoding="utf-8"))
+                    for p in self.root.glob("*-*/session.json")]
+        self.assertEqual(len(sessions), 2)
+        for run in sessions:
+            self.assertEqual((run["git_sha"], run["dirty"]), (sha, False))
+
 
 if __name__ == "__main__":
     unittest.main()

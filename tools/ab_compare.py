@@ -1,11 +1,12 @@
 """Pair capture sessions by label and write local A/B reports."""
-from collections import Counter
+from collections import Counter, namedtuple
 from datetime import datetime
 from html import escape
 import json
 from pathlib import Path
 import subprocess
 import sys
+import threading
 
 import ab_refs
 
@@ -128,12 +129,9 @@ def _native(tool, *args, stdin=None):
     return result.stdout
 
 
-def _diff_batch(tool, jobs):
-    if not jobs:
-        return []
-    manifest = "\n".join(json.dumps(job) for job in jobs) + "\n"
-    lines = _native(tool, "diff-batch", stdin=manifest).splitlines()
-    if len(lines) != len(jobs):
+def _parse_diff_batch(output, count):
+    lines = output.splitlines()
+    if len(lines) != count:
         raise RuntimeError("Unexpected diff format. Rebuild with dev.cmd build ab_tool.")
     results = []
     for line in lines:
@@ -142,6 +140,120 @@ def _diff_batch(tool, jobs):
             raise RuntimeError("Unexpected diff format. Rebuild with dev.cmd build ab_tool.")
         results.append(result)
     return results
+
+
+def _diff_batch(tool, jobs):
+    if not jobs:
+        return []
+    manifest = "\n".join(json.dumps(job) for job in jobs) + "\n"
+    return _parse_diff_batch(_native(tool, "diff-batch", stdin=manifest), len(jobs))
+
+
+_SectionPlan = namedtuple("_SectionPlan", "title prefix left right entries jobs")
+SectionDiff = namedtuple("SectionDiff", "plan results")
+
+
+def validate_options(a):
+    if a.fail_mae is not None and not 0 <= a.fail_mae <= 255:
+        raise ValueError("--fail-mae must be between 0 and 255")
+    if a.fail_ssim is not None and not -1 <= a.fail_ssim <= 1:
+        raise ValueError("--fail-ssim must be between -1 and 1")
+
+
+def allocate_report(reports: Path) -> Path:
+    report = reports / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    report.mkdir(parents=True)
+    return report
+
+
+def _plan_section(a, report: Path, index: int, title: str, baseline: Path, port: Path) -> _SectionPlan:
+    prefix = f"{index}-" if title else ""
+    left_session, right_session = session(baseline), session(port)
+    first, second = left_session[1], right_session[1]
+    entries = [(key, report / f"{prefix}{pair_index:04d}")
+               for pair_index, key in enumerate((k for k in first if k in second), 1)]
+    jobs = [{
+        "left": str(first[key]),
+        "right": str(second[key]),
+        "out": str(folder),
+        "threshold": a.threshold,
+        "top": a.top,
+        "rois": list(a.roi),
+        "probes": list(a.probe),
+    } for key, folder in entries]
+    return _SectionPlan(title, prefix, left_session, right_session, entries, jobs)
+
+
+class PendingDiff:
+    """Background ab_tool diff-batch for one section so it can overlap with another run."""
+
+    def __init__(self, tool: Path, plan: _SectionPlan):
+        self._plan = plan
+        self._proc = None
+        self._thread = None
+        self._stdout = ""
+        self._error = None
+        if not plan.jobs:
+            return
+        manifest = "\n".join(json.dumps(job) for job in plan.jobs) + "\n"
+        self._proc = subprocess.Popen(
+            [tool, "diff-batch"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            encoding="utf-8",
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        self._thread = threading.Thread(target=self._run, args=(manifest,), daemon=True)
+        self._thread.start()
+
+    def _run(self, manifest: str):
+        try:
+            self._stdout, stderr = self._proc.communicate(manifest)
+            if self._proc.returncode:
+                self._error = RuntimeError(stderr.strip() or f"ab_tool exited {self._proc.returncode}")
+        except Exception as exc:
+            self._error = exc
+        finally:
+            if self._proc.poll() is None:
+                try:
+                    self._proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+
+    def wait(self) -> SectionDiff:
+        if self._thread is not None:
+            self._thread.join()
+        if self._error is not None:
+            raise self._error
+        results = _parse_diff_batch(self._stdout, len(self._plan.jobs)) if self._plan.jobs else []
+        return SectionDiff(self._plan, results)
+
+    def cancel(self):
+        if self._proc is None:
+            return
+        if self._proc.poll() is None:
+            try:
+                self._proc.terminate()
+            except OSError:
+                pass
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+        if self._proc.poll() is None:
+            try:
+                self._proc.kill()
+            except OSError:
+                pass
+            if self._thread is not None:
+                self._thread.join(timeout=5)
+            try:
+                self._proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+
+
+def start_section_diff(a, tool: Path, report: Path, index: int, title: str, baseline: Path, port: Path) -> PendingDiff:
+    return PendingDiff(tool, _plan_section(a, report, index, title, baseline, port))
 
 
 _HEADER = """<!doctype html><html lang="en"><meta charset="utf-8">
@@ -192,45 +304,34 @@ def _pair(html, md, label, first, second, folder, result):
         html.append("</details>")
 
 
-def compare(a, tool: Path, reports: Path, comparisons=None) -> int:
-    if a.fail_mae is not None and not 0 <= a.fail_mae <= 255:
-        raise ValueError("--fail-mae must be between 0 and 255")
-    if a.fail_ssim is not None and not -1 <= a.fail_ssim <= 1:
-        raise ValueError("--fail-ssim must be between -1 and 1")
+def compare(a, tool: Path, reports: Path, comparisons=None, *, report: Path | None = None) -> int:
+    validate_options(a)
     if comparisons is None:
         comparisons = [("", _baseline(a.baseline), a.port)]
-    report = reports / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    report.mkdir(parents=True)
+    if report is None:
+        report = allocate_report(reports)
     html = [_HEADER, f"<p>Changed pixels have a channel difference above {a.threshold}.</p>"]
     md = ["## A/B comparison", ""]
     failed = False
     planned = []
     batch_jobs = []
-    for index, (title, baseline, port) in enumerate(comparisons, 1):
-        prefix = f"{index}-" if title else ""
-        left_session, right_session = session(baseline), session(port)
-        first, second = left_session[1], right_session[1]
-        entries = [(key, report / f"{prefix}{pair_index:04d}")
-                   for pair_index, key in enumerate((k for k in first if k in second), 1)]
+    for index, item in enumerate(comparisons, 1):
+        if isinstance(item, SectionDiff):
+            planned.append((item.plan, item.results))
+            continue
+        title, baseline, port = item
+        plan = _plan_section(a, report, index, title, baseline, port)
         start = len(batch_jobs)
-        for key, folder in entries:
-            batch_jobs.append({
-                "left": str(first[key]),
-                "right": str(second[key]),
-                "out": str(folder),
-                "threshold": a.threshold,
-                "top": a.top,
-                "rois": list(a.roi),
-                "probes": list(a.probe),
-            })
-        planned.append((title, prefix, left_session, right_session, entries, slice(start, len(batch_jobs))))
+        batch_jobs.extend(plan.jobs)
+        planned.append((plan, slice(start, len(batch_jobs))))
     batch_results = _diff_batch(tool, batch_jobs)
-    for title, prefix, left_session, right_session, entries, result_slice in planned:
-        if title:
-            html.append(f"<h2>{escape(title)}</h2>")
-            md.extend(["", f"### {_md(title)}", ""])
-        failed |= _section(a, tool, report, prefix, left_session, right_session,
-                           zip(entries, batch_results[result_slice]), bool(entries), html, md)
+    for plan, results in planned:
+        if plan.title:
+            html.append(f"<h2>{escape(plan.title)}</h2>")
+            md.extend(["", f"### {_md(plan.title)}", ""])
+        section_results = batch_results[results] if isinstance(results, slice) else results
+        failed |= _section(a, tool, report, plan.prefix, plan.left, plan.right,
+                           zip(plan.entries, section_results), bool(plan.entries), html, md)
     for name, lines in (("report.html", html), ("report.md", md)):
         path = report / name
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")

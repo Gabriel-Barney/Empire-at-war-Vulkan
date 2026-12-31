@@ -135,6 +135,9 @@ public:
         r.speed = 1.0f;
         world_->play(id, r, &rng, gframe_);
     }
+    float infantry_turn_multiplier(tc::ObjectId id) const override {
+        return b_->movement_ ? b_->movement_->infantry_flee_factor(id) : 1.0f;
+    }
     // the facing snap / [port] turn step of the targeting service moves the locomotor's yaw (combat's facing is
     // re-read from the movement view before each tick).
     void facing_set(tc::ObjectId id, tactical::Vec3 f) override {

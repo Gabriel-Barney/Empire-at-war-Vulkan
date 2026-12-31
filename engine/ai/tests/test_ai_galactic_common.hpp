@@ -1026,6 +1026,7 @@ void test_magic_spawn_hyperspace_veto();
 void test_magic_spawn_space_model_info();
 void test_ground_structure_slots();
 void test_fleet_distance_tokens();
+void test_has_tech_to_produce();
 void test_distance_to_nearest_friendly();
 void test_explicit_base_teams();
 void test_average_base_and_is_building_tokens();  // #692

@@ -330,6 +330,10 @@ void test_income() {
     CHECK(s.last_income(pEmpire) == 0.0f && s.player_income_preview(pEmpire) == 45.0f);
     CHECK(s.player_income_preview(pUnder) == 8.0f && s.player_income_preview(pNeutral) == 0.0f && s.player_income_preview(99) == 0.0f);
     CHECK(s.planet_income_net_preview(rA) == 15.0f && s.planet_income_net_preview(rB) == 30.0f && s.planet_income_net_preview(rCore) == 0.0f);
+    std::vector<IncomeLine> lines;
+    CHECK(s.planet_income_net_preview(rA, nullptr, &lines) == 15.0f);
+    CHECK(lines.size() == 2 && lines[0].kind == kIncomeBase && lines[0].value == 10.0f);
+    CHECK(lines[1].kind == kIncomeTrade && lines[1].value == 5.0f);
     CHECK(w.planet(rA).income.size() == entries_a);
     // A: base 10 + force -0 (Dark owner, Neutral planet, k 0) + trade 10 * 0.5 (A_B, B held) = 15.
     CHECK(s.planet_income(rA, false) == 15.0f);
@@ -376,7 +380,7 @@ void test_income() {
     s.set_corruption(rB, kCorruptionPiracy, pUnder);
     // Credit halt, destroyed planet, ability entry with expiry, clamps.
     s.set_credit_halt(rA, s.frame() + 10);
-    CHECK(s.planet_income_net_preview(rA) == 0.0f);
+    CHECK(s.planet_income_net_preview(rA, nullptr, &lines) == 0.0f && lines.empty());
     CHECK(s.planet_income(rA, false) == 0.0f);
     w.run(11);
     CHECK(s.planet_income(rA, false) == 15.0f);

@@ -10,8 +10,17 @@
 #include "alamo/ui/galactic_hud.hpp"
 #include "alamo/ui/hud_buttons.hpp"
 #include "alamo/ui/hud_world.hpp"
+#include "alamo/ui/hud_panels.hpp"
 
 namespace alamo::game {
+
+// FoC 0x2f2ad0: the selected planet's income hover, filtered by the local player's visibility.
+ui::EncyclopediaEntry planet_credit_entry(const render::GalacticPlanetPanelSnap::PlanetEntry& planet,
+                                         const ui::TextDatabase& text);
+
+// Only a world hover has political control symbols. Close-up planet panels keep just the two base rows.
+void add_control_pips(ui::EncyclopediaEntry& e, const render::GalacticPlanetPanelSnap::PlanetEntry& planet,
+                      const render::GalacticDiplomacySnap& diplomacy, int32_t maximum);
 
 struct GalacticHudPlanet {
     PlanetIndex row = kInvalidPlanet;

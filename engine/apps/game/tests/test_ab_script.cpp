@@ -1,4 +1,5 @@
 #include "../src/ab_script.hpp"
+#include "../src/script_steps.hpp"
 #include "alamo/test/runner.hpp"
 #include "alamo/test/support.hpp"
 
@@ -77,5 +78,7 @@ ALAMO_TEST_MAIN("alamo_game_ab_script_tests") {
         ]})", error);
     CHECK(error.empty());
     CHECK(input.size() == 10);
+    // step_shot bounds settle waiting with a wall clock rather than a raw frame count.
+    CHECK(script::step_shot("settled.png").timeout_frames == UINT32_MAX);
     return ::alamo::test::report("alamo_game_ab_script_tests");
 }

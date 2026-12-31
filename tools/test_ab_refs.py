@@ -197,3 +197,41 @@ class ReferenceTests(unittest.TestCase):
         self.assertIsNone(run["mod_fingerprint"])
         self.assertIsNone(run["mod_key"])
         self.assertIsNone(run["video_options"])
+
+    def test_fingerprint_ignores_mtime_and_detects_size_or_meg_header_changes(self):
+        data = self.root / "Data"
+        xml = data / "unit.xml"
+        meg = data / "archive.meg"
+        xml.write_bytes(b"<a/>")
+        meg.write_bytes(b"MEG1" + b"\0" * 16)
+        before = ab_refs._fingerprint(data)
+
+        for path in (xml, meg):
+            st = path.stat()
+            os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 3_600_000_000_000))
+        self.assertEqual(ab_refs._fingerprint(data), before)
+
+        xml.write_bytes(b"<ab/>")
+        self.assertNotEqual(ab_refs._fingerprint(data), before)
+
+        xml.write_bytes(b"<a/>")
+        self.assertEqual(ab_refs._fingerprint(data), before)
+
+        meg.write_bytes(b"MEG2" + b"\0" * 16)
+        self.assertNotEqual(ab_refs._fingerprint(data), before)
+
+    def test_mod_stack_caches_catalog_lookup_while_recomputing_fingerprint(self):
+        mod = self.root / "Mods" / "Unit"
+        data = mod / "Data"
+        data.mkdir(parents=True)
+        asset = data / "unit.xml"
+        asset.write_bytes(b"<v1/>")
+        catalog = {"mods": [{"root": str(mod), "version": "3.1", "arg": "MODPATH=Mods/Unit"}]}
+        with (patch.dict(ab_refs._CATALOG_CACHE, {}, clear=True),
+              patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, json.dumps(catalog))) as run_mock):
+            first = ab_refs.mod_stack(self.root, ["MODPATH=Mods/Unit"])
+            asset.write_bytes(b"<v2-longer/>")
+            second = ab_refs.mod_stack(self.root, ["MODPATH=Mods/Unit"])
+        self.assertEqual(run_mock.call_count, 1)
+        self.assertEqual(first[0]["version"], "3.1")
+        self.assertNotEqual(first[0]["fingerprint"], second[0]["fingerprint"])
