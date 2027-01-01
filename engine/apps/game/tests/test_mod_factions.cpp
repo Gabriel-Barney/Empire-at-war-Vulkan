@@ -984,7 +984,7 @@ void test_setup_ai_waits(const game::GameData& m) {
     travelled(300);  // it arrives
     const float setup = travelled(1500);
     s.host().story()->notify_ui({sim::StoryUiEvent::ClickGui, s.local_player(), 0, "b_camera_t", true});
-    const float fight = travelled(1500);
+    const float fight = travelled(4000);  // it turns and fires from where it is until the MC80B is gone, then flies on
     std::printf("TR Fleet Builder: the AI's Imperial I moved %.0f in the setup, %.0f in the fight\n", static_cast<double>(setup),
                 static_cast<double>(fight));
     CHECK(setup < 1.0f && fight > 100.0f);
