@@ -105,8 +105,8 @@ using namespace bo3split;
 // ---- S7 fighter host (legacy docs/re/FIGHTER_FLYING.md §2-§5) -------------------------------------------------------------------------
 
 namespace bo3split {
-// [port] squadron slot offsets (team list +0x78; its writer is untraced): the leader at 0, the others line abreast in
-// world y at +-40, +-80, ... in team index order.
+std::vector<mv::F3> squadron_offsets(const objects::GameObjectTypes& types, uint32_t type);
+// [port] For missing Squadron_Offsets, keep the line abreast fallback in team index order.
 inline mv::F3 fighter_slot(size_t n) {
     if (n == 0) return {};
     const float k = static_cast<float>((n + 1) / 2) * 40.0f;

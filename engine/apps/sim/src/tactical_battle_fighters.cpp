@@ -33,7 +33,8 @@ void TacticalBattle::fighter_sync() {
         mv::FighterSquadDesc d;
         d.id = ct.id;
         d.members = want[c];
-        for (size_t n = 0; n < d.members.size(); ++n) d.slots.push_back(fighter_slot(n));
+        d.slots = squadron_offsets(types, ct.squad_type);
+        while (d.slots.size() < d.members.size()) d.slots.push_back(fighter_slot(d.slots.size()));
         d.tolerance = ct.squad_type < types.size() ? mv::squadron_tolerance_from_type(types, ct.squad_type) : 25.0f;
         // S7 t37 / s78f t02 (A1_READINGS §33.4.1 step 3, FIGHTER_FLYING §4.11 D 2): T = the type of the first team member
         // (a fighter); Space_Layer 0 or Disregard_Space_Layer_For_Guard_Attack_Move -> its guard of a moving object
@@ -148,6 +149,14 @@ void TacticalBattle::fighter_formation_hooks() {
         const tactical::Vec3 v = combat_->position(id);
         p = {v.x, v.y, v.z};
         return true;
+    };
+    h.team_locomotor = [this](mv::ObjectId member) {
+        const Unit* u = unit_by_id(member);
+        if (!u || u->container >= teams_.containers.size()) return false;
+        // Container::type is the behaviour type. The actual object defaults to Team without Create_Team_Type.
+        uint32_t object, behavior, size;
+        return bt_team(teams_.containers[u->container].squad_type, u->type, object, behavior, size) &&
+               ascii_iequals(mv_locomotor_token(object), "TEAM_LOCOMOTOR");
     };
     movement_->set_fighter_formation_hooks(std::move(h));
 }

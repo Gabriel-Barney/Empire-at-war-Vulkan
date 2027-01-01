@@ -875,12 +875,20 @@ void MovementSystem::move_space(const MoveOrder& order, const std::vector<uint32
     std::vector<ObjectId> ordered;
     for (uint32_t i : idx) ordered.push_back(units_[i].d.id);
     std::sort(ordered.begin(), ordered.end());
-    std::vector<uint32_t> squadrons;                   // indices into `idx`
+    // MOVEMENT §4.6.4: a selected squadron occupies one slot, represented here by its first ordered fighter.
+    std::vector<uint32_t> squadrons;
+    const auto slot_key = [this](const Unit& u) {
+        return u.fs.squad >= 0 && fhooks_.team_locomotor && !fhooks_.team_locomotor(u.d.id) ? u.d.id : fkey(u);
+    };
+    std::map<ObjectId, std::vector<uint32_t>> members;
     std::map<uint32_t, std::vector<uint32_t>> groups;  // the other ships, by layer
     for (uint32_t m = 0; m < idx.size(); ++m) {
         const Unit& u = units_[idx[m]];
-        if (u.d.locomotor == LocomotorKind::Fighter) squadrons.push_back(m);
-        else groups[u.d.space_layer].push_back(m);
+        if (u.d.locomotor == LocomotorKind::Fighter) {
+            auto& squad = members[slot_key(u)];
+            if (squad.empty()) squadrons.push_back(m);
+            squad.push_back(m);
+        } else groups[u.d.space_layer].push_back(m);
     }
     std::vector<FormationMember> mem;
     for (uint32_t m : squadrons) {
@@ -1043,7 +1051,8 @@ void MovementSystem::move_space(const MoveOrder& order, const std::vector<uint32
                 const bool pointed = attacker != order.attackers.end();
                 const V2 target = near(u, pointed ? attacker->second.point : slot_world(dest, fwd, s),
                                        order.search_from_goal || pointed ? 0.0f : -1.0f, kSpaceDefaultMask);  // #1407
-                submit(member, target, n++ * k.space_pathfind_frame_delay_delta, kSpaceDefaultMask);
+                const uint32_t delay = n++ * k.space_pathfind_frame_delay_delta;
+                for (uint32_t m : members.at(slot_key(u))) submit(m, target, delay, kSpaceDefaultMask);
             }
         }
     }

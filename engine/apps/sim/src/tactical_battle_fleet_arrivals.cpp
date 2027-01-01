@@ -1,5 +1,6 @@
 #include "alamo/tactical/combat/combat_system.hpp"
 #include "tactical_battle_host_internal.hpp"
+#include "tactical_battle_internal.hpp"
 
 namespace alamo::sim {
 
@@ -23,16 +24,22 @@ mv::fleet::HalfBox TacticalBattle::fleet_box(uint32_t type) const {
     return b;
 }
 
-// Squadron_Offsets (type +0x998: one "x, y, z" per line, list order), as (x, y).
+// Squadron_Offsets (type +0x998): one local (x, y, z) per member in team order.
+std::vector<mv::F3> bo3split::squadron_offsets(const objects::GameObjectTypes& types, uint32_t type) {
+    std::vector<mv::F3> out;
+    if (type >= types.size()) return out;
+    const auto tokens = types.get(type, objects::tags::Squadron_Offsets);
+    const auto value = [&](size_t i) {
+        return static_cast<float>(std::strtod(std::string(ascii_trim(tokens[i])).c_str(), nullptr));
+    };
+    for (size_t i = 0; i + 1 < tokens.size(); i += 3)
+        out.push_back({value(i), value(i + 1), i + 2 < tokens.size() ? value(i + 2) : 0.0f});
+    return out;
+}
+
 std::vector<mv::V2> TacticalBattle::fleet_offsets(uint32_t type) const {
     std::vector<mv::V2> out;
-    const objects::GameObjectTypes& types = catalog_->types();
-    if (type >= types.size()) return out;
-    const std::span<const std::string_view> toks = types.get(type, objects::tags::Squadron_Offsets);
-    for (size_t i = 0; i + 1 < toks.size(); i += 3) {
-        const std::string xs(ascii_trim(toks[i])), ys(ascii_trim(toks[i + 1]));
-        out.push_back(mv::V2{static_cast<float>(std::strtod(xs.c_str(), nullptr)), static_cast<float>(std::strtod(ys.c_str(), nullptr))});
-    }
+    for (const mv::F3 offset : squadron_offsets(catalog_->types(), type)) out.push_back({offset.x, offset.y});
     return out;
 }
 

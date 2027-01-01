@@ -73,8 +73,25 @@ FighterKin MovementSystem::fkin(const Unit& u) const {
 F3 MovementSystem::fslot(const FighterSquad* c, ObjectId id) {
     if (!c) return {};
     for (size_t n = 0; n < c->members.size(); ++n)
-        if (c->members[n] == id) return n < c->slots.size() ? c->slots[n] : F3{};
+        if (c->members[n] == id) return n < c->world_slots.size() ? c->world_slots[n] : F3{};
     return {};
+}
+
+// #1419: Geonosis wingmen follow the leader's frame-start body, including its bank. On frame two the first
+// TIE pair split vertically by 0.259 units, matching the XML slots rolled by +6 degrees at yaw 354.
+static void fighter_world_slots(FighterSquad& s) {
+    const FAttitude o = s.leader_start.o;
+    const float r = o.roll * kFighterDegToRad, p = o.pitch * kFighterDegToRad, y = o.yaw * kFighterDegToRad;
+    const float cr = fighter_cos(r), sr = fighter_sin(r), cp = fighter_cos(p), sp = fighter_sin(p);
+    const float cy = fighter_cos(y), sy = fighter_sin(y);
+    s.world_slots.clear();
+    for (const F3 offset : s.slots) {
+        const float ry = offset.y * cr - offset.z * sr;
+        const float rz = offset.y * sr + offset.z * cr;
+        const float px = offset.x * cp + rz * sp;
+        const float pz = rz * cp - offset.x * sp;
+        s.world_slots.push_back({px * cy - ry * sy, px * sy + ry * cy, pz});
+    }
 }
 
 FighterTarget* MovementSystem::ftarget_slot(Unit& u) {
@@ -156,6 +173,8 @@ void MovementSystem::fighter_squad_estimates() {
         s.spread = F3{};
         const Unit* l = s.members.empty() ? nullptr : unit_ptr(s.members.front());
         if (!l) continue;
+        s.leader_start = l->fs.b;
+        fighter_world_slots(s);
         const F3 lp = l->fs.b.p;
         const F3 sl = fslot(&s, l->d.id);
         float e = 0.0f;
@@ -308,8 +327,8 @@ float MovementSystem::f_station_speed(Unit& u, float v, float lo, float hi) {
     in.lo = lo;
     in.hi = hi;
     in.p = u.fs.b.p;
-    in.leader_p = l.fs.b.p;
-    in.leader_v = l.fs.b.v;
+    in.leader_p = c->leader_start.p;
+    in.leader_v = c->leader_start.v;
     in.slot_leader = fslot(c, l.d.id);
     in.slot_self = fslot(c, u.d.id);
     in.speed = f3_length(u.fs.b.v);
@@ -333,14 +352,15 @@ void MovementSystem::f_follow(Unit& u, float v_req, float z_goal) {
         thb *= s;
         lb *= s;
     }
-    F3 dir = l.fs.b.v;
-    if (dir == F3{}) dir = {fighter_cos(l.fs.b.o.yaw * kFighterDegToRad), fighter_sin(l.fs.b.o.yaw * kFighterDegToRad), 0.0f};
+    const FighterBody& body = c ? c->leader_start : l.fs.b;
+    F3 dir = body.v;
+    if (dir == F3{}) dir = {fighter_cos(body.o.yaw * kFighterDegToRad), fighter_sin(body.o.yaw * kFighterDegToRad), 0.0f};
     F3 off{};
     if (c) off = f3_sub(fslot(c, u.d.id), fslot(c, l.d.id));
     const float la = std::max(v, f3_length(f.b.v));
     std::span<const SpaceWaypoint> path;
     if (&l == &u) path = u.wps;  // the leader (or a solo fighter): the container's path = its own [port]
-    const F3 a = fighter_lookahead(path, f.idx, l.fs.b.p, dir, c == nullptr, la, k.turn);
+    const F3 a = fighter_lookahead(path, f.idx, body.p, dir, c == nullptr, la, k.turn);
     z_goal = fighter_glide_z(z_goal, a, f.b.p, f.b.o.pitch, lb, la);
     F3 aim{a.x + off.x, a.y + off.y, off.z + z_goal};
     if (!f_avoid(u, aim, tb, thb, lb)) f_steer(u, aim, v, tb, thb, lb);
@@ -436,13 +456,12 @@ void MovementSystem::f_idle(Unit& u) {
         const Unit& l = fleader(u);
         const bool leader = &l == &u;
         F3 d = l.fs.dest;  // a local copy of L's D
-        const float v = fighter_squad_idle(f.b.p, l.fs.b.p, d, leader, favoid_speed(u));  // avoid_speed()
+        const FighterBody& body = c->leader_start;
+        const float v = fighter_squad_idle(f.b.p, body.p, d, leader, favoid_speed(u));
         F3 aim = d;
         if (!leader) {
-            const F3 sl = fslot(c, l.d.id), ss = fslot(c, u.d.id);
-            aim = {(l.fs.b.v.x * 40.0f + l.fs.b.p.x) + (ss.x - sl.x) * 0.75f,
-                   (l.fs.b.v.y * 40.0f + l.fs.b.p.y) + (ss.y - sl.y) * 0.75f,
-                   (l.fs.b.v.z * 40.0f + l.fs.b.p.z) + (ss.z - sl.z) * 0.75f};
+            const F3 off = f3_sub(fslot(c, u.d.id), fslot(c, l.d.id));
+            aim = f3_add(f3_add(f3_scale(body.v, 40.0f), body.p), f3_scale(off, 0.75f));
         }
         if (!f_avoid(u, aim, tb, thb, lb)) f_steer(u, aim, v, tb, thb, lb);
     }
