@@ -301,14 +301,19 @@ int check_headless_log(const fs::path& exe) {
     SetEnvironmentVariableW(L"TMP", (on / "missing").c_str());
     const std::wstring run = L"\"" + exe.wstring() + L"\" --skirmish-ai synthetic --quiet";
     SetEnvironmentVariableW(L"ALAMO_CRASHDUMP_DIR", on.c_str());
-    CHECK(run_command(run, on / kErrors) == 3);
+    auto run_headless = [&](const fs::path& dir_of_run) {
+        const auto code = static_cast<unsigned long>(run_command(run, dir_of_run / kErrors));
+        std::printf("exit 0x%lX: %s\n", code, alamo::test::read_file(dir_of_run / kErrors).c_str());
+        return code;
+    };
+    CHECK(run_headless(on) == 3);
     const auto notes = files_with(on, ".txt");
     CHECK(notes.size() == 1);
     if (notes.size() == 1) CHECK(alamo::test::read_file(notes[0]).find("\nmessage: temp_directory_path: ") != std::string::npos);
     CHECK(alamo::test::read_file(on / kErrors).find(": temp_directory_path: ") != std::string::npos);
     SetEnvironmentVariableA("ALAMO_CRASHDUMP", "0");
     SetErrorMode(SEM_NOGPFAULTERRORBOX);  // no Windows Error Reporting for a child that ends by itself
-    CHECK(static_cast<unsigned long>(run_command(run, off / kErrors)) == 0xC0000409ul);
+    CHECK(run_headless(off) == 0xC0000409ul);
     CHECK(alamo::test::read_file(off / kErrors).find(": temp_directory_path: ") != std::string::npos);
     CHECK(files_with(on, ".dmp").size() == 1 && files_with(off, ".dmp").empty());
     return alamo::test::report("alamo_crash_headless_log");
