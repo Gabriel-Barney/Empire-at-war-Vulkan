@@ -338,6 +338,7 @@ public:
     std::function<PreventAiResult(objects::ObjectHandle, bool on)> prevent_ai_usage;
     // EvaluatePerception on a tactical object in a game-object VM.
     std::function<bool(std::string_view, int32_t, objects::ObjectHandle, double&)> evaluate_object;
+    std::function<bool(std::string_view, int32_t, double&)> evaluate_player;
     // q6 (OBJECT_SCRIPTS §10.3): whether the object has a model in this mode (decided from the type's model name, never from
     // loaded art); Hide on an object without one is a script error. Unset: every object has one.
     std::function<bool(objects::ObjectHandle)> has_model;

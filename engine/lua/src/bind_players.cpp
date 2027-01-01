@@ -660,9 +660,13 @@ int evaluate_perception_call(Call& c) {
     const int32_t p = player_arg(c, 2, w);
     if (p < 0) return c.script_error_stop("Evaluate_Perception: Invalid parameter type for parameter 2. Expected player object.");
     // The shared player world can still hold the galaxy's resolver during a battle.
-    // Resolve a tactical object before converting it to a galactic target.
+    // FoC 0x699430: the active mode supplies the AI, even with Target unbound.
+    const ObjectBridge* b = c.vm->attached.objects;
+    if (c.nargs == 2 && b && b->evaluate_player) {
+        double value = 0.0;
+        return b->evaluate_player(name, p, value) ? push_num(c, value) : push_nil(c);
+    }
     if (c.nargs == 3) {
-        const ObjectBridge* b = c.vm->attached.objects;
         if (b && b->evaluate_object) {
             if (const auto object = object_arg(c, 3)) {
                 double value = 0.0;

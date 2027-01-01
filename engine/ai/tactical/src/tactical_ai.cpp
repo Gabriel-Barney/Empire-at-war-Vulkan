@@ -557,6 +557,19 @@ lua::PreventAiResult TacticalAiWorld::prevent_ai_answer(int32_t player) const { 
     return pa->ctx.initialised() ? lua::PreventAiResult::Done : lua::PreventAiResult::NoFreeStore;
 }
 
+bool TacticalAiWorld::evaluate_player(std::string_view name, int32_t player, bool human_ai, double& value) {
+    const Impl& w = *impl_;
+    // FoC 0x4b06d0: the current context must be initialized. For a human with no order controller
+    // the first published battle snapshot supplies the perception context.
+    if (!w.w.is_player(player)) return false;
+    if (const PlayerAi* pa = w.player_ai(player)) {
+        if (!pa->ctx.initialised()) return false;
+    } else if (!human_ai || (player != w.cfg.attacker && player != w.cfg.defender)) {
+        return false;
+    }
+    return impl_->evaluate_perception(-1, name, player, {}, value);
+}
+
 bool TacticalAiWorld::evaluate_object(std::string_view name, int32_t player, objects::ObjectHandle object, double& value) {
     // A script can spawn a target after the AI lane captured its store.
     if (!impl_->store.alive(object)) return false;

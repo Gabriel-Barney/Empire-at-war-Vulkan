@@ -29,7 +29,7 @@
 {BindingKind::Global, {0, 255}, 255, false, true, {0, 255}, false, 0, "LuaEnableFog", "Enable_Fog", 6, BindingEffect::Recorded, "engine/apps/game/src/story_overlay.cpp", ""},
 {BindingKind::Global, {0, 255}, 255, false, true, {0, 255}, false, 0, "LuaEndCinematicCamera", "End_Cinematic_Camera", 153, BindingEffect::Recorded, "engine/apps/game/src/story_overlay.cpp", ""},
 {BindingKind::Global, {0, 255}, 255, false, true, {0, 255}, false, 0, "LuaEndCinematicMode", "End_Cinematic_Mode", 0, BindingEffect::Recorded, "engine/apps/game/src/story_overlay.cpp", ""},
-{BindingKind::Global, {2, 3}, 255, true, true, {2, 3}, true, 127, "EvaluatePerceptionClass", "EvaluatePerception", 147, BindingEffect::Full, "", "ObjectBridge.evaluate_object"},
+{BindingKind::Global, {2, 3}, 255, true, true, {2, 3}, true, 127, "EvaluatePerceptionClass", "EvaluatePerception", 147, BindingEffect::Full, "", "ObjectBridge.evaluate_object ObjectBridge.evaluate_player"},
 {BindingKind::Global, {3, 3}, 255, true, true, {3, 3}, true, 127, "EvaluateTypeListClass", "EvaluateTypeList", 2, BindingEffect::Full, "", ""},
 {BindingKind::Global, {2, 2}, 2, true, true, {2, 2}, true, 1, "EvaluateGalacticContextClass", "Evaluate_In_Galactic_Context", 14, BindingEffect::Full, "", ""},
 {BindingKind::Global, {0, 255}, 255, false, true, {0, 255}, false, 0, "LuaFadeOff", "Fade_Off", 0, BindingEffect::Recorded, "engine/apps/game/src/story_overlay.cpp", ""},
