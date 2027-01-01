@@ -194,8 +194,13 @@ The planner takes a ship at its hard extents, not at its soft radius (#2217): 0x
 for the ways of the others, weighted by the bearing between the two (0x6b24f0). Thrawn's Revenge gives its ships extents
 of half a unit, so there only the ways of two ships matter, and hulls of one layer can overlap in passing. The base game
 gives them to almost no ship. Those take their model's box, and retail does not turn its axes: half the length to the side
-and half the width ahead. They pass beside each other as far apart as before, but closer before the bow and behind the
-stern. Places at the goal still go by the soft radius (0x59caa0).
+and half the width ahead. So they still pass beside each other at a distance, but closer before the bow and behind the
+stern. This follows retail's code; no recording shows two such ships pass. Speeders and jetpack troops in the air over land
+use the same planner and the same rule. A ship that looks for a place at its goal still keeps its own soft radius from the
+hulls of the others (0x59caa0).
+
+`[port]` Retail tests a track as one straight piece for each slice of 90 frames, and takes the heading at the slice's end.
+The port tests every leg of the path within a slice, each along its own way.
 
 A new order does not send a waiting ship back to the end of the queue. In retail it throws the unfinished path away, so
 ships that get orders faster than paths never start; that is not copied.

@@ -79,7 +79,7 @@ void MovementSystem::plan_timed_paths(const std::vector<uint32_t>& due, uint32_t
         const float base = static_cast<float>(frame);
         for (size_t w = 1; w < wps.size(); ++w)
             if (submitted.query_segment(wps[w - 1].pos, wps[w].pos, base + wps[w - 1].time, base + wps[w].time, path_hull(u),
-                                        u.d.space_layer, u.d.id, false, frame) != 0)
+                                        u.d.space_layer, u.d.id, false, frame, dir_from_deg(wps[w].heading)) != 0)
                 return true;
         return false;
     };

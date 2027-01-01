@@ -252,7 +252,7 @@ void MovementSystem::plan_steered_routes(const std::vector<uint32_t>& due, uint3
 
 void MovementSystem::track_steered(const Unit& u, uint32_t frame) {
     if (u.d.special_submit) return;
-    space_.set_track_point(u.d.id, u.d.space_layer, u.d.radius, frame, SpaceWaypoint{u.m.pos, u.m.yaw, u.m.speed, 0.0f});
+    space_.set_track_point(u.d.id, u.d.space_layer, path_hull(u), frame, SpaceWaypoint{u.m.pos, u.m.yaw, u.m.speed, 0.0f});
 }
 
 // The velocity nearest to `v_pref` that keeps ship `i` clear of the obstacles and ships around it.

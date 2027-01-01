@@ -28,26 +28,43 @@ bool comes_within(V2 d, V2 way, float r0, float r1) {
     return a > 0.0f && b < 0.0f && -b < a && b * b > a * c;
 }
 
-// Two hulls, `q` moving from `d` by `way` as seen from `e`.
-bool hulls_meet(SpaceHull q, V2 q_axis, SpaceHull e, V2 e_axis, V2 d, V2 way) {
-    const V2 end = d + way;
-    return comes_within(d, way, q.reach(q_axis, d) + e.reach(e_axis, d), q.reach(q_axis, end) + e.reach(e_axis, end));
+// One side of a test: a hull along `axis`.
+struct Body {
+    SpaceHull hull;
+    V2 axis;
+};
+// What a track holds over the frames [t0, t1]: a hull that moves by `v` per frame.
+struct Leg {
+    Body body;
+    V2 v;
+    float t0, t1;
+};
+
+// Two hulls, `q` moving from `d` by `way` as seen from `e`. They see each other in the directions `from` and `to` at the
+// two ends.
+bool hulls_meet(const Body& q, const Body& e, V2 d, V2 way, V2 from, V2 to) {
+    return comes_within(d, way, q.hull.reach(q.axis, from) + e.hull.reach(e.axis, from),
+                        q.hull.reach(q.axis, to) + e.hull.reach(e.axis, to));
 }
 
-// The same over the frames [t0, t1], `d` at t0 and `v` per frame, in slices as 0x5d7c00 does it. The reach runs evenly
-// between the two ends of a test, so from end to end of a long leg a ship would be as narrow as it is ahead. Slices in which
-// even the circles round the two do not meet are left out.
-bool hulls_meet_sliced(SpaceHull q, V2 q_axis, SpaceHull e, V2 e_axis, V2 d, V2 v, float t0, float t1) {
-    constexpr float kSlice = 90.0f;  // frames
-    const float vv = length_sq(v);
-    if (!(vv > 0.0f)) return hulls_meet(q, q_axis, e, e_axis, d, {});
-    const float nearest = t0 - dot(d, v) / vv, r = q.outer() + e.outer() + 1.0f;
-    const float half = std::sqrt(std::max(0.0f, r * r - length_sq(d + v * (nearest - t0))) / vv);
-    const float last = std::min(t1, nearest + half);
-    float from = std::max(t0, std::floor((nearest - half) / kSlice) * kSlice);
+// The same against a track over the frames [t0, t1], `d` at t0 and `v` per frame as seen from it, in slices of the tracking
+// interval (0x5d7c00). The reach runs evenly between the two ends of a test, so from end to end of a long leg a ship would be
+// as narrow as it is ahead. As in retail, the directions are to where the track is at the two ends of the slice, also when
+// the test covers less of it. Slices in which even the circles round the two do not meet are left out.
+bool hulls_meet_sliced(const Body& q, const Leg& e, V2 d, V2 v, float t0, float t1, float slice) {
+    if (v == V2{} && e.v == V2{}) return hulls_meet(q, e.body, d, {}, d, d);
+    float from = t0, last = t1;
+    if (const float vv = length_sq(v); vv > 0.0f) {
+        const float nearest = t0 - dot(d, v) / vv, r = q.hull.outer() + e.body.hull.outer() + 1.0f;
+        const float half = std::sqrt(std::max(0.0f, r * r - length_sq(d + v * (nearest - t0))) / vv);
+        from = std::max(t0, std::floor((nearest - half) / slice) * slice);
+        last = std::min(t1, nearest + half);
+    }
     do {
-        const float to = std::min(t1, (std::floor(from / kSlice) + 1.0f) * kSlice);
-        if (hulls_meet(q, q_axis, e, e_axis, d + v * (from - t0), v * (to - from))) return true;
+        const float begin = std::floor(from / slice) * slice, end = begin + slice, to = std::min(t1, end);
+        const V2 at = d + v * (from - t0), way = v * (to - from);
+        if (hulls_meet(q, e.body, at, way, at + e.v * (from - std::max(begin, e.t0)), at + way - e.v * (std::min(end, e.t1) - to)))
+            return true;
         from = to;
     } while (from < last);
     return false;
@@ -509,7 +526,7 @@ uint32_t SpaceOccupancy::query_statics_only(V2 a, V2 b, SpaceHull hull, ObjectId
     const bool indexed = index_.valid && !index_.s_start.empty() && std::isfinite(qlo.x) && std::isfinite(qlo.y) &&
                          std::isfinite(qhi.x) && std::isfinite(qhi.y) && std::isfinite(radius);
     const V2 way = b - a, axis = a == b ? facing : way;
-    const auto meets = [&](V2 c, float r) { return hull.round() || hulls_meet(hull, axis, r, {}, a - c, way); };
+    const auto meets = [&](V2 c, float r) { return hull.round() || hulls_meet({hull, axis}, {r, {}}, a - c, way, a - c, b - c); };
     if (!indexed) {
         for (const auto& [id, s] : statics_) {
             if (id == self) continue;
@@ -560,12 +577,11 @@ uint32_t SpaceOccupancy::query_tracks_only(V2 a, V2 b, float t0, float t1, Space
     const V2 qlo{std::min(a.x, b.x), std::min(a.y, b.y)}, qhi{std::max(a.x, b.x), std::max(a.y, b.y)};
     const float qdt = t1 - t0, radius = hull.outer();
     const V2 axis = a == b ? facing : b - a;
-    // The hulls themselves over [u0, u1], once the circles round them meet: `d` from the entry to this one at u0, `v` its
-    // speed as seen from there.
-    const auto meets = [&](const SpaceHull& other, V2 other_axis, V2 d, V2 v, float u0, float u1) {
-        return (hull.round() && other.round()) || hulls_meet_sliced(hull, axis, other, other_axis, d, v, u0, u1);
-    };
     const V2 qv = qdt > 0.0f ? (b - a) * (1.0f / qdt) : V2{};
+    // The hulls themselves over [u0, u1], once the circles round them meet: `d` from the leg to this one at u0.
+    const auto meets = [&](const Leg& leg, V2 d, float u0, float u1) {
+        return (hull.round() && leg.body.hull.round()) || hulls_meet_sliced({hull, axis}, leg, d, qv - leg.v, u0, u1, slice_);
+    };
     auto q_at = [&](float u) { return qdt > 0.0f ? a + qv * (u - t0) : a; };
     const bool indexed = index_.valid && t0 >= index_.min_t && std::isfinite(qlo.x) && std::isfinite(qlo.y) &&
                          std::isfinite(qhi.x) && std::isfinite(qhi.y) && std::isfinite(radius);
@@ -585,7 +601,7 @@ uint32_t SpaceOccupancy::query_tracks_only(V2 a, V2 b, float t0, float t1, Space
                 if (u0 > u1) continue;
                 const V2 tp0 = p.seg ? p.p0 + p.pv * (u0 - p.ps) : p.p0;
                 const V2 d0 = q_at(u0) - tp0;
-                if (min_dist_sq(d0, qv - p.pv, u1 - u0) < rr2 && meets(tr.hull, p.axis, d0, qv - p.pv, u0, u1)) {
+                if (min_dist_sq(d0, qv - p.pv, u1 - u0) < rr2 && meets({{tr.hull, p.axis}, p.pv, p.ps, p.pe}, d0, u0, u1)) {
                     bits |= p.bit;
                     if (done()) break;
                 }
@@ -628,7 +644,7 @@ uint32_t SpaceOccupancy::query_tracks_only(V2 a, V2 b, float t0, float t1, Space
                             const V2 d0 = q_at(u0) - h.p0;
                             float s = 0.0f;
                             if (qv_len_sq > 0.0f && du > 0.0f) s = std::clamp(-dot(d0, qv) / qv_len_sq, 0.0f, du);
-                            if (length_sq(d0 + qv * s) < rr * rr && meets(h.hull, h.axis, d0, qv, u0, u1)) return true;
+                            if (length_sq(d0 + qv * s) < rr * rr && meets({{h.hull, h.axis}, {}, h.ps, h.pe}, d0, u0, u1)) return true;
                         }
                     }
                 }
@@ -664,7 +680,9 @@ uint32_t SpaceOccupancy::query_tracks_only(V2 a, V2 b, float t0, float t1, Space
                             if (u0 > u1) continue;
                             const V2 tp0 = h.p0 + h.pv * (u0 - h.ps);
                             const V2 d0 = q_at(u0) - tp0;
-                            if (min_dist_sq(d0, qv - h.pv, u1 - u0) < rr * rr && meets(h.hull, h.pv, d0, qv - h.pv, u0, u1)) return true;
+                            if (min_dist_sq(d0, qv - h.pv, u1 - u0) < rr * rr &&
+                                meets({{h.hull, h.pv}, h.pv, h.ps, h.pe}, d0, u0, u1))
+                                return true;
                         }
                     }
                 }
@@ -691,7 +709,7 @@ uint32_t SpaceOccupancy::query_tracks_only(V2 a, V2 b, float t0, float t1, Space
                 if (u0 > u1) continue;
                 const V2 tp0 = p.seg ? p.p0 + p.pv * (u0 - p.ps) : p.p0;
                 const V2 d0 = q_at(u0) - tp0;
-                if (min_dist_sq(d0, qv - p.pv, u1 - u0) < rr2 && meets(tr.hull, p.axis, d0, qv - p.pv, u0, u1)) {
+                if (min_dist_sq(d0, qv - p.pv, u1 - u0) < rr2 && meets({{tr.hull, p.axis}, p.pv, p.ps, p.pe}, d0, u0, u1)) {
                     bits |= p.bit;
                     if (done()) return;
                 }
@@ -719,7 +737,8 @@ uint32_t SpaceOccupancy::query_segment(V2 a, V2 b, float t0, float t1, SpaceHull
 }
 
 bool SpaceOccupancy::Covered::hull_within(V2 p, float reach) const {
-    return hulls_meet_sliced(reach, {}, hull, axis, p - a, a == b ? V2{} : axis * -1.0f, t0, t1);
+    const V2 v = a == b ? V2{} : axis;
+    return hulls_meet_sliced({reach, {}}, {{hull, axis}, v, t0, t1}, p - a, v * -1.0f, t0, t1, slice);
 }
 
 std::span<const SpaceOccupancy::Covered> SpaceOccupancy::covered_near(uint32_t now, V2 p, float reach) {
@@ -748,11 +767,11 @@ void SpaceOccupancy::build_covered(uint32_t now) {
             const float from = std::max(t, p.ps);
             const V2 a = p.seg ? p.p0 + p.pv * (from - p.ps) : p.p0;
             const V2 b = p.seg ? p.p0 + p.pv * (p.pe - p.ps) : p.p0;
-            // a point the leg before it already ends on
+            // a point the leg before it already ends on; a hull that is not round may lie another way there
             if (a == b && tr.hull.round() && !covered_.empty() && covered_.back().id == id && covered_.back().layer != 0 &&
                 covered_.back().b == a)
                 continue;
-            covered_.push_back({a, b, tr.hull, id, tr.layer, 0, p.axis, from, p.pe});
+            covered_.push_back({a, b, tr.hull, id, tr.layer, 0, p.axis, from, p.pe, slice_});
         }
     }
     covered_valid_ = true;

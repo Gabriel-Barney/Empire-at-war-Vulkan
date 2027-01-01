@@ -254,7 +254,7 @@ void test_space_occupancy() {
         wps[i].speed = 3.0f;
         wps[i].time = 33.0f * static_cast<float>(i);
     }
-    a.set_track(12, kLayerFrigate, 60.0f, 400, wps);
+    a.set_track(12, kLayerFrigate, {48.0f, 60.0f}, 400, wps);
     a.set_track(4, kLayerCapital, 160.0f, 380, wps);
     const Bytes good = bytes_of(a);
     SpaceOccupancy b;

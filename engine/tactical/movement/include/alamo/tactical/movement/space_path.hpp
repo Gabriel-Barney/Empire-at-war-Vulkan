@@ -4,9 +4,9 @@
 //   circles: asteroids, stations, the layer-8 static map) and per-ship tracks (the planned
 //   trajectory, timestamped in frames, with the ship's SpaceHull) per SpaceLayer. Queries OR the SpaceCollisionType bits of
 //   every hit, so the result does not depend on traversal order. The retail ring of 45 x 90-frame
-//   time slices is an acceleration structure only (a query ORs the same entries); this port tests
-//   tracks directly over the look-ahead window [now, now + count * interval] and keeps the ring
-//   constants for that window. Tracks are linear between waypoints; before the first / after the
+//   time slices ORs the same entries; this port tests tracks directly over the look-ahead window
+//   [now, now + count * interval]. Only hulls that are not round are tested slice by slice, because
+//   their reach depends on where a slice ends. Tracks are linear between waypoints; before the first / after the
 //   last waypoint the ship is stationary there (bit Static). A ship plans only around tracks of
 //   its own layer plus every static entry (§2.2 "Layers").
 //
@@ -128,7 +128,10 @@ public:
     }
     V2 box_min() const { return box_min_; }
     V2 box_max() const { return box_max_; }
-    void set_window(uint32_t tree_count, uint32_t interval) { window_ = tree_count * interval; }
+    void set_window(uint32_t tree_count, uint32_t interval) {
+        window_ = tree_count * interval;
+        slice_ = static_cast<float>(std::max(interval, 1u));
+    }
 
     void add_static(ObjectId id, V2 center, float radius, uint32_t bits = kSpaceStatic);
     bool remove_static(ObjectId id);
@@ -174,6 +177,7 @@ public:
         uint32_t bits = 0;  // of a static entry
         V2 axis{};          // of a hull that is not round; of a leg it is the way of one frame
         float t0 = 0.0f, t1 = 0.0f;  // the frames of a leg
+        float slice = 1.0f;          // and of a slice it is tested in
         // The ground comes nearer to `p` than `reach`.
         bool within(V2 p, float reach) const { return maybe_within(p, reach) && (hull.round() || hull_within(p, reach)); }
         // The same with the hull taken for a circle, the larger one round it or the smaller one inside it.
@@ -307,8 +311,8 @@ private:
     };
     // 0: Capital, 1: Frigate, 2: Corvette, 3: Fighter, 4: SuperCapital, 5: other/multi-layer
     static constexpr size_t kTrackLayerBuckets = 6;
-    // uniform grid over the entries' boxes (statics: centre +- radius + margin; tracks: waypoint box +- radius +
-    // margin). Per kind, the entries overlapping each cell (CSR, entry index order) and each entry's first cell.
+    // uniform grid over the entries' boxes (statics: centre +- radius + margin; tracks: waypoint box +- outer
+    // radius + margin). Per kind, the entries overlapping each cell (CSR, entry index order) and each entry's first cell.
     struct Index {
         bool valid = false;
         float min_t = -3.0e38f;
@@ -344,6 +348,7 @@ private:
     V2 box_min_, box_max_;
     bool has_box_ = false;
     uint32_t window_ = 45u * 90u;
+    float slice_ = 90.0f;  // frames in a slice of it
 };
 
 struct SpaceRequest {
@@ -352,8 +357,8 @@ struct SpaceRequest {
     float start_heading = 0.0f;  // degrees
     float speed = 0.0f;          // units / frame
     float turn_rate = 0.0f;      // degrees / frame
-    float radius = 0.0f;         // the room it keeps at its start and on the rescue route
-    SpaceHull hull;              // what the search tests its way with
+    float radius = 0.0f;         // the room it keeps at its start, on the rescue route and when it is steered
+    SpaceHull hull;              // what the search tests its way with; a point if it is not set
     uint32_t layer = kLayerFrigate;
     uint32_t mask = kSpaceDefaultMask;
     uint32_t now = 0;            // absolute frame of the path start

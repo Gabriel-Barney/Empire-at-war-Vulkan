@@ -674,7 +674,7 @@ void MovementSystem::park_space(Unit& u, uint32_t frame) {
     }
     SpaceWaypoint w;
     w.pos = u.m.pos;
-    w.heading = u.m.yaw;
+    w.heading = u.turning ? u.turn_to : u.m.yaw;  // it lies as it will after its turn in place
     space_.set_track_point(u.d.id, u.d.space_layer, path_hull(u), frame, w);
 }
 

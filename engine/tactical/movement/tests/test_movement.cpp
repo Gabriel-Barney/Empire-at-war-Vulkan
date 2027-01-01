@@ -2464,7 +2464,7 @@ static void test_space_index() {
         for (SpaceWaypoint& w : wps) {
             w.pos = p;
             w.time = t;
-            p = p + V2{rf(-600.0f, 600.0f), rf(-600.0f, 600.0f)};
+            p = p + V2{rf(-900.0f, 900.0f), rf(-900.0f, 900.0f)};
             t += rf(10.0f, 200.0f);
         }
         const SpaceHull round{rf(20.0f, 150.0f)};
@@ -3188,7 +3188,34 @@ static void test_space_hull_bearing() {
         };
         CHECK(past(10.0f, {}) && !past(5000.0f, {}));
         CHECK(past(0.0f, {0.0f, 1.0f}) && !past(0.0f, {1.0f, 0.0f}));
+        const auto stands = [&](V2 facing) {  // 100 ahead of the parked ship
+            return parked.query_segment({0.0f, 100.0f}, {0.0f, 100.0f}, 0.0f, 0.0f, hull, kLayerFrigate, 9, true, 0, facing) != 0;
+        };
+        CHECK(stands({1.0f, 0.0f}) && !stands({0.0f, 1.0f}));
     }
+    // A short test looks to where the track is at the two ends of the slice (0x6b24f0), far ahead and far astern here, and not
+    // to where it passes.
+    SpaceOccupancy passing;
+    passing.set_track(1, kLayerFrigate, hull, 0, {{{-180.0f, 0.0f}, 0.0f, 4.0f, 0.0f}, {{180.0f, 0.0f}, 0.0f, 4.0f, 90.0f}});
+    const auto abeam = [&](float y) {
+        return passing.query_segment({0.0f, y}, {0.0f, y}, 45.0f, 46.0f, 10.0f, kLayerFrigate, 9, true, 0) != 0;
+    };
+    CHECK(abeam(20.0f) && !abeam(80.0f));
+    // A unit's type extents: x ahead, y to the side.
+    MovementConfig cfg;
+    cfg.mode = MoveMode::Space;
+    MovementSystem sys(cfg);
+    UnitDesc d;
+    d.id = 1;
+    d.radius = 50.0f;
+    d.type_hx = hull.ahead;
+    d.type_hy = hull.side;
+    d.space_layer = kLayerFrigate;
+    CHECK(sys.add_unit(d));
+    SimRng none(1);
+    sys.tick(0, none, serial_for);
+    const auto near_unit = [&](V2 p) { return sys.space().query_point(p, 1.0f, 10.0f, kLayerFrigate, 9, 1) != 0; };
+    CHECK(near_unit({19.0f, 0.0f}) && !near_unit({21.0f, 0.0f}) && near_unit({0.0f, 109.0f}) && !near_unit({0.0f, 111.0f}));
     // A long test leaves out the slices in which the two are too far apart. That changes no answer: it finds what one test
     // for each slice finds. The hull is a little smaller or larger there, for the rounding.
     SimRng rng(2217);
