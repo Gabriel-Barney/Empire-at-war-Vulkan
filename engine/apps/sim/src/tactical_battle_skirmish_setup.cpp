@@ -136,7 +136,7 @@ void TacticalBattle::bt_skirmish_base(TacticalMode& mode) {
             ++stats_.skirmish_pads;
 }
 
-uint8_t TacticalBattle::bt_skirmish_anchors() {
+uint8_t TacticalBattle::bt_skirmish_anchors(std::span<const MapMarker*, kMaxSides> markers) {
     // t50 [M]: a land skirmish side starts at its slot's map marker: "Player_<slot>_Spawn_Point_Marker" owned by the slot's player
     // (the explicit-faction MP maps carry one per faction and slot), else "Team_0<slot>_Spawn_Point_Marker" /
     // "Team_0<slot>_Base_Position_Marker" (the team maps). No marker: the fallback anchor stays.
@@ -194,6 +194,7 @@ uint8_t TacticalBattle::bt_skirmish_anchors() {
             break;
         }
         if (pick) {
+            markers[side] = pick;
             deployment_.anchor[side] = Vec3{pick->pos.x, pick->pos.y, 0.0f};
             map_state_.set_start_look(player, deployment_.anchor[side]);
             // s78i t02 (TACTICAL_COMBAT §3.1.1 "other spawns", Creating_Starting_Forces_For_Skirmish): the side's mode

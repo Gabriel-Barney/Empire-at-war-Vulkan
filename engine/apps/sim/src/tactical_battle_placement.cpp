@@ -425,7 +425,8 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
     // that also carries campaign markers (_MP_LAND_UTAPAU has a Defending Forces Position at (1671, 4620), next to the
     // Rebel spawn) moved side 0's anchor onto it: the Empire's start infantry stood beside the Rebel base, partly snapped
     // into a pocket between a structure footprint and a cliff that no path leaves.
-    const uint8_t spawn_marked = skirmish_records ? bt_skirmish_anchors() : uint8_t{0};  // t50; skai: space skirmish map battles too
+    const MapMarker* markers[kMaxSides]{};
+    const uint8_t spawn_marked = skirmish_records ? bt_skirmish_anchors(markers) : uint8_t{0};  // t50; skai: space skirmish map battles too
     const std::vector<size_t> dm = of_kind(kMkDefend), am = of_kind(kMkAttack);
     if (!dm.empty() && !(spawn_marked & 1u)) {
         deployment_.anchor[0] = flat(bt_.markers[dm.front()].pos);
@@ -507,7 +508,7 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
                 parts_[i].side == side) {
                 const size_t u0 = units_.size(), c0 = teams_.containers.size();
                 // skai t21 (retail Geonosis trace, frame 1 [H, trace]): a space skirmish places its start squadrons the same
-                // way - both Empire TIE squadrons in rings around their spawn marker (one at the marker, 6 at r ~40, the rest
+                // way - both Empire TIE squadrons in rings around their spawn marker (one at the marker, 8 at r ~40, the rest
                 // at r ~80), the Rebel X-Wings likewise (r ~71 / ~143) - not in the campaign rows of 6 behind the anchor.
                 // [port] the space side keys on the marker being found (stats_.skirmish_marked): bt_skirmish_anchors reports
                 // land sides only, since its bit also picks the marker facing and the deploy-record fallback.
@@ -519,10 +520,15 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
                     // behind it. [port] The members take the free placement ring search around the marker that a script company
                     // spawn uses (script_member_spots: each member avoids every live object, the earlier companies included),
                     // facing the marker's way.
-                    const Vec3 at{deployment_.anchor[side].x, deployment_.anchor[side].y, map_state_.map.terrain.present ? map_state_.map.terrain.sample_height(deployment_.anchor[side].x, deployment_.anchor[side].y) : 0.0f};
+                    const MapMarker* marker = space_ ? markers[side] : nullptr;
+                    const Vec3 anchor = marker ? marker->pos : deployment_.anchor[side];
+                    const Vec3 facing = marker ? marker->facing : deployment_.facing[side];
+                    const auto& terrain = map_state_.map.terrain;
+                    const Vec3 at{anchor.x, anchor.y, terrain.present ? terrain.sample_height(anchor.x, anchor.y) : 0.0f};
+                    const float yaw = dmath::atan2(facing.y, facing.x) * (180.0f / dmath::kPiF);
                     std::vector<Vec3> spots;
-                    script_member_spots(mode, spawn_types(parts_[i]), at, dmath::atan2(deployment_.facing[side].y, deployment_.facing[side].x) * (180.0f / dmath::kPiF), spots);
-                    for (const Vec3& sp : spots) parts_[i].spots.emplace_back(sp, deployment_.facing[side]);
+                    script_member_spots(mode, spawn_types(parts_[i]), at, yaw, spots, nullptr, marker);
+                    for (const Vec3& sp : spots) parts_[i].spots.emplace_back(sp, facing);
                 }
                 if (door_layout && parts_[i].spots.empty()) bt_door_layout(mode, i, dm, door_next);  // #709
                 deploy(mode, i, rng);
