@@ -458,6 +458,15 @@ CampaignMenu build_campaign_menu(const data::GameDatabase& db) {
 // ---- FrontEnd ------------------------------------------------------------------------------------------------
 void FrontEnd::init(GuiManager& gui, CampaignMenu menu, MenuProviders providers) {
     gui_ = &gui;
+    // #1625 (GC dialog 0xfbe26, comparator 0x104510): Sort_Order, then the displayed title compared
+    // case-insensitively as UTF-8. Keep each set together so the selected index still names its factions and map.
+    const auto title = [this](const CampaignSetInfo& s) {
+        return ascii_lower(utf32_to_utf8(text(s.text_id.empty() ? s.set : s.text_id)));
+    };
+    std::stable_sort(menu.custom.begin(), menu.custom.end(), [&](const CampaignSetInfo& a, const CampaignSetInfo& b) {
+        if (a.sort_order != b.sort_order) return a.sort_order < b.sort_order;
+        return title(a) < title(b);
+    });
     menu_ = std::move(menu);
     p_ = std::move(providers);
 }

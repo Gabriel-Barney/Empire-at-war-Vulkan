@@ -746,6 +746,7 @@ END
     set.factions = {{"GC_Short", "Empire", 2, 3}};
     menu.custom.push_back(set);
     set.custom = false;
+    set.sort_order = 1;
     set.set = "Loader";
     set.factions = {{"GC_Loader", "Empire"}};
     menu.custom.push_back(set);
@@ -896,13 +897,25 @@ END
     constexpr const char* kCustom = "IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG";
     Env env;
     env.script.merge(kFactionRc);
+    // #1625: tied FotR sets arrive in file CRC order. Their labels sort differently from their Text_IDs.
+    env.text.add("TEXT_CW_SMALL", u"The Clone Wars - Small");
+    env.text.add("TEXT_EG_LARGE", u"known Galaxy - Large");
+    env.text.add("TEXT_OTHER", u"Another campaign");
     CampaignMenu menu;
     CampaignSetInfo set;
-    set.set = "Loader";
+    set.sort_order = 3;
+    set.set = "CloneWars_Small";
+    set.text_id = "TEXT_CW_SMALL";
+    set.factions = {{"O_League", "LEAGUE"}};
+    menu.custom.push_back(set);
+    set.set = "Known_Galaxy_Large";
+    set.text_id = "TEXT_EG_LARGE";
     set.factions = {{"L_Corporate", "Corporate"}, {"L_Empire", "Empire"}};
     menu.custom.push_back(set);
+    set.sort_order = 4;
     set.set = "Other";
-    set.factions = {{"O_League", "LEAGUE"}};
+    set.text_id = "TEXT_OTHER";
+    set.factions = {{"Other_Empire", "Empire"}};
     menu.custom.push_back(set);
     MenuProviders p;
     p.skirmish_factions = {{"Rebel", ""}, {"Empire", ""}, {"Corporate", ""}, {"Warlords", ""}, {"League", ""}};
@@ -916,6 +929,11 @@ END
     GuiDialog* d = env.gui.find(kCustom);
     CHECK(d != nullptr);
     if (!d) return;
+    const GuiControl* maps = d->get("IDC_STAGING_MAP_LIST");
+    const std::vector<std::u32string> expected{U"known Galaxy - Large", U"The Clone Wars - Small", U"Another campaign"};
+    CHECK(maps && maps->items == expected);
+    const auto& rows = fe.campaign_menu().custom;
+    CHECK(rows.size() == 3 && rows[0].set == "Known_Galaxy_Large" && rows[1].set == "CloneWars_Small");
     const GuiControl* fc = d->get("IDC_FACTION_COMBO");
     const GuiControl* play = d->get("IDC_PLAY_BUTTON");
     const GuiControl* options = d->get("IDC_SELECT_OPTIONS");
