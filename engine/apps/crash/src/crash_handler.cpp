@@ -70,19 +70,23 @@ struct ExceptionMessage {
     char text[1024] = {};
 
     ExceptionMessage() {
-        write_stderr(HeapValidate(GetProcessHeap(), 0, nullptr) ? "diag: enter ok\n" : "diag: enter !!\n", 15);  // TEMPORARY
-        const std::exception_ptr e = std::current_exception();
-        write_stderr(HeapValidate(GetProcessHeap(), 0, nullptr) ? "diag: current ok\n" : "diag: current !!\n", 17);
+        const std::exception_ptr& e = *new std::exception_ptr(std::current_exception());
         if (!e) return;
+        const auto count = [&](const char* at) {  // TEMPORARY: the uses of the copy (vtable, uses, weaks)
+            const void* rep = reinterpret_cast<void* const*>(&e)[1];
+            char line[64];
+            const int n = std::snprintf(line, sizeof line, "diag: %s uses %ld\n", at, static_cast<const long*>(rep)[2]);
+            write_stderr(line, static_cast<size_t>(n));
+        };
+        count("copied");
         try {
             std::rethrow_exception(e);
         } catch (const std::exception& x) {
-            write_stderr(HeapValidate(GetProcessHeap(), 0, nullptr) ? "diag: caught ok\n" : "diag: caught !!\n", 16);
             std::snprintf(text, sizeof text, "%s", *x.what() ? x.what() : "no message");
         } catch (...) {
             std::snprintf(text, sizeof text, "not a std::exception");
         }
-        write_stderr(HeapValidate(GetProcessHeap(), 0, nullptr) ? "diag: left ok\n" : "diag: left !!\n", 14);
+        count("left the catch");
         for (char* c = text; *c; ++c)
             if (static_cast<unsigned char>(*c) < 0x20 || *c == 0x7F) *c = ' ';
     }
