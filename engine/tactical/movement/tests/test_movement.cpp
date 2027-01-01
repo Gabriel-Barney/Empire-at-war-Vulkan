@@ -3047,7 +3047,7 @@ static void test_space_group_retail() {
             const UnitView u = sys.view(move.units[i]);
             CHECK(u.arrived && u.goal == u.pos);
             // [port] #2628: the sixth ship of the first move finds its place on a ring of ten in retail, which takes a radius
-            // of 78.6 to 80.5; the port's 77.3 makes that ring one of eleven
+            // of 78.6 to 80.5; the port leaves the engine part out of the ship's box, and its 77.3 makes that ring one of eleven
             const bool ring = recorded.front().pos.x == -326.98f && i == 5;
             CHECK(distance(u.pos, recorded[i].stop) < (ring ? 16.0f : 1.5f));
         }

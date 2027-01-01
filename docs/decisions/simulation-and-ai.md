@@ -207,7 +207,7 @@ compare that one, or a ship that steps aside would lose its lock. Movement save 
 
 `[port]` Retail plans one ship after another. Here the plans of one tick run side by side, so a ship whose new place is too
 near the way of one submitted before it in the same tick looks again on the next tick. Fighters do not search again: each
-one of a squadron stands in the occupancy here, and the others would push its leader's goal away. Steered ships (100 and
+one of a squadron stands in the occupancy here, and the others can push its leader's goal away. Steered ships (100 and
 more) do not search again either.
 
 `[port]` Retail tests a track as one straight piece for each slice of `SpaceObjectTrackingInterval` (90 frames), and takes the heading at the slice's end.
