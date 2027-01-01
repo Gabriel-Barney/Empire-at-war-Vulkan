@@ -159,6 +159,7 @@
 #include "audit_out.hpp"  // #1666 --audit-out
 #include "crc_out.hpp"  // header-only (core): the --crc-checkpoint options parse without the sim too
 #include "headless_usage.hpp"
+#include "run_log.hpp"
 #include "sweep_run.hpp"  // #1668 --sweep (a stub without the sim)
 #ifdef ALAMO_HEADLESS_HAVE_SIM
 #include "ai_run.hpp"  // A2
@@ -1420,17 +1421,6 @@ static int headless_main(int argc, char** argv) {
     return rc;
 }
 
-// The modes that print, convert or check something and exit.
-static bool leaves_no_log(std::string_view flag) {
-    return flag == "--help" || flag == "--list" || flag == "--compare" || flag == "--crc-convert" || flag == "--record-stream" ||
-           flag == "--selfcheck";
-}
-
-// Runs start in bulk (mod audits, benchmarks, several at once), so they keep more logs than the game, in their own folder.
-constexpr size_t kKeptLogs = 50;
-
-// --log CHANNEL=LEVEL,... and --log-flush: as in alamo_game (docs/DEVELOPMENT.md "Game logs"); --log also opens a log for
-// a mode that leaves none.
 // --profile [--profile-out FILE] [--profile-budget MS] times every tick of the run (SimHost / TickScheduler ticks)
 // and prints p50 / p99 / max tick time, per-zone shares and the 20 worst ticks after it. Wall-clock data only: the run's
 // results and CRCs are unchanged. Runs that tick several hosts in turn (--selfcheck, --check-workers) report them together.
@@ -1441,36 +1431,8 @@ int main(int argc, char** argv) {
     // in a folder outside the ANSI code page arrives whole; every file call takes them through path_from_host_string /
     // path_from_utf8.
     std::vector<std::string> utf8_args = alamo::host_args_utf8(argc, argv);
-    std::vector<char*> utf8_argv;
-    for (std::string& s : utf8_args) utf8_argv.push_back(s.data());
-    utf8_argv.push_back(nullptr);
-    argc = static_cast<int>(utf8_args.size());
-    argv = utf8_argv.data();
-    std::vector<char*> args;
-    bool profile_on = false;
-    std::string profile_out;
-    double budget_ms = 1000.0 / 30.0;
-    bool keep_log = true, log_asked = false;
-    for (int i = 0; i < argc; ++i) {
-        const std::string a = argv[i];
-        if (leaves_no_log(a)) keep_log = false;
-        if (a == "--profile") profile_on = true;
-        else if (a == "--profile-out" && i + 1 < argc) profile_out = argv[++i];
-        else if (a == "--profile-budget" && i + 1 < argc) budget_ms = std::strtod(argv[++i], nullptr);
-        else if (a == "--log") {
-            if (!alamo::log::set_file_levels(i + 1 < argc ? argv[++i] : "")) return usage();
-            log_asked = true;
-        } else if (a == "--log-flush") alamo::log::flush_each_line();
-        else args.push_back(argv[i]);
-    }
     std::optional<alamo::log::FileSession> log_file;
-    if (keep_log || log_asked) log_file.emplace(std::filesystem::path(), "headless", kKeptLogs);
-    std::string command_line;
-    for (size_t i = 1; i < utf8_args.size(); ++i) {
-        const std::string& a = utf8_args[i];
-        command_line += a.find(' ') == a.npos ? " " + a : " \"" + a + "\"";
-    }
-    alamo::log::file_infof("headless", "started:%s", command_line.c_str());
+    if (!alamo_headless::open_run_log(utf8_args, log_file)) return usage();
     alamo::crash::crash_if_requested();
     alamo::crash::set_screen("headless");
     alamo::diagnostics::WatchThread watch(alamo::diagnostics::ThreadRole::Headless);
@@ -1487,6 +1449,22 @@ int main(int argc, char** argv) {
         }
         std::abort();
     });
+    std::vector<char*> utf8_argv;
+    for (std::string& s : utf8_args) utf8_argv.push_back(s.data());
+    utf8_argv.push_back(nullptr);
+    argc = static_cast<int>(utf8_args.size());
+    argv = utf8_argv.data();
+    std::vector<char*> args;
+    bool profile_on = false;
+    std::string profile_out;
+    double budget_ms = 1000.0 / 30.0;
+    for (int i = 0; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--profile") profile_on = true;
+        else if (a == "--profile-out" && i + 1 < argc) profile_out = argv[++i];
+        else if (a == "--profile-budget" && i + 1 < argc) budget_ms = std::strtod(argv[++i], nullptr);
+        else args.push_back(argv[i]);
+    }
     if (profile_on || !profile_out.empty()) alamo::profile::start(65536);
     int rc = headless_main(static_cast<int>(args.size()), args.data());
 #ifdef ALAMO_HEADLESS_HAVE_SIM
