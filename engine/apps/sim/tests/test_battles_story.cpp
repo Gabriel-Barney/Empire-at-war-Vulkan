@@ -80,9 +80,10 @@ struct NoTokens final : ai::TokenResolver {
     bool resolve(const ai::EvalContext&, const ai::TokenRef&, double&) const override { return false; }
     bool implements(ai::Root, std::span<const ai::TokenId>, const ai::TokenTable&) const override { return false; }
 };
+enum class StoryBattleContext { NoResolver, Campaign, DirectMap };
 StoryRun run_story_battle(const Data& d, const FileProvider& files, int32_t workers,
                           std::vector<StoryPlotSet> plot_sets = {{0, "Story_Plots_S10.xml"}},
-                          [[maybe_unused]] bool parent_galaxy = false) {
+                          StoryBattleContext context = StoryBattleContext::NoResolver) {
     StoryRun out;
     jobs::JobSystem js(jobs::JobSystemConfig{workers});
     SimConfig cfg;
@@ -105,7 +106,7 @@ StoryRun run_story_battle(const Data& d, const FileProvider& files, int32_t work
     opt.conflict.human_choice = galactic::BattleChoice::Fight;
     opt.battle.max_frames = 6000;
     const NoTokens tokens;
-    if (parent_galaxy) {
+    if (context != StoryBattleContext::NoResolver) {
         opt.tactical_ai = std::make_shared<TacticalAiSetup>();  // no AI definitions: nobody gives orders, the time limit ends it
         opt.galactic_resolver = [&tokens]() -> const ai::TokenResolver* { return &tokens; };
         opt.battle.max_frames = 300;
@@ -118,9 +119,21 @@ StoryRun run_story_battle(const Data& d, const FileProvider& files, int32_t work
                             },
                             opt);
     CHECK(battles.attach());
-    const std::vector<uint32_t> uf = gs->fleets_at(2, 1);
-    CHECK(!uf.empty());
-    if (!uf.empty()) CHECK(gs->move_fleet(1, uf[0], 1) == commands::RejectReason::None);
+    if (context == StoryBattleContext::DirectMap) {
+        galactic::BattleRequest request;
+        request.info.kind = galactic::ConflictKind::Space;
+        request.info.planet = 1;
+        request.info.defender = 0;
+        request.info.attacker = 1;
+        request.info.map = request.map = "S10_Space_B";
+        request.linked = true;
+        request.plots_file = "Story_Plots_S10_Tac.xml";
+        CHECK(battles.start_map_battle(std::move(request)));
+    } else {
+        const std::vector<uint32_t> uf = gs->fleets_at(2, 1);
+        CHECK(!uf.empty());
+        if (!uf.empty()) CHECK(gs->move_fleet(1, uf[0], 1) == commands::RejectReason::None);
+    }
     for (uint64_t t = 0; t < 2500; ++t) {
         host.tick_once();
         if (host.story()) {
@@ -1743,9 +1756,13 @@ void test_story_battle(const Data& d) {
     CHECK(a.log.find("BattleStarted") != std::string::npos && a.log.find("BattleEnded") != std::string::npos &&
           a.log.find("TacDestroyed") != std::string::npos);
     CHECK(!a.log.empty() && a.log == b.log);
-    const StoryRun parent = run_story_battle(d, files, 0, {{0, "Story_Plots_S10.xml"}}, true);
+    const StoryRun parent = run_story_battle(d, files, 0, {{0, "Story_Plots_S10.xml"}}, StoryBattleContext::Campaign);
     CHECK(parent.log.find("BattleEnded") != std::string::npos);
     CHECK(parent.parent_target == 1 && !parent.parent_after);  // S10_B; gone with the battle
+    // #2662: the story sweep's direct map has no parent conflict, even with a planet hint and a resolver.
+    const StoryRun direct = run_story_battle(d, files, 0, {{0, "Story_Plots_S10.xml"}}, StoryBattleContext::DirectMap);
+    CHECK(!direct.tactical_plots.empty());
+    CHECK(direct.parent_target == -1 && !direct.parent_after);
     // Every player's galactic plots get the battle's start (0x32e5f0, 0x455710 [H]): the neutral player's name plots too, for
     // that player.
     CHECK(a.tactical_player == 0 && a.tactical_plots == std::vector<TacticalPlots>({{0, "Story_Plots_S10_Tac.xml"}}));
