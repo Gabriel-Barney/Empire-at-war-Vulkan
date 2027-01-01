@@ -28,7 +28,7 @@
       "land_map": "_MP_LAND_HOTH_ECHO_BASE",
       "campaign": "Sandbox_Rimward_Republic",
       "skirmish_args": ["--human", "Rebel"],
-      "smoke_env": {"ALAMO_SMOKE_CAMPAIGN_SET": "Sandbox_Rimward_Republic"},
+      "smoke_env": {"ALAMO_SMOKE_CAMPAIGN_SET": "Sandbox_Rimward_Republic", "ALAMO_SMOKE_STARTING_UNITS": "1"},
       "blockers": ["2026-12-07 (#699, 1976399102): G3 at main 26e96e9b (run_corpus.py --only, stages check, runs, smokes): the load report's static G3 part holds (#1401 row counts, #1402 Associated_Text, #1404 EvaluateTypeList, #1405 stub definitions are not calls), the runs pass (0 Lua errors, 4-worker equal), smoke_skirmish 91 of 91, smoke_campaign 112 of 112. G4 waits on the mod's retail probe runs (#703, the Steam fix)", "2026-12-05 (#699): G2; space, land and galactic runs pass (0 Lua errors, 4-worker equal), smoke_skirmish 91 of 91 and smoke_campaign 119 of 119 (the smoke closes the mod's button-less campaign-start IDD_NEUTRALIZE_HERO_DIALOG with Esc and resumes the galaxy its story paused)"],
       "accept": [
         {"blocker": "^galactic: no AI orders$",
