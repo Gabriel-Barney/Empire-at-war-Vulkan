@@ -143,7 +143,7 @@ struct PerceptionPlayerInfo {
     float pad_price_factor = 1.0f;
     int32_t pop_cap = 0, pop_used = 0;
     bool can_retreat = false;        // retreat coordinator reports 0 for P
-    bool is_retreating = false;      // [L]
+    bool is_retreating = false;      // FoC 0x735ea0: coordinator +0x1c matches this player id
     bool bombing_run_available = false;
     bool orbital_bombardment_available = false;
     float tech_level = 0.0f;
