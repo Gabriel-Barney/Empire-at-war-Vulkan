@@ -428,6 +428,8 @@ bool SimOwner::publish_locked_or_wait(std::shared_ptr<SimOwnerPublication> pub, 
         queue_.push_back(frozen);
         latest_ = std::move(frozen);
         if (!is_initial) {
+            ticks_completed_ = latest_->timing.tick;  // with latest_, so that who sees the tick sees it counted
+            final_frame_ = latest_->timing.sim_frame;
             timings_.push_back(latest_->timing);
             const size_t keep = cfg_.keep_tick_timings;  // #2059: bounded in live play (30 records a second, for hours)
             if (keep > 0 && timings_.size() >= 2 * keep)
@@ -1102,12 +1104,6 @@ void SimOwner::thread_main() {
         pub->timing.capture_ms = ns_to_ms(pub->timing.capture_end_ns - t_logic);
 
         if (!publish_locked_or_wait(std::move(pub), false)) break;
-
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            ticks_completed_ = ticks;
-            final_frame_ = session->host().frame();
-        }
     }
 
     // 5. Cancel any unrun owner-thread ops before destroying GameSession, snapshot final CRC log,
