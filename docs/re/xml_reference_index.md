@@ -2,6 +2,12 @@
 
 This index preserves the source reading and confidence for the field ledger. Source identifiers refer to the original technical readings. They are provenance labels.
 
+## Infection throw (#2384)
+
+[The confirmed reader](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/issues/2384#issuecomment-8287193853)
+supersedes legacy MCX4_T11_T12_RE_ANSWERS section B3 for Infection_Ability. At 0x6cc8d0 the throw waits for
+`Shoot_Anim` to reach `Spawn_Frame` when configured. At 0x6ccbd0 the launch resolves `Spawn_Bone`.
+
 ## Reader checks for #1709
 
 [The 25 reader checks](XML_READER_SITES.md) trace the base of each candidate load. The original
@@ -52,7 +58,7 @@ The classifier covers the owner and field together. H and M preserve high and me
 | `GameObjectType.Space_Full_Stop_Command` | legacy docs/re/MCX4_T11_T12_RE_ANSWERS.md §B2 Round 3 [M] |
 | `GameObjectType.Begin_Turn_Towards_Distance` | legacy docs/re/MCX4_T11_T12_RE_ANSWERS.md §B2 [H: read only by STARSHIP_LOCOMOTOR, which no base type lists] |
 | `GameObjectType.CanCellStack` | legacy docs/re/MCX4_T11_T12_RE_ANSWERS.md §B2 [M] |
-| `Eat_Attack_Ability.Needs_To_Rotate`, `Infection_Ability.Shoot_Anim` | legacy docs/re/MCX4_T11_T12_RE_ANSWERS.md §B3 [M] |
+| `Eat_Attack_Ability.Needs_To_Rotate` | legacy docs/re/MCX4_T11_T12_RE_ANSWERS.md §B3 [M] |
 | `GameConstants.AI_LandThreatDistanceFactor`, `GameConstants.AI_LandThreatTurnRateFactor`, `GameConstants.AI_SpaceThreatDistanceFactor`, `GameConstants.AI_SpaceThreatTurnRateFactor`, `GameConstants.CrouchMoveBlendTime`, `GameConstants.Default_Defense_Adjust`, `GameConstants.MaxLandFormationFormupFrames`, `GameConstants.MaxObstacleCostLand`, `GameConstants.MaxObstacleCostSpace`, `GameConstants.ObstacleAreaOverlapForMaxSpace`, `GameConstants.SpaceIdlePathCullCoefficient`, `GameConstants.UseLinearCollisionChecks` | legacy docs/re/MCX4_T11_T12_RE_ANSWERS.md §S [M: export scan] |
 | `Faction.Land_Surrender_SFXEvent`, `Faction.Space_Surrender_SFXEvent` | legacy docs/re/MCX4_T13_RE_ANSWERS.md Faction.Land_Surrender_SFXEvent family [H] |
 | `Faction.Music_Event_Strategic_Lose`, `Faction.Music_Event_Strategic_Win` | legacy docs/re/MCX4_T13_RE_ANSWERS.md Faction.Music_Event_Strategic_Win family [H] |

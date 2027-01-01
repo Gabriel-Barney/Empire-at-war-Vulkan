@@ -139,7 +139,7 @@ const std::map<S, Show>& shows() {
         {S::RemoteBomb, FIELDS(RemoteBombFields, s.projectile, toss(f.toss))},
         {S::ClusterBomb, FIELDS(ClusterBombFields, s.projectile, f.count, f.fuse_secs)},
         {S::Infection, FIELDS(InfectionFields, s.projectile, f.distance_to_infect, f.seconds_to_infect, f.duration_secs,
-                              f.damage_per_second, f.categories)},
+                              f.damage_per_second, f.categories, toss(f.toss))},
         {S::Spawn, FIELDS(SpawnFields, s.spawn_type, s.projectile, f.creation_delay_secs, f.recharge_secs, f.bone)},
         {S::SaberThrow, FIELDS(SaberThrowFields, s.projectile, f.catch_dist)},
         {S::TractorBeam, slowing},
@@ -310,12 +310,13 @@ const Case kCases[] = {
     {S::ClusterBomb, "", "-1 0 0"},
     {S::ClusterBomb,
      "<Bomb_Type>Type_B</Bomb_Type><Number_Of_Bombs>5</Number_Of_Bombs><Detonation_Time_In_Secs>3</Detonation_Time_In_Secs>", "2 5 3"},
-    {S::Infection, "", "-1 0 0 0 0 0"},
+    {S::Infection, "", "-1 0 0 0 0 0  0 "},
     {S::Infection,
      "<Projectile_Type>Type_A</Projectile_Type><Distance_To_Infect>70</Distance_To_Infect><Seconds_To_Infect>2</Seconds_To_Infect>"
      "<Duration_Of_Infection>30</Duration_Of_Infection><Damage_Per_Second>5</Damage_Per_Second>"
-     "<Infection_CategoryMask>Infantry</Infection_CategoryMask>",
-     "1 70 2 30 5 4"},
+     "<Infection_CategoryMask>Infantry</Infection_CategoryMask>"
+     "<Shoot_Anim>BOMBTOSS</Shoot_Anim><Spawn_Frame>13.0</Spawn_Frame><Spawn_Bone>MuzzleB_00</Spawn_Bone>",
+     "1 70 2 30 5 4 BOMBTOSS 13 MuzzleB_00"},
     {S::Spawn, "", "-1 -1 0 1 "},
     {S::Spawn,
      "<Object_Type>Type_A</Object_Type><Explosion_Type>Type_B</Explosion_Type>"

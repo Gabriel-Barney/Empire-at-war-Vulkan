@@ -1310,6 +1310,46 @@ inline void test_remote_bomb_detonate() {
 }
 
 inline void test_infection() {
+    {  // Reload a throw halfway through a 15 fps clip. Frame 13 arrives after 26 simulation ticks.
+        OiWorld w;
+        w.cd.projectiles = {lob_sticky_bomb()};
+        SpecialAbilityDesc s = oi_special("Infect", SpecialClass::Infection, ActivationStyle::UserInput);
+        s.max_range = 200.0f;
+        s.projectile = 0;
+        edit_fields<InfectionFields>(s).categories = kCatFighter;
+        edit_fields<InfectionFields>(s).toss = {"BOMBTOSS", 13.0f, ""};
+        AbilityObjectDesc a;
+        a.unit_abilities = {oi_gui(kInfection, 0.0f, 30.0f, "Infect")};
+        a.specials = {add_special(w.ad, s)};
+        const uint32_t user = push(w.cd, w.ad, oi_unit("User", 100.0f), a);
+        UnitDesc victim = oi_unit("Victim", 100.0f);
+        victim.has_locomotor = true;
+        const uint32_t target = push(w.cd, w.ad, victim, {});
+        w.make(GameMode::Land);
+        AbilityHost host;
+        host.anim_type = [](std::string_view n) { return n == "BOMBTOSS" ? 77 : -1; };
+        ::alamo::test::fake_world(*w.ab).clip_fn = [](ObjectId, int32_t type, std::string_view, uint32_t, uint32_t& n, float& f) {
+            n = 30;
+            f = 15.0f;
+            return type == 77;
+        };
+        w.ab->set_host(std::move(host));
+        w.add(1, user, 0, {0, 0, 0});
+        w.add(2, target, 1, {100, 0, 0});
+        w.tick();
+        w.tick();
+        const ObjectId one[] = {1};
+        const uint32_t start = w.frame;
+        CHECK(w.ab->targeted_ability(one, kInfection, 2, -1, start) == 1);
+        while (w.frame < start + 13) w.tick();
+        const SavedBattle saved = save_battle(*w.sys, *w.ab, w.rng);
+        CHECK(load_battle(*w.sys, *w.ab, w.rng, saved));
+        while (w.frame < start + 26) w.tick();
+        CHECK(w.sys->projectile_count() == 0 && w.ab->countdown_counter(1, kInfection) == 0);
+        w.tick();
+        CHECK(w.sys->projectile_count() == 1 && w.sys->projectile(0).spawn_frame == start + 26);
+        CHECK(w.ab->countdown_counter(1, kInfection) > 0);
+    }
     {  // XML -> SpecialAbilityDesc -> UnitDesc::infection
         const data::XmlDocument doc = data::XmlDocument::parse(
             "<Infection_Ability Name=\"IG88_Infection\"><Activation_Style> User_Input </Activation_Style>"

@@ -236,6 +236,46 @@ void test_infection() {
     CHECK(!u.infection.has);
 }
 
+void test_infection_throw() {
+    SpecialAbilityDesc s = creator(SpecialClass::Infection);
+    InfectionFields f;
+    f.toss = {"BOMBTOSS", 13.0f, "MuzzleB_00"};
+    s.fields = f;
+    Thrower h(s, kInfection);
+    h.give_clips(30, 77);
+    CHECK(h.apply(1, 2));
+    CHECK(h.shots() == 0 && !h.obj(1)->cd.recharging(kInfection));
+    CHECK(h.obj(1)->anim_type == 77 && !h.apply(1, 2));
+    h.ticks(1, 12);
+    CHECK(h.shots() == 0 && !h.obj(1)->cd.recharging(kInfection));
+    h.app.bone_position = [](ObjectId id, std::string_view bone, Vec3& at) {
+        at = {1, 2, 8};
+        return id == 1 && bone == "MuzzleB_00" ? 1 : 0;
+    };
+    h.tick(1);
+    CHECK(h.shots() == 1 && h.combat().projectile(0).pos.z == 8.0f && h.combat().projectile(0).target == 2);
+    CHECK(h.obj(1)->cd.recharging(kInfection) && !h.special(1).applied && h.special(1).target == kNoObject);
+    h.ticks(1, 16);
+    CHECK(h.shots() == 1);
+
+    Thrower missing(s, kInfection);
+    CHECK(missing.apply(1, 2) && !missing.special(1).applied && missing.shots() == 0 && !missing.obj(1)->cd.recharging(kInfection));
+
+    Thrower failed(s, kInfection);
+    failed.give_clips(30, 77);
+    CHECK(failed.apply(1, 2));
+    failed.combat().set_position(2, {80, 0, 300});  // no arc at release
+    failed.ticks(1, 13);
+    CHECK(!failed.special(1).applied && !failed.obj(1)->cd.recharging(kInfection) && failed.shots() == 0);
+
+    Thrower interrupted(s, kInfection);
+    interrupted.give_clips(30, 77);
+    CHECK(interrupted.apply(1, 2));
+    interrupted.obj(1)->anim_type = 5;
+    interrupted.ticks(1, 13);
+    CHECK(!interrupted.special(1).applied && !interrupted.obj(1)->cd.recharging(kInfection) && interrupted.shots() == 0);
+}
+
 void test_spawn() {
     SpecialAbilityDesc s = creator(SpecialClass::Spawn);
     s.fields = SpawnFields{0.1f, 3.0f, "Bay"};
@@ -300,6 +340,7 @@ void test_created_classes() {
     test_remote_bomb_from_a_garrison();
     test_cluster_bomb();
     test_infection();
+    test_infection_throw();
     test_spawn();
     test_saber_throw();
 }
