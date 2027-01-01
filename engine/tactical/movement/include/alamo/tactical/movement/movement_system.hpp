@@ -663,9 +663,6 @@ private:
     };
     StackPoly stack_poly(const Unit& u, std::vector<V2>& scratch) const;
     void stack_points(const Unit& u, std::vector<V2>& out) const;  // the unit's position, then the remaining points
-    V2 order_goal(const Unit& u) const {
-        return cfg_.mode == MoveMode::Space && u.d.locomotor == LocomotorKind::Default ? u.space_plan.asked : u.goal;
-    }
     uint32_t space_avoid_mask(const Unit& u, V2 goal) const;  // the SpaceCollisionType bits its path avoids
     V2 type_half(const Unit& u) const;         // 0x371be0: the type's half extents (UnitDesc::type_hx / type_hy)
     SpaceHull path_hull(const Unit& u) const;  // the same for the space path search

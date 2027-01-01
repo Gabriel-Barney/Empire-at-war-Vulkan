@@ -13,6 +13,9 @@
     static SpacePose space_turn_pose(const Unit& u, uint32_t frame);
     static void bank(Unit& u, float next_yaw);
     // What both models build on.
+    V2 order_goal(const Unit& u) const {
+        return cfg_.mode == MoveMode::Space && u.d.locomotor == LocomotorKind::Default ? u.space_plan.asked : u.goal;
+    }
     float cruise_speed(const Unit& u, float speed) const;
     SpaceRequest space_request(const Unit& u, uint32_t frame, const ThreatFn& threat) const;
     bool take_space_path(Unit& u, SpacePath& path, uint32_t frame);
