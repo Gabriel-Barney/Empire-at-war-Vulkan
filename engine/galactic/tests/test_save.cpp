@@ -1378,7 +1378,8 @@ void test_foc() {
     // #1412: a departed generic hero (the Underworld saboteur) is not queued for respawn (0x48eb10).
     // #1616: galactic v19 adds the attached-particle count to the save.
     // #2151: conflict save v8 (the carried companies' stand-ins) in the save part only.
-    sc.pin = 0xa6aba784b72cf8a6ull;  // FoC data
+    // #2504: hidden fleet 16 enters orbit at frame 80 without logging a dropped conflict.
+    sc.pin = 0x0ec0caf05fbb4405ull;  // FoC data
     run_scenario(sc);
 }
 
