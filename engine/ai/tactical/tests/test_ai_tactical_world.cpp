@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <iterator>
 #include <map>
 #include <tuple>
@@ -24,6 +25,7 @@
 #include <span>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "alamo/ai/ai_context.hpp"
@@ -1320,12 +1322,17 @@ public:
             out.produced.swap(produced_);
         }
     }
+    int pad_asks = 0;
+    bool reask = false;  // every answer comes with a new version: the AI holds none
+    bool release_moves_pad = false, pad_closed = false;  // a released unit closes or opens the pad, a write without an order
     std::vector<TacticalPad> build_pads(int32_t player) {
+        ++pad_asks;
+        if (reask) facts_.wrote();
         if (player != 0) return {};  // the Empire's pad
         TacticalPad p;
         p.id = pad_;
         if (const MockUnit* u = unit(pad_)) p.position = u->pos;
-        p.accepts = {tTurret};
+        if (!pad_closed) p.accepts = {tTurret};
         return {p};
     }
     // STRATEGIC_GAPS §5.3 variant: every 30 frames each Empire corvette reports a laser (5) and a torpedo (7)
@@ -1372,6 +1379,10 @@ public:
     void unit_released(int32_t player, int32_t object_id, UnitRelease path) override {
         released.emplace_back(player, object_id, static_cast<int32_t>(path));
         calls.emplace_back(build_frame_, object_id, 1 + static_cast<int32_t>(path));
+        if (release_moves_pad) {
+            pad_closed = !pad_closed;
+            facts_.wrote();
+        }
     }
     // a1k t01 (A1_READINGS §39.2): task-force leaves (0x5ff610), in call order with unit_released in `calls`.
     void unit_left_task_force(int32_t object_id) override { calls.emplace_back(build_frame_, object_id, 0); }
@@ -2927,6 +2938,7 @@ struct SaveSession {
         cfg.mode = g_land ? TacticalMode::Land : TacticalMode::Space;
         cfg.ai_lane = g_ai_lane;  // sp3
         cfg.background = std::move(background);
+        cfg.lua_gc_pf = cfg.pf = pf;
         cfg.players = {{0, "SynEmpire", 1}, {1, "SynRebel", 1}};
         // Easy's build time multiplier is read only after a Set_Difficulty (test_set_difficulty_save, #911)
         cfg.difficulties = {{"Easy_Default", 15.0f, 15.0f, 0.67f, 0.75f, 1.5f, 1.5f}, {"Normal_Default", 0.0f, 0.0f, 1.0f, 1.0f}};
@@ -2949,7 +2961,6 @@ struct SaveSession {
         } else {
             host.record_commands = true;
             cfg.amortize_ai = amortize;
-            cfg.lua_gc_pf = cfg.pf = pf;
             cfg.players.resize(1);
             cfg.plan_files = {"Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua"};
             spawn_probe(probe);
@@ -4014,7 +4025,8 @@ void test_pp_pending_save() {
 // #2154: a world that is destroyed, or loads a save, while a planner solve runs. The solve here starts only when it is
 // waited for, as on a busy machine; the world must wait before it takes anything apart.
 void test_end_during_solve(bool load) {
-    int waited = 0;
+    bool ending = false;
+    int waited = 0;  // since `ending`; the solve is the first job waited for (a closed VM's free may follow)
     const TacticalAiWorld* world = nullptr;
     const auto pending = [&world] {
         for (int32_t p = 0; p < 2; ++p)
@@ -4023,8 +4035,7 @@ void test_end_during_solve(bool load) {
     };
     const BackgroundStart late = [&](std::function<void()> work) {
         return [&, work = std::move(work)] {
-            ++waited;
-            CHECK(pending() && !world->world().types.empty());
+            if (ending && ++waited == 1) CHECK(pending() && !world->world().types.empty());
             work();
         };
     };
@@ -4032,7 +4043,7 @@ void test_end_during_solve(bool load) {
     world = s.world.get();
     for (int32_t f = 1; f <= 30 * 60 && !pending(); ++f) s.step(f);
     CHECK(pending());
-    waited = 0;
+    ending = true;
     if (load) {
         SaveSession saved(0);
         for (int32_t f = 1; f <= 30; ++f) saved.step(f);
@@ -4201,6 +4212,42 @@ void test_order_results_bounded(int variant, int32_t frames) {
     CHECK(worst == 0);
     std::printf("order results: variant %d, %d frames, %llu orders, %zu executed, at most %zu results left on the bus after a frame\n",
                 variant, frames, static_cast<unsigned long long>(a.world->orders_issued()), a.host.executed.size(), worst);
+}
+
+// #2619: a goal commit holds the host's pads, pool and population for its solves, stages its plan scripts on any thread and
+// frees the closed ones in the background. Every frame is the one of a world that asks the host for every solve.
+void test_commit_work_shared() {
+    std::vector<std::thread> jobs;
+    const BackgroundStart background = [&jobs](std::function<void()> work) -> std::function<void()> {
+        std::packaged_task<void()> job(std::move(work));
+        const std::shared_future<void> done = job.get_future().share();
+        jobs.emplace_back(std::move(job));
+        return [done] { done.get(); };
+    };
+    int held = 0, asked = 0;
+    {
+        SaveSession serial(0), threaded(0, SaveProbe::None, false, test::make_thread_parallel_for(4), background);
+        serial.host.reask = true;
+        serial.host.release_moves_pad = threaded.host.release_moves_pad = true;
+        bool same = true;
+        for (int32_t f = 1; f <= 30 * 120 && same; ++f) {
+            serial.step(f);
+            threaded.step(f);
+            same = serial.crc() == threaded.crc();
+            if (!same) std::printf("  commit work: first difference on frame %d\n", f);
+        }
+        CHECK(same && serial.ai_bytes() == threaded.ai_bytes());
+        CHECK(serial.host.executed == threaded.host.executed);
+        held = threaded.host.pad_asks;
+        asked = serial.host.pad_asks;
+        CHECK(!serial.world->release_scripts());
+        const std::function<void()> wait = threaded.world->release_scripts();
+        CHECK(wait);
+        if (wait) wait();
+    }
+    std::printf("commit work: %zu background jobs, %d pad queries for %d solves\n", jobs.size(), held, asked);
+    for (std::thread& t : jobs) t.join();
+    CHECK(!jobs.empty() && held < asked);
 }
 
 // q6 (AI_GALACTIC_TOKENS 9.3, AI_TACTICAL_PERCEPTION 3.4): the battle budget. Filled at the first AI service from the active
@@ -4835,6 +4882,7 @@ ALAMO_TEST_MAIN_ARGS("alamo_ai_tactical_world_tests") {
     scenario("space_layer_categories", test_space_layer_categories);  // q6 t03
     scenario("nominal_allowed_time", test_nominal_allowed_time);  // A2g t06
     scenario("skirmish", test_skirmish);
+    scenario("commit_work_shared", test_commit_work_shared);
     scenario("battle_budget", test_battle_budget);  // q6 (AI_GALACTIC_TOKENS 9.3)
     scenario("opportunity_and_hijack", test_opportunity_and_hijack);
     scenario("group_orders", test_group_orders);

@@ -116,7 +116,10 @@ void TacticalAiWorld::Impl::end_plan(int32_t id, bool by_goal_system) {
                                      battle().snapshot() ? static_cast<uint64_t>(now) : 0));
     if (pi.vm) {
         append_script_errors(*pi.vm, library.plans[pi.plan].name + ": ", errors);  // with SCRIPT ERROR lines
-        runtime->release(pi.plan, std::move(pi.vm));
+        if (std::unique_ptr<lua::LuaVm> surplus = runtime->release(pi.plan, std::move(pi.vm))) {
+            surplus->finalize_for_close();
+            closing_vms.push_back(std::move(surplus));
+        }
     }
     plans.erase(it);
 }

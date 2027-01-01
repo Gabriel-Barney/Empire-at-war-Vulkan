@@ -399,7 +399,7 @@ public:
     void end_battle();
     // closes every Lua VM of this world (running plans, free stores, evaluators, plan pools) instead of one by
     // one in the destructor: their finalizers run here (lua::prepare_detached_close), then the VMs, which now only hold
-    // memory, are freed as one job on cfg.background; without one, through cfg.lua_gc_pf before this returns. Returns
+    // memory, are freed as one job on cfg.background; without one, before this returns. Returns
     // the job's wait function (empty when nothing is left running): call it before the job system goes away. Call
     // after end_battle(), right before destroying the world: no script may run afterwards. Owner thread of the VMs.
     std::function<void()> release_scripts();

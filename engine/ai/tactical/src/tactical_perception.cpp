@@ -321,11 +321,6 @@ struct Eval {
         if (z < 0 || static_cast<size_t>(z) >= zone_cells.size()) return {};
         return zone_cells[static_cast<size_t>(z)];
     }
-    int32_t type_index(std::string_view name) const {
-        for (size_t i = 0; i < w.types.size(); ++i)
-            if (iequal(w.types[i].name, name)) return static_cast<int32_t>(i);
-        return -1;
-    }
     std::string_view type_name(int32_t t) const {
         if (t < 0 || static_cast<size_t>(t) >= w.types.size()) return {};
         return w.types[static_cast<size_t>(t)].name;
@@ -656,11 +651,15 @@ struct Eval {
         return types.empty() ? t.is_hero : listed(types, t.name);
     }
 
-    bool type_listed_or_builds(int32_t type, std::span<const std::string_view> types, bool builds) const {
+    // `names`: find_type() of the listed names, unknown names left out.
+    bool type_named(int32_t type, std::span<const int32_t> names) const {
+        const int32_t id = w.type_name_id(type);
+        return id >= 0 && std::find(names.begin(), names.end(), id) != names.end();
+    }
+
+    bool type_named_or_builds(int32_t type, std::span<const int32_t> names, bool builds) const {
         if (type < 0 || static_cast<size_t>(type) >= w.types.size()) return false;
-        const PerceptionType& t = w.types[static_cast<size_t>(type)];
-        if (listed(types, t.name)) return true;
-        return builds && t.builds_into >= 0 && listed(types, type_name(t.builds_into));
+        return type_named(type, names) || (builds && type_named(w.types[static_cast<size_t>(type)].builds_into, names));
     }
 
     // ---- leaf bodies ----
@@ -948,11 +947,10 @@ struct Eval {
                 if (P != ctx.self) return false;
                 std::vector<std::string_view>& types = type_names_scratch();
                 param_names(ps, "Parameter_Type", types);
-                // the listed types' indices once per call, and only when the host answers pad_accepts (each
-                // type_index() scans every type name; it was run per open pad and name, 90 % of land goal scoring).
+                // the listed types' indices once per call, and only when the host answers pad_accepts
                 std::vector<int32_t> accepts;
                 if (w.pad_accepts)
-                    for (const std::string_view t : types) accepts.push_back(type_index(t));
+                    for (const std::string_view t : types) accepts.push_back(w.find_type(t));
                 uint32_t c = 0;
                 for (const PerceptionObject& o : w.objects) {
                     if (!o.alive || !o.is_build_pad || o.built_type >= 0) continue;
@@ -1001,6 +999,10 @@ struct Eval {
             case Leaf::HasUnit: {
                 std::vector<std::string_view>& types = type_names_scratch();
                 param_names(ps, "Parameter_Type", types);
+                std::vector<int32_t> names;
+                names.reserve(types.size());
+                for (const std::string_view t : types)
+                    if (const int32_t id = w.find_type(t); id >= 0) names.push_back(id);
                 const double want = param_number(ps, "Parameter_Count", 1.0);
                 const double complete = param_number(ps, "Parameter_Only_Consider_Complete", 0.0);
                 const bool builds = complete <= 0.0;
@@ -1008,22 +1010,21 @@ struct Eval {
                 auto done = [&] { return count >= want; };
                 for (const PerceptionObject& o : w.objects) {
                     if (done()) break;
-                    if (o.owner == P && o.alive && type_listed_or_builds(o.type, types, builds)) count += 1.0;
+                    if (o.owner == P && o.alive && type_named_or_builds(o.type, names, builds)) count += 1.0;
                 }
-                for (const std::string_view tn : types) {  // community property: allied players' objects
+                for (const int32_t ti : names) {  // community property: allied players' objects
                     if (done()) break;
-                    const int32_t ti = type_index(tn);
-                    if (ti < 0 || !w.types[static_cast<size_t>(ti)].community_property) continue;
+                    if (!w.types[static_cast<size_t>(ti)].community_property) continue;
                     for (const PerceptionObject& o : w.objects) {
                         if (done()) break;
                         if (o.alive && o.type == ti && o.owner != P && w.is_player(o.owner) && w.rel(P, o.owner) == 0) count += 1.0;
                     }
                 }
                 for (size_t i = 0; !done() && i < pl.reinforcements.size(); ++i)
-                    if (listed(types, type_name(pl.reinforcements[i]))) count += 1.0;
+                    if (type_named(pl.reinforcements[i], names)) count += 1.0;
                 if (builds)
                     for (size_t i = 0; !done() && i < pl.production_queue.size(); ++i)
-                        if (listed(types, type_name(pl.production_queue[i]))) count += 1.0;
+                        if (type_named(pl.production_queue[i], names)) count += 1.0;
                 out = done() ? 1.0 : 0.0;
                 return true;
             }

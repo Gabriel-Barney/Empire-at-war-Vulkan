@@ -7,7 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <deque>
-#include <map>
+#include <memory_resource>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
@@ -27,15 +27,16 @@ constexpr float kVeto = kAiBigFloat;
 using ContrastEntry = PpContrastEntry;
 
 struct PpRec {  // rec[i]
-    int32_t type = -1;
+    PpRec(int32_t t, std::pmr::memory_resource* arena) : type(t), teams(arena), pairs(arena) {}
+    int32_t type;
     int32_t free_unit = -1;   // +4: index into units
     int32_t pool = -1;        // Reinforcement: index into the pool
     int32_t pad = -1;         // TacticalBuild: index into the pads
     int32_t start_team = -1;  // +0xC
     int32_t team_slot = -1;   // +0x10
     int32_t contrast_entry = -1;
-    std::vector<int32_t> teams;
-    std::vector<std::pair<int32_t, float>> pairs;
+    std::pmr::vector<int32_t> teams;
+    std::pmr::vector<std::pair<int32_t, float>> pairs;
     bool is_hero = false;
     bool non_escort = false, escort = false;
 };
@@ -60,8 +61,9 @@ struct TacPp {
     const PlanDefinition& def;
     const std::vector<PerceptionType>& types;
 
+    std::pmr::monotonic_buffer_resource rec_arena{size_t{16} * 1024};  // the records' lists: several hundred small ones per solve
     std::vector<PpRec> recs;
-    std::map<int32_t, uint32_t> rec_of_type;
+    std::vector<uint32_t> rec_of_type;  // per type (last: a type outside the table): its index in `recs` + 1, 0 = none
     std::vector<PpSlot> slots;
     std::deque<std::vector<int32_t>> owned_slot_types;
     std::vector<const std::vector<int32_t>*> slot_types;  // per slot: the team's type list (cached or owned)
@@ -92,7 +94,7 @@ struct TacPp {
     size_t esc_base = 0;
     bool layer_active_space = false, layer_active_ground = false;
 
-    explicit TacPp(const TacticalPpInput& i) : in(i), def(*i.def), types(*i.types) {
+    explicit TacPp(const TacticalPpInput& i) : in(i), def(*i.def), types(*i.types), rec_of_type(i.types->size() + 1) {
         free_unit_types.reserve(in.free_units.size());
         // #1778: a reservation blocks selection of that unit, but the type remains
         // in the free store (0x4d3570). A separate reinforcement can still fill the slot.
@@ -134,8 +136,10 @@ struct TacPp {
     }
     template <class F>
     void pp_team_candidates(size_t si, F&& add) {  // 0x729550 (no galactic upgrade variants)
+        // A type with a record passed the tests for an earlier slot: this walk makes every record of a solve, a TacPp
+        // serves one solve, and the re-test, which makes records for its picks, never walks the candidates.
         for (const int32_t t : *slot_types[si])
-            if (affiliated(t) || free_store_holds(t)) add(t);
+            if (rec_of_type[static_cast<size_t>(t)] != 0 || affiliated(t) || free_store_holds(t)) add(t);
     }
     int32_t pp_draw_start_team(int32_t teams) { return in.rng->range_int(0, teams - 1); }
     float pp_percent_money() const { return in.credits; }  // [M] tactical PP+0x3C: the player's credits (no budget category)
@@ -149,13 +153,11 @@ struct TacPp {
     bool pp_tech_veto(const PpRec&, int32_t) const { return false; }  // 0x729190: the veto is galactic only
 
     uint32_t ensure_rec(int32_t type) {
-        const auto it = rec_of_type.find(type);
-        if (it != rec_of_type.end()) return it->second;
+        uint32_t& known = rec_of_type[ti(type) ? static_cast<size_t>(type) : types.size()];
+        if (known != 0) return known - 1;
         const auto i = static_cast<uint32_t>(recs.size());
-        PpRec r;
-        r.type = type;
-        recs.push_back(std::move(r));
-        rec_of_type.emplace(type, i);
+        recs.emplace_back(type, &rec_arena);
+        known = i + 1;
         return i;
     }
     bool free_store_holds(int32_t t) const {
@@ -654,7 +656,7 @@ private:
 
 std::vector<int32_t> pp_team_types(const TaskForceDef& d, const TeamDef& t, const std::vector<PerceptionType>& types,
                                    const std::function<uint64_t(std::string_view)>& category_mask,
-                                   const std::unordered_map<std::string, int32_t>* type_by_name) {
+                                   const PerceptionWorld* names) {
     std::vector<int32_t> out;
     uint64_t mask = 0;
     bool is_mask = !t.names.empty();
@@ -667,10 +669,7 @@ std::vector<int32_t> pp_team_types(const TaskForceDef& d, const TeamDef& t, cons
     for (const std::string& n : d.masks) filter |= category_mask ? category_mask(n) : 0;
     auto find_by_name = [&](std::string_view raw) -> int32_t {
         const std::string_view trimmed = ai_trim(raw);
-        if (type_by_name) {
-            const auto it = type_by_name->find(ai_upper_copy(trimmed));
-            return it != type_by_name->end() ? it->second : -1;
-        }
+        if (names) return names->find_type(trimmed);
         for (size_t ty = 0; ty < types.size(); ++ty)
             if (iequal(types[ty].name, trimmed)) return static_cast<int32_t>(ty);
         return -1;

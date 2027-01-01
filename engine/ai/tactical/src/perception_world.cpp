@@ -16,6 +16,14 @@ void PerceptionWorld::index() {
     id_row_.assign(static_cast<size_t>(top + 1), -1);
     for (const auto& [id, i] : id_index_)  // ascending (id, index): the first is the lower_bound's
         if (id >= 0 && id < kRowTable && id_row_[static_cast<size_t>(id)] < 0) id_row_[static_cast<size_t>(id)] = static_cast<int32_t>(i);
+    if (type_name_id_.size() != types.size()) {
+        type_by_name_.clear();
+        type_by_name_.reserve(types.size());
+        type_name_id_.clear();
+        type_name_id_.reserve(types.size());
+        for (size_t t = 0; t < types.size(); ++t)
+            type_name_id_.push_back(type_by_name_.try_emplace(types[t].name, static_cast<int32_t>(t)).first->second);
+    }
 }
 
 const PerceptionObject* PerceptionWorld::object(int32_t id) const {
@@ -26,6 +34,21 @@ const PerceptionObject* PerceptionWorld::object(int32_t id) const {
     const auto it = std::lower_bound(id_index_.begin(), id_index_.end(), std::pair<int32_t, uint32_t>(id, 0u));
     if (it == id_index_.end() || it->first != id) return nullptr;
     return &objects[it->second];
+}
+
+int32_t PerceptionWorld::find_type(std::string_view name) const {
+    if (type_name_id_.size() == types.size()) {
+        const auto it = type_by_name_.find(name);
+        return it != type_by_name_.end() ? it->second : -1;
+    }
+    for (size_t t = 0; t < types.size(); ++t)
+        if (iequal(types[t].name, name)) return static_cast<int32_t>(t);
+    return -1;
+}
+
+int32_t PerceptionWorld::type_name_id(int32_t t) const {
+    if (t < 0 || static_cast<size_t>(t) >= types.size()) return -1;
+    return type_name_id_.size() == types.size() ? type_name_id_[static_cast<size_t>(t)] : find_type(types[static_cast<size_t>(t)].name);
 }
 
 uint8_t PerceptionWorld::rel(int32_t a, int32_t b) const {

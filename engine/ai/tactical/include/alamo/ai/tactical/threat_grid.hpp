@@ -205,7 +205,7 @@ public:
     // ---- queries (const) ----
     float cell_force(const PerceptionWorld& w, uint32_t cell, const GridQuery& q) const;
     float cells_force(const PerceptionWorld& w, std::span<const uint32_t> cells, const GridQuery& q) const;
-    // [port] speed: between begin_force_memo() and end_force_memo() (one FindTarget, nothing writes the grid or the world
+    // [port] speed: between begin_force_memo() and end_force_memo() (one FindTarget or goal slice; nothing writes the grid or the world
     // meanwhile) cell_force keeps, per cell and query, the passing entries' terms in walk order and their sum. Only a cell
     // that lists q.exclude adds its terms again without it: the same terms in the same order, so the same float. A
     // FindTarget over hundreds of targets whose location areas overlap (Thrawn's Revenge's free store: EnemyForce of

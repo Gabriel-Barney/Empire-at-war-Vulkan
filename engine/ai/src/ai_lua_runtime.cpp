@@ -479,6 +479,13 @@ void PlanScriptRuntime::clear_staged() {
     total_staged_ = 0;
 }
 
+void PlanScriptRuntime::claim_vms() {
+    for (Entry& e : entries_)
+        for (auto* vms : {&e.free, &e.staged})
+            for (std::unique_ptr<lua::LuaVm>& vm : *vms)
+                if (vm) vm->claim_ownership();
+}
+
 std::unique_ptr<lua::LuaVm> PlanScriptRuntime::fresh(uint32_t plan, std::string* err) {
     if (plan >= entries_.size()) return nullptr;
     const Entry& e = entries_[plan];
@@ -504,9 +511,10 @@ std::unique_ptr<lua::LuaVm> PlanScriptRuntime::blank_vm(const std::string& name)
 
 void PlanScriptRuntime::take_vms(std::vector<std::unique_ptr<lua::LuaVm>>& out) {
     for (Entry& e : entries_) {
-        e.staged.clear();
-        for (std::unique_ptr<lua::LuaVm>& vm : e.free) out.push_back(std::move(vm));
-        e.free.clear();
+        for (auto* vms : {&e.free, &e.staged}) {
+            for (std::unique_ptr<lua::LuaVm>& vm : *vms) out.push_back(std::move(vm));
+            vms->clear();
+        }
         e.pristine = nullptr;
         e.digest_known = false;
     }
@@ -580,8 +588,8 @@ std::unique_ptr<lua::LuaVm> PlanScriptRuntime::legacy_pristine(uint32_t plan, co
     return vm;
 }
 
-void PlanScriptRuntime::release(uint32_t plan, std::unique_ptr<lua::LuaVm> vm) {
-    if (!vm || plan >= entries_.size()) return;
+std::unique_ptr<lua::LuaVm> PlanScriptRuntime::release(uint32_t plan, std::unique_ptr<lua::LuaVm> vm) {
+    if (!vm || plan >= entries_.size()) return vm;
     Entry& e = entries_[plan];
     lua::reset_script_threads(*vm);
     std::string err;
@@ -590,12 +598,12 @@ void PlanScriptRuntime::release(uint32_t plan, std::unique_ptr<lua::LuaVm> vm) {
     vm->call("Base_Definitions", &err);
     lua::clear_script_logs(*vm);
     const size_t cap = e.pool_count <= 0 ? 0 : static_cast<size_t>(e.pool_count);
-    if (e.free.size() < cap) {
-        vm->clear_transient_ai_caches();
-        vm->prune_dead_object_wrappers();
-        vm->collect_garbage();
-        e.free.push_back(std::move(vm));
-    }
+    if (e.free.size() >= cap) return vm;
+    vm->clear_transient_ai_caches();
+    vm->prune_dead_object_wrappers();
+    vm->collect_garbage();
+    e.free.push_back(std::move(vm));
+    return nullptr;
 }
 
 size_t PlanScriptRuntime::pooled(uint32_t plan) const { return plan < entries_.size() ? entries_[plan].free.size() : 0; }

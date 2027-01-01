@@ -172,6 +172,11 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
     cmd::CommandPipeline pipeline;
     PlanLibrary library;
     std::unique_ptr<PlanScriptRuntime> runtime;
+    // Ended plans' VMs that found their pool full: finalized, only their memory is left to free. Each update hands them
+    // to one background job (close_vms); close_wait waits for the last one.
+    std::vector<std::unique_ptr<lua::LuaVm>> closing_vms;
+    std::function<void()> close_wait;
+    void close_vms();
     std::map<std::string, lua::AiGlobalValue> globals;
     ScriptEvaluators scripts;  // Script_<File> perception evaluators (AI_GALACTIC_2 §4.4), one shared VM per file
     lua::GlobalValueStore* gv_store = nullptr;  // Int-final: attached session-wide GlobalValue table (globals unused then)
@@ -324,13 +329,13 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
     // (header comment of enemy_strength_at) and not `exclude`, else null. The category mask is the caller's test.
     const PerceptionType* enemy_in_area(const PerceptionObject& o, int32_t player, const Vec3f& at, int32_t zone,
                                         int32_t exclude) const;
-    // the host answers every first solve of one player's proposal slice reads (build pads, reinforcement pool,
-    // population). They only change in the battle tick or through an executed order, and no order runs between a
-    // slice's candidates (an order a Script_ evaluator might issue clears the cache), so the slice asks the host once
-    // per answer instead of once per candidate (BattleAi::build_pads scans every object per pad). player < 0: no slice
-    // open, solves ask the host.
+    // the host answers every solve of one player's proposal slice or commit reads (build pads, reinforcement pool,
+    // population). They only change in the battle tick or through a write the host reports (BattleFacts::version(): an
+    // order, a unit's release), so the bracket asks the host once per answer and version instead of once per goal
+    // (BattleAi::build_pads scans every object per pad). player < 0: no bracket open, solves ask the host.
     struct PpSliceHost {
         int32_t player = -1;
+        uint64_t version = 0;  // of the host's facts the answers below were read at
         bool pads_ok = false, pool_ok = false, pop_ok = false;
         std::vector<TacticalPad> pads;
         std::vector<TacticalReinforcement> pool;
@@ -648,18 +653,6 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
     }
 
     // ---- plans ----
-    std::unordered_map<std::string, int32_t> type_by_name;
-    size_t type_by_name_size = 0;
-    const std::unordered_map<std::string, int32_t>& ensure_type_by_name() {
-        if (type_by_name_size != w.types.size()) {
-            type_by_name.clear();
-            type_by_name.reserve(w.types.size());
-            for (size_t ty = 0; ty < w.types.size(); ++ty)
-                type_by_name.try_emplace(ai_upper_copy(w.types[ty].name), static_cast<int32_t>(ty));
-            type_by_name_size = w.types.size();
-        }
-        return type_by_name;
-    }
     std::map<std::tuple<uint32_t, uint32_t, uint32_t>, std::vector<int32_t>> team_types;
     const std::vector<int32_t>& team_type_list(uint32_t plan, uint32_t tf, uint32_t team,
                                                const std::function<uint64_t(std::string_view)>& cat_mask) {
@@ -667,7 +660,7 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
         const auto it = team_types.find(key);
         if (it != team_types.end()) return it->second;
         const TaskForceDef& d = library.plans[plan].task_forces[tf];
-        return team_types.emplace(key, pp_team_types(d, d.teams[team], w.types, cat_mask, &ensure_type_by_name())).first->second;
+        return team_types.emplace(key, pp_team_types(d, d.teams[team], w.types, cat_mask, &w)).first->second;
     }
     int32_t instantiate(PlayerAi& p, Goal& g);
     void end_plan(int32_t id, bool by_goal_system);
@@ -827,8 +820,17 @@ struct PlayerAi final : GoalModeHooks, ContextModeServices {
     bool prepare_evaluation(uint32_t, const std::string& function) override { return w->concurrent_equation(function); }
     bool evaluate_prepared(uint32_t, const std::string& function, int32_t target, double& out) const override;
     void evaluated(uint32_t, const std::string&, int32_t, bool, double) override { ++w->eval_count; }
-    void slice_begin() override { w->pp_slice.open(player); }  // OPT2 t10 (PpSliceHost)
-    void slice_end() override { w->pp_slice.player = -1; }
+    // Goal values and their solves: shared host answers (OPT2 t10, PpSliceHost) and shared force sums.
+    void slice_begin() override {
+        w->pp_slice.open(player);
+        w->perc.grid().begin_force_memo();
+    }
+    void slice_end() override {
+        w->perc.grid().end_force_memo();
+        w->pp_slice.player = -1;
+    }
+    void commit_begin() override { w->pp_slice.open(player); }  // the re-solves and re-tests
+    void commit_end() override { w->pp_slice.player = -1; }
     bool accept(Goal& g) override;
     // Slot 10's plan list: the plans that serve the goal type and whose template value is positive (pp_cand), with
     // their success ratios. False (counted) when there is none.
@@ -883,6 +885,9 @@ struct PlayerAi final : GoalModeHooks, ContextModeServices {
     // Land_Scout_Area first and left the mineral pad without a squad.
     std::vector<int32_t> category_order() override;
     void queue_production(Goal&) override {}
+    void prepare_instantiate(std::span<const uint32_t> plans) override {
+        if (w->runtime) w->runtime->prepare_fresh(plans, w->cfg.pf);
+    }
     void instantiate(Goal& g) override { g.running = w->instantiate(*this, g); }
     void end_plan(Goal& g, bool by_goal_system) override;
     void drop_potential_plan(Goal& g) override;
