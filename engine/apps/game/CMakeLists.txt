@@ -742,11 +742,6 @@ function(alamo_game_add_exe)
   add_test(NAME alamo_game_smoke_skirmish_empire COMMAND alamo_game --smoke skirmish --hidden --audio null --png-dir ${_empire_out})
   set_tests_properties(alamo_game_smoke_skirmish_empire PROPERTIES TIMEOUT 1800 COST 80
                        ENVIRONMENT "ALAMO_SMOKE_SKIRMISH_FACTION=1;ALAMO_VK_VALIDATION=0")
-  # TEMPORARY (#2632): these fail on purpose, to see a shard job upload an engine log and a crash report.
-  add_test(NAME alamo_game_evidence_probe COMMAND alamo_game --hidden --audio null --console-command "overlay on")
-  add_test(NAME alamo_headless_evidence_probe
-           COMMAND ${CMAKE_COMMAND} -E env ALAMO_CRASH_TEST=access $<TARGET_FILE:alamo_headless>)
-  set_tests_properties(alamo_headless_evidence_probe PROPERTIES COST 3)
   # the campaign smoke with the per-screen shots (victory, unit tooltip, video dialog: game_campaign_screen_*.png in
   # smoke_out/screens) and pseudo-localized text. Nothing reads the PNGs: look at them for overflow. Its CRC log and command
   # recording must equal the normal campaign run's (the text and the screens never reach the sim).
