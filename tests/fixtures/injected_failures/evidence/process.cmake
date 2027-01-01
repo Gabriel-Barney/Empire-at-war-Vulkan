@@ -1,0 +1,12 @@
+# Stands in for an engine process: writes a log and a crash report named after the run, then passes or fails.
+set(run 0)
+if(EXISTS "${RUNS}")
+  file(READ "${RUNS}" run)
+endif()
+math(EXPR run "${run} + 1")
+file(WRITE "${RUNS}" "${run}")
+file(WRITE "$ENV{ALAMO_LOG_DIR}/engine-${run}.log" "run ${run}\n")
+file(WRITE "$ENV{ALAMO_CRASHDUMP_DIR}/crash-${run}.dmp" "MDMP")
+if(run LESS PASS_FROM)
+  message(FATAL_ERROR "injected failure in run ${run}")
+endif()

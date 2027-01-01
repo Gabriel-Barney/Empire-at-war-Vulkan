@@ -207,9 +207,12 @@ if(ALAMO_LINT_PYTHON)
   # A quarantined wrong result is reported and passes until its entry expires, then fails (tests/quarantine.txt).
   add_test(NAME alamo_injected_quarantine
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/injected_failures.py quarantine)
+  # Failed attempts keep their engine logs and crash reports, passed ones do not.
+  add_test(NAME alamo_injected_evidence
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/injected_failures.py evidence)
   set_tests_properties(alamo_test_suite_selftest PROPERTIES TIMEOUT 120)
   set_tests_properties(alamo_injected_compile_failure alamo_injected_wrong_result alamo_injected_quarantine
-                       PROPERTIES TIMEOUT 300)
+                       alamo_injected_evidence PROPERTIES TIMEOUT 300)
   set_tests_properties(alamo_core_doc_refs_lint alamo_core_doc_refs_lint_selftest PROPERTIES TIMEOUT 120)
   # sim code turns data-driven seconds into frame counts only through alamo/core/frames.hpp (no plain
   # static_cast of seconds x FPS to an integer outside engine/core; tools/lint/check_frame_casts.py).

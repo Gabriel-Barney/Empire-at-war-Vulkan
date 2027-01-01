@@ -5,7 +5,8 @@
 namespace alamo::log {
 
 // One session per process. Construct before starting workers, destroy after they stop.
-// The default directory is %LOCALAPPDATA%\alamo\logs. Failure leaves the in-memory tail available.
+// The default directory is ALAMO_LOG_DIR, whose files are all kept, else %LOCALAPPDATA%\alamo\logs. Other directories
+// keep the newest five logs. Failure leaves the in-memory tail available.
 class FileSession {
 public:
     explicit FileSession(std::filesystem::path directory = {});

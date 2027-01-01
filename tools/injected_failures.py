@@ -8,10 +8,12 @@ measures of success", step 3).
                                       the suite run (tools/test_suite.py), which names it
   injected_failures.py quarantine     the same wrong result, quarantined with a current entry, is reported and does not
                                       fail the run; with an expired entry it fails again and the entry is named
+  injected_failures.py evidence       entries of tests/fixtures/injected_failures/evidence leave an engine log and a
+                                      crash report: a failed attempt's are kept and named, a passed one's removed
 
-CTest runs them (alamo_injected_compile_failure, alamo_injected_wrong_result, alamo_injected_quarantine; synthetic), so
-landing runs them. The fixtures are separate CMake projects, configured into a temporary folder: never part of the
-engine build or a suite.
+CTest runs them (alamo_injected_compile_failure, alamo_injected_wrong_result, alamo_injected_quarantine,
+alamo_injected_evidence; synthetic), so landing runs them. The fixtures are separate CMake projects, configured into a
+temporary folder: never part of the engine build or a suite.
 dev.cmd's logs for the injected run go to that folder too, so build\\logs\\dev-last.json keeps the real run's result.
 Standard library only.
 """
@@ -22,6 +24,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -155,8 +158,53 @@ class Quarantine(_InjectedCase):
         self.assertIn("alamo_injected_wrong_result", out.split("## Failed", 1)[1])
 
 
+class Evidence(_InjectedCase):
+    """docs/DEVELOPMENT.md "Evidence of a failed test"."""
+
+    def test_failed_attempts_keep_their_files_and_passed_ones_do_not(self):
+        _configure_none_project(os.path.join(FIXTURES, "evidence"), self.bdir, self.env)
+        # As when CTest runs this check: the folder of the outer entry is in the environment and is not this run's to clear.
+        outer = os.path.join(self.work, "outer")
+        os.makedirs(outer)
+        with open(os.path.join(outer, "engine-outer.log"), "w", encoding="utf-8") as f:
+            f.write("outer")
+        env = dict(self.env, ALAMO_LOG_DIR=outer, ALAMO_CRASHDUMP_DIR=outer, CTEST_PARALLEL_LEVEL="9")
+        p = subprocess.run([sys.executable, "-I", os.path.join(HERE, "test_suite.py"), "--build", self.bdir,
+                            "--suite", "synthetic", "--", "-R", "^alamo_injected_evidence_"],
+                           env=env, capture_output=True, text=True)
+        out = p.stdout + p.stderr
+        self.assertEqual(p.returncode, 1, out)
+        self.assertEqual(os.listdir(outer), ["engine-outer.log"])
+        results = os.path.join(self.bdir, "test-results")
+        self.assertFalse(os.path.exists(os.path.join(results, "live")), out)
+        kept = {}
+        root = os.path.join(results, "evidence")
+        for folder, _, files in os.walk(root):
+            for name in files:
+                with open(os.path.join(folder, name), encoding="utf-8") as f:
+                    kept[os.path.relpath(os.path.join(folder, name), root).replace(os.sep, "/")] = f.read()
+        prefix = "alamo_injected_evidence_"
+        self.assertEqual(kept, {
+            f"{prefix}fail/first/engine-1.log": "run 1\n", f"{prefix}fail/first/crash-1.dmp": "MDMP",
+            f"{prefix}fail/retry/engine-2.log": "run 2\n", f"{prefix}fail/retry/crash-2.dmp": "MDMP",
+            f"{prefix}flaky/first/engine-1.log": "run 1\n", f"{prefix}flaky/first/crash-1.dmp": "MDMP",
+            f"{prefix}fail_w4/first/engine-1.log": "run 1\n", f"{prefix}fail_w4/first/crash-1.dmp": "MDMP",
+        }, out)
+        with open(os.path.join(results, "report-synthetic.md"), encoding="utf-8") as f:
+            report = f.read()
+        self.assertIn("| synthetic | 7 | 2 | 0 | 1 |", report)
+        for name in ("fail", "flaky", "fail_w4"):
+            shown = re.search(rf"^- {prefix}{name}: (.+)$", report, re.M).group(1)
+            self.assertTrue(os.path.samefile(os.path.join(ROOT, shown), os.path.join(root, prefix + name)), shown)
+            self.assertIn(f"evidence: {prefix}{name}: {shown}", out)
+        self.assertNotIn(f"{prefix}pass1:", report)
+        with open(os.path.join(results, "flaky.jsonl"), encoding="utf-8") as f:
+            flaky = json.loads(f.read())
+        self.assertTrue(os.path.samefile(os.path.join(ROOT, flaky["evidence"]), os.path.join(root, prefix + "flaky")))
+
+
 def main(argv: list[str]) -> int:
-    cases = {"compile": CompileFailure, "wrong-result": WrongResult, "quarantine": Quarantine}
+    cases = {"compile": CompileFailure, "wrong-result": WrongResult, "quarantine": Quarantine, "evidence": Evidence}
     if len(argv) != 1 or argv[0] not in cases:
         print(f"usage: injected_failures.py {'|'.join(cases)}")
         return 2

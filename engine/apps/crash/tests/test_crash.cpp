@@ -301,6 +301,8 @@ int main(int argc, char** argv) {
         return 0;  // a kind that did not crash
     }
 #ifdef _WIN32
+    // CTest gives every entry a crash folder. It would win over the folders the children are given.
+    CHECK(_wputenv_s(L"ALAMO_CRASHDUMP_DIR", L"") == 0);
     if (argc == 3 && std::string_view(argv[1]) == "--symbols") return check_symbols(argv[2]);
     alamo::test::section("retiring an old session preserves its replacement");
     {
@@ -364,6 +366,12 @@ int main(int argc, char** argv) {
     CHECK(run_child(off, "access", "ALAMO_CRASHDUMP", "0") == kAccessCaught);
     CHECK(files_with(off, ".dmp").empty());
     CHECK(files_with(off, ".txt").empty());
+
+    alamo::test::section("ALAMO_CRASHDUMP_DIR wins over the program's folder");
+    const fs::path given = fresh_dir("given"), chosen = fresh_dir("chosen");
+    CHECK(run_child(given, "access", "ALAMO_CRASHDUMP_DIR", chosen.string().c_str()) != 0);
+    CHECK(files_with(given, ".dmp").empty() && files_with(given, ".txt").empty());
+    CHECK(files_with(chosen, ".dmp").size() == 1 && files_with(chosen, ".txt").size() == 1);
 
     alamo::test::section("a report beside the dumps, and an exit code of its own");
     const fs::path rep = fresh_dir("report");

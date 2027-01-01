@@ -151,9 +151,14 @@ void publish_tick(uint64_t tick) noexcept { g_tick.store(tick, std::memory_order
 uint64_t current_tick() noexcept { return g_tick.load(std::memory_order_relaxed); }
 
 FileSession::FileSession(std::filesystem::path directory) {
+    bool keep_all = false;
     if (directory.empty()) {
-        const auto local = host_env_utf8("LOCALAPPDATA");
-        if (!local.empty()) directory = path_from_host_string(local) / "alamo" / "logs";
+        if (const auto chosen = host_env_utf8("ALAMO_LOG_DIR"); !chosen.empty()) {
+            directory = path_from_host_string(chosen);
+            keep_all = true;
+        } else if (const auto local = host_env_utf8("LOCALAPPDATA"); !local.empty()) {
+            directory = path_from_host_string(local) / "alamo" / "logs";
+        }
     }
     owner_ = !g_session.exchange(true);
     if (!owner_) return;
@@ -175,7 +180,7 @@ FileSession::FileSession(std::filesystem::path directory) {
                 warnf("log", "cannot start the log writer");
                 return;
             }
-            rotate(directory);
+            if (!keep_all) rotate(directory);
             return;
         }
     }

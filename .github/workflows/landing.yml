@@ -885,6 +885,19 @@ jobs:
           overwrite: true
           if-no-files-found: warn
           retention-days: 7
+      # Engine logs and crash reports of failed tests (docs/DEVELOPMENT.md "Evidence of a failed test"). live/ holds those
+      # of an interrupted run. The landing job downloads every ctest-shard-* artifact, so this one has another name.
+      - name: Upload the evidence of failed tests
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-evidence-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: |
+            build/test-results/runs/*/evidence/
+            build/test-results/live/
+          if-no-files-found: ignore
+          retention-days: 14
 
   # Best-effort compile-only helper shards (shards T..compile_shards-1) for multi-shard pull requests: warm ccache
   # objects for engine-primary and engine-test-shards without blocking landing if a helper fails or lags.

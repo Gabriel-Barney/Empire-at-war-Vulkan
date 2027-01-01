@@ -71,6 +71,7 @@ To play and test mods directly from the build tree without making a test package
 
 Each game run creates a separate `%LOCALAPPDATA%\alamo\logs\engine-*.log` file. The engine keeps the newest five
 runs and leaves files open in other games alone. Command Center also keeps its own console capture.
+`ALAMO_LOG_DIR` sends the logs to another folder, where every file is kept. Test runs set it ("Evidence of a failed test").
 Each file line gives UTC time, Windows thread ID, the last completed simulation tick, level and channel.
 
 The file and the 200 recent lines default to Info. Use `--log jobs=debug,vk=warn` to change channels or
@@ -124,7 +125,8 @@ Replays and pending orders in saves still run without `--developer`.
 
 ## Crash reports
 
-By default, look in %LOCALAPPDATA%\alamo\crashes. ALAMO_CRASHDUMP_DIR overrides the directory.
+By default, look in %LOCALAPPDATA%\alamo\crashes. ALAMO_CRASHDUMP_DIR overrides the directory. Test runs set it
+("Evidence of a failed test").
 The text report beside a minidump is also embedded in its CommentStreamA stream. It includes the Windows
 build identifier (PE timestamp and image size), seed, mode, map, last tick, mods in load order and up to
 200 recent log lines. Before a session starts the report says “session: none”. The snapshot reserves
@@ -562,6 +564,14 @@ A known flaky, non-critical test can be quarantined in `tests\quarantine.txt`: t
 
 Tests write images and reports to `build\artifacts\<entry>\`, never to the source tree.
 
+### Evidence of a failed test
+
+When a test fails, the engine logs and crash reports (`.dmp` and `.txt`) of the processes it started are kept in `build\test-results\runs\<run>\evidence\<entry>\`: those of the first attempt in `first\`, those of the retry in `retry\`. The console prints the folder as `evidence: <entry>: <folder>`, and the report and `flaky.jsonl` name it too. A test that left no such files has no folder. `dev.cmd test`, which does not retry, keeps them the same way; with CTest's own `--repeat` only the last attempt's result counts.
+
+Each CTest entry sets `ALAMO_LOG_DIR` and `ALAMO_CRASHDUMP_DIR` to its own `build\test-results\live\<entry>\`, so a test run never touches the folders in `%LOCALAPPDATA%\alamo`. The files move from there after each attempt, so a path in the crash output itself is out of date. Files of tests that pass or are skipped are deleted. What an interrupted run leaves in `live\` stays until the next run on that build tree. A test that gives the game a log or crash folder of its own is not covered.
+
+In hosted CI, download the artifact `test-evidence-<shard>-<attempt>` of a test shard job. Every other job has the files in its `landing-<run>-<attempt>` or `nightly-<preset>-<run>-<attempt>` artifact. The logs, dumps and saves of runs with game data stay on your machine.
+
 **Fast iteration tier (`--fast`).** Pass `--fast` to `dev.cmd suite synthetic --fast`, `dev.cmd suite retail --fast`, or `dev.cmd suite vulkan --fast` to exclude entries labelled `slow` (long-running retail/Vulkan entries over ~20–30 s, and slow synthetic checks; `synthetic --fast` also skips source-lint selftests and injected-failure fixtures while keeping all repo lints). Mixed tests can mark only their slow suite companion via `alamo_label_suite_slow` (`cmake\AlamoTestSuites.cmake`) so their `synthetic` and `vulkan` entries stay in the fast tier.
 
 **Subsystem labels.** Non-lint tests and their suite companions also carry domain/subsystem CTest labels assigned in `cmake\AlamoTestSuites.cmake`: `render`, `ai`, `sim`, `saves`, `mods`, `smokes`, `outcomes`, `bench`, `ui`, and `audio`. Pass `-L` to `dev.cmd suite <suite> --` to intersect a suite with a subsystem (for example, `.\dev.cmd suite retail -- -L render`, `.\dev.cmd suite retail -- -L '"^ai$"'`, or `.\dev.cmd suite vulkan --fast -- -L render`), or to `dev.cmd test` across all suites. In `cmd`, plain `"^ai$"` is enough — `cmd` strips unquoted `^`, so keep double quotes around anchored patterns as noted under "Build and test". Always anchor `-L ^ai$`, because unanchored `ai` is a substring of the `retail` suite label and would select every retail test. Changes confined to a single non-simulation subsystem (`render`, `ui`, `audio`, `mods`, `saves`) that do not touch simulation, AI, or shared core paths may record the matching subsystem-scoped suite run on the pull request (`eaw-suite-record`); changes touching simulation, AI, or shared core still record the full `retail` / `vulkan` suite.
@@ -647,7 +657,7 @@ A command gives its build slot back before it asks for a test slot, and nothing 
 
 Each finished wait for a slot, or for a turn to land, is one line of `waits.jsonl` in the slot folder: how long, which command and folder, and which jobs it waited for. A job stopped while it waits leaves no line.
 
-Each run also gets its own temporary folder, `build\tmp\<run>\`, and a copy of its report and JUnit files in `build\test-results\runs\<run>\`. `build\test-results\` itself keeps the latest run's files, and the 20 newest run folders of each kind are kept.
+Each run also gets its own temporary folder, `build\tmp\<run>\`, and a copy of its report and JUnit files, with any evidence of failed tests, in `build\test-results\runs\<run>\`. `build\test-results\` itself keeps the latest run's files, and the 20 newest run folders of each kind are kept.
 
 ## Worktree pool
 
