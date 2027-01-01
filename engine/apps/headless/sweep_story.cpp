@@ -125,17 +125,17 @@ void write_text(const fs::path& p, const char* s) {
     std::ofstream(p, std::ios::binary) << s;
 }
 
-std::vector<std::string> campaign_plot_files(const data::CampaignDef& c) {
-    std::vector<std::string> out;
+bool needs_story_sweep(const data::CampaignDef& c, const std::set<std::string>& files_done) {
     for (const auto& [tag, value] : c.raw) {
-        const std::string_view v = ascii_trim(value);
-        if (v.empty()) continue;
-        if (ascii_iends_with(tag, "_Story_Name")) out.push_back(ascii_upper(v));
+        if (ascii_iends_with(tag, "_Story_Name") && !files_done.contains(ascii_upper(ascii_trim(value)))) return true;
         if (!ascii_iequals(tag, "Story_Name")) continue;
-        const std::vector<std::string_view> items = data::xml_values::to_list(v);
-        for (size_t i = 1; i < items.size(); i += 2) out.push_back(ascii_upper(items[i]));
+        const std::vector<std::string_view> items = data::xml_values::to_list(value);
+        // Keep malformed declarations visible. A header without any story tags needs no session.
+        if (items.empty() || items.size() % 2 != 0) return true;
+        for (size_t i = 1; i < items.size(); i += 2)
+            if (!files_done.contains(ascii_upper(items[i]))) return true;
     }
-    return out;
+    return false;
 }
 
 std::string reward_effect(std::string_view reward) {
@@ -463,13 +463,13 @@ struct StorySweepSession {
     std::vector<sim::StoryPlotSet> sets;
     LogTracker tracker;
 
-    bool start(Data& d, jobs::JobSystem& js, const Args& a, const data::CampaignDef* c, const StoryAi& story_ai, std::string& err) {
+    bool start(Data& d, jobs::JobSystem& js, const Args& a, const data::CampaignDef& c, const StoryAi& story_ai, std::string& err) {
         battles.reset();
         host.reset();
         galactic_ai.reset();
         tracker.reset();
         std::vector<std::string> diag;
-        if (c) d.setup = galactic::build_campaign_setup(d.db, d.rules, c->name, {}, &diag);
+        if (!d.synthetic) d.setup = galactic::build_campaign_setup(d.db, d.rules, c.name, {}, &diag);
         sim::SessionOptions so;
         so.config.seed = a.seed;
         so.config.players = sim::session_players(d.setup.players.size());
@@ -477,7 +477,7 @@ struct StorySweepSession {
             so.scoring_files = d.files.get();
             so.scoring_script = std::string(*scoring);
         }
-        so.scoring_campaign = c ? c->name : std::string("SWP_Story");
+        so.scoring_campaign = c.name;
         so.story = true;
         so.story_before_battles = true;
         sim::story_sweep(so);
@@ -504,15 +504,13 @@ struct StorySweepSession {
             ga.config.difficulties = story_ai.difficulties;
             ga.config.contrast = &d.crules.contrast;
             ga.config.ai_uses_fog_galactic = d.db.constants().shared.ai_uses_fog_of_war_galactic.value_or(ga.config.ai_uses_fog_galactic);
-            const std::vector<std::string> no_pairs;
-            if (c)
-                for (const std::string_view v : c->raw_values("Markup_Filename")) ga.config.markup_files.emplace_back(v);
+            for (const std::string_view v : c.raw_values("Markup_Filename")) ga.config.markup_files.emplace_back(v);
             for (size_t p = 0; p < d.setup.players.size(); ++p) {
                 galactic::PlayerSetup& ps = d.setup.players[p];
                 ga.controlled_players.push_back(static_cast<int32_t>(p));
                 const bool neutral = ps.faction < d.rules.factions.size() && d.rules.factions[ps.faction].is_neutral;
                 const std::string fac = ps.faction < d.rules.factions.size() ? d.rules.factions[ps.faction].name : std::string();
-                const std::string type = ai::campaign_ai_type(c ? c->ai_player_control : no_pairs, story_ai.basic_ai, fac, ps.named);
+                const std::string type = ai::campaign_ai_type(c.ai_player_control, story_ai.basic_ai, fac, ps.named);
                 const ai::AiPlayerTypeDef* def = type.empty() ? nullptr : story_ai.defs.find_player(type);
                 if (!def || neutral) continue;
                 ps.human = false;
@@ -526,7 +524,7 @@ struct StorySweepSession {
         }
         sim::SessionHooks hooks;
         hooks.story = [&](galactic::GalacticSim& g, sim::StoryStart& st) {
-            st.plot_sets = c ? sim::campaign_plot_sets(*c, g) : std::vector<sim::StoryPlotSet>{{0, "SWP_Story_Plots.xml"}};
+            st.plot_sets = sim::campaign_plot_sets(c, g);
             sets = st.plot_sets;
             return !sets.empty();
         };
@@ -1216,6 +1214,12 @@ bool sweep_tactical_battle(StorySweepSession& session, const Data& d, const Args
 
 void write_synthetic_story_files(const fs::path& root) {
     const fs::path x = root / "Data/XML";
+    write_text(x / "CampaignFiles.xml", "<CampaignFiles><File>SWPCampaigns.xml</File></CampaignFiles>");
+    write_text(x / "SWPCampaigns.xml", R"(<Campaigns>
+ <Campaign Name="SWP_Header"/>
+ <Campaign Name="SWP_Missing"><Story_Name>Sweep_Blue, SWP_Absent.xml</Story_Name></Campaign>
+ <Campaign Name="SWP_Story"><Story_Name>Sweep_Blue, SWP_Story_Plots.xml</Story_Name></Campaign>
+</Campaigns>)");
     write_text(x / "SWP_Story_Plots.xml", kStoryPlots);
     write_text(x / "SWP_Story.xml", kStoryPlot);
     write_text(root / "Data/Scripts/Story/SWP_Story.lua", kStoryScript);
@@ -1228,9 +1232,8 @@ void write_synthetic_story_files(const fs::path& root) {
 
 int story_sweep(Data& d, const Args& a, alamo_headless::AuditOut& coverage, std::string& out_err) {
     std::vector<const data::CampaignDef*> campaigns;
-    if (d.synthetic) campaigns.push_back(nullptr);
     for (const data::CampaignDef& c : d.db.campaigns())
-        if (!d.synthetic && (a.map.empty() || ascii_iequals(c.name, a.map))) campaigns.push_back(&c);
+        if (a.map.empty() || ascii_iequals(c.name, a.map)) campaigns.push_back(&c);
     if (campaigns.empty()) {
         out_err = std::string("sweep story: ") + (a.map.empty() ? "the data has no campaign" : "--map " + a.map + " names no campaign");
         return 2;
@@ -1303,13 +1306,11 @@ int story_sweep(Data& d, const Args& a, alamo_headless::AuditOut& coverage, std:
     story_ai.load(d);
     uint32_t fired_now = 0;
 
-    for (const data::CampaignDef* c : campaigns) {
+    for (const data::CampaignDef* campaign : campaigns) {
         if (a.limit && fired_now >= a.limit) break;
-        const std::string name = c ? c->name : std::string("SWP_Story");
-        if (c) {
-            const std::vector<std::string> files = campaign_plot_files(*c);
-            if (!files.empty() && std::all_of(files.begin(), files.end(), [&](const std::string& f) { return files_done.count(f) != 0; })) continue;
-        }
+        const data::CampaignDef& c = *campaign;
+        const std::string& name = c.name;
+        if (!needs_story_sweep(c, files_done)) continue;
         const std::string own_events = "event|" + name + "|";
         restart.reset();
         if (const auto it = progress.done.lower_bound(own_events); it != progress.done.end() && it->first.starts_with(own_events)) {

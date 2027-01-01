@@ -691,16 +691,20 @@ def selftest(exe: str | None, out: str | None) -> int:
         story_path = os.path.join(out, "story.sweep.json")
         rc = sweep(exe, "story-synthetic", story_path, [], exit_at="SWP_Story_Credits", log=lambda s: None)
         assert rc == 0 and os.path.isfile(story_path), rc
+        campaigns = {c["campaign"]: c["error"] for c in load_coverage(story_path)["campaigns"]}
+        assert set(campaigns) == {"SWP_Story", "SWP_Missing"}, campaigns
+        assert not campaigns["SWP_Story"] and "SWP_Absent.xml" in campaigns["SWP_Missing"], campaigns
         got = sweep_family({}, Sweeps.from_paths([story_path]))
         assert [(x["kind"], x["name"]) for x in got["findings"]] == [
-            ("crash", "SWP_Story_Credits"), ("story_lua", "SWP_Story_Lua_Error"), ("story_reward", "SWP_Story_Bad_Planet"),
+            ("crash", "SWP_Story_Credits"), ("story_start", "SWP_Missing"),
+            ("story_lua", "SWP_Story_Lua_Error"), ("story_reward", "SWP_Story_Bad_Planet"),
             ("story_reward", "SWP_Story_Unknown_Reward"), ("undriven_trigger", "undriven_triggers"),
             ("undriven", "template_events"), ("undriven", "SWP_Story_Disabled")], got["findings"]
         st = got["figures"]["story"]
         assert st["events"] == 16 and st["fired"] == 13 and st["triggered"] == 11 and st["tactical"] == 5 and st["tactical_fired"] == 5, st
         assert st["template_events"] == 1 and "STORY_DIFFICULTY_LEVEL" in st["undriven_triggers"], st
         assert "STORY_UNIT_PROXIMITY" in st["undriven_triggers"], st
-        assert "attempt to index local `t'" in got["findings"][1]["text"], got
+        assert "attempt to index local `t'" in got["findings"][2]["text"], got
         # #2560: the events after the crash fired in a session without the ones before it
         restart, = load_coverage(story_path)["restarts"]
         assert (restart["reason"], restart["after"]) == ("crash", "SWP_Story_Credits"), restart
