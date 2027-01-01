@@ -9,7 +9,7 @@ of 1/1024 of the screen's width and 1/768 of its height, and the builder then ch
 and font. The top left corner stays. A texture of w x h texels covers w/1024 by h/768 of the screen, so it is stretched
 sideways on a wide screen.
 
-The port is `GuiManager::fit_to_skin`, `list_layout`, `image_rect` and `place` (engine/ui/src/gui_pieces.cpp,
+The port is `GuiManager::fit_to_skin`, `list_layout`, `image_rect`, `frame16` and `place` (engine/ui/src/gui_pieces.cpp,
 gui_dialog.cpp). `alamo_ui_dialog_layout_tests` tests each rule, except the dialog position (`alamo_ui_gui_tests`) and the font height
 (`alamo_ui_hud_tests`). The font height holds for all HUD text, not only for dialogs.
 
@@ -18,6 +18,7 @@ gui_dialog.cpp). `alamo_ui_dialog_layout_tests` tests each rule, except the dial
 | What | Rule | Address |
 | --- | --- | --- |
 | Dialog position | `(1 - size) * 0.5` in both directions, not rounded, for a dialog without another placement | 0x1c1570 |
+| Dialog frame | drawn outside the dialog by the width of `Frame_Left` and `Frame_Right` and the height of `Frame_Top` and `Frame_Bottom`; the background ends at the dialog | 0x1e07a0 |
 | Font height | `int(int(screen height * 96 / 600) * points / 72)`. 8 points are 25 pixels at 1440, not 26 | 0x2706c0 |
 | Line height | the font's line height, plus `int(screen height / 600 + 0.5)` pixels when the font entry has an emboss or an outline | 0x25b880 |
 | Repeated `<Fonts>` entry of one control | the first counts (a map insert that does not overwrite) | 0x1c4ed0, 0x1bf300 |
@@ -65,4 +66,4 @@ It is hidden for the weather, native and victory pictures, the overlays, the sum
 
 ## Not traced
 
-Sliders and the large dialog frame are drawn as before.
+Sliders are drawn as before. Retail's are higher in the base game's options.

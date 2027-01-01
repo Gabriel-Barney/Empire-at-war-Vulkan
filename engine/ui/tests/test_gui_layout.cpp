@@ -49,6 +49,9 @@ const char* kSkinXml = R"(<GUIDialogs><Textures File="MT_CommandBar">
     <Scroll_Up_Button>scroll.tga</Scroll_Up_Button><Combo_Box_Popdown_Button>arrow.tga</Combo_Box_Popdown_Button>
     <Button_Left>cap.tga</Button_Left><Button_Middle>middle.tga</Button_Middle><Button_Right>cap.tga</Button_Right>
     <Radio_On>dot_on.tga</Radio_On><Radio_Off>dot.tga</Radio_Off>
+    <Frame_Left>frame_left.tga</Frame_Left><Frame_Right>frame_right.tga</Frame_Right>
+    <Frame_Top>frame_top.tga</Frame_Top><Frame_Bottom>frame_bottom.tga</Frame_Bottom>
+    <Frame_Top_Left>corner.tga</Frame_Top_Left><Frame_Background>back.tga</Frame_Background>
   </Default>
   <IDC_LOGO><Button_Left>none</Button_Left><Button_Middle>logo.tga</Button_Middle><Button_Right>none</Button_Right></IDC_LOGO>
   <IDC_HIGH_CAP><Button_Left>none</Button_Left><Button_Right>high.tga</Button_Right><Button_Middle>scroll.tga</Button_Middle></IDC_HIGH_CAP>
@@ -95,6 +98,13 @@ struct Fixture {
         add("middle.tga", 32, 32);
         add("dot_on.tga", 23, 23);
         add("dot.tga", 23, 23);
+        const auto piece = [&](const char* name, uint32_t u, uint32_t w, uint32_t h) { atlas.add({name, u, 120, w, h, true}); };
+        piece("frame_left.tga", 0, 12, 6);
+        piece("frame_right.tga", 20, 14, 6);
+        piece("frame_top.tga", 40, 6, 16);
+        piece("frame_bottom.tga", 60, 6, 18);
+        piece("corner.tga", 80, 40, 30);
+        piece("back.tga", 130, 8, 8);
         atlas.add({"high.tga", 180, 200, 32, 40, true});
         atlas.add({"strip_on.tga", 0, 200, 175, 23, true});
         atlas.add({"strip.tga", 0, 230, 175, 23, true});
@@ -132,6 +142,26 @@ struct Fixture {
         return static_cast<float>(fonts.metrics(gui.control_font(*d, at(id))).line_height) * gui.canvas().units_per_pixel_y;
     }
 };
+
+// 0x1e07a0: the frame stands outside the dialog by the size of its edge pieces; the background ends at the dialog.
+void test_dialog_frame(uint32_t w, uint32_t h) {
+    Fixture f(w, h);
+    const GuiRect d = f.d->rect();
+    const auto one = [&](const char* texture) {
+        const std::vector<GuiRect> r = f.drawn(texture);
+        CHECK(r.size() == 1);
+        return r.empty() ? GuiRect{} : r[0];
+    };
+    const GuiRect back = one("back.tga"), corner = one("corner.tga"), left = one("frame_left.tga"), right = one("frame_right.tga"),
+                  top = one("frame_top.tga"), bottom = one("frame_bottom.tga");
+    CHECK(near(back.min.x, d.min.x) && near(back.max.x, d.max.x) && near(back.min.y, d.min.y) && near(back.max.y, d.max.y));
+    CHECK(near(left.max.x, d.min.x) && near(left.width(), 12.0f * f.k));
+    CHECK(near(right.min.x, d.max.x) && near(right.width(), 14.0f * f.k));
+    CHECK(near(top.min.y, d.max.y) && near(top.height(), 16.0f));
+    CHECK(near(bottom.max.y, d.min.y) && near(bottom.height(), 18.0f));
+    CHECK(near(corner.min.x, left.min.x) && near(corner.max.y, top.max.y) && near(corner.width(), 40.0f * f.k) && near(corner.height(), 30.0f));
+    CHECK(near(top.min.x, corner.max.x) && near(left.max.y, corner.min.y));  // the edges fill the space between the corners
+}
 
 // 0x1cfca0, 0x1d02a0: rows stand two borders inside the frame, the box is cut to whole rows and the scroll bar takes its
 // width from the list, with or without WS_VSCROLL.
@@ -295,6 +325,7 @@ void test_repeated_entries() {
 
 ALAMO_TEST_MAIN("alamo_ui_dialog_layout_tests") {
     for (const auto& [w, h] : {std::pair{1024u, 768u}, std::pair{2560u, 1440u}}) {
+        test_dialog_frame(w, h);
         test_list_layout(w, h);
         test_combo_layout(w, h);
         test_button_size(w, h);

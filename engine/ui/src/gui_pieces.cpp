@@ -133,15 +133,17 @@ void GuiManager::frame16(HudDrawList& dl, uint32_t layer, const GuiDialog& d) co
     auto tex = [&](std::string_view key) { return skin_->texture(dn, {}, key); };
     auto size = [&](std::string_view key) {
         const GuiImage im = image(tex(key));
-        return im.valid ? im.size : Vec2f{};
+        return im.valid ? Vec2f{im.size.x * d.stretch_x(), im.size.y} : Vec2f{};
     };
-    const GuiRect r = d.rect();
+    GuiRect r = d.rect();
     const std::string_view bg = tex("Frame_Background");
     if (!bg.empty() && gui_full_screen_art(image(bg))) {  // the centred base area, stretched as the dialog; no frame pieces
         quad(dl, layer, bg, full_screen_art_rect(d));
         return;
     }
     if (!bg.empty() && !quad(dl, layer, bg, r) && style_.fallback_art) fill(dl, layer, r, style_.fallback_background);
+    // 0x1e07a0 [H]: the frame stands outside the dialog by the size of its edge pieces.
+    r = {{r.min.x - size("Frame_Left").x, r.min.y - size("Frame_Bottom").y}, {r.max.x + size("Frame_Right").x, r.max.y + size("Frame_Top").y}};
     const Vec2f tl = size("Frame_Top_Left"), tr = size("Frame_Top_Right"), br = size("Frame_Bottom_Right"),
                 bl = size("Frame_Bottom_Left");
     quad(dl, layer, tex("Frame_Top_Left"), {{r.min.x, r.max.y - tl.y}, {r.min.x + tl.x, r.max.y}});
