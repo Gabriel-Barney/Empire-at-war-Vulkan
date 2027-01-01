@@ -71,19 +71,16 @@ bool MovementSystem::take_space_path(Unit& u, SpacePath& path, uint32_t frame) {
 // quarters of that. A ship on its way in the other model gets a new route.
 MovementSystem::Flight MovementSystem::choose_flight(uint32_t frame) {
     uint32_t ships = 0;
-    bool steered = false;
-    for (const Unit& u : units_) {
-        ships += !is_fighter(u) && !u.d.no_locomotor;
-        steered |= u.following && !is_fighter(u) && u.flight == Flight::Steered;
-    }
+    for (const Unit& u : units_) ships += !is_fighter(u) && !u.d.no_locomotor;
     const uint32_t from = cfg_.space_steering_ships;
-    const Flight model = cfg_.space_steering && ships >= (steered ? from - from / 4 : from) ? Flight::Steered : Flight::Planned;
+    const uint32_t threshold = planning_.space_flight == Flight::Steered ? from - from / 4 : from;
+    planning_.space_flight = cfg_.space_steering && ships >= threshold ? Flight::Steered : Flight::Planned;
     for (Unit& u : units_) {
-        if (!u.following || is_fighter(u) || u.flight == model) continue;
+        if (!u.following || is_fighter(u) || u.flight == planning_.space_flight) continue;
         if (!u.need_path) u.space_plan.since = frame;
         u.need_path = true;
         u.start_frame = std::min(u.start_frame, frame);
-        if (model == Flight::Steered) continue;  // planned on this tick
+        if (planning_.space_flight == Flight::Steered) continue;
         // A steered route has no times: straight on until its path is planned.
         constexpr float kCoast = 100.0f;
         const V2 ahead = u.m.pos + dir_from_deg(u.m.yaw) * (u.m.speed * kCoast);
@@ -92,7 +89,7 @@ MovementSystem::Flight MovementSystem::choose_flight(uint32_t frame) {
         u.path_lag = 0.0f;
         u.make_for(0);
     }
-    return model;
+    return planning_.space_flight;
 }
 
 // The turn in place to heading `to` (wrapped), from the next frame on, at the turn rate slowed down for the ship's layer.

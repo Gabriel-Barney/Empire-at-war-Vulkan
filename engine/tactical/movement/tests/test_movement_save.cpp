@@ -2110,7 +2110,12 @@ void test_rejections() {
     CHECK(rejects(u.sys, bad));
     put_u32(bad, 0, 44);  // 44: before #2620's SpacePlan::asked (45)
     CHECK(rejects(u.sys, bad));
-    put_u32(bad, 0, 46);
+    put_u32(bad, 0, 45);  // 45: before #2405's fleet flight model (46)
+    CHECK(rejects(u.sys, bad));
+    put_u32(bad, 0, 47);
+    CHECK(rejects(u.sys, bad));
+    bad = good;
+    bad.back() = 2;  // invalid flight flag
     CHECK(rejects(u.sys, bad));
     bad = good;
     bad[4] = static_cast<uint8_t>(bad[4] ^ 3);  // mode

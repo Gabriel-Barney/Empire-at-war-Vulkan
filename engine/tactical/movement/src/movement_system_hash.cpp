@@ -7,7 +7,8 @@ namespace alamo::tactical::movement {
 void MovementSystem::hash_units(StateHasher& h) const {
     crc_fields(h, [&](auto fields) {
         fields.item("movement", 0);
-        fields.u32("quota_used", quota_used_);
+        fields.u32("quota_used", planning_.land_quota_used);
+        if (planning_.space_flight == Flight::Steered) fields.boolean("fleet_steered", true);
         fields.blocks("units", static_cast<uint32_t>(units_.size()), [&](auto block, uint32_t blk_first, uint32_t blk_last) {
             for (uint32_t blk_i = blk_first; blk_i < blk_last; ++blk_i) {
                 const Unit& u = units_[blk_i];

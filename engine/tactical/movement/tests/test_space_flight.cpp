@@ -303,6 +303,31 @@ void test_steering_ships() {
     CHECK(sys.add_unit(fixed) && sys.add_unit(fighter));
     CHECK(!steered_with(99));
     CHECK(steered_with(100));
+    CHECK(steered_with(80));
+    for (int i = 0; i < 4000 && !sys.view(1).arrived; ++i) sys.tick(frame++, rng);
+    CHECK(sys.view(1).arrived);
+    sys.tick(frame++, rng);
+    ByteWriter save;
+    sys.write(save);
+    MovementSystem loaded(cfg);
+    ByteReader r(save.bytes());
+    CHECK(loaded.read(r) && r.done());
+    ByteWriter copy;
+    loaded.write(copy);
+    CHECK(copy.bytes() == save.bytes());
+    SimRng replay_rng = rng;
+    const auto back = Battle::move({1}, {-4000.0f, -4000.0f});
+    sys.move(back, rng, frame);
+    loaded.move(back, replay_rng, frame);
+    for (int i = 0; i < 12; ++i) {
+        sys.tick(frame, rng);
+        loaded.tick(frame++, replay_rng);
+        StateHasher x, y;
+        sys.hash_units(x);
+        loaded.hash_units(y);
+        CHECK(x.digest() == y.digest());
+    }
+    CHECK(sys.view(1).steered && loaded.view(1).steered);
     CHECK(steered_with(76) && steered_with(75));
     CHECK(!steered_with(74));
     CHECK(!steered_with(75) && !steered_with(99));

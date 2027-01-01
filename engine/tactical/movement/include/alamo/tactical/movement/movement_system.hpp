@@ -612,7 +612,6 @@ private:
                ((v.d.squashable_by_supercrusher && c.d.supercrusher) || v.d.squashable);
     }
 #include "alamo/tactical/movement/movement_system/space_flight.inl"
-    void idle_drift_pass(uint32_t frame, SimRng& rng);  // #714: after tick_space, serial, ascending index
     void plan_land(uint32_t frame, const ParallelFor& pf);
     // S7 collision layer (TACTICAL_GAPS §6.7)
     void detect_collisions(uint32_t frame);
@@ -921,7 +920,10 @@ private:
     void reindex_from(size_t first);  // the direct table's entries of units_[first..] (after an insert or erase there)
     SpatialTree tree_;
     mutable QueryContext qctx_;
-    uint32_t quota_used_ = 0;
+    struct PlanningState {
+        uint32_t land_quota_used = 0;
+        Flight space_flight = Flight::Planned;
+    } planning_;
     CollisionLayer coll_;  // S7: persistent land collision objects (hashed)
     MovementStats stats_;
     std::vector<ObjectId> attack_failed_;  // transient, see attack_plan_failed

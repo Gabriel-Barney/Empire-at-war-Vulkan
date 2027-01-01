@@ -682,7 +682,7 @@ void MovementSystem::park_space(Unit& u, uint32_t frame) {
 // ---------------------------------------------------------------- tick
 void MovementSystem::tick(uint32_t frame, SimRng& rng, const ParallelFor& pf) {
     const uint32_t interval = cfg_.constants.dynamic_land_quota_reset_interval;
-    if (interval < 2 || frame % interval == 0) quota_used_ = 0;
+    if (interval < 2 || frame % interval == 0) planning_.land_quota_used = 0;
     crush_.clear();
     push_kills_.clear();  // s78n t20 batch 1
     formation_attacks_.clear();  // mov1 t06

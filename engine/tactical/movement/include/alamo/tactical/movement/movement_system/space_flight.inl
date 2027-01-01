@@ -5,6 +5,7 @@
         SpacePose pose;
         uint32_t waypoint = 0;  // Unit::make_for
     };
+    void idle_drift_pass(uint32_t frame, SimRng& rng);  // #714: after tick_space, serial, ascending index
     void tick_space(uint32_t frame, const ParallelFor& pf);
     Flight choose_flight(uint32_t frame);
     void fly_ship(Unit& u, const FlightStep& step, Flight model, uint32_t frame);
