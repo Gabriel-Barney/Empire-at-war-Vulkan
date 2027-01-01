@@ -70,15 +70,10 @@ struct ExceptionMessage {
     char text[1024] = {};
 
     ExceptionMessage() {
+        // Never freed, as the process is ending. On Windows Server 2025 (hosted CI) freeing this copy of a
+        // std::filesystem::filesystem_error ended the process with heap corruption, before the report was written.
         const std::exception_ptr& e = *new std::exception_ptr(std::current_exception());
         if (!e) return;
-        const auto count = [&](const char* at) {  // TEMPORARY: the uses of the copy (vtable, uses, weaks)
-            const void* rep = reinterpret_cast<void* const*>(&e)[1];
-            char line[64];
-            const int n = std::snprintf(line, sizeof line, "diag: %s uses %ld\n", at, static_cast<const long*>(rep)[2]);
-            write_stderr(line, static_cast<size_t>(n));
-        };
-        count("copied");
         try {
             std::rethrow_exception(e);
         } catch (const std::exception& x) {
@@ -86,7 +81,6 @@ struct ExceptionMessage {
         } catch (...) {
             std::snprintf(text, sizeof text, "not a std::exception");
         }
-        count("left the catch");
         for (char* c = text; *c; ++c)
             if (static_cast<unsigned char>(*c) < 0x20 || *c == 0x7F) *c = ' ';
     }
