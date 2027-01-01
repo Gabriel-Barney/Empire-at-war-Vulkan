@@ -2666,16 +2666,17 @@ void skirmish_map_real_test() {
         for (int i = 0; i < 300 && s.in_battle(); ++i) {
             s.tick();
             if (land || i != 1) continue;
-            // #1419: all eleven Geonosis traces show opposite climbs on frame two as the leader banks.
-            const auto tie = data.types.raw().find("TIE_Interceptor");
-            int ties = 0;
+            // #1419: the X-wings start at the same positions as the eleven Geonosis recordings above.
+            // On frame two the leader's bank lifts one wingman and lowers the other.
+            const auto wing = data.types.raw().find("X-Wing");
+            int wings = 0;
             for (const auto h : st.all_objects()) {
-                if (st.type(h) != tie) continue;
-                if (ties == 1) CHECK(std::fabs(st.position(h).z - 0.12682f) < 0.0001f);
-                if (ties == 2) CHECK(std::fabs(st.position(h).z + 0.13210f) < 0.0001f);
-                ++ties;
+                if (st.type(h) != wing) continue;
+                if (wings == 1) CHECK(std::fabs(st.position(h).z - 0.02892f) < 0.0001f);
+                if (wings == 2) CHECK(std::fabs(st.position(h).z + 0.02954f) < 0.0001f);
+                ++wings;
             }
-            CHECK(ties >= 3);
+            CHECK(wings >= 3);
         }
         std::printf("  after 300 ticks: credits %.1f / %.1f\n", static_cast<double>(g->credits(0)), static_cast<double>(g->credits(1)));
         if (!land) CHECK(g->credits(0) > c0);  // the land slot's income structures are not pre-built here
