@@ -1199,6 +1199,8 @@ any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod argument
    `Fire_Range_Distance`, trying the other side and two far forward positions (one offset) for nose guns.
    Each retry clears both sides first, including the squadrons and troops they spawned.
    Forward retries also exercise weapon modes such as `DEPLOY` and `ROCKET_ATTACK`.
+   For a silent land gun with a firing cone under 360 degrees and a fire bone instead of a hardpoint turret,
+   the last attempt projects the midpoint of its range onto the ground along the muzzle's bind-pose axis.
    A type that passes only here is listed in the audit's
    `plain_target` figure: its pass says less;
 5. waits (up to 1800 frames) for an ability that lets a member take no damage to run out, deals every member and target

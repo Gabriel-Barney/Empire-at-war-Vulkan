@@ -946,10 +946,17 @@ private:
             const auto target = std::find_if(lim_.plain_targets.begin(), lim_.plain_targets.end(),
                                              [&](const SweepTarget& t) { return !(t.category & excluded); });
             if (target == lim_.plain_targets.end()) continue;
-            // Far ahead and slightly off-axis last, to put targets beyond a large ship's nose.
-            struct Approach { float ahead, left, fraction; };
-            static constexpr Approach approaches[] = {{0, 1, 0.6f}, {0, -1, 0.6f}, {1, 0, 0.9f}, {0.96f, 0.28f, 0.95f}};
-            for (const auto& [ahead, left, fraction] : approaches) {
+            // A side or nose pass can miss the entire cone of an offset rear gun. On land also
+            // try the ground projection of the fire bone's bind-pose axis, starting at the muzzle.
+            struct Approach {
+                float ahead, left, fraction;
+                bool use_modes = false;
+                float offset_x = 0, offset_y = 0;
+            };
+            std::vector<Approach> approaches = {{0, 1, 0.6f}, {0, -1, 0.6f}, {1, 0, 0.9f, true}, {0.96f, 0.28f, 0.95f, true}};
+            if (!space_ && initial && !initial->turret && initial->has_fire_frame && initial->fire_cone_width < 360.0f)
+                approaches.push_back({initial->fire_x.x, initial->fire_x.y, 0.5f, false, initial->bone_a.x, initial->bone_a.y});
+            for (const auto& [ahead, left, fraction, use_modes, offset_x, offset_y] : approaches) {
                 // Clear both sides, including squadrons and deployed troops from the previous attempt.
                 // Keep the same tick boundary between despawning the old group and spawning the next.
                 despawn_sides(*battle(), *mode(), player_, enemy_);
@@ -970,7 +977,8 @@ private:
                 }
                 const float distance = min + (max - min) * fraction;
                 const Vec3 c = position(*shooter), f = mode()->primary().facing(mode()->primary().find(*shooter));
-                const Vec3 at{c.x + (f.x * ahead - f.y * left) * distance, c.y + (f.y * ahead + f.x * left) * distance, c.z};
+                const Vec3 origin{c.x + (f.x * offset_x - f.y * offset_y), c.y + (f.y * offset_x + f.x * offset_y), c.z};
+                const Vec3 at{origin.x + (f.x * ahead - f.y * left) * distance, origin.y + (f.y * ahead + f.x * left) * distance, c.z};
                 const double damage = r.damage;
                 const auto unfired = silent(r);
                 targets_ = spawn(target->type, target->company, place(at), enemy_);
@@ -981,7 +989,7 @@ private:
                 });
                 if (foe != targets_.end() && alive(*shooter) && !dealt_with(r)) {
                     battle()->order_attack(*mode(), player_, group_, *foe, rng());
-                    if (ahead > 0 && !use_abilities(r, true)) return;
+                    if (use_modes && !use_abilities(r, true)) return;
                     for (uint32_t n = 0; n < lim_.attack_frames && alive(*shooter) && alive(*foe); ++n) {
                         if (r.weapons[slot].shots && r.damage > 0.0) break;
                         if (!r.weapons[slot].shots) r.weapons[slot].silence_reason = silence(*shooter, *foe, weapon);
