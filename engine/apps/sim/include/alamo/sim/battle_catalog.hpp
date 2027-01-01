@@ -34,6 +34,9 @@
 #include "alamo/tactical/fog/fog_of_war.hpp"  // fog of war constants (owner: fog agent)
 #include "alamo/tactical/movement/constants.hpp"  // mcx4 t11
 
+namespace alamo::assets {
+struct SimModel;
+}
 namespace alamo::data {
 struct GameConstants;
 }  // namespace alamo::data
@@ -297,6 +300,8 @@ private:
     void s9_unit_fields(uint32_t t, tactical::combat::UnitDesc& u, BuildState& s) const;
     tactical::abilities::AbilityObjectDesc ability_desc(uint32_t t, BuildState& s) const;
     int32_t type_or_none(std::string_view name) const;
+    std::unique_ptr<tactical::movement::AvoidModel> avoid_from_sim_model(const assets::SimModel& model,
+                                                                         std::span<const uint32_t> hardpoints) const;
     std::string avoid_path(uint32_t type, bool space) const;  // the model file an entry reads, "" none
     std::string info_path(uint32_t type, bool space, bool fallback) const;
 

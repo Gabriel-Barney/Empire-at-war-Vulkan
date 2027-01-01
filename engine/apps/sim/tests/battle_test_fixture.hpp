@@ -959,7 +959,7 @@ inline uint32_t type_of(const Data& d, const char* name) { return static_cast<ui
 // visible, billboard, row-major 3 x 4 bind matrix; then an empty connections chunk 0x600).
 // `parents`: a parent index per bone; empty = every bone after the first hangs off it.
 inline std::vector<uint8_t> skeleton_alo(const std::vector<std::pair<std::string, std::array<float, 12>>>& bones,
-                                         const std::vector<int32_t>& parents = {}) {
+                                         const std::vector<int32_t>& parents = {}, float collision_half = 0.0f) {
     using Bytes = std::vector<uint8_t>;
     auto put = [](Bytes& b, const void* p, size_t n) { b.insert(b.end(), static_cast<const uint8_t*>(p), static_cast<const uint8_t*>(p) + n); };
     auto chunk = [&put](uint32_t id, const Bytes& payload, bool children) {
@@ -992,6 +992,16 @@ inline std::vector<uint8_t> skeleton_alo(const std::vector<std::pair<std::string
         skel.insert(skel.end(), c.begin(), c.end());
     }
     Bytes out = chunk(0x200, skel, true);
+    if (collision_half > 0.0f) {
+        Bytes info(4, 0);  // no submeshes
+        for (float v : {-collision_half, collision_half})
+            for (int axis = 0; axis < 3; ++axis) put(info, &v, 4);
+        info.resize(36, 0);
+        const uint32_t enabled = 1;
+        put(info, &enabled, 4);
+        const Bytes mesh = chunk(0x400, chunk(0x402, info, false), true);
+        out.insert(out.end(), mesh.begin(), mesh.end());
+    }
     // connections 0x600: header 0x601 with mini chunks 1 (object count 0) and 4 (proxy count 0)
     const Bytes conn = chunk(0x600, chunk(0x601, Bytes{1, 4, 0, 0, 0, 0, 4, 4, 0, 0, 0, 0}, false), true);
     out.insert(out.end(), conn.begin(), conn.end());

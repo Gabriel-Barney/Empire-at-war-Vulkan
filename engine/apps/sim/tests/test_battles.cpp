@@ -4306,6 +4306,7 @@ void test_turret_bone_tables() {
         xml.insert(xml.find("<Is_Targetable>"), "<Fire_Bone_A>Hull_Muzzle</Fire_Bone_A>");
         xml.insert(xml.rfind("</HardPoints>"),
                    "<HardPoint Name=\"HP_S10_Turret_Gun\"><Type>HARD_POINT_WEAPON_LASER</Type><Health>150</Health>"
+                   "<Attachment_Bone>Turret_00</Attachment_Bone><Model_To_Attach>Gun.alo</Model_To_Attach>"
                    "<Fire_Bone_A>Turret_Muzzle</Fire_Bone_A>"
                    "<Is_Targetable>Yes</Is_Targetable><Is_Destroyable>Yes</Is_Destroyable>"
                    "<Fire_SFXEvent>Laser_Fire</Fire_SFXEvent>"
@@ -4324,13 +4325,22 @@ void test_turret_bone_tables() {
                                        {"Barrel_00", {1, 0, 0, 0, 0, 1, 0, -5, 0, 0, 1, 0}},
                                        {"Turret_Muzzle", {1, 0, 0, 0, 0, 1, 0, -5, 0, 0, 1, 0}},
                                        {"Hull_Muzzle", {1, 0, 0, 0, 0, 1, 0, -30, 0, 0, 1, 0}}},
-                                      {-1, 0, 1, 2, 0});
+                                      {-1, 0, 1, 2, 0}, 5.0f);
         fs::create_directories(root / "Data/Art/Models");
         std::ofstream file(root / "Data/Art/Models/Turret.alo", std::ios::binary);
         file.write(reinterpret_cast<const char*>(alo.data()), static_cast<std::streamsize>(alo.size()));
+        const auto gun = skeleton_alo({{"Root", {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}}}, {}, 2.0f);
+        std::ofstream part(root / "Data/Art/Models/Gun.alo", std::ios::binary);
+        part.write(reinterpret_cast<const char*>(gun.data()), static_cast<std::streamsize>(gun.size()));
     };
     const auto d = make_data({}, {.types = types, .hardpoints = hardpoints, .data_extra = model});
     g_temp_prefix = prefix;
+    // #2628: both types use Turret.alo. Only the frigate adds the gun at y=-20 to its [-5,5] hull.
+    const std::array ships{type_of(*d, "S10_Frigate"), type_of(*d, "S10_Corvette")};
+    d->catalog->preload_models(ships, true, serial_for);
+    float x = 0, y = 0;
+    CHECK(d->catalog->space_model_half_extents(ships[0], x, y) && x == 5.0f && y == 13.5f);
+    CHECK(d->catalog->space_model_half_extents(ships[1], x, y) && x == 5.0f && y == 5.0f);
     std::vector<uint32_t> index;
     const BattleTables bt = d->catalog->build_battle({type_of(*d, "S10_Frigate")}, index, true);
     const auto& unit = bt.combat.units[index[0]];
