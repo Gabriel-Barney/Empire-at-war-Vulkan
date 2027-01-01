@@ -4,7 +4,7 @@
 //   SessionChoice      what the player (or the story, the save, the attract controller) chose: the game kind and its
 //                      kind's fields.
 //   SessionOptions     the host's run options every session of one run shares (alamo_game: --seed, --battle-max-frames,
-//                      --fleet-groups; the benchmark save: --bench-seed). session_options_of(spec) reads them back.
+//                      the benchmark save: --bench-seed). session_options_of(spec) reads them back.
 //                      gal1 t05: with seed_clock set (alamo_game without --seed), a new front-end campaign or skirmish
 //                      draws its own seed from that clock value; the attract demo, a story LOAD_CAMPAIGN (reads the
 //                      running game's options back, no clock) and a loaded save keep theirs.
@@ -86,9 +86,6 @@ struct SessionSpec {
     // carries it too). interventions_enabled() = the galactic AI's Game.InterventionsEnabled.
     bool interventions_off = false;
     bool interventions_enabled() const { return !interventions_off && (!game_options || random_events); }
-    // [port] fleet groups (docs/DECISIONS.md "Fleet groups"): off = retail. Copied into
-    // CampaignBattleOptions::fleet_groups; the HUD hotkeys send fleet group commands only while it is on.
-    bool fleet_groups = false;
 };
 
 // [port] Playtest QA D1: alamo_game holds a won battle 5 s before the summary (the last break-up plays).
@@ -106,7 +103,6 @@ struct SessionOptions {
     bool tactical_ai = true, animation = true, galactic_ai = true, story = true;
     // Campaigns only: the Fight / Auto-resolve / Retreat box. A skirmish map battle has no conflict to choose (off).
     bool ask_battle_choice = true;
-    bool fleet_groups = false;
 };
 SessionOptions session_options_of(const SessionSpec& s);
 
@@ -121,7 +117,7 @@ CampaignOptions campaign_options_of(const SessionSpec& s);
 enum class GameKind : uint8_t {
     Campaign,       // a campaign or tutorial from the front end (asks the battle choice when options say so)
     Skirmish,       // a skirmish map battle (front end staging -> buy units; the benchmark save)
-    Attract,        // the main-menu AI-vs-AI demo: seed + start count, frames from the cycle, no end hold, no fleet groups
+    Attract,        // the main-menu AI-vs-AI demo: seed + start count, frames from the cycle, no end hold
     StoryCampaign,  // a story LOAD_CAMPAIGN reward (options = the running game's, session_options_of)
     Saved,          // a loaded save: every field from the save (saved_kind says campaign or skirmish)
 };

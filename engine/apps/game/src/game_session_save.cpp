@@ -194,7 +194,6 @@ void GameSession::describe_session() {
     d.set_option("spec.galactic_ai", flag(spec_.galactic_ai));
     d.set_option("spec.story", flag(spec_.story));
     d.set_option("spec.ask_battle_choice", flag(spec_.ask_battle_choice));
-    if (spec_.fleet_groups) d.set_option("spec.fleet_groups", flag(true));  // [port] fleet groups: written only when on
     // Game.InterventionsEnabled's off state (written only when off; a story LOAD_CAMPAIGN reward carries it on).
     if (!spec_.interventions_enabled()) d.set_option("spec.interventions_off", flag(true));
     // #914: a campaign's advanced options (written only when on; absent = the campaign's own). start() writes their
@@ -482,7 +481,6 @@ bool GameSession::spec_from_save(const SaveFile& save, SessionSpec& out, std::st
     so.galactic_ai = o.boolean("spec.galactic_ai");
     so.story = o.boolean("spec.story");
     so.ask_battle_choice = o.boolean("spec.ask_battle_choice");
-    so.fleet_groups = o.has("spec.fleet_groups") && o.boolean("spec.fleet_groups");  // [port] absent = off
     c.interventions_off = o.has("spec.interventions_off") && o.boolean("spec.interventions_off");  // mcx8 t07, absent = on
     if (c.saved_kind == SessionKind::Campaign && o.has("spec.game_options") && o.boolean("spec.game_options")) {  // #914, absent = off
         CampaignOptions& g = c.game_options;

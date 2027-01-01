@@ -153,7 +153,7 @@ void menu_profile_round_trip() {
         "right_button_scroll=1\nboth_buttons_rotate=0\nsimplified_colors=1\nabilities_default_to_autofire=0\n"
         "volume_master=0.2100\nvolume_sfx=0.3200\nvolume_speech=0.4300\nvolume_music=0.5400\nsubtitles=0\n"
         "galactic_fov=35.0000\ntactical_fov=70.0000\ntactical_fov_set=1\nqueue_mods=2\n"
-        "show_path_lines=1\nfleet_groups=1\ntactical_camera_mode=tactical360\nchord_orbit=0\nfleet_cohesion=1\n"
+        "show_path_lines=1\ntactical_camera_mode=tactical360\nchord_orbit=0\nfleet_cohesion=1\n"
         "skirmish_faction=FactionA\nskirmish_colour=3\ntutorials_played=-1\nkey.Extra=81\n";
     const std::string display =
         "# alamo_game video options (written by the Video / Advanced video dialogs)\n"
@@ -640,7 +640,6 @@ void options_round_trip() {
     p.camera.tactical_fov_deg = 70.0f;
     p.camera.queue_mods = 2;
     p.camera.show_path_lines = true;
-    p.camera.fleet_groups = true;  // #175
     p.camera.tactical_camera_mode = ui::TacticalCameraMode::Tactical360;
     p.camera.chord_orbit = true;
     p.camera.fleet_cohesion = true;  // #157
@@ -654,6 +653,7 @@ void options_round_trip() {
     p.skirmish.colour = 1;
     p.tutorials_played = "-1";  // #452
     CHECK(game::save_options_profile(path, p));
+    std::ofstream(path, std::ios::app) << "fleet_groups=1\n";  // Older profiles still load with Tight cohesion.
     game::OptionsProfile q;
     CHECK(q.skirmish.faction.empty() && q.skirmish.colour == -1 && q.tutorials_played.empty());
     CHECK(game::load_options_profile(path, q));
@@ -670,17 +670,11 @@ void options_round_trip() {
         CHECK(!g3.auto_resolve && g3.abilities_autofire);
     }
     CHECK(std::fabs(q.camera.tactical_fov_deg - 70.0f) < 1e-3f && q.camera.queue_mods == 2 && q.tactical_fov_set &&
-          q.camera.show_path_lines && q.camera.fleet_groups && q.camera.fleet_cohesion &&
+          q.camera.show_path_lines && q.camera.fleet_cohesion &&
           q.camera.tactical_camera_mode == ui::TacticalCameraMode::Tactical360 && q.camera.chord_orbit);
-    CHECK(!game::OptionsProfile{}.camera.fleet_groups);  // off by default
     CHECK(!game::OptionsProfile{}.camera.fleet_cohesion);  // #157: Loose by default
     CHECK(game::OptionsProfile{}.camera.tactical_camera_mode == ui::TacticalCameraMode::CurrentControls &&
           game::OptionsProfile{}.camera.chord_orbit);  // a fresh profile: Current Controls (#1183), chord orbit on (#1181)
-    // #175: a new game has fleet groups when the option or --fleet-groups says so.
-    ui::CameraSettings off, on;
-    on.fleet_groups = true;
-    CHECK(!game::new_game_fleet_groups(false, off) && game::new_game_fleet_groups(false, on) &&
-          game::new_game_fleet_groups(true, off) && game::new_game_fleet_groups(true, on));
     CHECK(q.keys == p.keys);
     ui::HotkeyTable u;
     CHECK(u.load(q.keys) && u.binding(20).key == 'Q');

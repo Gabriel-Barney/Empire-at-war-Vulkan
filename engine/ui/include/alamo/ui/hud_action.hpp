@@ -138,10 +138,6 @@ struct WingSelect {  // [port: Gabriel] a squadron wing button
     bool shift = false;  // add to the selection
     bool ctrl = false;   // centre the camera only
 };
-struct FleetGroupRename {  // [port: Gabriel] (#176) a right click on a fleet group's header tab
-    uint16_t group = 0;
-    std::string name;  // UTF-8
-};
 struct FleetCohesionToggle {};  // [port: Gabriel] #157 a left click on the space battle's fleet cohesion line (as O)
 struct FleetAbilityDrop {  // #455: a fleet dropped on its own planet's g_special_ability row: SpecialAbility kind 1 there
     uint32_t fleet = 0;
@@ -175,7 +171,6 @@ struct HudAction {
         BuildRefused,
         Rename,
         WingSelect,
-        FleetGroupRename,
         FleetAbilityDrop,
         FleetCohesionToggle,
     };
@@ -185,7 +180,7 @@ struct HudAction {
                               hud_act::HackConfirm, hud_act::BlackMarketBuy, hud_act::ResumeGame, hud_act::BattleBegin,
                               hud_act::BattleAutoResolve, hud_act::HeroFocusPlanet, hud_act::HeroZoomPlanet,
                               hud_act::HeroSelectGroup, hud_act::TacticalBuy, hud_act::TacticalCancel, hud_act::BuildRefused,
-                              hud_act::Rename, hud_act::WingSelect, hud_act::FleetGroupRename,
+                              hud_act::Rename, hud_act::WingSelect,
                               hud_act::FleetAbilityDrop, hud_act::FleetCohesionToggle>;
 
     HudAction() = default;

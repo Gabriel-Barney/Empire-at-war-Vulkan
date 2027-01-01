@@ -179,18 +179,6 @@ SelectionCards selection_cards(std::span<const HudUnit> units, std::span<const H
     return out;
 }
 
-SelectionCards fleet_selection_cards(std::span<const HudUnit> units, std::span<const HudFleetGroup> fleets, const HudProviders& providers,
-                                     size_t slots, size_t buttons) {
-    SelectionCards out;
-    out.slots = group_selection_fleets(units, fleets, slots);
-    for (const SelectedGroup& g : out.slots) out.ids.insert(out.ids.end(), g.ids.begin(), g.ids.end());
-    std::sort(out.ids.begin(), out.ids.end());
-    out.abilities = selection_ability_buttons(out.slots, providers, buttons);
-    for (size_t i = 0; i < out.abilities.size(); ++i) out.buttons.push_back({out.abilities[i], i, 0.0f});
-    if (!out.buttons.empty()) out.blocks.push_back({0, (out.buttons.size() - 1) / 2, out.ids});
-    return out;
-}
-
 std::vector<uint32_t> card_select_ids(const SelectionCards& cards, size_t slot, bool shift, bool ctrl) {
     const SelectedGroup& card = cards.slots[slot];
     if (!shift && !ctrl && card.cards == 1 && cards.blocks.size() > 1)
@@ -234,45 +222,6 @@ std::vector<SelectedGroup> group_selection(std::span<const HudUnit> units, size_
     return groups;
 }
 
-std::vector<SelectedGroup> group_selection_fleets(std::span<const HudUnit> units, std::span<const HudFleetGroup> fleets,
-                                                  size_t slots) {
-    std::vector<SelectedGroup> out;
-    std::vector<bool> taken(units.size(), false);
-    std::vector<HudUnit> part;
-    const auto add = [&out](std::vector<SelectedGroup> gs, uint16_t fleet) {
-        for (SelectedGroup& g : gs) {
-            g.fleet = fleet;
-            out.push_back(std::move(g));
-        }
-    };
-    for (const HudFleetGroup& f : fleets) {  // each group's selected members, by type
-        part.clear();
-        for (size_t i = 0; i < units.size(); ++i)
-            if (units[i].selected && !taken[i] && std::binary_search(f.members.begin(), f.members.end(), units[i].id)) {
-                part.push_back(units[i]);
-                taken[i] = true;
-            }
-        add(group_selection(part), f.id);
-    }
-    part.clear();
-    for (size_t i = 0; i < units.size(); ++i)
-        if (units[i].selected && !taken[i]) part.push_back(units[i]);
-    add(group_selection(part), 0);
-    fold_selection_overflow(out, slots);
-    return out;
-}
-
-void fold_selection_overflow(std::vector<SelectedGroup>& groups, size_t slots) {
-    if (slots == 0 || groups.size() <= slots) return;
-    SelectedGroup rest;  // "+N": every unit from the last slot on
-    rest.overflow = true;
-    rest.health = -1.0f;
-    for (size_t k = slots - 1; k < groups.size(); ++k) rest.ids.insert(rest.ids.end(), groups[k].ids.begin(), groups[k].ids.end());
-    std::sort(rest.ids.begin(), rest.ids.end());
-    groups.resize(slots - 1);
-    groups.push_back(std::move(rest));
-}
-
 std::vector<uint32_t> portrait_select_ids(const SelectedGroup& group, std::span<const uint32_t> selection, bool shift, bool ctrl) {
     std::vector<uint32_t> ids;
     if (shift) {  // [port] shift: remove the group from the selection
@@ -284,20 +233,6 @@ std::vector<uint32_t> portrait_select_ids(const SelectedGroup& group, std::span<
         ids = group.ids;
     }
     return capped(std::move(ids));
-}
-
-std::vector<HudAbilityButton> selection_ability_buttons(std::span<const SelectedGroup> groups, const HudProviders& providers,
-                                                        size_t max) {
-    std::vector<HudAbilityButton> buttons;
-    if (!providers.abilities) return buttons;
-    std::vector<HudAbility> list;
-    for (const SelectedGroup& g : groups) {
-        list.clear();
-        providers.abilities(g, list);
-        merge_abilities(buttons, g.ids, list, max);
-    }
-    sort_users(buttons);
-    return buttons;
 }
 
 }  // namespace alamo::ui

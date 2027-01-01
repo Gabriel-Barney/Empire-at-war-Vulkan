@@ -64,7 +64,6 @@ using ScriptStep = SmokeDriver::Step;
 struct SmokeOptions {
     const std::string& smoke;
     const std::string& png_dir;
-    bool fleet_groups;
 };
 
 // Only the UI and snapshot fields used by smoke commands cross the host boundary.

@@ -204,7 +204,6 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
     if (!cfg_.skirmish && !P.reserve && !deployment_.deploy_script && !range)
         for (size_t i = first; i < units_.size(); ++i)
             if (units_[i].container == kNoContainer) (void)mv_adopt(mode, units_[i].h, rng);
-    fleet_join_spawned(mode, pi, first, mk_end >= members_types.size());  // #173 [port] fleet groups (off: nothing)
 }
 
 // ---- tick ----------------------------------------------------------------------------------------------------------

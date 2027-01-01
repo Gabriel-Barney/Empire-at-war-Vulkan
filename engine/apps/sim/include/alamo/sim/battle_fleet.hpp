@@ -7,11 +7,9 @@
 #include <vector>
 
 #include "alamo/sim/battle_presentation.hpp"
-#include "alamo/sim/fleet_groups.hpp"
 
 namespace alamo::sim {
 
-// FleetGroups owns reserve assignments. The queues below hold pending orders per unit.
 struct BattleFleet {
     using QueuedOrder = presentation::QueuedOrder;
     struct OrderQueue {
@@ -24,8 +22,6 @@ struct BattleFleet {
     std::vector<OrderQueue> queues;  // ascending id, never empty orders
     uint32_t queue_group = 0;        // command serial
     bool queue_used = false;         // some order was queued (CRC section on from then)
-    FleetGroups groups;  // Separate save chunk, hashed once a group or reserve pick was made.
-    bool enabled = false;
     std::array<uint8_t, 8> cohesion{};  // [port] fleet cohesion per player (1 = tight; state version 13)
 
     bool tight(uint8_t player) const { return player < cohesion.size() && cohesion[player] != 0; }

@@ -905,26 +905,7 @@ std::optional<game::BattleInputResult> App::route_battle_orders() {
     auto result = hud.input.route({controls_.world, controls_.target, ui_.bindings, ctx, pick_ctx, pick_input, hud_press},
                                   reads, session_ui_.battle.targeting, session_ui_.orders);
     show_battle_picks(result);
-    const bool preview = tm && pick_view && session_ && session_->spec().fleet_groups && sb->fleet_groups_enabled();
-    if (tm)
-        session_ui_.battle.observers.preview(pick_ctx.view, *tm, local_player(), session_ui_.orders.selection(),
-                          preview ? session_ui_.orders.move_aim(controls_.world, ctx) : std::nullopt);
     return result;
-}
-
-void App::set_group_hotkeys() {  // [port] fleet groups: the lock hotkey locks unless every fleet group of the selection is locked already
-    const sim::CampaignBattles* cb = session_ ? session_->battles() : nullptr;
-    const auto tb = sim::live_battle_view(cb ? cb->battle() : nullptr);
-    const bool on = session_ && session_->spec().fleet_groups && tb && tb->fleet_groups_enabled();
-    bool any = false, all_locked = true;
-    if (on)
-        for (const uint32_t id : session_ui_.orders.selection())
-            if (const sim::FleetGroup* g = tb->fleet_group_of(static_cast<objects::ObjectId>(id))) {
-                any = true;
-                all_locked = all_locked && g->locked;
-            }
-    const bool dedicated_on = !session_ && dedicated_fleet_groups(any, all_locked);  // #2069
-    controls_.hotkeys.set_fleet_groups(on || dedicated_on, any && all_locked);
 }
 
 objects::TypeIndex App::ability_user_type(uint32_t id) const {

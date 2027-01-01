@@ -23,6 +23,11 @@ worker count (0, 1, 4, 16, ...) and any scheduling.
 
 ### Battle save comparisons
 
+After #1773, saves with persistent tactical Fleet Groups enabled (`spec.fleet_groups` or a `battle.fleet_groups`
+chunk) and replays containing their commands (subtype `0x4647`) are unsupported. Battles no longer write or
+restore that chunk or execute group orders. The default battle state and checksum format are unchanged.
+Older profiles can still load. The game ignores the `fleet_groups` key.
+
 Treat the simulation modes as inputs to Rule 3. A save carries battle state, while the loading host supplies
 `BattleSettings` and `TacticalAiSetup`. Match space steering, parallel combat and AI amortization when comparing
 continuations across worker counts. Smoke and standard benchmark saves keep those modes off
@@ -473,7 +478,6 @@ the required synthetic suite, so `dev.cmd check` and `landing` run it) compares 
 | `alamo_headless_replay_workers` | a recorded command stream over the synthetic galaxy (galactic AI, 600 ticks) |
 | `alamo_headless_skirmish_ai_synthetic_ai_lane` | the synthetic space and land skirmish battles with the AI lane |
 | `alamo_sim_battle_ai_hero_clash` | the hero-clash land battle (per-tick battle digests) |
-| `alamo_sim_fleet_groups_battle` | a space battle with fleet groups (per-tick battle digests) |
 | `alamo_sim_save_continue` | save, rebuild and load at every 64-tick checkpoint of every battle fixture |
 
 A scenario that writes an `ALAMO_CRC` log is stored as a checkpoint log ("CRC log formats": every 64th tick, the first

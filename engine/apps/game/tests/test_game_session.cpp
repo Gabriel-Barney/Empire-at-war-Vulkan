@@ -57,7 +57,6 @@
 #include "alamo/tactical/fog/fog_grid.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
 #include "alamo/game/hud_actions.hpp"
-#include "alamo/commands/fleet_group.hpp"
 #include "alamo/ai/tactical/group_order.hpp"
 #include "alamo/lua/object_bridge.hpp"
 #include "alamo/ui/galactic_hud.hpp"  // galactic_structure_pads_shown
@@ -3230,7 +3229,7 @@ void tactical_hud_feed_test(const game::GameData& data, const game::SessionSpec&
         CHECK(hf.world.selection_material && hf.world.selection_material(me, true, false, false) == "Selection_Rebel_Land" &&
               hf.world.selection_material(me, true, false, true) == "Selection_Garrison_Land" &&
               hf.world.selection_material(me, false, false, true) == "Selection_Rebel_Space");
-        CHECK(!hf.fleet_groups_on && hf.wings.size() == 2 && hf.wings[0].squadrons == 0);  // no squadrons in this battle
+        CHECK(hf.wings.size() == 2 && hf.wings[0].squadrons == 0);  // no squadrons in this battle
         CHECK(hf.waypoints.empty() && hf.order_queues.empty());  // nobody moving
         std::vector<ui::HudReinforcement> pad;
         CHECK(hf.providers.reinforcements);
@@ -3287,7 +3286,7 @@ void tactical_hud_feed_test(const game::GameData& data, const game::SessionSpec&
 
 // #803 game::plan_hud_action, one case per action kind: the commands it sends (with App::submit's voice flag) and the
 // host requests it asks for, under the screen / lock / preview gates. Then the galaxy reads on a running session and
-// the #645 reinforcement-pad group cycle in a fleet-groups battle.
+// a reinforcement in the resulting battle.
 template <class R>
 std::optional<R> only_request(const game::HudActionPlan& p) {  // a copy: the plans below are temporaries
     if (p.commands.empty() && p.requests.size() == 1)
@@ -3417,7 +3416,7 @@ void hud_actions_test(const game::GameData& data, game::SessionSpec spec) {
         CHECK(only_request<hr::TogglePause>(plan(HudAction(ResumeGame{}))));
         c.pause_requested = false;
     }
-    {  // the tactical sidebar: heroes, buy / cancel, wings, fleet group tabs
+    {  // the tactical sidebar: heroes, buy / cancel, wings
         CHECK(only_command(plan(HudAction(HeroSelect{4002})), commands::ev::select({4002})) && plans_nothing(plan(HudAction(HeroSelect{0}))));
         const std::vector<game::HudObject> objs = {{20, 5, 0, {1.0f, 2.0f, 3.0f}}, {21, 5, 0, {}}, {22, 5, 1, {}}, {23, 6, 0, {}}};
         c.objects = objs;
@@ -3436,15 +3435,12 @@ void hud_actions_test(const game::GameData& data, game::SessionSpec spec) {
         CHECK(only_command(plan(HudAction(TacticalCancel{900, 33, 0, 1})), commands::ev::production(33, 900, true, 0, 1)));
         auto w = only_request<hr::SelectWing>(plan(HudAction(WingSelect{1, {}, true, false})));
         CHECK(w && w->wing == 1 && w->add && !w->centre_only && plans_nothing(plan(HudAction(WingSelect{-1}))));
-        auto f = only_request<hr::OpenFleetGroupRename>(plan(HudAction(FleetGroupRename{7, "Vanguard"})));
-        CHECK(f && f->group == 7 && f->name == "Vanguard" && plans_nothing(plan(HudAction(FleetGroupRename{0, "x"}))));
         c.battle = false;
         CHECK(plans_nothing(plan(HudAction(TacticalBuy{777, 41}))) && plans_nothing(plan(HudAction(TacticalCancel{900, 33, 0, 1}))) &&
-              plans_nothing(plan(HudAction(HeroSelect{4002}))) && plans_nothing(plan(HudAction(FleetGroupRename{7, "Vanguard"}))));
+              plans_nothing(plan(HudAction(HeroSelect{4002}))));
         c.battle = true;
     }
-    // A running session: the galaxy's planets, then its battle with fleet groups on.
-    spec.fleet_groups = true;
+    // A running session: the galaxy's planets, then its battle.
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     game::GameSession s(data, js, spec);
     commands::CommandRecording rec;
@@ -3511,23 +3507,15 @@ void hud_actions_test(const game::GameData& data, game::SessionSpec spec) {
     const sim::TacticalBattle* b = s.battle();
     if (!b) return;
     const int32_t me = s.local_player();
-    CHECK(b->fleet_groups_enabled() && !b->reserves(me).empty());
-    if (!b->fleet_groups_enabled() || b->reserves(me).empty()) return;
+    CHECK(!b->reserves(me).empty());
+    if (b->reserves(me).empty()) return;
     const auto reserve = static_cast<uint32_t>(b->reserves(me).front().galactic_id);
-    // #1774: replay an old group pick and bring in that reserve after a loss frees space.
-    const auto& groups = b->fleet_groups().groups();
-    const auto own = std::find_if(groups.begin(), groups.end(), [me](const auto& g) { return g.owner == me && !g.members.empty(); });
-    CHECK(own != groups.end());
-    if (own == groups.end()) return;
-    const uint16_t picked = own->id;
-    CHECK(s.submit(commands::fleet_order::assign_reserve(picked, reserve)).ok());
-    for (int i = 0; i < 3; ++i) s.tick();
-    CHECK(s.battle() && s.battle()->fleet_groups().reserve_assignment(reserve) == picked);
     for (int i = 0; i < 2400 && s.battle() && !s.order_stats().reinforcements; ++i) {
         if (i % 20 == 0) {
-            for (const auto& g : s.battle()->fleet_groups().groups()) {
-                if (g.owner != me || g.members.empty()) continue;
-                const auto id = g.members.front().id;
+            const auto& units = s.host().modes().top_tactical()->primary();
+            for (auto h : units.all_objects()) {
+                if (!units.alive(h) || units.owner(h) != me) continue;
+                const auto id = units.id(h);
                 if (!s.battle()->movement().has_unit(id)) continue;
                 const auto pos = s.battle()->movement().view(id).pos;
                 commands::EventData drop(commands::EventType::Reinforce);
@@ -3539,18 +3527,25 @@ void hud_actions_test(const game::GameData& data, game::SessionSpec spec) {
         s.tick();
     }
     CHECK(s.order_stats().reinforcements == 1);
-    const auto view = sim::live_battle_view(s.battle());
-    const auto* mode = s.host().modes().top_tactical();
-    CHECK(view && mode);
-    if (!view || !mode) return;
-    const auto& store = mode->primary();
-    bool found = false;
-    for (auto h : store.all_objects()) {
-        if (!store.alive(h) || view->galactic_unit(store.id(h)) != static_cast<objects::ObjectId>(reserve)) continue;
-        found = true;
-        CHECK(!view->fleet_group_of(store.id(h)));
+    const auto deployed = [reserve](game::GameSession& session) {
+        const auto view = sim::live_battle_view(session.battle());
+        const auto* mode = session.host().modes().top_tactical();
+        if (!view || !mode) return false;
+        const auto& store = mode->primary();
+        for (auto h : store.all_objects()) {
+            if (store.alive(h) && view->galactic_unit(store.id(h)) == static_cast<objects::ObjectId>(reserve)) return true;
+        }
+        return false;
+    };
+    CHECK(deployed(s));
+    {
+        SaveFile image;
+        std::string why;
+        CHECK(s.save(image, s.save_meta("reinforcement", 1), &why));
+        CHECK(!image.find("battle.fleet_groups"));
+        game::GameSession restored(data, js, spec);
+        CHECK(restored.start_from_save(image, &why) && deployed(restored));
     }
-    CHECK(found && view->fleet_reserve_assignment(reserve) == commands::kAssignDefault);
     RunResult replay;
     replay_run(data, spec, rec, s.ticks(), 4, replay, nullptr, true);
     const auto& live = s.host().crc_log();

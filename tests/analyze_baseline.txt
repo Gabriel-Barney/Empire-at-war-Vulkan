@@ -33,7 +33,6 @@ clang-analyzer-cplusplus.Move	engine/assets/src/model.cpp	Method called on moved
 clang-analyzer-cplusplus.Move	engine/rhi/tests/test_rhi.cpp	Method called on moved-from object 'a'
 clang-analyzer-cplusplus.PureVirtualCall	engine/apps/crash/src/crash_handler.cpp	Call to pure virtual method 'PureBase::f' during construction has undefined behavior
 clang-analyzer-deadcode.DeadStores	engine/apps/sim/tests/test_battles_ai_common.hpp	Value stored to 'stage' is never read
-clang-analyzer-deadcode.DeadStores	engine/apps/sim/tests/test_fleet_groups.cpp	Value stored to 'moving' is never read
 clang-analyzer-deadcode.DeadStores	engine/ui/src/hud_font.cpp	Value stored to 'h' during its initialization is never read
 clang-analyzer-deadcode.DeadStores	engine/ui/src/hud_font.cpp	Value stored to 'h' is never read
 clang-analyzer-unix.MismatchedDeallocator	engine/tactical/tests/test_tactical.cpp	Memory allocated by 'operator new' should be deallocated by 'delete', not 'free()'

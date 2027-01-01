@@ -276,9 +276,6 @@ struct CameraSettings {
     // of every moving unit of the local player, one line per squadron / company, in tactical battles (space and land), as in the "Empire at War Remake" mod. Off by default: the original
     // only draws the line of a queued waypoint path (legacy docs/re/UI.md 1.5).
     bool show_path_lines = false;
-    // [port: Gabriel, 2026-11-22, #175] IDC_PORT_FLEET_GROUPS: fleet groups in the tactical battles of games started
-    // afterwards (docs/DECISIONS.md "Fleet groups"). Off by default.
-    bool fleet_groups = false;
     // [port] Tactical camera rework (docs/camera-rework-proposal-v2.md): Current Controls is the rollout default;
     // Tactical 360 is opt-in, with its own LMB + RMB chord-orbit toggle (never conflicting with retail Gameplay Options).
     // [port] Current Controls stays the default for new profiles (#1183); chord orbit is on by default, so Tactical 360

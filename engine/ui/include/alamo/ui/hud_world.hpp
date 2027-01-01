@@ -231,7 +231,7 @@ struct SelectionBlob {
     float radius = 0.0f;   // blob half-size (selection_blob_radius)
     bool land = false;     // land: terrain shadow blob; space: flat blob
     std::string material;  // ShadowBlobMaterials.xml name
-    float alpha = 1.0f;    // [port] fade (Instance LIGHT_SCALE.w); < 1 for the fleet group move preview (#179)
+    float alpha = 1.0f;    // [port] fade (Instance LIGHT_SCALE.w)
     // #731 the owner faction's Selection_Blob_RGBA (0x3c1f90 / 0x3c19c0 [H]: copied to the land ground blob's colour,
     // +0xb8, and the space blob's, +0x11c). Land: terrain::ShadowBlob::color (the 0x12ff60 vertex rules). Space: carried,
     // not drawn [L: how the space blob uses +0x11c is not read].

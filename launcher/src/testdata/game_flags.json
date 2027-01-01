@@ -6,7 +6,6 @@
     {"flag": "--width", "value": true, "one_of": [], "positive": true},
     {"flag": "--height", "value": true, "one_of": [], "positive": true},
     {"flag": "--hidden", "value": false, "one_of": [], "positive": false},
-    {"flag": "--fleet-groups", "value": false, "one_of": [], "positive": false},
     {"flag": "--audio", "value": true, "one_of": ["device", "null", "off"], "positive": false},
     {"flag": "--log", "value": true, "one_of": [], "positive": false},
     {"flag": "--log-flush", "value": false, "one_of": [], "positive": false},

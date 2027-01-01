@@ -106,7 +106,6 @@ inline constexpr Fov kFov[] = {
 };
 inline constexpr Field<CameraSettings, bool> kCameraChecks[] = {
     {"show_path_lines", "IDC_PORT_SHOW_PATH_LINES", &CameraSettings::show_path_lines},
-    {"fleet_groups", "IDC_PORT_FLEET_GROUPS", &CameraSettings::fleet_groups},
 };
 inline constexpr Field<CameraSettings, bool> kChord{"chord_orbit", "IDC_PORT_CHORD_ORBIT", &CameraSettings::chord_orbit};
 inline constexpr Field<CameraSettings, uint8_t> kQueue{"queue_mods", "IDC_PORT_QUEUE_MODIFIER", &CameraSettings::queue_mods};

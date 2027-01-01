@@ -1,6 +1,6 @@
 // The port command subtypes: every subtype of the port's own PortExtension event (id 63, event_types.hpp), in one
 // table. Retail has no event 63; each subtype is a port feature or a host test hook. The headers that define a feature
-// (command.hpp, fleet_group.hpp, ui orders.hpp, game_session.hpp, ...) name their subtype from here.
+// (command.hpp, ui orders.hpp, game_session.hpp, ...) name their subtype from here.
 // The values are in recorded command streams (.acmd) and saves: never renumber or regroup one, and never reuse a
 // retired one. A new subtype is added here and to kPortSubtypes; alamo_commands_tests checks that every id is distinct
 // and that none falls in the Lua order range.
@@ -14,7 +14,6 @@ namespace alamo::commands {
 namespace port_subtype {
 inline constexpr uint16_t kRename = 0x524E;              // "RN" fleet / ship name (command.hpp)
 inline constexpr uint16_t kFleetCohesion = 0x4643;       // "FC" fleet cohesion (event_types.hpp)
-inline constexpr uint16_t kFleetGroup = 0x4647;          // "FG" fleet group orders (fleet_group.hpp)
 inline constexpr uint16_t kPause = 0x5041;               // "PA" pause / resume (ui orders.hpp)
 inline constexpr uint16_t kBattleChoice = 0x4243;        // "BC" the answer to a pending conflict (game_session.hpp)
 inline constexpr uint16_t kTacticalAutoResolve = 0x5441; // "TA" the retreat dialog's Autoresolve (game_session.hpp)
@@ -39,10 +38,9 @@ struct PortSubtype {
     std::string_view name;
 };
 // Every single subtype (the Lua order range is apart: port_subtype::kLuaOrderBase .. kLuaOrderLast).
-inline constexpr std::array<PortSubtype, 16> kPortSubtypes{{
+inline constexpr std::array<PortSubtype, 15> kPortSubtypes{{
     {port_subtype::kRename, "Rename"},
     {port_subtype::kFleetCohesion, "FleetCohesion"},
-    {port_subtype::kFleetGroup, "FleetGroup"},
     {port_subtype::kPause, "Pause"},
     {port_subtype::kBattleChoice, "BattleChoice"},
     {port_subtype::kTacticalAutoResolve, "TacticalAutoResolve"},

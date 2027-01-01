@@ -929,6 +929,7 @@ void test_port_subtypes() {
     for (size_t i = 0; i < kPortSubtypes.size(); ++i) {
         const PortSubtype& a = kPortSubtypes[i];
         CHECK(!a.name.empty());
+        CHECK(a.id != 0x4647);  // Retired Fleet Groups commands must not acquire a new meaning.
         CHECK(a.id < ps::kLuaOrderBase || a.id > ps::kLuaOrderLast);
         for (size_t j = i + 1; j < kPortSubtypes.size(); ++j) {
             CHECK(a.id != kPortSubtypes[j].id);
@@ -939,7 +940,6 @@ void test_port_subtypes() {
     // the wire values, byte for byte
     CHECK(ps::kRename == 0x524E && kRenameSubtype == 0x524E);
     CHECK(ps::kFleetCohesion == 0x4643 && kPortFleetCohesionSubtype == 0x4643);
-    CHECK(ps::kFleetGroup == 0x4647);
     CHECK(ps::kPause == 0x5041);
     CHECK(ps::kBattleChoice == 0x4243);
     CHECK(ps::kTacticalAutoResolve == 0x5441);

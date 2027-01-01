@@ -8,7 +8,7 @@
     // order rules run first (ai_order: its move / attack / Lua MoveTo, AttackMove, Guard, Stop rules, Reinforce with the
     // population cap, Production, TacticalBuild, Retreat); every other AI event takes the path below as a human's. Unit orders go
     // through the player order API below (MoveToPosition / MoveToPositionFacing / MoveToRay / MoveToRayFacing ->
-    // fleet_order_move + order_move, Facing -> order_facing, MoveToObject / Escort -> order_move_to_object, Attack ->
+    // order_move, Facing -> order_facing, MoveToObject / Escort -> order_move_to_object, Attack ->
     // order_attack, StopMovement -> order_stop, Reinforce -> order_reinforce, Retreat -> request_retreat); `selection` is the
     // issuer's selection for the events that act on it (empty for the AI). Every other event goes to handle_command
     // (garrisons, sell, build, abilities, special weapons, setup phase); Unhandled only when no battle system takes it.

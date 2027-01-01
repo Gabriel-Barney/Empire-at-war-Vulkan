@@ -80,15 +80,7 @@ cmd::RejectReason TacticalBattle::apply_order(TacticalMode& mode, uint8_t player
         const uint8_t flags = static_cast<uint8_t>(ev.u("flags") & 0xFFu);
         const bool attack_move = (flags & mv::kMoveFlagAttackMove) != 0;
         const float face = finite(facing) ? facing : mv::kNoFacing;
-        // [port] fleet groups: the selected members of locked groups move as blocks to their slots; the rest move as usual.
-        std::vector<objects::ObjectId> rest;
-        uint32_t blocks = 0;
-        fleet_order_move(mode, player, list, x, y, rng, face, attack_move, ev.queued(), flags, rest, blocks);
-        fleet_interrupt(rest);
-        if (blocks > 0 && rest.empty()) return R::None;
-        R r = order_move(mode, player, rest, x, y, rng, face, attack_move, ev.queued(), flags, switch_locomotor);
-        if (blocks > 0 && r == R::InvalidUnit) r = R::None;  // the locked groups moved; the rest had nothing to order
-        return r;
+        return order_move(mode, player, list, x, y, rng, face, attack_move, ev.queued(), flags, switch_locomotor);
     };
     const auto units_or_selection = [&] { return ev.ids("units").empty() ? sel : ids_of(ev.ids("units")); };
     // MoveToRay / MoveToRayFacing: a = camera ray origin, b = that ray's intersection with the move plane (space: z = 0,
@@ -108,7 +100,6 @@ cmd::RejectReason TacticalBattle::apply_order(TacticalMode& mode, uint8_t player
         case T::Escort: {
             const std::vector<objects::ObjectId> list =
                 (ev.type() == T::MoveToObject && !ev.ids("movers").empty()) ? ids_of(ev.ids("movers")) : sel;
-            fleet_interrupt(list);  // [port] fleet groups: another order ends the block move
             return order_move_to_object(mode, player, list, target_id(ev.u("target")), rng, false, ev.queued());
         }
         case T::Attack: {
@@ -119,11 +110,9 @@ cmd::RejectReason TacticalBattle::apply_order(TacticalMode& mode, uint8_t player
             const int32_t hp = ref2 > 0 ? first_hardpoint_of_type(target, static_cast<int32_t>(ref2) - 1) : -1;
             // flag0 ("double", movement byte +0x5d) and flag1 (Ctrl: the approach move's flags = 0x01) have no consumer in
             // movement / combat yet [port]: not carried.
-            fleet_interrupt(list);  // [port] fleet groups
             return order_attack(mode, player, list, target, rng, hp, ev.queued());
         }
         case T::StopMovement:
-            fleet_interrupt(sel);  // [port] fleet groups
             return order_stop(mode, player, sel);
         case T::Reinforce: {  // the reinforcement pad + drop point (TacticalHud BeginReinforcement -> reinforce_event)
             const uint32_t key = ev.u("unit");

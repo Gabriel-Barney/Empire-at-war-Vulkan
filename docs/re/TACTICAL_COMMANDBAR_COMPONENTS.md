@@ -410,8 +410,7 @@ Retail attacks a Golan-I on such a spot (live, 2026-12-27). How retail hides the
 In space the squadron's icon carries the group's digit as the grab bar's text (`st_grab_bar` Text_Offset). A single fighter has no bar:
 `0x31de70` skips a unit whose parent is a team.
 
-[port] A named ship does not stack with others of its type (#157). Ctrl on a card selects its first unit. The fleet-group panel
-(`fleet_selection_cards`) keeps one entry per type and group, without the small icons.
+[port] A named ship does not stack with others of its type (#157). Ctrl on a card selects its first unit.
 A squadron's ability is on or on autofire when any member's is, and its dial shows the readiest member. Retail wants every member
 on, reads the first member's dial and the team's own autofire. An ability that is on keeps its icon while it cannot be used.
 

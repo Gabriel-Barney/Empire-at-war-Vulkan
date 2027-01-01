@@ -6,7 +6,6 @@
 #include "present_latency.hpp"
 #include "alamo/game/battle_orders.hpp"
 #include "alamo/game/live_session_host.hpp"
-#include "options_pages.hpp"  // new_game_fleet_groups
 
 #include <chrono>
 #include <cinttypes>
@@ -539,7 +538,6 @@ SessionOptions App::session_options() const {
     if (!opt_.seed_given && opt_.smoke.empty() && !bench_active())
         o.seed_clock = static_cast<uint64_t>(std::chrono::system_clock::now().time_since_epoch().count());
     o.battle_max_frames = opt_.battle_max_frames;
-    o.fleet_groups = new_game_fleet_groups(opt_.fleet_groups, menu_.options.camera);  // [port] --fleet-groups or the option (#175)
     return o;
 }
 

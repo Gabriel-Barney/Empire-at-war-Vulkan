@@ -187,7 +187,6 @@ BattleCapture::BattleCapture(const BattleStartInfo& start, BattleCaptureResource
       local_player_(start.local_player),
       space_(start.space),
       standalone_(start.standalone),
-      fleet_groups_option_(start.fleet_groups_option),
       faction_icon_(start.faction_icon),
       generation_(generation),
       mode_instance_(mode_instance),
@@ -303,7 +302,6 @@ bool BattleCapture::capture_hud(const GameSession& session, const render::SimSna
         owned_view.view_active = true;
         owned_view.objects = hud_objs;
         owned_view.selection = sel_ids;
-        owned_view.fleet_groups_option = fleet_groups_option_;
         owned_view.show_path_lines = focus ? focus->show_path_lines : input.show_path_lines;
         owned_view.ground = !space_ ? &view->map() : nullptr;
         owned_view.types = types_;

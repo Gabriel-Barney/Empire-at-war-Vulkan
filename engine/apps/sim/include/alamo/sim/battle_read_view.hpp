@@ -16,8 +16,8 @@
 #include <string_view>
 #include <vector>
 
+#include "alamo/commands/events.hpp"
 #include "alamo/sim/battle_presentation.hpp"
-#include "alamo/sim/fleet_groups.hpp"
 #include "alamo/tactical/abilities/ability_display.hpp"
 #include "alamo/tactical/abilities/ability_events.hpp"
 #include "alamo/sim/battle_visuals.hpp"
@@ -121,8 +121,6 @@ public:
     virtual bool land_raid() const = 0;
     virtual const BattleRecords* tick_records() const = 0;
     virtual std::optional<int32_t> sell_refund(const objects::ObjectStore& store, uint8_t player, ObjectId id) const = 0;
-    virtual std::vector<FleetGroups::LockedMove> fleet_move_preview(const TacticalMode& mode, uint8_t player,
-                                                    std::span<const ObjectId> units, float x, float y, float facing) const = 0;
 
     // --- units ---
     virtual std::vector<IconLink> icon_links() const = 0;           // ascending unit id
@@ -161,12 +159,9 @@ public:
     virtual void sidebar_feed(int32_t player, SidebarFeed& out) const = 0;
     virtual float garrison_respawn(int32_t player) const = 0;       // -1: no re-delivery timer
 
-    // --- reinforcements and fleet groups ---
+    // --- reinforcements ---
     virtual std::vector<Reserve> reserves(int32_t player) const = 0;
     virtual commands::RejectReason reinforce_block(int32_t player, ObjectId galactic_id) const = 0;
-    virtual bool fleet_groups_enabled() const = 0;
-    virtual std::span<const FleetGroup> fleet_groups() const = 0;  // creation order
-    virtual const FleetGroup* fleet_group(uint16_t id) const = 0;   // null: none
 
     // --- skirmish production ---
     virtual bool production_enabled() const = 0;
@@ -272,10 +267,6 @@ public:
     virtual uint8_t special_weapon_kinds(ObjectId id) const = 0;
     virtual float special_weapon_readiness(ObjectId id, uint32_t frame) const = 0;  // < 0: no pack
     virtual float tsw_eta_seconds(ObjectId tsw, tactical::Vec3 position) const = 0;
-
-    // fleet groups (FleetGroups; fleet_groups / fleet_group above)
-    virtual const FleetGroup* fleet_group_of(ObjectId id) const = 0;  // null: none
-    virtual uint16_t fleet_reserve_assignment(uint32_t reserve) const = 0;
 
     // land hero clashes (HeroClashManager)
     virtual std::span<const tactical::combat::HeroClashManager::Clash> hero_clashes() const = 0;
@@ -392,8 +383,6 @@ public:
     bool land_raid() const override;
     const BattleRecords* tick_records() const override;
     std::optional<int32_t> sell_refund(const objects::ObjectStore& store, uint8_t player, ObjectId id) const override;
-    std::vector<FleetGroups::LockedMove> fleet_move_preview(const TacticalMode& mode, uint8_t player,
-                                                    std::span<const ObjectId> units, float x, float y, float facing) const override;
 
     std::vector<IconLink> icon_links() const override;
     UnitHudStatus unit_hud_status(ObjectId id) const override;
@@ -415,9 +404,6 @@ public:
     float garrison_respawn(int32_t player) const override;
     std::vector<Reserve> reserves(int32_t player) const override;
     commands::RejectReason reinforce_block(int32_t player, ObjectId galactic_id) const override;
-    bool fleet_groups_enabled() const override;
-    std::span<const FleetGroup> fleet_groups() const override;
-    const FleetGroup* fleet_group(uint16_t id) const override;
 
     bool production_enabled() const override;
     std::vector<BuildOptionInfo> station_build_options(const objects::ObjectStore& st, int32_t player,
@@ -503,8 +489,6 @@ public:
     uint8_t special_weapon_kinds(ObjectId id) const override;
     float special_weapon_readiness(ObjectId id, uint32_t frame) const override;
     float tsw_eta_seconds(ObjectId tsw, tactical::Vec3 position) const override;
-    const FleetGroup* fleet_group_of(ObjectId id) const override;
-    uint16_t fleet_reserve_assignment(uint32_t reserve) const override;
     std::span<const tactical::combat::HeroClashManager::Clash> hero_clashes() const override;
     std::span<const tactical::combat::HeroClashManager::ActionClash> hero_action_clashes() const override;
     std::span<const tactical::combat::HeroClashManager::EndEvent> hero_clash_ends() const override;

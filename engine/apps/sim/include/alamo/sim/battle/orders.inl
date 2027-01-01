@@ -48,32 +48,6 @@
     commands::RejectReason order_move_to_object(TacticalMode& mode, uint8_t player, std::span<const objects::ObjectId> units,
                                                 objects::ObjectId target, SimRng& rng, bool attack_move = false, bool queued = false);
     commands::RejectReason order_stop(TacticalMode& mode, uint8_t player, std::span<const objects::ObjectId> units);
-    // ---- [port] Fleet groups, phase 1 (sim/fleet_groups.hpp; docs/DECISIONS.md "Fleet groups"). Off by default: while
-    // off, fleet_group_command is NotAllowed, fleet_order_move passes every unit through (`rest`) and nothing reaches the
-    // CRC or a save. The host enables it before the first tick (CampaignBattles).
-    void enable_fleet_groups(bool on) { fleet_state_.enabled = on; }
-    bool fleet_groups_enabled() const { return fleet_state_.enabled; }
-    const FleetGroups& fleet_groups() const { return fleet_state_.groups; }
-    // A kFleetGroupSubtype payload for `player`, applied to the player's live movable battle units in `selection`.
-    commands::RejectReason fleet_group_command(TacticalMode& mode, uint8_t player, std::span<const uint8_t> data,
-                                               std::span<const objects::ObjectId> selection);
-    // A human move order: the members of `player`'s locked groups among `units` get one order_move each to their slot (in
-    // group order, ascending id); the other units are returned in `rest` (selection order) for the caller's normal move.
-    // Queued moves are not expanded (all of `units` goes to `rest`). `moved` = how many locked groups were ordered.
-    void fleet_order_move(TacticalMode& mode, uint8_t player, std::span<const objects::ObjectId> units, float x, float y, SimRng& rng,
-                          float facing_deg, bool attack_move, bool queued, uint8_t move_flags, std::vector<objects::ObjectId>& rest,
-                          uint32_t& moved);
-    // [port: Gabriel, #179] The locked moves fleet_order_move would issue for these arguments (the same plan), changing
-    // nothing: the host's move preview. Empty while fleet groups are off or the battle is over.
-    std::vector<FleetGroups::LockedMove> fleet_move_preview(const TacticalMode& mode, uint8_t player,
-                                                            std::span<const objects::ObjectId> units, float x, float y,
-                                                            float facing_deg) const;
-    // Any other order to these units stops their locked group's running move.
-    void fleet_interrupt(std::span<const objects::ObjectId> units) {
-        if (fleet_state_.enabled) fleet_state_.groups.interrupt(units);
-    }
-    void write_fleet_groups(ByteWriter& w) const { fleet_state_.groups.write(w); }
-    bool read_fleet_groups(ByteReader& r) { return fleet_state_.groups.read(r); }
     // The target's first targetable hard point of HardPointType `type` (Attack ref2 = 1 + type), -1 when none.
     int32_t first_hardpoint_of_type(objects::ObjectId target, int32_t type) const;
     // True when `player`'s units are left to commands (BattleConfig::skip_human_units and a human galactic player).

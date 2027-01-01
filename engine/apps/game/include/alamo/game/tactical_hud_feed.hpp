@@ -82,7 +82,6 @@ struct TacticalHudView {
     std::span<const HudObject> objects;  // ascending id
     std::span<const uint32_t> selection;  // the synced selection (ascending)
     bool controls_locked = false;      // story LOCK_CONTROLS / Lua Lock_Controls
-    bool fleet_groups_option = false;  // SessionSpec::fleet_groups
     bool show_path_lines = false;      // Camera and Controls > Show Unit Path Lines
     const terrain::MapData* ground = nullptr;  // land: the map (path line heights)
     const objects::GameObjectTypes* types = nullptr;
@@ -260,9 +259,6 @@ public:
     AttackCursor attack_cursor(std::span<const uint32_t> selection, uint32_t target) const;
     // #2069: the local units that may autofire, sorted by id (full data only)
     std::span<const AutofireCandidate> autofire() const;
-    // #2069: the local player's fleet groups (fleet_groups_on: the option and the battle allow them)
-    bool fleet_groups_on() const;
-    std::span<const ui::HudFleetGroup> fleet_groups() const;
     std::span<const HudHero> heroes() const;  // #2282 (full data only)
     bool has_full_data() const;
     // Deterministic 64-bit digest of the copied HUD state (zero wall-clock or pointer inputs).
@@ -294,7 +290,6 @@ private:
     std::unordered_map<uint32_t, std::pair<uint32_t, std::string>> surfaces_;
     ui::SidebarInput sidebar_;
     std::vector<ui::HudWing> wings_;
-    std::vector<ui::HudFleetGroup> fleet_groups_;
     TacticalBuildList build_list_;
     std::vector<ui::HudWaypointLine> waypoints_;
     std::vector<ui::HudObjective> objectives_;

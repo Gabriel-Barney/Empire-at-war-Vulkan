@@ -47,8 +47,6 @@ public:
     void palette(uint32_t id, ui::Vec2f pixel = {}) { palette_unit_ = id; palette_px_ = pixel; }
     void fill_published(const PublishedPickView* pick_view, uint64_t tick, int32_t player,
                         const std::function<std::u32string(objects::TypeIndex)>& label, ui::TacticalHudFrame& frame);
-    void preview(const sim::BattleReadView* view, const sim::TacticalMode& mode, int32_t player,
-                 std::span<const uint32_t> selection, const std::optional<ui::MoveAim>& aim);
     void flash(uint32_t ship, uint32_t index, double now);
     double flash_start(uint32_t ship, uint32_t index) const;
     void toggle_tether(std::span<const uint32_t> selection);
@@ -99,7 +97,6 @@ private:
     uint32_t sell_object_ = 0;
     uint32_t palette_unit_ = 0;
     ui::Vec2f palette_px_{};
-    std::vector<ui::HudFleetGoal> goals_;
     uint32_t tether_id_ = 0;
     std::vector<uint32_t> follow_ids_;
 };

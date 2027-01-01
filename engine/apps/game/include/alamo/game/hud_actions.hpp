@@ -79,10 +79,6 @@ struct BeginTargeting {  // TargetingController::begin with the action
     ui::hud_act::BeginAbilityTargeting targeting;
 };
 struct BuildRefused {};  // GUI negative feedback
-struct OpenFleetGroupRename {
-    uint16_t group = 0;
-    std::string name;
-};
 struct SelectWing {
     size_t wing = 0;
     bool add = false, centre_only = false;
@@ -135,7 +131,7 @@ struct Corrupt {
 using HostRequest =
     std::variant<host_req::SetSelection, host_req::SelectPlanet, host_req::OpenRename, host_req::AnswerBattle, host_req::TogglePause,
                  host_req::CameraLook, host_req::CameraJump, host_req::OpenPlanetInfo, host_req::BeginReinforcement,
-                 host_req::BeginTargeting, host_req::BuildRefused, host_req::OpenFleetGroupRename, host_req::SelectWing,
+                 host_req::BeginTargeting, host_req::BuildRefused, host_req::SelectWing,
                  host_req::ZoomPlanet, host_req::ClosePanel, host_req::OpenPauseMenu, host_req::MoveToggle,
                  host_req::ToggleReinforcementList, host_req::MovieModeButton, host_req::BeaconButton, host_req::OpenDroidLog,
                  host_req::ToggleObjectives, host_req::BombingToggle, host_req::BombardToggle, host_req::TswPress, host_req::SpaceWeaponToggle,
@@ -145,7 +141,7 @@ using HostRequest =
 
 struct PlannedCommand {
     commands::EventData event;
-    bool voice = true;  // App::submit's unit response (fleet group orders have none)
+    bool voice = true;  // App::submit's unit response
 };
 
 struct HudActionPlan {

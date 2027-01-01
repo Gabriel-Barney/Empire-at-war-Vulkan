@@ -256,7 +256,6 @@ cmd::RejectReason TacticalBattle::script_order(TacticalMode& mode, uint8_t playe
         if (target > 0x7FFFFFFFu || !st.alive(st.find(static_cast<objects::ObjectId>(target)))) return R::InvalidTarget;
     }
     if (!stop) {
-        fleet_interrupt(ids);  // [port] fleet groups
         end_for_order(NewOrder::ScriptMove, ids);
     }
     const auto result = lua_order(mode, player, ev, ids, rng, ai);

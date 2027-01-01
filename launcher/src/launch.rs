@@ -382,7 +382,7 @@ mod tests {
         assert_eq!(issues("--audio loud"), vec![ArgIssue::BadValue("--audio".into(), "loud".into(), "device, null or off".into())]);
         assert_eq!(issues("--priority high"), vec![ArgIssue::BadValue("--priority".into(), "high".into(), "above or normal".into())]);
         assert_eq!(issues("--width 0").len(), 1);
-        assert!(issues("--width 1280 --fleet-groups --priority normal").is_empty(), "flags the old hand copy lacked");
+        assert!(issues("--width 1280 --priority normal").is_empty(), "flags the old hand copy lacked");
         assert_eq!(issues("--frame-cap 30 --frame-cap 60 --no-intro"), vec![ArgIssue::Overrides("--frame-cap".into())]);
         assert!(ArgIssue::Unknown("--x".into()).text().contains("code 2"));
     }

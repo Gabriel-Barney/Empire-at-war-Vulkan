@@ -612,34 +612,27 @@ void battle_clicks() {
 // #1916 (07): pure fleet formation preview from copied PublishedPickView + displayed poses, tagged async preview
 // query channel (coalesces ONLY superseded queries of the same kind, discards outdated replies from prior mode or
 // generation), and commit-time validation (disappeared target, hidden/removed target, reused storage slot, drag-move,
-// fleet locks, reinforcement & build placement).
+// reinforcement & build placement).
 void displayed_preview_and_commit_validation_1916() {
     ::alamo::test::section("displayed preview, async query channel & commit validation (#1916)");
 
-    // 1. Pure formation preview from copied PublishedPickView + displayed interpolated poses (locked vs unlocked).
+    // 1. Pure formation preview from copied PublishedPickView + displayed interpolated poses.
     game::PublishedPickView pv;
     pv.tick = 40;
     pv.generation = 3;
     pv.mode_instance = 9;
     pv.local_player = 0;
     pv.space = true;
-    pv.fleet_groups_enabled = true;
 
     game::PublishedPickObject u1;
     u1.id = 10;
     u1.owner = 0;
     u1.alive = u1.active = u1.selectable = true;
     u1.position = {0.0f, 0.0f, 0.0f};
-    u1.fleet_group_id = 1;
-    u1.fleet_group_locked = true;
-    u1.formation_offset_x = 0.0f;
-    u1.formation_offset_y = 50.0f;
 
     game::PublishedPickObject u2 = u1;
     u2.id = 20;
     u2.position = {0.0f, -100.0f, 0.0f};
-    u2.formation_offset_x = 0.0f;
-    u2.formation_offset_y = -50.0f;
     pv.objects = {u1, u2};
 
     const std::vector<game::DisplayedPose> poses = {
@@ -647,25 +640,12 @@ void displayed_preview_and_commit_validation_1916() {
         {20, {10.0f, -50.0f, 0.0f}, 0.0f, true},
     };
     const std::vector<uint32_t> sel = {10, 20};
-    // Facing +90 deg (pi/2): locked formation offsets (0, +50) -> (-50, 0) and (0, -50) -> (+50, 0) around destination (500, 500).
     constexpr float kHalfPi = 1.57079632679f;
-    const auto locked_slots = game::compute_formation_preview(pv, poses, sel, {500.0f, 500.0f, 0.0f}, kHalfPi);
-    CHECK(locked_slots.size() == 2);
-    if (locked_slots.size() == 2) {
-        CHECK(locked_slots[0].unit_id == 10 && locked_slots[0].locked);
-        CHECK(near(locked_slots[0].position.x, 450.0f) && near(locked_slots[0].position.y, 500.0f));
-        CHECK(locked_slots[1].unit_id == 20 && locked_slots[1].locked);
-        CHECK(near(locked_slots[1].position.x, 550.0f) && near(locked_slots[1].position.y, 500.0f));
-    }
-
-    // Unlocked units keep their displayed relative offset (0, +-50) around destination without rotating rigidly.
-    pv.objects[0].fleet_group_locked = false;
-    pv.objects[1].fleet_group_locked = false;
-    const auto unlocked_slots = game::compute_formation_preview(pv, poses, sel, {500.0f, 500.0f, 0.0f}, kHalfPi);
-    CHECK(unlocked_slots.size() == 2 && !unlocked_slots[0].locked && !unlocked_slots[1].locked);
-    if (unlocked_slots.size() == 2) {
-        CHECK(near(unlocked_slots[0].position.x, 500.0f) && near(unlocked_slots[0].position.y, 550.0f));
-        CHECK(near(unlocked_slots[1].position.x, 500.0f) && near(unlocked_slots[1].position.y, 450.0f));
+    const auto slots = game::compute_formation_preview(pv, poses, sel, {500.0f, 500.0f, 0.0f}, kHalfPi);
+    CHECK(slots.size() == 2);
+    if (slots.size() == 2) {
+        CHECK(near(slots[0].position.x, 500.0f) && near(slots[0].position.y, 550.0f));
+        CHECK(near(slots[1].position.x, 500.0f) && near(slots[1].position.y, 450.0f));
     }
 
     // 2. Tagged async PreviewQueryChannel: coalesces ONLY superseded queries of the same kind, discards outdated replies.
@@ -690,7 +670,7 @@ void displayed_preview_and_commit_validation_1916() {
     CHECK(ch.stats().replies_discarded == 2 && ch.stats().replies_accepted == 0);
 
     // Fresh reply accepted; then an older-tag delayed reply arriving afterward is discarded!
-    ch.post_reply({q_drag2, 3, 9, game::PreviewKind::DragMove, true, false, {99.0f, 0.0f, 0.0f}, locked_slots});
+    ch.post_reply({q_drag2, 3, 9, game::PreviewKind::DragMove, true, false, {99.0f, 0.0f, 0.0f}, slots});
     const auto got = ch.poll_latest(game::PreviewKind::DragMove, 3, 9);
     CHECK(got.has_value() && got->tag == q_drag2 && got->valid && got->formation_slots.size() == 2);
     ch.post_reply({q_drag1, 3, 9, game::PreviewKind::DragMove, true, false, {10.0f, 0.0f, 0.0f}, {}});

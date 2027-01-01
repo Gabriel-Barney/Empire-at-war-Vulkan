@@ -27,7 +27,6 @@
 #include <vector>
 
 #include "alamo/commands/command.hpp"
-#include "alamo/commands/fleet_group.hpp"  // [port] fleet group tab buttons (#177)
 #include "alamo/ui/hud_action.hpp"
 #include "alamo/ui/command_bar.hpp"
 #include "alamo/ui/hud_canvas.hpp"
@@ -59,8 +58,6 @@ struct SelectedGroup {
     std::vector<uint32_t> ids{};  // ascending
     float health = 1.0f;        // mean health fraction
     float shield = -1.0f;       // mean shield fraction (< 0: none)
-    uint16_t fleet = 0;         // [port] fleet group id of the units (0: none)
-    bool overflow = false;      // [port] the "+N" entry: every unit past the bar's last slot (type unused)
     std::u32string name{};      // [port] #157 the units' own name (HudUnit::name; "" = the type's unnamed units)
     uint32_t cards = 1;         // units, squadrons or squads this entry stands for; 0: a blank slot
     SmallAbility small_abilities[2]{};  // on a card: the type's first and second ability while on, recharging or on autofire
@@ -69,49 +66,6 @@ struct SelectedGroup {
 // with a name (HudUnit::name) group by type and name, so a named ship has its own portrait.
 std::vector<SelectedGroup> group_selection(std::span<const HudUnit> units, size_t max_groups = 48);
 
-// [port: Gabriel] Fleet groups (docs/DECISIONS.md "Fleet groups"): one of the local
-// player's groups, host feed per frame while fleet groups are on (#174).
-struct HudFleetGroup {
-    uint16_t id = 0;                // shown as the group's number
-    std::u32string name;            // "" = unnamed
-    bool locked = false;
-    std::vector<uint32_t> members;  // every member, ascending (selected or not)
-};
-// #179: one member's destination slot of a locked group move being aimed (host feed: TacticalBattle::fleet_move_preview).
-struct HudFleetGoal {
-    uint32_t id = 0;  // the member
-    float x = 0.0f, y = 0.0f;
-};
-inline constexpr int32_t kFleetTabHitBase = 0x41000000;  // hit-box ids of the group header tabs (index into the runs)
-// #177: a tab's Merge button (on the oldest tab when the selection spans two or more groups; sends FleetGroupOp::Merge)
-// and Split button (on a tab whose group is only partly selected; sends FleetGroupOp::Create of the selection).
-inline constexpr int32_t kFleetMergeHitBase = 0x42000000, kFleetSplitHitBase = 0x43000000;
-// [port: Gabriel, 2026-11-22, #172] The selected-unit bar with fleet groups: each group's selected members by type
-// (groups in feed order, types by their lowest id), then the ungrouped selected units by type. With more entries than
-// `slots`, the entries from the last slot on fold into one overflow entry ("+N", every unit not shown).
-std::vector<SelectedGroup> group_selection_fleets(std::span<const HudUnit> units, std::span<const HudFleetGroup> fleets,
-                                                  size_t slots);
-// [port] #588 the fleet group tabs. Per feed group, its selected members (`units` selected).
-std::vector<size_t> fleet_selected_counts(std::span<const HudUnit> units, std::span<const HudFleetGroup> fleets);
-// The tab of group `id`: the feed group (null: not in the feed), and its buttons - Merge on the oldest tab when the
-// selection spans two or more groups, Split on a tab whose group is only partly selected.
-struct HudFleetTabState {
-    const HudFleetGroup* group = nullptr;
-    bool merge = false, split = false;
-};
-HudFleetTabState fleet_tab_state(std::span<const HudFleetGroup> fleets, std::span<const size_t> selected, uint16_t id);
-// A tab's left click: Select of its members; with Shift added to `selection` (at most 127).
-std::vector<uint32_t> fleet_tab_select_ids(std::span<const uint32_t> members, std::span<const uint32_t> selection, bool shift);
-// [port: Gabriel] #178 the ground outline of a fleet group: the circle round its live members (`units` ascending id) - their mean position, the farthest member's distance
-// plus its select box, plus a 12-unit margin. None without a live member.
-struct FleetOutline {
-    Vec3 centre{};
-    float radius = 0.0f;
-};
-std::optional<FleetOutline> fleet_outline(const HudFleetGroup& g, std::span<const HudUnit> units, std::span<const HudTypeInfo> types);
-// The "+N" fold the selection bar uses (#585): with more entries than `slots`, the entries from the last slot on become
-// one overflow entry (every unit not shown, ascending; health -1).
-void fold_selection_overflow(std::vector<SelectedGroup>& groups, size_t slots);
 // A left click on a selection portrait (#585): the ids of the Select command - the
 // group; with Shift the selection without the group; with Ctrl the group's first unit - at most 127.
 std::vector<uint32_t> portrait_select_ids(const SelectedGroup& group, std::span<const uint32_t> selection, bool shift, bool ctrl);
@@ -158,11 +112,6 @@ struct HudProviders {
     std::function<void(std::vector<HudQueueEntry>& out)> build_queue;
     std::function<void(std::vector<HudReinforcement>& out)> reinforcements;
 };
-// The selection's ability buttons: per group (panel order), its abilities (`provider`); distinct ability types take one
-// button each, in first-seen order, at most `max` (merged: ready when any group is, active / enabled when any is; the
-// seconds left of the readiest group, the shorter on a tie).
-std::vector<HudAbilityButton> selection_ability_buttons(std::span<const SelectedGroup> groups, const HudProviders& providers,
-                                                        size_t max);
 
 // #2282 The command bar's cards (0x31b590 [H], docs/re/TACTICAL_COMMANDBAR_COMPONENTS.md). One card per selected unit; a squadron or a
 // squad is one unit, with its own type's picture, its members' mean health and no shield bar. The cards stand in blocks, one per
@@ -185,9 +134,6 @@ struct SelectionCards {
 // While the cards need more than `slots`, the largest group of one type (and ability state) becomes one card, "xN" without bars.
 SelectionCards selection_cards(std::span<const HudUnit> units, std::span<const HudTypeInfo> types, const HudProviders& providers,
                                size_t slots);
-// [port] With fleet groups on: one entry per type and group (group_selection_fleets), at most `buttons` ability buttons from the left.
-SelectionCards fleet_selection_cards(std::span<const HudUnit> units, std::span<const HudFleetGroup> fleets, const HudProviders& providers,
-                                     size_t slots, size_t buttons);
 // A click on card `slot` (0x30da30 [H]): a single card of one among several blocks selects its whole block, else portrait_select_ids.
 std::vector<uint32_t> card_select_ids(const SelectionCards& cards, size_t slot, bool shift, bool ctrl);
 
@@ -426,11 +372,6 @@ struct TacticalHudFrame {
     DragRect drag_rect;
     DragBoxColors drag_colors;  // #734 drag_box_colors (Neutral_UI_Color / the local faction's colour)
     std::span<const HudWing> wings;  // [port: Gabriel] squadron wing buttons (HudWing); empty = none
-    // [port: Gabriel] fleet groups on in this battle, and the local player's groups (creation order). Off: the bar is the
-    // retail one whatever the feed holds.
-    bool fleet_groups_on = false;
-    std::span<const HudFleetGroup> fleet_groups;
-    std::span<const HudFleetGoal> fleet_preview;  // #179: faint circles at these slots (fleet groups on only)
     // #477 tactical_sell (0x217, TACTICAL_COMMANDBAR_COMPONENTS.md "Tactical sell"): the button the host opened over an own
     // object with a sell offer (object 0 = none), at its projected pixel; text sell_button_text(TEXT_BUTTON_SELL, name,
     // refund). A left click sends TacticalSell {object}.
@@ -476,9 +417,6 @@ struct TacticalHudStats {
     Vec2f objectives_min{}, objectives_max{};  // the objectives box, canvas units (both 0 = not drawn)
     bool drag_box = false;              // drag-select box drawn
     uint32_t wings = 0;                 // [port: Gabriel] squadron wing buttons drawn
-    uint32_t fleet_tabs = 0;            // [port: Gabriel] fleet group header tabs drawn whose centre hits them (#598)
-    uint32_t fleet_outlines = 0;        // [port: Gabriel] locked fleet group ground outlines (#178)
-    uint32_t fleet_preview = 0;         // [port: Gabriel] move-preview circles (#179)
 };
 
 class TacticalHud : private CommandBar {
@@ -604,8 +542,6 @@ private:
     void build_sidebar(const TacticalHudFrame& f);
     void apply_command_buttons(const HudCommandButtons& s);
     void build_objectives(const TacticalHudFrame& f);
-    void build_fleet_tabs(const TacticalHudFrame& f);
-    void build_fleet_outlines(const TacticalHudFrame& f, std::span<const HudUnit> units, std::span<const HudTypeInfo> types);
     size_t panel_slot_count() const;
 
     WorldHud world_;
@@ -667,12 +603,6 @@ private:
     int32_t obj_back_ = -1, obj_header_ = -1, obj_text_ = -1, obj_icon_ = -1;
     WingButtons wings_;
     bool cohesion_hover_ = false;                  // [port] #157 the fleet cohesion line is under the cursor
-    // [port: Gabriel] fleet groups (#174): every member per header tab of the last build, and each drawn panel slot's
-    // rectangle (centre, size, layer; size 0 = not drawn).
-    std::vector<std::vector<uint32_t>> fleet_tab_ids_;
-    std::vector<std::pair<uint16_t, std::string>> fleet_tab_group_;  // per tab: the group id and name (UTF-8)
-    std::vector<size_t> fleet_selected_;  // per feed group: its selected members (this build)
-    std::vector<SlotRect> slot_rects_;
     RadarView radar_view_;
     std::vector<HudModelDraw> radar_models_;
     // #1054: a left press on the radar (held), its pixel, and whether it became a drag (past kRadarDragPixels).
@@ -728,9 +658,6 @@ void ability_button_click(const HudAbilityButton& a, int32_t component, const st
 // a queue entry's left click -> TacticalCancel; a buyable option's left click -> TacticalBuy at `builder`; an available
 // reinforcement entry's left click -> BeginReinforcement.
 HudAction tactical_cancel_action(int32_t component, const std::string& name, const HudQueueEntry& e);
-// #588 a fleet tab's right click: HudAction::FleetGroupRename of group `id` (`name` UTF-8); Merge / Split: the fleet
-// group command (Merge; Split = Create of the synced selection).
-HudAction fleet_rename_action(int32_t component, uint16_t id, const std::string& name);
 // [port] #591 the radar rules: whether `u` has a blip (TacticalHud::build_radar's filter 0x35b4d0:
 // Is_Visible_On_Radar / _Enemy_Radar, jammed / stealthed hostiles, Lua-hidden, contained and fogged units); a left press or
 // drag at world (x, y) -> RadarCameraJump there; a right click with a selection -> the move there and its MoveAck
@@ -765,7 +692,6 @@ HudAction radar_jump_action(int32_t component, Vec2f world);
 // [port] land: retail's per-object "nothing can move" test 0x39ad40 [M] (SFXEvent_GUI_Negative_Feedback, no ack) has
 // no sim equivalent the HUD can read; the move is sent and acknowledged.
 MoveAck radar_move_click(Vec2f world, float ground_z, bool space, bool ctrl, bool alt, std::vector<commands::EventData>& out);
-commands::EventData fleet_button_event(bool merge);
 HudAction tactical_buy_action(int32_t component, const std::string& name, uint32_t builder, const HudBuildOption& o, bool shift,
                               bool ctrl);
 HudAction begin_reinforcement_action(int32_t component, const std::string& name, const HudReinforcement& r);

@@ -2,7 +2,7 @@
 //   Step 1: Current Controls baseline regression protection (gestures, constants, overview, End/Home, script handoffs).
 //   Step 2: Tactical 360 quaternion pose, pole continuity, grab-pan, screen-coherent pan, land spring-arm & bound_delta, radar footprint.
 //   Step 3: Continuous strategic zoom, overview hysteresis, selection focus (3D bounding sphere), smooth easing, script handoffs, roll bindings.
-//   Step 4: LMB + RMB chord orbit, zero-leak cancellation & ChordDraining, command emission & preview cancellation.
+//   Step 4: LMB + RMB chord orbit, zero-leak cancellation & ChordDraining, command emission.
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -1330,7 +1330,7 @@ void test_tactical360_zoom_focus_and_scripts() {
     }
 }
 
-// ---- Step 4: LMB + RMB chord orbit, ChordDraining, zero-leak order emission & previews ----
+// ---- Step 4: LMB + RMB chord orbit, ChordDraining, zero-leak order emission ----
 void test_chord_orbit_and_draining() {
     const Bindings keys;
     tactical::TreeSet trees(2);
@@ -1419,31 +1419,17 @@ void test_chord_orbit_and_draining() {
     CHECK(tick().empty());
     CHECK(routed.chord_phase == ChordPhase::Idle && !in.button(Button::Right).click && !in.button(Button::Left).click);
 
-    // 2. Press order 2: RMB down (move_aim preview active), then LMB down -> promotes, cancels move_aim, release RMB first!
+    // 2. Press order 2: RMB down, then LMB down -> promotes, cancels the pending move, release RMB first!
     drv.step(1.0f / 60.0f);
     drv.move(500, 400);
     drv.down(Button::Right);
     CHECK(tick().empty());
-    {
-        OrderContext ctx;
-        ctx.mode = UiMode::Space;
-        ctx.local_player = 0;
-        ctx.view = make_view(cam.params(16.0f / 9.0f), 1280, 720);
-        ctx.trees = &trees;
-        CHECK(orders.move_aim(in, ctx).has_value());  // pending right-drag move aim
-    }
+    CHECK(in.button(Button::Right).down);
     drv.step(1.0f / 60.0f);
     drv.down(Button::Left);  // promote!
     CHECK(tick().empty());
     CHECK(routed.chord_phase == ChordPhase::OrbitActive);
-    {
-        OrderContext ctx;
-        ctx.mode = UiMode::Space;
-        ctx.local_player = 0;
-        ctx.view = make_view(cam.params(16.0f / 9.0f), 1280, 720);
-        ctx.trees = &trees;
-        CHECK(!orders.move_aim(in, ctx).has_value());  // fleet-group / facing preview cancelled!
-    }
+    CHECK(!in.button(Button::Right).down);
     // Alt + LMB + RMB drives analog roll
     drv.step(1.0f / 60.0f);
     drv.key(vk::kAlt, true);

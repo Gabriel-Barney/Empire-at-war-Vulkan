@@ -13,7 +13,6 @@
 #include <span>
 #include <string_view>
 
-#include "alamo/commands/fleet_group.hpp"
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/game/battle_orders.hpp"
@@ -416,7 +415,6 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     play.attract = spec_.attract;
     play.never_auto_resolve = spec_.game_options && spec_.auto_resolve_option == ui::kAutoResolveNever;
     play.interventions = spec_.interventions_enabled();
-    play.fleet_groups = spec_.fleet_groups;
     play.max_frames = spec_.battle_max_frames;
     play.end_hold_frames = spec_.battle_end_hold_frames;
     play.order_interval = spec_.battle_order_interval;
@@ -1223,12 +1221,6 @@ commands::RejectReason GameSession::port_event(uint8_t player, const commands::E
     }
     if (ev.type() != commands::EventType::PortExtension) return R::Unhandled;
     const uint32_t sub = ev.u("subtype");
-    if (sub == commands::kFleetGroupSubtype) {  // [port] fleet groups: TacticalBattle::fleet_group_command (NotAllowed while off)
-        sim::TacticalBattle* battle = battles_ ? battles_->battle() : nullptr;
-        sim::TacticalMode* tm = host_ ? host_->tactical() : nullptr;
-        if (!battle || !tm) return R::NotAllowed;
-        return battle->fleet_group_command(*tm, player, ev.bytes_view("data"), host_->selection(player));
-    }
     if (sub == commands::port_subtype::kCheat) {
         if (!local || !apply_cheat(ev.bytes_view("data"))) return R::NotAllowed;
         if (!port_stats_.cheated) {

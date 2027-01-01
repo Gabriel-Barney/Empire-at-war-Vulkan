@@ -1109,7 +1109,6 @@ static const GameFlag kGameFlags[] = {
     {"--width", true, "", true, [](FT& t, const GF&, FV v) { t.opt.width = to_u32(v), t.opt.size_set = true; return true; }},
     {"--height", true, "", true, [](FT& t, const GF&, FV v) { t.opt.height = to_u32(v), t.opt.size_set = true; return true; }},
     {"--hidden", false, "", false, [](FT& t, const GF&, FV) { t.opt.hidden = true; return true; }},
-    {"--fleet-groups", false, "", false, [](FT& t, const GF&, FV) { t.opt.fleet_groups = true; return true; }},  // [port] off by default
     {"--audio", true, "device|null|off", false,
      [](FT& t, const GF& f, FV v) {
          constexpr AudioBackendKind kKinds[] = {AudioBackendKind::Device, AudioBackendKind::Null, AudioBackendKind::Off};

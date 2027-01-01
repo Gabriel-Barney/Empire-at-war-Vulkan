@@ -116,8 +116,6 @@ public:
     std::map<ObjectId, Unit> units;
     std::vector<std::pair<int32_t, int32_t>> enemies;  // (a, b) pairs, either order
     std::vector<IconLink> icons;                       // ascending unit id
-    std::vector<sim::FleetGroup> groups;                    // creation order
-    bool groups_on = false;
     std::map<ObjectId, commands::RejectReason> reinforce_refusals;
     bool production_on = false;
     int32_t production_price = 0;
@@ -156,7 +154,6 @@ public:
     std::vector<tactical::abilities::AbilityEvent> ability_log;
     std::vector<tactical::abilities::SpecialAbilityDesc> specials;  // special_desc(index)
     std::set<int32_t> weather_affected_players;
-    std::map<uint32_t, uint16_t> reserve_assignment;  // absent: kAssignDefault
     std::vector<tactical::combat::HeroClashManager::Clash> clashes;
     std::vector<tactical::combat::HeroClashManager::ActionClash> action_clashes;
     std::vector<tactical::combat::HeroClashManager::EndEvent> clash_ends;
@@ -210,8 +207,6 @@ public:
     bool land_raid() const override { return raid; }
     const sim::BattleRecords* tick_records() const override { return records; }
     std::optional<int32_t> sell_refund(const objects::ObjectStore&, uint8_t, ObjectId) const override { return std::nullopt; }
-    std::vector<sim::FleetGroups::LockedMove> fleet_move_preview(const sim::TacticalMode&, uint8_t,
-                                                    std::span<const ObjectId>, float, float, float) const override { return {}; }
     uint32_t frame() const override { return frame_value; }
     bool finished() const override { return done; }
     bool end_hold_active() const override { return holding; }
@@ -287,13 +282,6 @@ public:
     commands::RejectReason reinforce_block(int32_t, ObjectId galactic_id) const override {
         const auto it = reinforce_refusals.find(galactic_id);
         return it == reinforce_refusals.end() ? commands::RejectReason::None : it->second;
-    }
-    bool fleet_groups_enabled() const override { return groups_on; }
-    std::span<const sim::FleetGroup> fleet_groups() const override { return groups; }
-    const sim::FleetGroup* fleet_group(uint16_t id) const override {
-        for (const sim::FleetGroup& g : groups)
-            if (g.id == id) return &g;
-        return nullptr;
     }
     bool production_enabled() const override { return production_on; }
     std::vector<BuildOptionInfo> station_build_options(const objects::ObjectStore&, int32_t, ObjectId builder) const override {
@@ -515,16 +503,6 @@ public:
     uint8_t special_weapon_kinds(ObjectId id) const override { return u(id) ? u(id)->sw_kinds : uint8_t{0}; }
     float special_weapon_readiness(ObjectId id, uint32_t) const override { return u(id) ? u(id)->sw_readiness : -1.0f; }
     float tsw_eta_seconds(ObjectId id, tactical::Vec3) const override { return u(id) ? u(id)->tsw_eta : 0.0f; }
-    const sim::FleetGroup* fleet_group_of(ObjectId id) const override {
-        for (const sim::FleetGroup& g : groups)
-            for (const sim::FleetMember& m : g.members)
-                if (m.id == id) return &g;
-        return nullptr;
-    }
-    uint16_t fleet_reserve_assignment(uint32_t reserve) const override {
-        const auto it = reserve_assignment.find(reserve);
-        return it == reserve_assignment.end() ? commands::kAssignDefault : it->second;
-    }
     std::span<const tactical::combat::HeroClashManager::Clash> hero_clashes() const override { return clashes; }
     std::span<const tactical::combat::HeroClashManager::ActionClash> hero_action_clashes() const override { return action_clashes; }
     std::span<const tactical::combat::HeroClashManager::EndEvent> hero_clash_ends() const override { return clash_ends; }
