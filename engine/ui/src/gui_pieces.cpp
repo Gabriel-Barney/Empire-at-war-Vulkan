@@ -56,9 +56,10 @@ void GuiManager::fit_to_skin(GuiDialog& d) const {
                     c.fitted.y = middle.size.y * c.scale.y;
                     break;
                 }
-                // A texture of its own sizes the whole button. [port] The original's D3D upload rescales it to powers of two:
-                // IDC_MENU_PETRO_LOGO (i_button_petro.dds 118 x 118) matches the logo painted in MenuBack_overlay only at
-                // 128 x 128 (mean error 8 vs 61 at 118; the 118 quad showed the wordmark twice).
+                // A texture of its own sizes the whole button (docs/re/DIALOG_LAYOUT.md [H]): 0x1eec40 reads the uploaded
+                // D3D9 surface's level-0 size (0x271cd0 / 0x271c80 -> 0x18db50 GetLevelDesc) after 0x18d9f0 creates it with
+                // D3DXCreateTextureFromFileInMemoryEx(..., D3DX_DEFAULT, D3DX_DEFAULT, ...), which rounds each dimension
+                // up to a power of two (e.g. i_button_petro 118 x 118 -> 128 x 128; AotR IDC_MENU_CREDITS 320 x 70 -> 512 x 128).
                 const auto uploaded = [](float s) { return static_cast<float>(std::bit_ceil(static_cast<uint32_t>(std::max(1.0f, s)))); };
                 c.fitted = {uploaded(middle.size.x) * c.scale.x, uploaded(middle.size.y) * c.scale.y};
                 break;
