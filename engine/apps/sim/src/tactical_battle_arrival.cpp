@@ -20,7 +20,7 @@ struct TacticalBattle::ArrivalPolicy {
 TacticalBattle::ArrivalPolicy TacticalBattle::arrival_policy(ArrivalCause cause, bool member) {
     // #2307: preserve the order and owners characterised by alamo_sim_unit_arrival_tests. Only deployment
     // enables the AI damage tracker (the separate L1 damage-rate tracker runs on all new units). The reason
-    // is unknown. Late movers miss the s4_register occupant check because they are still immobile then.
+    // is unknown.
     using M = ArrivalPolicy::Motion;
     switch (cause) {
         case ArrivalCause::Deployment:  // deploy builds all movers before the team helper (0x2a5a60)
@@ -220,6 +220,7 @@ uint32_t TacticalBattle::adopt_unit(TacticalMode& mode, objects::ObjectHandle h,
         const Vec3 facing = policy.single_spawn ? a.facing : st.facing(h);
         add_arrival_mover(placed, policy, pos, facing);
         placed.movable = true;
+        if (!space_) s4_register_occupant(mode, placed);
         // cu8l t02 (CU8K_T02_T06_RE §3 rows 0x6a1f90 / 0x6a1d20, rules 1 / 8): a SimpleSpace ship created on its own (Lua
         // Spawn_Unit's single path 0x2bfdd0, ability spawns, respawns, survivors) registers itself at creation (0x625090):
         // no draw now, one space composition at the next step 10. [port] Land team containers are never made here.

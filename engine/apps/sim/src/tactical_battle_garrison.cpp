@@ -235,21 +235,25 @@ bool TacticalBattle::s4_board(TacticalMode& mode, objects::ObjectId unit, object
 
 void TacticalBattle::s4_register(TacticalMode& mode, const Unit& u) {
     const objects::GameObjectTypes& types = catalog_->types();
-    const int32_t owner = mode.primary().owner(u.h);
     tg::HolderDesc hd;
-    tg::OccupantDesc od;
     if (tg::holder_desc_from_type(types, u.type, hd)) {
         capture_.store = &mode.primary();
         s4_init();
         hd.extent_len = s4_extent_len(mode, u.h);  // s78n t20 batch 2: the exit distance fallback
         s4_holder_bones(u.type, hd);  // s78n t20 batch 2
-        garrison_.add_holder(u.id, owner, hd);
+        garrison_.add_holder(u.id, mode.primary().owner(u.h), hd);
         abilities_->set_garrison_count(u.id, 0);
     }
-    if (u.movable && tg::occupant_desc_from_type(types, u.type, od)) {
+    if (u.movable) s4_register_occupant(mode, u);
+}
+
+// Retail Garrison (0x576f80) and entry (0x4446b0) accept a GARRISON_UNIT without a team.
+void TacticalBattle::s4_register_occupant(TacticalMode& mode, const Unit& u) {
+    tg::OccupantDesc od;
+    if (tg::occupant_desc_from_type(catalog_->types(), u.type, od)) {
         capture_.store = &mode.primary();
         s4_init();
-        garrison_.add_unit(u.id, owner, od);
+        garrison_.add_unit(u.id, mode.primary().owner(u.h), od);
     }
 }
 
