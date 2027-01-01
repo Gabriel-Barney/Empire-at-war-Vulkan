@@ -66,6 +66,17 @@ constexpr double kRangeOver = 0.02;   // a shot beyond the range test's limit
 constexpr double kAbilityFrames = 1;  // an ability's duration or recharge off its countdown's by more than a frame
 constexpr double kAbilityStat = 0.001;  // a member's multiplier changed by other than the ability's bonus (float rounding)
 
+bool despawn_sides(TacticalBattle& battle, TacticalMode& mode, uint8_t player, uint8_t enemy) {
+    objects::ObjectStore& store = mode.primary();
+    std::vector<ObjectId> left;
+    for (const TacticalBattle::Unit& u : battle.units())
+        if (const objects::ObjectHandle h = store.find(u.id); u.alive && h && (store.owner(h) == player || store.owner(h) == enemy))
+            left.push_back(u.id);
+    for (const ObjectId id : left)
+        if (const objects::ObjectHandle h = store.find(id)) battle.script_despawn(mode, h);
+    return !left.empty();
+}
+
 class Step {
 public:
     Step(SimHost& host, CampaignBattles& battles, const SweepLimits& lim, uint8_t player, uint8_t enemy)
@@ -939,9 +950,10 @@ private:
             struct Approach { float ahead, left, fraction; };
             static constexpr Approach approaches[] = {{0, 1, 0.6f}, {0, -1, 0.6f}, {1, 0, 0.9f}, {0.96f, 0.28f, 0.95f}};
             for (const auto& [ahead, left, fraction] : approaches) {
-                remove(targets_);
+                // Clear both sides, including squadrons and deployed troops from the previous attempt.
+                // Keep the same tick boundary between despawning the old group and spawning the next.
+                despawn_sides(*battle(), *mode(), player_, enemy_);
                 targets_.clear();
-                remove(group_);
                 group_ = spawn(type, company, base(), player_);
                 arrive(group_, r);
                 if (!battle() || !mode()) return;
@@ -1157,14 +1169,7 @@ bool sweep_clear_sides(SimHost& host, CampaignBattles& battles, uint8_t player, 
     TacticalBattle* b = battles.battle();
     TacticalMode* mode = host.tactical();
     if (!b || !mode) return false;
-    objects::ObjectStore& store = mode->primary();
-    std::vector<ObjectId> left;
-    for (const TacticalBattle::Unit& u : b->units())
-        if (const objects::ObjectHandle h = store.find(u.id); u.alive && h && (store.owner(h) == player || store.owner(h) == enemy))
-            left.push_back(u.id);
-    for (const ObjectId id : left)
-        if (const objects::ObjectHandle h = store.find(id)) b->script_despawn(*mode, h);
-    if (!left.empty()) host.tick_once();
+    if (despawn_sides(*b, *mode, player, enemy)) host.tick_once();
     return true;
 }
 

@@ -1197,6 +1197,7 @@ any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod argument
    `Is_Valid_Target`, no damage immunity, no hero and no ability. Each silent weapon tries the toughest target
    its unit and hardpoint category exclusions allow. The sweep places it between `Fire_Min_Range_Distance` and
    `Fire_Range_Distance`, trying the other side and two far forward positions (one offset) for nose guns.
+   Each retry clears both sides first, including the squadrons and troops they spawned.
    Forward retries also exercise weapon modes such as `DEPLOY` and `ROCKET_ATTACK`.
    A type that passes only here is listed in the audit's
    `plain_target` figure: its pass says less;
