@@ -316,7 +316,6 @@ AbShot App::ab_shot() const {
 bool App::render_frame() {
     const profile::WorkloadScope render_workload(profile::Workload::Render);
     driver_.bench.drawn = false;  // BM2a: set once this frame is submitted
-    if (opt_.inject_device_lost && frames_ >= opt_.inject_device_lost) ctx_.device_loss().inject_for_testing(rhi::DeviceOp::Submit);
     if (ctx_.device_lost()) return false;  // #1961: App::run ends the game
     if (!sc_.valid() || win_.minimized()) {
         if (bview_.active()) {
@@ -363,6 +362,10 @@ bool App::render_frame() {
     if (bench_active()) bench_gpu_begin(*f, cmd);  // GPU timer scopes (the slot's last results, "frame" opens)
     else live_gpu_begin(*f, cmd);
     gpu_.crumbs.begin_frame(f->slot(), frames_);
+    if (opt_.inject_device_lost && frames_ >= opt_.inject_device_lost) {  // after begin_frame: the report lists this frame too
+        gpu_.ring.wait_idle();  // #2623: it shows the frames before this one as finished, however busy the GPU is
+        ctx_.device_loss().inject_for_testing(rhi::DeviceOp::Submit);
+    }
     rhi::GpuPassScope whole_frame({ctx_, nullptr, &gpu_.crumbs}, cmd, "frame");
     const rhi::DeviceFns& fn = ctx_.vkd();
     const auto ra0 = Clock::now();
