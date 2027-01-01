@@ -41,8 +41,8 @@ struct UnitDesc {
     float hard_y_deployed = 0.0f;
     // s78n t20 (MOVEMENT §5.3.1 item 5, §5.4.3, §5.4.4; save version 18): the TYPE's half extents 0x371be0 - the customs x
     // Scale_Factor, the model's box per missing axis, (0, 0) without a model; no joint slot box and no deployed switch.
-    // Read by the early-arrival box and the StoppedVsStopped cost radius 0x371df0. The host fills them (it has the
-    // models); -1 = not given: the hard extents above, else the soft radius. [port] a squad container: (0, 0).
+    // Read by the early-arrival box, the StoppedVsStopped cost radius 0x371df0 and the space path search. The host fills
+    // them (it has the models); -1 = not given: the hard extents above, else the soft radius. [port] a squad container: (0, 0).
     float type_hx = -1.0f;
     float type_hy = -1.0f;
     // s78n t20 (MOVEMENT §1.5.1 item 1; save version 18): MovementBoxExpansionFactor (+0x16d8; 0 = unset), the extra

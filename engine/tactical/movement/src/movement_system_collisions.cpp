@@ -434,6 +434,11 @@ V2 MovementSystem::type_half(const Unit& u) const {
     return {u.d.radius, u.d.radius};  // [port] not given and no hard extents: the soft radius
 }
 
+SpaceHull MovementSystem::path_hull(const Unit& u) const {
+    const V2 half = type_half(u);
+    return {half.x, half.y};
+}
+
 // 0x396b70 (MOVEMENT §5.3 "When the deployed pair is used"): a squad container's joint slot box; else, deploying or
 // deployed, the deployed Y alone when it is set (the per-axis 0x372100: no X test); else the normal half extents' y.
 // Undeploying (0x1A) uses the normal extents.

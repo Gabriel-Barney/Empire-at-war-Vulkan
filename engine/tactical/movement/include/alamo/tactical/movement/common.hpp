@@ -8,6 +8,7 @@
 // and alamo::dmath calls (no CRT transcendentals, no FMA). Direction normalisation that feeds
 // positions uses the retail fast inverse square root (dmath::fast_rsqrt_retail, §3.5 step 5).
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -30,6 +31,14 @@ inline float cross(V2 a, V2 b) { return a.x * b.y - a.y * b.x; }
 inline float length_sq(V2 a) { return a.x * a.x + a.y * a.y; }
 inline float length(V2 a) { return std::sqrt(length_sq(a)); }  // IEEE sqrt: exact
 inline float distance(V2 a, V2 b) { return length(b - a); }
+// From point c to the segment a -> b.
+inline float seg_point_dist_sq(V2 a, V2 b, V2 c) {
+    const V2 ab = b - a;
+    const float l2 = length_sq(ab);
+    float t = l2 > 0.0f ? dot(c - a, ab) / l2 : 0.0f;
+    t = std::clamp(t, 0.0f, 1.0f);
+    return length_sq(a + ab * t - c);
+}
 inline V2 perp_left(V2 a) { return {-a.y, a.x}; }
 inline V2 lerp(V2 a, V2 b, float t) { return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t}; }
 

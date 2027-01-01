@@ -125,7 +125,7 @@ struct MovementConstants {
     float idle_movement_frames = 30.0f;
     float space_idle_movement_speed = 0.0f;
     // mcx4 t11 (MOVEMENT §2.2 obstacle test item 1): SpaceStaticObstacleAvoidanceBonusDistance (GC +0x1414, int), added
-    // to the clearance of the space planner's static-map test ([port] read as a radius margin).
+    // to the side extent of a ship in the space planner's static-map test (0x59a860).
     float space_static_obstacle_avoidance_bonus_distance = 0.0f;
     // mcx4 t11 (MCX4_T11_T12_RE_ANSWERS §B2 / §B4): SpaceLocomotorFacingLookaheadAcc (GC +0x144c), the LANDBOMBER facing
     // lookahead's growth per step (capped by the type's MaxFacingLookAheadFrames).

@@ -56,6 +56,7 @@ void MovementSystem::fill_air_request(const Unit& u, uint32_t frame, SpaceReques
     q.speed = std::min(air_plan_speed(u), u.air_fit);  // #649: the type-2 re-plan's speed fit (3e38 = none)
     q.turn_rate = loco_turn_rate(u);
     q.radius = u.d.radius;
+    q.hull = path_hull(u);
     q.layer = u.d.space_layer;
     q.now = frame;
     q.accel = u.lp.accel;

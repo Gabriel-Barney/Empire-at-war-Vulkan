@@ -1247,6 +1247,7 @@ bool MovementSystem::turn_in_place(ObjectId id, float yaw_deg, uint32_t frame) {
     u->has_goal = true;
     u->arrived = false;
     start_space_turn(*u, to, frame);
+    park_space(*u, frame);
     return true;
 }
 

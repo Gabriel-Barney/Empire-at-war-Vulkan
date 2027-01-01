@@ -743,8 +743,10 @@ inline std::string fighter_types(bool fog = false) {
                  "<Squadron_Formation_Error_Tolerance>25</Squadron_Formation_Error_Tolerance><Guard_Chase_Range>1000.0</Guard_Chase_Range>"
                  "<Idle_Chase_Range>200.0</Idle_Chase_Range><Attack_Move_Response_Range>300.0</Attack_Move_Response_Range></Squadron>\n"
                  " <Team Name=\"Team\"><Behavior>TEAM</Behavior></Team>\n"
-                 // a moving carrier (a locomotor, so its launches escort it) with one fighter bay; one squadron at a time
+                 // a moving carrier (a locomotor, so its launches escort it) with one fighter bay; one squadron at a time.
+                 // It has a size: a launch that guards it ends beside it, and is still on its way when the carrier moves off.
                  " <SpaceUnit Name=\"S10_Carrier\"><Variant_Of_Existing_Type>S10_Frigate</Variant_Of_Existing_Type>"
+                 "<Custom_Hard_XExtent>60</Custom_Hard_XExtent><Custom_Hard_YExtent>60</Custom_Hard_YExtent>"
                  "<Tactical_Health>20000</Tactical_Health><HardPoints>HP_S10_Laser_A, HP_S10_Bay</HardPoints>"
                  "<SpaceBehavior>STARSHIP_LOCOMOTOR, SPAWN_SQUADRON</SpaceBehavior>"
                  "<Starting_Spawned_Units_Tech_0>S10_TIE_Squadron, 1</Starting_Spawned_Units_Tech_0>"

@@ -2313,6 +2313,7 @@ static void test_space() {
     q.speed = 6.0f;
     q.turn_rate = 1.5f;
     q.radius = 60.0f;
+    q.hull = 60.0f;
     q.layer = kLayerFrigate;
     SpaceScratch sc;
     SpacePath p;
@@ -2466,7 +2467,9 @@ static void test_space_index() {
             p = p + V2{rf(-900.0f, 900.0f), rf(-900.0f, 900.0f)};
             t += rf(10.0f, 200.0f);
         }
-        occ.set_track(10 + i, i % 2 ? kLayerFrigate : kLayerCapital, rf(20.0f, 150.0f), static_cast<uint32_t>(r.range_int(0, 300)), wps);
+        const SpaceHull round{rf(20.0f, 150.0f)};
+        occ.set_track(10 + i, i % 2 ? kLayerFrigate : kLayerCapital, i % 3 ? round : SpaceHull{round.side * 0.3f, round.side},
+                      static_cast<uint32_t>(r.range_int(0, 300)), wps);
     }
     auto compare = [&](const SpaceOccupancy& indexed, int32_t n) {
         bool same = true;
@@ -2474,7 +2477,8 @@ static void test_space_index() {
         for (int32_t k = 0; k < n; ++k) {
             const V2 a{rf(-6500.0f, 6500.0f), rf(-6500.0f, 6500.0f)};
             const V2 b = k % 4 == 0 ? a : a + V2{rf(-2500.0f, 2500.0f), rf(-2500.0f, 2500.0f)};
-            const float t0 = rf(0.0f, 900.0f), t1 = t0 + rf(-50.0f, 300.0f), radius = rf(0.0f, 300.0f);
+            const float t0 = rf(0.0f, 900.0f), t1 = t0 + rf(-50.0f, 300.0f);
+            const SpaceHull radius{rf(0.0f, 300.0f), rf(0.0f, 300.0f)};
             const uint32_t layer = k % 3 == 0 ? kLayerFrigate : (k % 3 == 1 ? kLayerCapital : (kLayerFrigate | kLayerCapital));
             const ObjectId self = k % 5 == 0 ? static_cast<ObjectId>(10 + k % 30) : (k % 5 == 1 ? static_cast<ObjectId>(-1 - k % 40) : 999);
             const bool with_static = k % 2 == 0;
@@ -3058,6 +3062,199 @@ static void test_space_group_retail() {
                              {{-312.56f, 9249.75f}, -400.0f, 87.91f, 3.5205f, {}},
                              {{12.29f, 9272.53f}, -320.0f, 89.76f, 3.2640f, V2{3933.46f, 9272.25f}},
                              {{-281.10f, 9333.49f}, -440.0f, 89.61f, 3.5000f, {}}});
+}
+
+// #2217, 0x371be0: four frigates of two orders, recorded in retail, with the ships' real sizes. Two cross the way of the
+// other two. The path search takes a ship at its hard extents (0.45 units here), not at its soft radius, so none goes
+// around another: the closest two pass 57 units apart, 97 less than their radii.
+static void test_space_retail_crossing() {
+    struct Pose {
+        uint32_t frame;
+        float x, y, yaw, speed;
+    };
+    struct Ship {
+        V2 pos;
+        float z, yaw;
+        std::vector<Pose> recorded;  // the first frame it moves, on its way, where the first two pass, at its end
+    };
+    // the first two are ordered at frame 10632, the other two at 10658
+    const std::vector<Ship> ships{
+        {{-1507.1646f, 6001.0664f}, -460.0f, 43.9705f,
+         {{10633, -1507.10f, 6001.13f, 43.97f, 0.087f}, {10720, -1274.61f, 6147.70f, 16.95f, 3.574f},
+          {10840, -847.91f, 6168.19f, 359.64f, 3.574f}, {11062, -54.44f, 6163.24f, 359.64f, 3.574f},
+          {11200, 438.79f, 6160.16f, 359.64f, 3.574f}, {11453, 1322.29f, 6154.64f, 359.81f, 0.097f}}},
+        {{-1714.3721f, 6159.8721f}, -460.0f, 47.4960f,
+         {{10635, -1714.31f, 6159.94f, 47.49f, 0.088f}, {10720, -1484.85f, 6330.18f, 21.90f, 3.850f},
+          {10840, -1028.01f, 6364.18f, 358.64f, 3.850f}, {11062, -173.55f, 6343.95f, 358.64f, 3.850f},
+          {11200, 357.60f, 6331.38f, 358.64f, 3.850f}, {11403, 1115.09f, 6313.44f, 358.55f, 0.100f}}},
+        {{-326.9085f, 4576.1709f}, -520.0f, 93.6178f,
+         {{10661, -326.91f, 4576.26f, 93.62f, 0.087f}, {10720, -332.12f, 4764.70f, 90.72f, 3.850f},
+          {10840, -337.93f, 5226.67f, 90.72f, 3.850f}, {11062, -348.68f, 6081.30f, 90.72f, 3.849f},
+          {11200, -355.36f, 6612.56f, 90.72f, 3.850f}, {11457, -367.52f, 7580.01f, 90.72f, 0.267f}}},
+        {{-72.4212f, 4634.3179f}, -580.0f, 97.7364f,
+         {{10659, -72.43f, 4634.40f, 97.74f, 0.088f}, {10720, -83.76f, 4827.82f, 90.60f, 3.794f},
+          {10840, -88.50f, 5283.08f, 90.60f, 3.794f}, {11062, -97.27f, 6125.31f, 90.60f, 3.794f},
+          {11200, -102.72f, 6648.86f, 90.60f, 3.794f}, {11467, -113.02f, 7638.04f, 90.59f, 0.049f}}}};
+    const auto fly = [&](const ParallelFor& pf) {
+        MovementConfig cfg;
+        cfg.mode = MoveMode::Space;
+        cfg.constants.space_speed_multiplier = 1.0f;  // as the recorded mod sets it
+        MovementSystem sys(cfg);
+        sys.space().set_box({-16000.0f, -16000.0f}, {16000.0f, 16000.0f});
+        for (const Ship& s : ships) {
+            UnitDesc d;
+            d.id = 1 + static_cast<ObjectId>(&s - ships.data());
+            d.pos = s.pos;
+            d.z = s.z;
+            d.yaw_deg = s.yaw;
+            d.max_speed = 3.85f;
+            d.turn_rate = 0.4f;
+            d.accel = 0.175f;
+            d.decel = 0.35f;
+            d.radius = 77.3f;
+            d.type_hx = d.type_hy = 0.45f;
+            d.space_layer = kLayerCorvette;
+            CHECK(sys.add_unit(d));
+        }
+        SimRng rng(3);
+        StateHasher states;
+        float closest = 1e9f;
+        uint32_t closest_at = 0;
+        std::vector<uint32_t> started(ships.size(), 0);
+        for (uint32_t frame = 10632; frame < 11470; ++frame) {
+            for (const auto& [at, first, goal] : {std::tuple{10632u, 1, V2{1234.14f, 6222.20f}}, {10658u, 3, V2{-259.25f, 7604.69f}}}) {
+                if (at != frame) continue;
+                MoveOrder m;
+                m.units = {first, first + 1};
+                m.destination = goal;
+                sys.move(m, rng, frame);
+            }
+            std::vector<V2> before;
+            for (size_t i = 0; i < ships.size(); ++i) before.push_back(sys.view(static_cast<ObjectId>(i + 1)).pos);
+            sys.tick(frame, rng, pf);
+            sys.hash_units(states);
+            for (size_t i = 0; i < ships.size(); ++i) {
+                const UnitView v = sys.view(static_cast<ObjectId>(i + 1));
+                const float speed = distance(v.pos, before[i]);
+                if (started[i] == 0 && speed > 0.0f) started[i] = frame + 1;
+                for (size_t j = 0; j < i; ++j) {
+                    const float d = distance(v.pos, sys.view(static_cast<ObjectId>(j + 1)).pos);
+                    if (d < closest) closest_at = frame + 1;
+                    closest = std::min(closest, d);
+                }
+                for (const Pose& want : ships[i].recorded)
+                    if (want.frame == frame + 1)
+                        CHECK(distance(v.pos, {want.x, want.y}) < 0.2f && std::fabs(wrap_deg(v.yaw - want.yaw)) < 0.25f &&
+                              std::fabs(speed - want.speed) < (want.speed < 1.0f ? 0.2f : 0.02f));
+            }
+        }
+        for (size_t i = 0; i < ships.size(); ++i) CHECK(started[i] == ships[i].recorded.front().frame);
+        CHECK(std::fabs(closest - 57.21f) < 0.2f && closest_at == 11062);
+        return states.digest();
+    };
+    const uint64_t alone = fly(serial_for);
+    for (unsigned workers : {1u, 4u, 7u}) CHECK(fly(make_thread_pf(workers)) == alone);
+}
+
+// #2217, 0x6b24f0: the reach of a hull that is not round depends on the bearing. This one takes 10 units ahead and 100 to
+// the side; a circle of 10 meets it.
+static void test_space_hull_bearing() {
+    const SpaceHull hull{10.0f, 100.0f};
+    CHECK(hull.reach({1.0f, 0.0f}, {-3.0f, 0.0f}) == 10.0f && hull.reach({1.0f, 0.0f}, {0.0f, 2.0f}) == 100.0f);
+    CHECK(std::fabs(hull.reach({2.0f, 0.0f}, {1.0f, 1.0f}) - 55.0f) < 1e-3f);  // half way between the two at 45 degrees
+    CHECK(hull.reach({}, {1.0f, 0.0f}) == 100.0f && hull.reach({1.0f, 0.0f}, {}) == 100.0f);
+    SpaceOccupancy parked, flying, fixed;
+    parked.set_track_point(1, kLayerFrigate, hull, 0, {{0.0f, 0.0f}, 90.0f});  // looks along +y
+    flying.set_track(1, kLayerFrigate, hull, 0, {{{0.0f, -9000.0f}, 90.0f, 1.0f, 0.0f}, {{0.0f, 9000.0f}, 90.0f, 1.0f, 18000.0f}});
+    fixed.add_static(-1, {0.0f, 0.0f}, 10.0f, kSpaceStatic);
+    for (int indexed = 0; indexed < 2; ++indexed) {
+        for (SpaceOccupancy* occ : {&parked, &flying, &fixed})
+            if (indexed) occ->build_index();
+        const auto at = [&](const SpaceOccupancy& occ, V2 p, float t) { return occ.query_point(p, t, 10.0f, kLayerFrigate, 9, 0) != 0; };
+        CHECK(!at(parked, {0.0f, 21.0f}, 0.0f) && at(parked, {0.0f, 19.0f}, 0.0f));
+        CHECK(!at(parked, {111.0f, 0.0f}, 0.0f) && at(parked, {109.0f, 0.0f}, 0.0f));
+        CHECK(!at(parked, {47.0f, 47.0f}, 0.0f) && at(parked, {45.0f, 45.0f}, 0.0f));  // 65 at 45 degrees
+        CHECK(!at(flying, {0.0f, -8979.0f}, 0.0f) && at(flying, {109.0f, -9000.0f}, 0.0f));
+        // Seen from a point beside its long leg the ship comes from ahead and leaves astern. It is tested in slices of 90
+        // frames (0x5d7c00), so it is as wide as it is when it passes.
+        const auto beside = [&](float x) {
+            return flying.query_segment({x, 0.0f}, {x, 0.0f}, 0.0f, 18000.0f, 10.0f, kLayerFrigate, 9, true, 0) != 0;
+        };
+        CHECK(beside(80.0f) && !beside(111.0f));
+        // The hull that asks lies along its own way, or as it looks when it stands. A static entry is tested once for the
+        // whole way, however long.
+        const auto past = [&](float half, V2 facing) {
+            return fixed.query_segment({90.0f, -half}, {90.0f, half}, 0.0f, 10.0f, hull, kLayerFrigate, 9, true, 0, facing) != 0;
+        };
+        CHECK(past(10.0f, {}) && !past(5000.0f, {}));
+        CHECK(past(0.0f, {0.0f, 1.0f}) && !past(0.0f, {1.0f, 0.0f}));
+        const auto stands = [&](V2 facing) {  // 100 ahead of the parked ship
+            return parked.query_segment({0.0f, 100.0f}, {0.0f, 100.0f}, 0.0f, 0.0f, hull, kLayerFrigate, 9, true, 0, facing) != 0;
+        };
+        CHECK(stands({1.0f, 0.0f}) && !stands({0.0f, 1.0f}));
+    }
+    // A short test looks to where the track is at the two ends of the slice (0x6b24f0), far ahead and far astern here, and not
+    // to where it passes.
+    SpaceOccupancy passing;
+    passing.set_track(1, kLayerFrigate, hull, 0, {{{-180.0f, 0.0f}, 0.0f, 4.0f, 0.0f}, {{180.0f, 0.0f}, 0.0f, 4.0f, 90.0f}});
+    const auto meets = [&](V2 p, float from) {
+        return passing.query_segment(p, p, from, from + 1.0f, 10.0f, kLayerFrigate, 9, true, 0) != 0;
+    };
+    CHECK(meets({0.0f, 20.0f}, 45.0f) && !meets({0.0f, 80.0f}, 45.0f));
+    CHECK(meets({-170.0f, 30.0f}, 9.0f) && meets({170.0f, 30.0f}, 80.0f));
+    // The ground it covers from now on, for a ship that looks for a place, is seen the same way.
+    for (const float y : {20.0f, 30.0f, 50.0f, 80.0f}) {
+        bool covered = false;
+        for (const SpaceOccupancy::Covered& c : passing.covered_near(45, {0.0f, y}, 10.0f)) covered |= c.within({0.0f, y}, 10.0f);
+        CHECK(covered == (passing.query_segment({0.0f, y}, {0.0f, y}, 45.0f, 1e6f, 10.0f, kLayerFrigate, 9, true, 45) != 0));
+    }
+    // A unit's type extents: x ahead, y to the side.
+    MovementConfig cfg;
+    cfg.mode = MoveMode::Space;
+    MovementSystem sys(cfg);
+    UnitDesc d;
+    d.id = 1;
+    d.radius = 50.0f;
+    d.turn_rate = 0.5f;
+    d.type_hx = hull.ahead;
+    d.type_hy = hull.side;
+    d.space_layer = kLayerFrigate;
+    CHECK(sys.add_unit(d));
+    SimRng none(1);
+    sys.tick(0, none, serial_for);
+    const auto near_unit = [&](V2 p) { return sys.space().query_point(p, 1.0f, 10.0f, kLayerFrigate, 9, 1) != 0; };
+    CHECK(near_unit({19.0f, 0.0f}) && !near_unit({21.0f, 0.0f}) && near_unit({0.0f, 109.0f}) && !near_unit({0.0f, 111.0f}));
+    // Once it turns in place it lies as it will after the turn.
+    CHECK(sys.turn_in_place(1, 90.0f, 1));
+    CHECK(near_unit({0.0f, 19.0f}) && !near_unit({0.0f, 21.0f}) && near_unit({109.0f, 0.0f}));
+    // A long test leaves out the slices in which the two are too far apart. That changes no answer: it finds what one test
+    // for each slice finds. The hull is a little smaller or larger there, for the rounding.
+    SimRng rng(2217);
+    const auto f = [&](float lo, float hi) { return rng.range_float(lo, hi); };
+    int hits = 0;
+    for (int round = 0; round < 4000; ++round) {
+        const SpaceHull own{f(5.0f, 200.0f), f(5.0f, 200.0f)}, other{f(5.0f, 200.0f), f(5.0f, 200.0f)};
+        const float t0 = f(0.0f, 500.0f), t1 = t0 + f(1.0f, 1500.0f);
+        const V2 a{f(-600.0f, 600.0f), f(-600.0f, 600.0f)}, b{f(-600.0f, 600.0f), f(-600.0f, 600.0f)};
+        SpaceOccupancy occ;
+        occ.set_track(1, kLayerFrigate, other, 0, {{{f(-600.0f, 600.0f), f(-600.0f, 600.0f)}, 0.0f, 1.0f, 0.0f},
+                                                   {{f(-600.0f, 600.0f), f(-600.0f, 600.0f)}, 0.0f, 1.0f, 2100.0f}});
+        const bool whole = occ.query_tracks_only(a, b, t0, t1, own, kLayerFrigate, 9, 0) != 0;
+        bool less = false, more = false;
+        for (float from = t0; from < t1;) {
+            const float to = std::min(t1, (std::floor(from / 90.0f) + 1.0f) * 90.0f);
+            const auto at = [&](float u) { return a + (b - a) * ((u - t0) / (t1 - t0)); };
+            const auto part = [&](float by) {
+                return occ.query_tracks_only(at(from), at(to), from, to, {own.ahead + by, own.side + by}, kLayerFrigate, 9, 0) != 0;
+            };
+            less |= part(-0.5f);
+            more |= part(0.5f);
+            from = to;
+        }
+        CHECK((whole || !less) && (more || !whole));
+        hits += whole;
+    }
+    CHECK(hits > 1000 && hits < 3000);  // both answers are common
 }
 
 // #2217: ships that meet on their way go around each other. Every ship arrives, no two hulls of one layer ever touch, and
@@ -3707,6 +3904,7 @@ static void test_space_fourth_try() {
     q.turn_rate = 0.4f;
     q.accel = q.decel = 0.1f;
     q.radius = 86.0f;
+    q.hull = 86.0f;
     q.layer = kLayerFrigate;
     SpaceScratch sc;
     SpacePath p;
@@ -3735,6 +3933,7 @@ static void test_space_facing_times() {
                     q.start_speed = accel > 0.0f ? 0.0f : 3.0f;
                     q.turn_rate = 0.5f;
                     q.radius = 50.0f;
+                    q.hull = 50.0f;
                     q.layer = kLayerFrigate;
                     q.accel = accel;
                     q.decel = accel * 2.0f;
@@ -4285,6 +4484,7 @@ static void test_oi_space() {
     q.speed = 5.0f;
     q.turn_rate = 1.5f;
     q.radius = 50.0f;
+    q.hull = 50.0f;
     q.goal_facing = 90.0f;
     SpaceScratch sc;
     SpacePath p;
@@ -4783,7 +4983,7 @@ static CrcLog fighter_crc_run(const ParallelFor& pf) {
 // still the 2026-10-29 value 0x5a7df50c208f33b1 (the motion is unchanged).
 // cu8j t01 (2026-11-08): the fighter formations compose at the next coordinator update (one draw each, first check at
 // creation + 30 + r) and the hash gains the pending composition / adopt state.
-static constexpr uint64_t kGoldenFighter = 0x0d4fd7d062dc457full;  // #2185: retail's planner operators
+static constexpr uint64_t kGoldenFighter = 0x46b00c623dbe97a0ull;  // #2185: retail's planner operators; #2217: a track's hull is hashed as two numbers
 
 static void test_fighter_determinism() {
     const unsigned hw = std::max(2u, std::thread::hardware_concurrency());
@@ -4868,7 +5068,7 @@ static CrcLog space_crc_run(const ParallelFor& pf) {
 // s78n t26.2 (MOVEMENT §3.5.2 A / B): the speed controller (End Move T = a, 0x15 restarts), the start turn in place.
 // s78n t26 closing review (FIGHTER_FLYING §7.5 item 4): formation mates side-step by their footprint overlap.
 static constexpr uint64_t kGoldenLand = 0x115781e4407dc80full;  // #334: playable-box edge cells are Obstacle; #282 (MSVC): a 0x15 restart ends its frame; mov2 t01 / t03 / t08 / t09 and review fixes: formation path copies, 3-D recruitment, rejoin tracker, squad re-order at speed; tracker snapshot before the walk; mov1: Starved count, tie-break extent, terrain corners, +0x28c, overtake rank, step 10, SvS kept, tick order; sp6: tree-hash layout (movement / combat / objects hashes); bkm1: lane fallback / stop point, shield-free class, recruitment, stored z, secondary facing; s78p: formation path and lanes; s78n t26 review round 2 (mixed formations, range rank); closing review; t26.4 the move step C; t26.3 the corner pass
-static constexpr uint64_t kGoldenSpace = 0x749e2e1e6e6e4623ull;  // #2185 / #2217: retail's planner operators, group placement, starts and pace, the budget per tick
+static constexpr uint64_t kGoldenSpace = 0x7925332f0d84a61bull;  // #2185 / #2217: retail's planner operators, group placement, starts and pace, the budget per tick, a track's hull hashed as two numbers
 
 static void test_determinism() {
     const unsigned hw = std::max(2u, std::thread::hardware_concurrency());
@@ -5608,6 +5808,8 @@ ALAMO_TEST_MAIN("alamo_tactical_movement_tests") {
         test_space_fields();         // #2217
         test_space_group_placement();
         test_space_group_retail();
+        test_space_retail_crossing();  // #2217
+        test_space_hull_bearing();  // #2217
         test_space_ships_meet();
         test_space_steering_ships();
         test_space_arrival();

@@ -153,8 +153,8 @@ void test_infantry_teams_split() {
 // ledger: verifies GameConstants.SpaceStaticObstacleAvoidanceBonusDistance
 void test_space_static_bonus() {
     // MOVEMENT §2.2 obstacle test item 1 (0x59a630 -> 0x5d7c00): each motion is swept against the layer map, plus the
-    // static map offset by SpaceStaticObstacleAvoidanceBonusDistance (GC +0x1414, int, FoC 0). [port] the offset is a
-    // margin on the static test's clearance.
+    // static map offset by SpaceStaticObstacleAvoidanceBonusDistance (GC +0x1414, int, FoC 0). [port] the offset is
+    // added to the room to the side (0x59a860).
     const MovementConstants d;
     CHECK(d.space_static_obstacle_avoidance_bonus_distance == 0.0f);
     const MovementConstants k = load("<SpaceStaticObstacleAvoidanceBonusDistance>250</SpaceStaticObstacleAvoidanceBonusDistance>");
@@ -164,8 +164,8 @@ void test_space_static_bonus() {
     for (int pass = 0; pass < 2; ++pass) {  // full scan, then the grid index
         if (pass == 1) occ.build_index();
         CHECK(occ.query_segment({-1000.0f, 500.0f}, {1000.0f, 500.0f}, 0.0f, 10.0f, 60.0f, kLayerFrigate, 1, true, 0) == 0);
-        CHECK(occ.query_segment({-1000.0f, 500.0f}, {1000.0f, 500.0f}, 0.0f, 10.0f, 60.0f, kLayerFrigate, 1, true, 0,
-                                k.space_static_obstacle_avoidance_bonus_distance) == kSpaceAsteroid);
+        CHECK(occ.query_segment({-1000.0f, 500.0f}, {1000.0f, 500.0f}, 0.0f, 10.0f,
+                                {60.0f, 60.0f + k.space_static_obstacle_avoidance_bonus_distance}, kLayerFrigate, 1, true, 0) == kSpaceAsteroid);
     }
     // through the planner: the path keeps the larger clearance from the asteroid
     SpaceRequest q;
@@ -175,6 +175,7 @@ void test_space_static_bonus() {
     q.speed = 6.0f;
     q.turn_rate = 1.5f;
     q.radius = 60.0f;
+    q.hull = 60.0f;
     q.layer = kLayerFrigate;
     const auto closest = [&](const MovementConstants& c) {
         SpaceScratch sc;

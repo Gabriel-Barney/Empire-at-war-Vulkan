@@ -26,8 +26,8 @@
     // 0x396850 for a unit (0x371d20, the deployed pair, for a deploying / deployed Deploys walker).
     void type_half_extents(uint32_t type, float& hx, float& hy) const;
     void unit_half_extents(const Unit& u, float& hx, float& hy) const;
-    // s78n t20 (MOVEMENT §5.3.1 item 5, §5.4.3, §5.4.4): the type's half extents 0x371be0 of a land mover, for its
-    // movement unit (mv::UnitDesc::type_hx / type_hy: the early-arrival box and the StoppedVsStopped cost radius).
+    // s78n t20 (MOVEMENT §5.3.1 item 5, §5.4.3, §5.4.4): the type's half extents 0x371be0 for its movement unit
+    // (mv::UnitDesc::type_hx / type_hy).
     void mv_type_extents(tactical::movement::UnitDesc& d, uint32_t type) const;
     // s78n t10 (§5.4.6 item 2, 0x371d20 as 0x396850 selects it): replaces (hx, hy) by the deployed pair when object `id`
     // of type `type` is a movement-backed Deploys walker in Walk state 0x18 / 0x19 with Custom_Hard_XExtent_Deployed > 0.
