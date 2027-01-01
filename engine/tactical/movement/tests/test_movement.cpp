@@ -3002,12 +3002,13 @@ static void test_space_group_placement() {
 
 // #2217, 0x5d4730 / 0x5d05c0: two moves of six frigates and two star destroyers, recorded in retail. The ships keep their
 // arrangement and arrive together, each at its own speed. The trace does not hold the ordered point; the two below fit all
-// eight speeds of a move. Of five ships retail's path ended elsewhere in the cell of the goal, so only the speed is compared.
+// eight speeds of a move. #2620, 0x417520: five ships find their place taken when they plan their path, by a ship of the
+// group that planned before them, and end on a ring around it.
 static void test_space_group_retail() {
     struct Ship {
         V2 pos;
         float z, yaw, speed;
-        std::optional<V2> stop;
+        V2 stop;
     };
     const auto fly = [](V2 goal, const std::vector<Ship>& recorded) {
         MovementConfig cfg;
@@ -3027,7 +3028,7 @@ static void test_space_group_retail() {
             ship.turn_rate = destroyer ? 0.375f : 0.4f;
             ship.accel = 0.175f;
             ship.decel = 0.35f;
-            ship.radius = 60.0f;
+            ship.radius = destroyer ? 229.9f : 77.3f;
             ship.type_hx = ship.type_hy = 0.45f;
             ship.space_layer = destroyer ? kLayerFrigate : kLayerCorvette;
             CHECK(sys.add_unit(ship));
@@ -3037,31 +3038,72 @@ static void test_space_group_retail() {
         SimRng rng(3);
         sys.move(move, rng, 0);
         std::vector<float> fastest(recorded.size(), 0.0f);
-        for (uint32_t f = 0; f < 700; ++f) {
+        for (uint32_t f = 0; f < 1600; ++f) {
             sys.tick(f, rng, serial_for);
             for (size_t i = 0; i < recorded.size(); ++i) fastest[i] = std::max(fastest[i], sys.view(move.units[i]).speed);
         }
         for (size_t i = 0; i < recorded.size(); ++i) {
             CHECK(std::fabs(fastest[i] - recorded[i].speed) < 0.002f);
-            if (recorded[i].stop) CHECK(distance(sys.view(move.units[i]).goal, *recorded[i].stop) < 1.5f);
+            const UnitView u = sys.view(move.units[i]);
+            CHECK(u.arrived && u.goal == u.pos);
+            // [port] #2628: the sixth ship of the first move finds its place on a ring of ten in retail, which takes a radius
+            // of 78.6 to 80.5; the port's 77.3 makes that ring one of eleven
+            const bool ring = recorded.front().pos.x == -326.98f && i == 5;
+            CHECK(distance(u.pos, recorded[i].stop) < (ring ? 16.0f : 1.5f));
         }
     };
-    fly({-180.2f, 9294.0f}, {{{-326.98f, 5113.49f}, -520.0f, 246.62f, 3.8500f, V2{-197.79f, 9184.62f}},
-                             {{-72.44f, 5171.55f}, -580.0f, 246.11f, 3.7958f, V2{265.22f, 9233.28f}},
-                             {{-112.49f, 5064.30f}, -460.0f, 179.57f, 3.6204f, V2{24.19f, 9150.99f}},
-                             {{-518.22f, 5375.19f}, -460.0f, 175.86f, 3.4003f, V2{-642.12f, 9677.83f}},
-                             {{-416.42f, 5300.64f}, -580.0f, 94.53f, 3.1552f, V2{-437.24f, 9532.42f}},
-                             {{-429.90f, 5201.50f}, -400.0f, 105.38f, 3.2559f, {}},
-                             {{77.05f, 5133.84f}, -320.0f, 119.43f, 3.3261f, {}},
-                             {{-268.51f, 5268.64f}, -440.0f, 109.78f, 3.2080f, V2{-281.10f, 9333.49f}}});
-    fly({3827.3f, 9294.9f}, {{{-197.79f, 9184.62f}, -520.0f, 72.45f, 3.3835f, {}},
-                             {{265.22f, 9233.28f}, -580.0f, 69.75f, 3.0293f, V2{4316.49f, 9187.88f}},
-                             {{24.19f, 9150.99f}, -460.0f, 78.91f, 3.2310f, V2{4064.71f, 9110.15f}},
-                             {{-642.12f, 9677.83f}, -460.0f, 84.57f, 3.7976f, V2{3515.36f, 9543.75f}},
-                             {{-437.24f, 9532.42f}, -580.0f, 90.24f, 3.6593f, V2{3715.39f, 9393.32f}},
-                             {{-312.56f, 9249.75f}, -400.0f, 87.91f, 3.5205f, {}},
-                             {{12.29f, 9272.53f}, -320.0f, 89.76f, 3.2640f, V2{3933.46f, 9272.25f}},
-                             {{-281.10f, 9333.49f}, -440.0f, 89.61f, 3.5000f, {}}});
+    fly({-180.2f, 9294.0f}, {{{-326.98f, 5113.49f}, -520.0f, 246.62f, 3.8500f, {-197.79f, 9184.62f}},
+                             {{-72.44f, 5171.55f}, -580.0f, 246.11f, 3.7958f, {265.22f, 9233.28f}},
+                             {{-112.49f, 5064.30f}, -460.0f, 179.57f, 3.6204f, {24.19f, 9150.99f}},
+                             {{-518.22f, 5375.19f}, -460.0f, 175.86f, 3.4003f, {-642.12f, 9677.83f}},
+                             {{-416.42f, 5300.64f}, -580.0f, 94.53f, 3.1552f, {-437.24f, 9532.42f}},
+                             {{-429.90f, 5201.50f}, -400.0f, 105.38f, 3.2559f, {-312.56f, 9249.75f}},
+                             {{77.05f, 5133.84f}, -320.0f, 119.43f, 3.3261f, {12.29f, 9272.53f}},
+                             {{-268.51f, 5268.64f}, -440.0f, 109.78f, 3.2080f, {-281.10f, 9333.49f}}});
+    fly({3827.3f, 9294.9f}, {{{-197.79f, 9184.62f}, -520.0f, 72.45f, 3.3835f, {3728.50f, 9042.33f}},
+                             {{265.22f, 9233.28f}, -580.0f, 69.75f, 3.0293f, {4316.49f, 9187.88f}},
+                             {{24.19f, 9150.99f}, -460.0f, 78.91f, 3.2310f, {4064.71f, 9110.15f}},
+                             {{-642.12f, 9677.83f}, -460.0f, 84.57f, 3.7976f, {3515.36f, 9543.75f}},
+                             {{-437.24f, 9532.42f}, -580.0f, 90.24f, 3.6593f, {3715.39f, 9393.32f}},
+                             {{-312.56f, 9249.75f}, -400.0f, 87.91f, 3.5205f, {3488.80f, 8953.81f}},
+                             {{12.29f, 9272.53f}, -320.0f, 89.76f, 3.2640f, {3933.46f, 9272.25f}},
+                             {{-281.10f, 9333.49f}, -440.0f, 89.61f, 3.5000f, {3578.09f, 9010.20f}}});
+}
+
+// #2620: the places of two orders are taken before their ships plan, both on the same tick. Each ship steps towards the other,
+// so the second one has to look again. They still move on their own orders: `order_goal` is the place asked for.
+static void test_space_places_same_tick() {
+    MovementConfig cfg;
+    cfg.mode = MoveMode::Space;
+    MovementSystem sys(cfg);
+    sys.space().set_box({-9000.0f, -9000.0f}, {9000.0f, 9000.0f});
+    SimRng rng(3);
+    const V2 from[] = {{-800.0f, 3000.0f}, {800.0f, -3000.0f}}, asked[] = {{0.0f, 0.0f}, {0.0f, 195.0f}};
+    for (const ObjectId id : {1, 2}) {
+        UnitDesc d;
+        d.id = id;
+        d.pos = from[id - 1];
+        d.max_speed = 4.0f;
+        d.turn_rate = 1.5f;
+        d.radius = 100.0f;
+        d.type_hx = d.type_hy = 10.0f;
+        d.space_layer = kLayerFrigate;
+        CHECK(sys.add_unit(d));
+        MoveOrder o;
+        o.units = {id};
+        o.destination = asked[id - 1];
+        o.flags = kMoveFlagSkipValidation;  // the order itself does not look for a free place
+        sys.move(o, rng, 0);
+        CHECK(sys.view(id).goal == asked[id - 1]);
+    }
+    sys.space().add_static(-1, {0.0f, -170.0f}, 60.0f, kSpaceStatic);
+    sys.space().add_static(-2, {0.0f, 365.0f}, 60.0f, kSpaceStatic);
+    for (uint32_t f = 0; f < 1600; ++f) sys.tick(f, rng, serial_for);
+    for (const ObjectId id : {1, 2}) {
+        const UnitView u = sys.view(id);
+        CHECK(u.arrived && u.pos == u.goal && !(u.goal == asked[id - 1]) && u.order_goal == asked[id - 1]);
+    }
+    CHECK(distance(sys.view(1).goal, sys.view(2).goal) > 120.0f);  // the radius x OccupationRadiusCoefficientSpace
 }
 
 // #2217, 0x371be0: four frigates of two orders, recorded in retail, with the ships' real sizes. Two cross the way of the
@@ -3547,7 +3589,8 @@ static void test_space_plan_budget() {
         cfg.mode = MoveMode::Space;
         MovementSystem sys(cfg);
         sys.space().set_box({-9000.0f, -9000.0f}, {9000.0f, 9000.0f});
-        sys.space().add_static(-1, {6000.0f, 6000.0f}, 1500.0f, kSpaceStatic);
+        for (ObjectId i = 0; i < 12; ++i)  // rocks all round a free place
+            sys.space().add_static(-10 - i, V2{6000.0f, 6000.0f} + dir_from_deg(30.0f * static_cast<float>(i)) * 1000.0f, 400.0f, kSpaceStatic);
         sys.space().add_static(-2, {-5500.0f, -1500.0f}, 1500.0f, kSpaceStatic);
         constexpr ObjectId kShips = 300, kStuck = kShips + 1;
         for (ObjectId id = 1; id <= kStuck; ++id) {
@@ -3565,7 +3608,7 @@ static void test_space_plan_budget() {
             MoveOrder o;
             o.units = {id};
             o.destination = id == kStuck ? V2{6000.0f, 6000.0f} : sys.view(id).pos + V2{0.0f, 9000.0f};
-            o.flags = id == kStuck ? kMoveFlagSkipValidation : 0u;  // into the rock
+            o.flags = id == kStuck ? kMoveFlagSkipValidation : 0u;  // in between the rocks
             sys.move(o, rng, 0);
         }
         uint32_t ticks = 0, most = 0;
@@ -5068,7 +5111,7 @@ static CrcLog space_crc_run(const ParallelFor& pf) {
 // s78n t26.2 (MOVEMENT §3.5.2 A / B): the speed controller (End Move T = a, 0x15 restarts), the start turn in place.
 // s78n t26 closing review (FIGHTER_FLYING §7.5 item 4): formation mates side-step by their footprint overlap.
 static constexpr uint64_t kGoldenLand = 0x115781e4407dc80full;  // #334: playable-box edge cells are Obstacle; #282 (MSVC): a 0x15 restart ends its frame; mov2 t01 / t03 / t08 / t09 and review fixes: formation path copies, 3-D recruitment, rejoin tracker, squad re-order at speed; tracker snapshot before the walk; mov1: Starved count, tie-break extent, terrain corners, +0x28c, overtake rank, step 10, SvS kept, tick order; sp6: tree-hash layout (movement / combat / objects hashes); bkm1: lane fallback / stop point, shield-free class, recruitment, stored z, secondary facing; s78p: formation path and lanes; s78n t26 review round 2 (mixed formations, range rank); closing review; t26.4 the move step C; t26.3 the corner pass
-static constexpr uint64_t kGoldenSpace = 0x7925332f0d84a61bull;  // #2185 / #2217: retail's planner operators, group placement, starts and pace, the budget per tick, a track's hull hashed as two numbers
+static constexpr uint64_t kGoldenSpace = 0xf80441abf55bda72ull;  // #2620: ships look for a free place again when they plan; #2185 / #2217: retail's planner operators, group placement, starts and pace, the budget per tick, a track's hull hashed as two numbers
 
 static void test_determinism() {
     const unsigned hw = std::max(2u, std::thread::hardware_concurrency());
@@ -5813,6 +5856,7 @@ ALAMO_TEST_MAIN("alamo_tactical_movement_tests") {
         test_space_ships_meet();
         test_space_steering_ships();
         test_space_arrival();
+        test_space_places_same_tick();
         test_space_plan_budget();
         test_space_plan_queue();
         test_space_facing_times();

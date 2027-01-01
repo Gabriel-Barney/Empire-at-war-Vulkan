@@ -3388,8 +3388,8 @@ end
 
 // #2585: Divert from a script on the AI lane. The order is applied k_ai ticks after the call.
 namespace {
-enum class DivertCase { Idle, Moving, Replaced, Rejected, Ordinary };
-constexpr const char* kDivertPlans[] = {"Idle", "Moving", "Replaced", "Rejected", "Ordinary"};
+enum class DivertCase { Idle, Moving, Replaced, Rejected, Ordinary, Taken };
+constexpr const char* kDivertPlans[] = {"Idle", "Moving", "Replaced", "Rejected", "Ordinary", "Taken"};
 constexpr int kDivertTicks = 680;       // the enemy fleet reaches the ship soon after
 constexpr float kDivertOutside = 9000;  // past the map, so the battle picks another spot
 
@@ -3397,7 +3397,7 @@ struct DivertRun {
     CrcLog log;
     int issued = 0, started = 0, ended = 0;  // ticks: the call, the apply, the first tick off the diversion
     int events = 0;
-    bool moved = false;
+    bool moved = false, aside = false;
     SaveFile queued, moving;
 };
 
@@ -3461,7 +3461,7 @@ DivertRun run_divert(const Data& d, DivertCase c, uint32_t k_ai, const DivertRun
     ai::EquationSet eqs;
     const auto setup = weapon_plan(d, defs, eqs);
     setup->space_plans = {"Data\\Scripts\\AI\\SpaceMode\\" + std::string(kDivertPlans[static_cast<size_t>(c)]) + ".lua"};
-    setup->ai_lane = true;
+    setup->ai_lane = k_ai > 0;
     setup->k_ai = k_ai;
     jobs::JobSystem js(jobs::JobSystemConfig{first ? 2 : 0});
     SimHost host(d.types, js, campaign_sim_config());
@@ -3520,6 +3520,9 @@ DivertRun run_divert(const Data& d, DivertCase c, uint32_t k_ai, const DivertRun
             before = view.goal;
         } else if (tick == out.issued + k) {
             goal = view.goal;
+            // #2620: its place is taken before it plans its path, so it makes for another one on the same diversion
+            if (c == DivertCase::Taken)
+                TacticalBattleTestAccess::movement(*battle).space().add_static(-900, goal, 100.0f, mv::kSpaceStatic);
             if (c == DivertCase::Rejected) {
                 CHECK(goal.x == before.x && goal.y == before.y);
                 CHECK(TacticalBattleTestAccess::abilities(*battle).lock_movement(ship, false, battle->frame()));
@@ -3529,8 +3532,10 @@ DivertRun run_divert(const Data& d, DivertCase c, uint32_t k_ai, const DivertRun
                 CHECK(goal.x != before.x && goal.x < kDivertOutside);
             }
         } else if (!first) {
-            const bool running = c != DivertCase::Rejected && view.has_goal && view.goal.x == goal.x && view.goal.y == goal.y;
+            const bool running = c != DivertCase::Rejected && view.has_goal && view.order_goal == goal;
+            out.aside |= running && !(view.goal == goal);
             if (!running && !out.ended) out.ended = tick;
+            CHECK(!running || battle->movement_locked(ship));
             CHECK(running ? on : !on || tick < out.ended + 3);  // the plan's threads run every third tick
         }
         if (tick == out.issued && c == DivertCase::Rejected)
@@ -3561,7 +3566,7 @@ void test_ai_lane_divert() {
     const auto d = divert_data();
     const uint64_t reads = ai_lane_live_reads();
     for (const uint32_t k_ai : {1u, 4u}) {
-        for (const auto c : {DivertCase::Idle, DivertCase::Moving, DivertCase::Replaced, DivertCase::Rejected, DivertCase::Ordinary}) {
+        for (const auto c : {DivertCase::Idle, DivertCase::Moving, DivertCase::Replaced, DivertCase::Rejected, DivertCase::Ordinary, DivertCase::Taken}) {
             const DivertRun serial = run_divert(*d, c, k_ai);
             std::printf("  %s k_ai=%u: issued %d, started %d, ended %d, %d event(s)\n", kDivertPlans[static_cast<size_t>(c)], k_ai,
                         serial.issued, serial.started, serial.ended, serial.events);
@@ -3570,11 +3575,12 @@ void test_ai_lane_divert() {
             CHECK((serial.started > 0) == diverted);
             CHECK(serial.moved && serial.events == (diverted ? 1 : 0));
             if (diverted) CHECK(serial.ended > serial.started);
+            CHECK(serial.aside == (c == DivertCase::Taken));
             const uint64_t jobs = ai_lane_counts().threaded_jobs;
             const DivertRun threaded = run_divert(*d, c, k_ai, &serial);
             CHECK(ai_lane_counts().threaded_jobs > jobs);
             CHECK(!first_divergence(serial.log, threaded.log).diverged && threaded.events == serial.events);
-            if (!diverted) continue;
+            if (!diverted || c == DivertCase::Taken) continue;  // a save does not hold the test's obstacle
             for (const SaveFile* save : {&serial.queued, &serial.moving}) {
                 const DivertRun loaded = run_divert(*d, c, k_ai, &serial, save);
                 CHECK(loaded.events == 1 && !loaded.log.records.empty());
@@ -3584,6 +3590,8 @@ void test_ai_lane_divert() {
         }
     }
     CHECK(ai_lane_live_reads() == reads);
+    const DivertRun live = run_divert(*d, DivertCase::Taken, 0);  // without the lane
+    CHECK(live.aside && live.ended > live.started && live.events == 1);
 }
 
 void test_ai_station_hooks() {

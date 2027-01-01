@@ -295,7 +295,7 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
             if (!bt->movement_system()->has_unit(u)) return false;
             const auto v = bt->movement_system()->view(u);
             if (!v.has_goal || v.arrived) return false;
-            g = Vec3{v.goal.x, v.goal.y, 0.0f};
+            g = Vec3{v.order_goal.x, v.order_goal.y, 0.0f};
             return true;
         };
         if (world_->ai_lane()) return lua::script_movement_locked(std::span<const lua::ScriptLockFact>(lane_locks_), id, goal);

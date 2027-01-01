@@ -37,6 +37,10 @@ void MovementSystem::hash_units(StateHasher& h) const {
                 block.boolean("arrived", u.arrived);
                 block.f32("goal.x", u.goal.x);
                 block.f32("goal.y", u.goal.y);
+                if (const V2 asked = order_goal(u); !(asked == u.goal)) {  // #2620
+                    block.f32("space_plan.asked.x", asked.x);
+                    block.f32("space_plan.asked.y", asked.y);
+                }
                 block.u32("start_frame", u.start_frame);
                 block.u32("pend", u.pend);            // cu8j t01
                 block.boolean("adopted", u.adopted);     // cu8j t02

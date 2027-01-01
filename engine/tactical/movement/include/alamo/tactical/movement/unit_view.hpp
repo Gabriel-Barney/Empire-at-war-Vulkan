@@ -32,6 +32,7 @@ struct UnitView {
     uint32_t atk_form = 0;
     ObjectId atk_target = -1;
     V2 goal;
+    V2 order_goal;  // what its order asked for: a ship whose place there is taken makes for another one (`goal`)
     uint32_t start_frame = 0;     // OI tactical: frame the current order starts moving (stagger / queue delay)
     V2 jiggle;                    // OI tactical: formation jiggle offset
     float formation_speed = 3.0e38f;     // land: slowest member's max speed of its formation (3e38 = alone)

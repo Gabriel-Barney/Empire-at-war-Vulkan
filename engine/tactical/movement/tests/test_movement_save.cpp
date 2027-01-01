@@ -1703,8 +1703,8 @@ void test_s78o_unit_rejections() {
     // version 32: + the fleet cohesion speed; version 33: + the trn1 t03 conform pitch / roll; version 34: + mov1's
     // form_first / coord_id / near_end / approx_countdown, 13 bytes; version 35: + mov2's trk_static, 1 byte; version 41:
     // + the #157 cohesion group, 4 bytes; versions 43 and 44: + the
-    // #2217 plan, 20 bytes)
-    const size_t at_th = hits[0], at_wt = at_th - 177 - 20;
+    // #2217 plan, 20 bytes; version 45: + the #2620 asked place, 8 bytes)
+    const size_t at_th = hits[0], at_wt = at_th - 177 - 28;
     const uint8_t idle[20] = {0xFF, 0xFF, 0xFF, 0xFF};  // wt_clip -1, then 4 x 0.0f
     CHECK(std::equal(std::begin(idle), std::end(idle), good.begin() + static_cast<std::ptrdiff_t>(at_wt)));
     World t(sc.cfg);
@@ -2108,7 +2108,9 @@ void test_rejections() {
     CHECK(rejects(u.sys, bad));
     put_u32(bad, 0, 43);  // 43: before #2217's SpacePlan::since (44)
     CHECK(rejects(u.sys, bad));
-    put_u32(bad, 0, 45);
+    put_u32(bad, 0, 44);  // 44: before #2620's SpacePlan::asked (45)
+    CHECK(rejects(u.sys, bad));
+    put_u32(bad, 0, 46);
     CHECK(rejects(u.sys, bad));
     bad = good;
     bad[4] = static_cast<uint8_t>(bad[4] ^ 3);  // mode

@@ -517,12 +517,13 @@ UnitView MovementSystem::view(ObjectId id) const {
     v.atk_form = u->atk_form;
     v.atk_target = u->atk_target;
     v.goal = u->goal;
+    v.order_goal = order_goal(*u);
     if (u->anchor >= 0) {  // a steering member moves with its container's order (and while recovering)
         if (const Unit* k = unit_ptr(u->anchor)) {
             v.has_goal = k->has_goal || u->recovery != 0;
             v.arrived = k->arrived;
             v.failed = k->failed;
-            v.goal = k->goal;
+            v.goal = v.order_goal = k->goal;
         }
     }
     v.start_frame = u->start_frame;  // OI tactical

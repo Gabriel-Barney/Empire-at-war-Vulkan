@@ -366,6 +366,15 @@ std::vector<std::optional<V2>> place_space_attack(SpaceOccupancy& occ, const Mov
     return out;
 }
 
+bool space_place_free(SpaceOccupancy& occ, const MovementConstants& k, V2 p, float radius, uint32_t layer, ObjectId self,
+                      uint32_t now, uint32_t mask) {
+    SpaceGroupShip ship;
+    ship.id = self;
+    ship.layer = layer;
+    ship.mask = mask;
+    return spot_free(occ, ship, p, std::max(radius * k.occupation_radius_coefficient_space, 1.0f), now, {}, {});
+}
+
 V2 find_space_destination(SpaceOccupancy& occ, const MovementConstants& k, V2 goal, V2 approach_from, float radius,
                           uint32_t layer, ObjectId self, uint32_t now, std::span<const ReservedSpot> reserved,
                           float start_radius, std::span<const ObjectId> group, uint32_t mask) {
