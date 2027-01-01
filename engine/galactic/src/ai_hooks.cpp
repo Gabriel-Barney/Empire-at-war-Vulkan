@@ -309,8 +309,8 @@ RejectReason GalacticSim::fleet_management(int32_t player, const commands::Event
     const auto slot_new_fleet = [this, want_slot](uint32_t nf) {
         if (want_slot < static_cast<uint32_t>(kOrbitSlots)) place_in_slot(nf, static_cast<int32_t>(want_slot));
     };
-    const auto new_fleet_conflict = [this, player](PlanetIndex p) {
-        if (hooks_.conflicts && orbit_conflict(p, player)) hooks_.conflicts->on_space_conflict(p, player);  // Initiate_Space_Conflict
+    const auto new_fleet_conflict = [this, player](PlanetIndex p, uint32_t fleet) {
+        if (hooks_.conflicts && orbit_conflict(p, fleet)) hooks_.conflicts->on_space_conflict(p, player);  // Initiate_Space_Conflict
     };
     // Land (0x4f3bd0, galactic): refused while the surface holds Max_Ground_Forces_On_Planet, unless the planet is in
     // battle (the current battle planet [port: the conflict list]).
@@ -412,7 +412,7 @@ RejectReason GalacticSim::fleet_management(int32_t player, const commands::Event
         for (const ObjectHandle u : launched) launch_reveal(p, u);
         if (dest == p) {
             slot_new_fleet(nf);
-            if (!launched.empty()) new_fleet_conflict(p);
+            if (!launched.empty()) new_fleet_conflict(p, nf);
             return RejectReason::None;
         }
         if (want_slot < static_cast<uint32_t>(kOrbitSlots)) {  // the slot it takes on arrival at `dest`
@@ -491,7 +491,7 @@ RejectReason GalacticSim::fleet_management(int32_t player, const commands::Event
             for (const ObjectHandle u : fleets_[nf].contents) fleet_member_joined(nf, u);  // mcx4 t20
             fleets_[nf].carried = std::move(carried);
             slot_new_fleet(nf);
-            new_fleet_conflict(p);  // OI galactic: a new fleet in a hostile orbit starts a space conflict (SG 1.7 op 0)
+            new_fleet_conflict(p, nf);  // OI galactic: a new fleet in a hostile orbit starts a space conflict (SG 1.7 op 0)
             return RejectReason::None;
         }
         if (!own_idle(src) || fleets_[src].planet != p) return RejectReason::InvalidTarget;
@@ -605,7 +605,7 @@ RejectReason GalacticSim::fleet_management(int32_t player, const commands::Event
         launch_reveal(p, unit);  // REMAINING_GAPS 6.1
         if (fleets_.size() != fleets_before) {
             slot_new_fleet(dst);
-            new_fleet_conflict(p);  // OI galactic: launched into a new fleet
+            new_fleet_conflict(p, dst);  // OI galactic: launched into a new fleet
         }
         return RejectReason::None;
     }

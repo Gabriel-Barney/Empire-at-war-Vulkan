@@ -1211,9 +1211,9 @@ void test_defeated_starbase_removed() {
 // #1617: the first conflict collects fleets targeting B before constructing the roster.
 // None of the trailing forces is near B when the first ship arrives.
 void test_conflict_gathers_incoming() {
-    enum class Route { Attack, Defend, ThirdParty, EarlierHop, PassingThrough, Revisit, Hidden };
+    enum class Route { Attack, Defend, ThirdParty, EarlierHop, PassingThrough, Revisit, Hidden, HiddenLead, HiddenDefender };
     for (const auto route : {Route::Attack, Route::Defend, Route::ThirdParty, Route::EarlierHop,
-                             Route::PassingThrough, Route::Revisit, Route::Hidden}) {
+                             Route::PassingThrough, Route::Revisit, Route::Hidden, Route::HiddenLead, Route::HiddenDefender}) {
         const int32_t owner = route == Route::Defend ? pEmpire : route == Route::ThirdParty ? pNeutral : pUnder;
         auto setup = make_setup({{pEmpire, rB, tFrigate}, {pEmpire, rB, tBarracks}, {pUnder, rC, tFrigate}, {owner, rA, tCorvette}}, true);
         if (route == Route::EarlierHop) alamo::test::GalaxySetupBuilder(setup, "S10").route("A_C", rA, rC);
@@ -1237,9 +1237,18 @@ void test_conflict_gathers_incoming() {
         if (route == Route::EarlierHop) path.insert(path.begin() + 1, rC);
         if (route == Route::PassingThrough || route == Route::Revisit) path.push_back(rC);
         if (route == Route::Revisit) path.push_back(rB);
-        if (route == Route::Hidden)
-            for (auto unit : w.sim.fleets()[tail].contents) w.sim.set_galactic_stealth(unit, true);
+        if (route == Route::Hidden || route == Route::HiddenLead || route == Route::HiddenDefender) {
+            const auto hidden = route == Route::Hidden ? tail : route == Route::HiddenLead ? lead : w.fleet(rB, pEmpire);
+            for (auto unit : w.sim.fleets()[hidden].contents) w.sim.set_galactic_stealth(unit, true);
+        }
         CHECK(w.sim.move_fleet_path(owner, tail, path) == commands::RejectReason::None);
+        if (route == Route::HiddenLead || route == Route::HiddenDefender) {
+            for (int i = 0; i < 2000 && w.sim.fleets()[lead].moving; ++i) w.sim.update();
+            CHECK(w.sim.fleets()[lead].planet == rB);
+            CHECK(started == 0);
+            CHECK(w.sim.fleets()[tail].moving);
+            continue;
+        }
         for (int i = 0; i < 2000 && !started; ++i) w.sim.update();
         CHECK(started == 1 && got.info.planet == rB && got.forces.size() == 2);
         if (got.forces.size() != 2) continue;

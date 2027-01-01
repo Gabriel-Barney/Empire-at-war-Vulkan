@@ -594,13 +594,13 @@ struct GalacticSimTokenResolver::Impl {
             if (space) {
                 for (const uint32_t f : ps.orbit)
                     if (f < sim.fleets().size() && sim.fleets()[f].alive && !sim.fleets()[f].moving &&
-                        side(enemy, sim.fleets()[f].owner) && faction_ok(sim.fleets()[f].owner)) {
+                        side(enemy, sim.fleets()[f].owner) && faction_ok(sim.fleets()[f].owner) && !sim.hidden(sim.fleets()[f].object)) {
                         any = true;
                         break;
                     }
             } else {
                 for (const ObjectHandle u : ps.surface)
-                    if (st.alive(u) && side(enemy, st.owner(u)) && faction_ok(st.owner(u))) {
+                    if (st.alive(u) && side(enemy, st.owner(u)) && faction_ok(st.owner(u)) && !sim.hidden(u)) {
                         any = true;
                         break;
                     }

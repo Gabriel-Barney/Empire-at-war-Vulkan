@@ -431,6 +431,8 @@ void GalacticAiWorld::update_player(int32_t player, int64_t now, bool galactic_o
     const bool enabled = w.gate.enabled(AiMode::Galactic) && !w.sim.paused();
     {
         const GalacticSimTokenResolver::SerialGuard serial(w.res);
+        // Free-store arrivals signal the next hop on the arrival frame, before the execution service recomputes paths.
+        if (enabled && !w.fs_moves.empty()) w.step_free_store_moves(player);
         pa->ctx.service(now, enabled, auto_resolve_busy);
     }
     w.drain_lost_members();

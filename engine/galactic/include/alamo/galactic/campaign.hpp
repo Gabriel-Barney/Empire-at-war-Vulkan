@@ -703,7 +703,7 @@ private:
     void depart_hop(uint32_t fleet, PlanetIndex from, PlanetIndex to, bool leave_orbit);
     void service_fleet(uint32_t fleet);
     void arrive(uint32_t fleet);
-    bool orbit_conflict(PlanetIndex planet, int32_t mover) const;
+    bool orbit_conflict(PlanetIndex planet, uint32_t fleet) const;
     void merge_fleet(uint32_t from, uint32_t into);
     // Orbit slots (src/fleet_slots.cpp)
     void settle_slots(PlanetIndex planet);                       // unslotted idle fleets take the owner's lowest free slot

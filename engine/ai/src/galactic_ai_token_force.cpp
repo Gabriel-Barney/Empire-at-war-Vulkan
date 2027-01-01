@@ -31,8 +31,11 @@ GalacticSimTokenResolver::Impl::PlanetForceSummary GalacticSimTokenResolver::Imp
         if (f >= fleets.size()) continue;
         const gal::FleetState& fl = fleets[f];
         if (!fl.alive || fl.moving || !valid_player(fl.owner)) continue;
-        if (fl_owner == -1) fl_owner = fl.owner;
-        else if (fl_owner != fl.owner) fl_owner = -2;
+        // HasSpaceForce skips hidden fleets (0x6d9f80). SpaceTotalUnnormalized still counts their members.
+        if (!sim.hidden(fl.object)) {
+            if (fl_owner == -1) fl_owner = fl.owner;
+            else if (fl_owner != fl.owner) fl_owner = -2;
+        }
         if (sp_owner == -1) sp_owner = fl.owner;
         else if (sp_owner != fl.owner) sp_owner = -2;
         if (sp_owner >= 0) {
@@ -86,8 +89,10 @@ GalacticSimTokenResolver::Impl::PlanetForceSummary GalacticSimTokenResolver::Imp
         if (!st.alive(u)) continue;
         const int32_t o = st.owner(u);
         if (!valid_player(o)) continue;
-        if (surf_owner == -1) surf_owner = o;
-        else if (surf_owner != o) surf_owner = -2;
+        if (!sim.hidden(u)) {
+            if (surf_owner == -1) surf_owner = o;
+            else if (surf_owner != o) surf_owner = -2;
+        }
         if (gr_owner == -1) gr_owner = o;
         else if (gr_owner != o) gr_owner = -2;
         if (gr_owner >= 0) {

@@ -204,11 +204,13 @@ void GalacticSim::service_fleet(uint32_t fleet) {
     if (arrived) arrive(fleet);
 }
 
-bool GalacticSim::orbit_conflict(PlanetIndex planet, int32_t mover) const {
-    // Enter-orbit conflict test (0x4338d0) [M]: a hostile combat fleet in orbit or a hostile starbase.
+bool GalacticSim::orbit_conflict(PlanetIndex planet, uint32_t fleet) const {
+    // Orbit entry (0x4338d0, A2K_T08_RE_ANSWERS Q1.1): only visible fleets can start a conflict.
+    if (hidden(fleets_[fleet].object)) return false;
+    const int32_t mover = fleets_[fleet].owner;
     const PlanetState& p = planets_[planet];
     if (p.starbase_level > 0 && hostile(p.starbase_owner, mover)) return true;
-    return enemy_fleet_in_orbit(planet, mover);
+    return hostile_visible_in_orbit(planet, mover);
 }
 
 void GalacticSim::merge_fleet(uint32_t from, uint32_t into) {
@@ -261,7 +263,7 @@ void GalacticSim::arrive(uint32_t fleet) {
     // 2. enter orbit.
     f.planet = at;
     p.orbit.push_back(fleet);
-    const bool conflict = orbit_conflict(at, f.owner);
+    const bool conflict = orbit_conflict(at, fleet);
     const bool pass = intermediate && (!conflict || benefits(f.owner));
     notify(GalacticEventKind::FleetArrived, fleet, pass ? kArrivePassThrough : intermediate ? kArriveIntercepted : kArriveFinal);
     // 3. intermediate hop: continue unless intercepted; Underworld (benefits from corruption) runs through [H].

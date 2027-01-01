@@ -392,8 +392,10 @@ void GalacticSim::set_galactic_stealth(ObjectHandle object, bool on) {
     const int32_t id = static_cast<int32_t>(store_->id(object));
     const auto it = std::lower_bound(records_.stealthed.begin(), records_.stealthed.end(), id);
     const bool has = it != records_.stealthed.end() && *it == id;
-    if (on && !has) records_.stealthed.insert(it, id);
-    if (!on && has) records_.stealthed.erase(it);
+    if (on == has) return;
+    if (on) records_.stealthed.insert(it, id);
+    else records_.stealthed.erase(it);
+    ++reveal_.force_gen;
 }
 
 void GalacticSim::set_prefer_ground_over_space(ObjectHandle object, bool on) {
