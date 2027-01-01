@@ -87,6 +87,7 @@ struct State {
     bool tried = false;
     bool ok = false;
     std::string err;
+    Libraries libraries;
     Api api;
 };
 
@@ -143,7 +144,7 @@ bool load(State& s) {
     }
     s.api.av_log_set_level(AV_LOG_ERROR);
     // Only a validated API keeps its DLLs loaded for the life of the process.
-    for (auto& handle : *handles) handle.release();
+    s.libraries = std::move(*handles);
     return true;
 }
 

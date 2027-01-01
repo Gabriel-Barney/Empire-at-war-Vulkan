@@ -567,6 +567,7 @@ void write_probe(std::ostream& out, const ParsedProbe& p, const AbImage& left, c
 
 AbImage ab_preview_with_workers(const AbImage& image, uint32_t target_width, uint32_t max_workers) {
     const auto& [width, height, rgba] = image;
+    if (target_width == 0 || width == 0 || height == 0) throw std::invalid_argument("empty preview dimensions");
     if (width <= target_width) return image;
     const auto [out_w, rows] = preview_dims(width, height, target_width);
     AbImage result = canvas(out_w, rows);
@@ -595,8 +596,9 @@ AbImage ab_preview_with_workers(const AbImage& image, uint32_t target_width, uin
                         s2 += src[2];
                     }
                 }
-                const uint32_t n = (x1 - x0) * dy;
-                const uint32_t half = n / 2;
+                const uint64_t n = uint64_t(x1 - x0) * dy;
+                if (!n) throw std::logic_error("empty preview pixel bin");
+                const uint64_t half = n / 2;
                 dst[0] = static_cast<uint8_t>((s0 + half) / n);
                 dst[1] = static_cast<uint8_t>((s1 + half) / n);
                 dst[2] = static_cast<uint8_t>((s2 + half) / n);
@@ -661,11 +663,13 @@ struct LoadedImage {
 };
 
 LoadedImage try_load(const std::string& path) {
+    LoadedImage result;
     try {
-        return {std::make_shared<const AbImage>(load(path)), {}};
+        result.image = std::make_shared<const AbImage>(load(path));
     } catch (const std::exception& e) {
-        return {{}, e.what()};
+        result.error = e.what();
     }
+    return result;
 }
 
 std::string normalize_key(const std::string& path) {

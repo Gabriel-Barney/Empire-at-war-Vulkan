@@ -276,17 +276,19 @@ bool perception_probes(Data& d, const Args& a, std::vector<std::string>& entries
                               ", \"failed\": " + (error.empty() ? "[]" : "[\"perception\"]") + "}");
         }
     };
-    SweepGalaxy probe(d, a.seed);
-    d.setup.leaning = {0, 0, 1};
-    if (!probe.galaxy.start(d.setup)) {
-        err = "galaxy failed to start";
-        return false;
+    {
+        auto probe = std::make_unique<SweepGalaxy>(d, a.seed);
+        d.setup.leaning = {0, 0, 1};
+        if (!probe->galaxy.start(d.setup)) {
+            err = "galaxy failed to start";
+            return false;
+        }
+        const auto types = ai::make_galactic_ai_type_info(d.types);
+        auto resolver = std::make_unique<ai::GalacticSimTokenResolver>(probe->galaxy, types, ai::GalacticSimTokenResolver::Hooks{});
+        resolver->set_category_enum(&d.types.enums().get(objects::EnumId::GameObjectCategory));
+        resolver->refresh(probe->galaxy.frame());
+        evaluate("galactic", *resolver);
     }
-    const auto types = ai::make_galactic_ai_type_info(d.types);
-    ai::GalacticSimTokenResolver resolver(probe.galaxy, types, {});
-    resolver.set_category_enum(&d.types.enums().get(objects::EnumId::GameObjectCategory));
-    resolver.refresh(probe.galaxy.frame());
-    evaluate("galactic", resolver);
     ai::AiDefinitions defs;
     sim::TacticalAiSetup setup;
     setup.defs = &defs;
@@ -317,10 +319,10 @@ bool perception_probes(Data& d, const Args& a, std::vector<std::string>& entries
             target.owner = 1;
             if (spawner.spawn(target, lua::ScriptSpawn::PlacedUnit)) break;
         }
-        sim::BattleAi bridge(battle, mode, *session.host, setup);
+        auto bridge = std::make_unique<sim::BattleAi>(battle, mode, *session.host, setup);
         ai::tactical::PerceptionWorld world;
         std::vector<ai::tactical::TacticalAiObject> objects;
-        bridge.fill(world, objects);
+        bridge->fill(world, objects);
         ai::tactical::TacticalPerception perception;
         world.index();
         perception.init(world.mode, setup.constants, world.map, world.player_count(), {}, {ai::tactical::category_mask_from(d.types.enums())});
