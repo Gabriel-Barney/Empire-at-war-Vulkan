@@ -447,6 +447,7 @@ if(ALAMO_GOLDEN_PYTHON)
              COMMAND ${ALAMO_GOLDEN_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/modaudit/sweep.py --selftest
                      --exe $<TARGET_FILE:alamo_headless> --out ${CMAKE_CURRENT_BINARY_DIR}/modaudit_sweep_tests)
     set_tests_properties(alamo_modaudit_sweep_tests PROPERTIES TIMEOUT 300 COST 10)
+    alamo_asan_test_limits(alamo_modaudit_sweep_tests TIMEOUT 600 RUN_SERIAL)  # #2597: >300 s in parallel, 170 s on retry
   endif()
 endif()
 
