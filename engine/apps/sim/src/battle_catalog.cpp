@@ -1185,61 +1185,6 @@ const TypeCrcIndex& BattleCatalog::type_crc_index() const {
 
 #ifdef ALAMO_SIM_HAVE_ASSETS
 namespace {
-
-// SPACE_AVOIDANCE §3.2 / §5.3 / §5.4 from the ALO: collision bound = union of the collision-enabled meshes' 0x402 boxes
-// through their bones' bind-pose transforms (centre 0, half 1 without one); COLLISIONBOX = the mesh of that name
-// (case-insensitive), its box the same way; collision meshes = their submesh triangles in model space (static vertices
-// through bind_world[attach bone], skinned vertices are model space already), ALO order, `SHIELD` flagged.
-std::unique_ptr<tactical::movement::AvoidModel> avoid_from_sim_model(const assets::SimModel& m) {
-    namespace mv = tactical::movement;
-    auto out = std::make_unique<mv::AvoidModel>();
-    const auto& bw = m.skeleton.bind_world;
-    auto bone = [&bw](uint32_t b) { return b < bw.size() ? bw[b] : assets::Mat3x4::identity(); };
-    auto f3 = [](const assets::Float3& v) { return mv::F3{v.x, v.y, v.z}; };
-    bool any = false;
-    assets::Aabb bound;
-    for (const assets::SimModel::Mesh& mi : m.meshes) {
-        const assets::Aabb box = assets::transform_aabb(bone(mi.attach_bone), mi.file_bounds);
-        const std::string uname = ascii_upper(mi.name);
-        if (uname == "COLLISIONBOX" && box.valid()) {
-            out->has_collision_box = true;
-            out->cbox_c = {(box.min.x + box.max.x) * 0.5f, (box.min.y + box.max.y) * 0.5f, (box.min.z + box.max.z) * 0.5f};
-            out->cbox_h = {(box.max.x - box.min.x) * 0.5f, (box.max.y - box.min.y) * 0.5f, (box.max.z - box.min.z) * 0.5f};
-        }
-        if (!mi.collision_enabled) continue;
-        if (box.valid()) {
-            bound = any ? assets::merge(bound, box) : box;
-            any = true;
-        }
-        if (mi.collision_tris.empty()) continue;
-        mv::AvoidModel::Mesh mesh;
-        mesh.name = uname;
-        mesh.shield = mesh.name == "SHIELD";
-        mesh.bone_visible = mi.attach_bone >= m.skeleton.visible.size() || m.skeleton.visible[mi.attach_bone] != 0;  // S8 t13 ray set
-        mesh.tris.reserve(mi.collision_tris.size());
-        mv::F3 lo = f3(mi.collision_tris[0]), hi = lo;
-        for (const assets::Float3& q : mi.collision_tris) {
-            const mv::F3 p = f3(q);
-            mesh.tris.push_back(p);
-            if (p.x < lo.x) lo.x = p.x;
-            if (p.y < lo.y) lo.y = p.y;
-            if (p.z < lo.z) lo.z = p.z;
-            if (p.x > hi.x) hi.x = p.x;
-            if (p.y > hi.y) hi.y = p.y;
-            if (p.z > hi.z) hi.z = p.z;
-        }
-        mesh.lo = lo;
-        mesh.hi = hi;
-        out->meshes.push_back(std::move(mesh));
-    }
-    if (any) {
-        out->bound_c = {(bound.min.x + bound.max.x) * 0.5f, (bound.min.y + bound.max.y) * 0.5f, (bound.min.z + bound.max.z) * 0.5f};
-        out->bound_h = {(bound.max.x - bound.min.x) * 0.5f, (bound.max.y - bound.min.y) * 0.5f, (bound.max.z - bound.min.z) * 0.5f};
-    }
-    mv::avoid_enable_lazy_index(*out);  // #109: build BVH / SSE2 ray blocks per mesh on first query
-    return out;
-}
-
 // model_info's entry: bind-pose bounds, bones, _ALT index.
 std::unique_ptr<BattleCatalog::ModelInfo> info_from_sim_model(const assets::SimModel& m) {
     auto info = std::make_unique<BattleCatalog::ModelInfo>();
@@ -1299,7 +1244,7 @@ std::shared_ptr<const tactical::movement::AvoidModel> BattleCatalog::shared_avoi
     return model_cache_->get_or_build(model_cache_->avoid, {type, space ? 1u : 0u}, [&]() -> std::shared_ptr<tactical::movement::AvoidModel> {
         const std::string path = avoid_path(type, space);
         assets::SimModel m;
-        return (!path.empty() && assets::load_sim_model(*files_, path, m)) ? avoid_from_sim_model(m) : nullptr;
+        return (!path.empty() && assets::load_sim_model(*files_, path, m)) ? avoid_from_sim_model(m, types_->hardpoints(type)) : nullptr;
     });
 #else
     (void)type, (void)space; return nullptr;
@@ -1361,17 +1306,22 @@ void BattleCatalog::preload(std::span<const uint32_t> types, bool space, uint32_
             const auto& [path, wants] = *jobs[i];
             assets::SimModel m;
             const bool ok = !path.empty() && assets::load_sim_model(*files_, path, m);
-            bool need_avoid = false, need_info = false;
+            // Two unit types can share a hull file but attach different hardpoints.
+            std::map<std::vector<uint32_t>, std::shared_ptr<ModelCache::Slot<tactical::movement::AvoidModel>>> hulls;
+            std::shared_ptr<ModelCache::Slot<ModelInfo>> info;
             for (const Want& w : wants) {
-                if (w.kind == kPreloadAvoid) need_avoid = true;
-                else need_info = true;
-            }
-            auto avoid_slot = need_avoid ? ModelCache::ready_slot(std::shared_ptr<tactical::movement::AvoidModel>(ok ? avoid_from_sim_model(m) : nullptr)) : nullptr;
-            auto info_slot = need_info ? ModelCache::ready_slot(std::shared_ptr<ModelInfo>(ok ? info_from_sim_model(m) : nullptr)) : nullptr;
-            std::lock_guard<std::mutex> lock(model_cache_->mutex);
-            for (const Want& w : wants) {
-                if (w.kind == kPreloadAvoid) model_cache_->avoid.emplace(std::make_pair(w.type, sc), avoid_slot);
-                else model_cache_->entries.emplace(std::make_pair(w.type, w.kind == kPreloadExtents ? (sc | 2u) : sc), info_slot);
+                if (w.kind == kPreloadAvoid) {
+                    const auto ids = types_->hardpoints(w.type);
+                    auto& slot = hulls[{ids.begin(), ids.end()}];
+                    if (!slot) slot = ModelCache::ready_slot(std::shared_ptr<tactical::movement::AvoidModel>(
+                        ok ? avoid_from_sim_model(m, ids) : nullptr));
+                    std::lock_guard<std::mutex> lock(model_cache_->mutex);
+                    model_cache_->avoid.emplace(std::make_pair(w.type, sc), slot);
+                } else {
+                    if (!info) info = ModelCache::ready_slot(std::shared_ptr<ModelInfo>(ok ? info_from_sim_model(m) : nullptr));
+                    std::lock_guard<std::mutex> lock(model_cache_->mutex);
+                    model_cache_->entries.emplace(std::make_pair(w.type, w.kind == kPreloadExtents ? (sc | 2u) : sc), info);
+                }
             }
         }
     };

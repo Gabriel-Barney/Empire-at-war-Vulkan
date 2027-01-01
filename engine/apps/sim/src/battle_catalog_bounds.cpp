@@ -1,5 +1,8 @@
 #include "alamo/sim/battle_catalog.hpp"
 
+#ifdef ALAMO_SIM_HAVE_ASSETS
+#include "alamo/assets/model.hpp"
+#endif
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/dmath.hpp"
 #include "alamo/objects/game_object_types.hpp"
@@ -9,6 +12,93 @@
 #include "alamo/tactical/movement/unit_params.hpp"
 
 namespace alamo::sim {
+
+#ifdef ALAMO_SIM_HAVE_ASSETS
+// SPACE_AVOIDANCE §3.2 / §5.3 / §5.4 from the ALO: collision bound = union of the collision-enabled meshes' 0x402 boxes
+// through their bones' bind-pose transforms (centre 0, half 1 without one); COLLISIONBOX = the mesh of that name
+// (case-insensitive), its box the same way; collision meshes = their submesh triangles in model space (static vertices
+// through bind_world[attach bone], skinned vertices are model space already), ALO order, `SHIELD` flagged.
+std::unique_ptr<tactical::movement::AvoidModel> BattleCatalog::avoid_from_sim_model(
+    const assets::SimModel& m, std::span<const uint32_t> hardpoints) const {
+    namespace mv = tactical::movement;
+    auto out = std::make_unique<mv::AvoidModel>();
+    const auto& bw = m.skeleton.bind_world;
+    auto bone = [&bw](uint32_t b) { return b < bw.size() ? bw[b] : assets::Mat3x4::identity(); };
+    auto f3 = [](const assets::Float3& v) { return mv::F3{v.x, v.y, v.z}; };
+    bool any = false;
+    assets::Aabb bound;
+    for (const assets::SimModel::Mesh& mi : m.meshes) {
+        const assets::Aabb box = assets::transform_aabb(bone(mi.attach_bone), mi.file_bounds);
+        const std::string uname = ascii_upper(mi.name);
+        if (uname == "COLLISIONBOX" && box.valid()) {
+            out->has_collision_box = true;
+            out->cbox_c = {(box.min.x + box.max.x) * 0.5f, (box.min.y + box.max.y) * 0.5f, (box.min.z + box.max.z) * 0.5f};
+            out->cbox_h = {(box.max.x - box.min.x) * 0.5f, (box.max.y - box.min.y) * 0.5f, (box.max.z - box.min.z) * 0.5f};
+        }
+        if (!mi.collision_enabled) continue;
+        if (box.valid()) {
+            bound = any ? assets::merge(bound, box) : box;
+            any = true;
+        }
+        if (mi.collision_tris.empty()) continue;
+        mv::AvoidModel::Mesh mesh;
+        mesh.name = uname;
+        mesh.shield = mesh.name == "SHIELD";
+        mesh.bone_visible = mi.attach_bone >= m.skeleton.visible.size() || m.skeleton.visible[mi.attach_bone] != 0;  // S8 t13 ray set
+        mesh.tris.reserve(mi.collision_tris.size());
+        mv::F3 lo = f3(mi.collision_tris[0]), hi = lo;
+        for (const assets::Float3& q : mi.collision_tris) {
+            const mv::F3 p = f3(q);
+            mesh.tris.push_back(p);
+            if (p.x < lo.x) lo.x = p.x;
+            if (p.y < lo.y) lo.y = p.y;
+            if (p.z < lo.z) lo.z = p.z;
+            if (p.x > hi.x) hi.x = p.x;
+            if (p.y > hi.y) hi.y = p.y;
+            if (p.z > hi.z) hi.z = p.z;
+        }
+        mesh.lo = lo;
+        mesh.hi = hi;
+        out->meshes.push_back(std::move(mesh));
+    }
+    // 0x375380 attaches hardpoint models before 0x373b50 reads the type's box. The attachments
+    // enlarge the bind-pose box, but their triangles do not belong to the parent mesh.
+    for (const uint32_t id : hardpoints) {
+        if (id >= types_->hardpoint_names().size()) continue;
+        const auto hp = hardpoints_.find(ascii_upper(types_->hardpoint_names()[id]));
+        if (hp == hardpoints_.end()) continue;
+        std::string_view model, socket;
+        for (const auto& [key, value] : hp->second) {
+            if (key == "MODEL_TO_ATTACH") model = value;
+            if (key == "ATTACHMENT_BONE") socket = value;
+        }
+        if (model.empty() || socket.empty()) continue;
+        const int32_t at = m.skeleton.find(socket);
+        if (at < 0 || static_cast<size_t>(at) >= bw.size()) continue;
+        assets::SimModel part;
+        if (!assets::load_sim_model(*files_, model, part)) continue;
+        const auto& pose = part.skeleton.bind_world;
+        std::optional<assets::Aabb> local;
+        for (const auto& mesh : part.meshes) {
+            if (!mesh.collision_enabled || !mesh.file_bounds.valid()) continue;
+            const auto box = mesh.attach_bone < pose.size() ? assets::transform_aabb(pose[mesh.attach_bone], mesh.file_bounds)
+                                                            : mesh.file_bounds;
+            local = local ? assets::merge(*local, box) : box;
+        }
+        if (!local) continue;
+        const auto box = assets::transform_aabb(bw[static_cast<size_t>(at)], *local);
+        bound = any ? assets::merge(bound, box) : box;
+        any = true;
+    }
+    if (any) {
+        out->bound_c = {(bound.min.x + bound.max.x) * 0.5f, (bound.min.y + bound.max.y) * 0.5f, (bound.min.z + bound.max.z) * 0.5f};
+        out->bound_h = {(bound.max.x - bound.min.x) * 0.5f, (bound.max.y - bound.min.y) * 0.5f, (bound.max.z - bound.min.z) * 0.5f};
+    }
+    mv::avoid_enable_lazy_index(*out);  // #109: build BVH / SSE2 ray blocks per mesh on first query
+    return out;
+}
+
+#endif
 
 // #1480, #1658: 0x397780 uses the scaled soft radius, obstacle radius or model half extent.
 // Preserve the collision-class fallback for fixtures without tags or art.

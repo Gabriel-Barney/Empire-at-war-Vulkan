@@ -3028,7 +3028,7 @@ static void test_space_group_retail() {
             ship.turn_rate = destroyer ? 0.375f : 0.4f;
             ship.accel = 0.175f;
             ship.decel = 0.35f;
-            ship.radius = destroyer ? 229.9f : 77.3f;
+            ship.radius = destroyer ? 229.9f : 79.7f;  // Nebulon-B with the engine at HP_E_BONE (#2628)
             ship.type_hx = ship.type_hy = 0.45f;
             ship.space_layer = destroyer ? kLayerFrigate : kLayerCorvette;
             CHECK(sys.add_unit(ship));
@@ -3046,10 +3046,7 @@ static void test_space_group_retail() {
             CHECK(std::fabs(fastest[i] - recorded[i].speed) < 0.002f);
             const UnitView u = sys.view(move.units[i]);
             CHECK(u.arrived && u.goal == u.pos);
-            // [port] #2628: the sixth ship of the first move finds its place on a ring of ten in retail, which takes a radius
-            // of 78.6 to 80.5; the port leaves the engine part out of the ship's box, and its 77.3 makes that ring one of eleven
-            const bool ring = recorded.front().pos.x == -326.98f && i == 5;
-            CHECK(distance(u.pos, recorded[i].stop) < (ring ? 16.0f : 1.5f));
+            CHECK(distance(u.pos, recorded[i].stop) < 1.5f);
         }
     };
     fly({-180.2f, 9294.0f}, {{{-326.98f, 5113.49f}, -520.0f, 246.62f, 3.8500f, {-197.79f, 9184.62f}},
