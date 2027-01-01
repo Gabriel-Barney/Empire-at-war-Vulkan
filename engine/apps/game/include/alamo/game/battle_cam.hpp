@@ -329,6 +329,7 @@ struct InterestingState {
 
 // What the pick reads from the battle.
 struct InterestingWorld {
+    bool demo = false;  // menu flybys avoid consecutive shots of the same subject when another is available
     std::vector<uint32_t> selection;                  // the local player's selection, list order
     std::function<int32_t(uint32_t id)> type_of;      // the object's type, -1 = it no longer resolves (0x2aca60)
     // The current object may lead to its target ((obj +0x3a0 & 0x40) == 0 [L]).

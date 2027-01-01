@@ -532,6 +532,15 @@ void test_interesting_pick() {
     s.type = 5;
     w.candidate_types = {5, 5, 5};
     CHECK(interesting_pick(s, false, w, rng) && s.current == 21);  // ranked first (power 3)
+    // #1846: the ranked fallback can restart the same flyby when all the ships have the same type.
+    CHECK(interesting_pick(s, false, w, rng) && s.current == 21);  // ordinary Movie Mode
+    w.demo = true;
+    s.stored = 20;  // validation can clear the current id before the ranked pick
+    CHECK(interesting_pick(s, false, w, rng) && s.current == 22);  // next by power
+    w.candidate_ids = {22};
+    w.candidate_types = {5};
+    w.candidate_features = {feat(2.0f)};
+    CHECK(interesting_pick(s, false, w, rng) && s.current == 22);  // only subject
     w = world3();
     // The validation: a stored id that is not the current object clears it (+0x368), so no target branch.
     w.target = [](uint32_t) { return 99u; };

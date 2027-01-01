@@ -548,6 +548,7 @@ bool interesting_pick(InterestingState& s, bool first, const InterestingWorld& w
         s.type = w.type_of ? w.type_of(id) : -1;
         return true;
     }
+    const uint32_t previous = s.current;  // validation can clear the id of the outgoing shot
     // Step A: validate the current object through the stored id (only this step writes it).
     if (s.current == 0) {
         s.stored = 0;
@@ -570,7 +571,9 @@ bool interesting_pick(InterestingState& s, bool first, const InterestingWorld& w
     if (n == 0 || w.candidate_types.size() != n || w.candidate_features.size() != n) return false;
     const std::vector<size_t> ranked = saliency_rank(w.candidate_features, w.weights);
     const int32_t k = static_cast<int32_t>(std::min<size_t>(n - 1, 10));
-    size_t pick = ranked[0];
+    // #1846: with a fleet of one type every random try can fail. In the menu, let another
+    // ship take the fallback shot instead of restarting the same flyby on the same ship.
+    size_t pick = w.demo && n > 1 && w.candidate_ids[ranked[0]] == previous ? ranked[1] : ranked[0];
     for (int32_t i = 0; i < k; ++i) {
         const size_t c = ranked[static_cast<size_t>(rng.range(0, k))];
         if (w.candidate_ids[c] != s.current && w.candidate_types[c] != s.type) {

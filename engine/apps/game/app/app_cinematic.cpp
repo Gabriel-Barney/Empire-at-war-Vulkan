@@ -10,6 +10,7 @@
 // Also the main menu's attract demo (OI host: the idle timer, the demo map cycle and its camera; moved from
 // app_session.cpp).
 #include "game_app.hpp"
+#include "demo_subject.hpp"
 #include "alamo/objects/type_fields.hpp"
 #include "alamo/sim/story_session.hpp"
 #include "alamo/ui/hotkeys.hpp"
@@ -323,9 +324,14 @@ bool App::interesting_object_shot(bool first, BattleCamShot& out) {
     const objects::EnumConverter& cats = data_.types.enums().get(objects::EnumId::GameObjectCategory);
     const uint64_t wall = static_cast<uint64_t>(cats.lookup("Wall").value_or(0x800000));
     InterestingWorld w;
+    w.demo = demo_session();
+    const bool land_demo = !space && w.demo;
+    const auto can_frame = [this, land_demo](const render::SnapshotObject& o) {
+        return !land_demo || land_demo_subject(o, bview_.start_info().bounds);
+    };
     w.weights = driver_.saliency;
     for (const uint32_t id : session_ui_.orders.selection())
-        if (const render::SnapshotObject* o = drawn_object(static_cast<objects::ObjectId>(id), nullptr); o && o->owner == local_player())
+        if (const auto* o = drawn_object(static_cast<objects::ObjectId>(id), nullptr); o && o->owner == local_player() && can_frame(*o))
             w.selection.push_back(id);
     w.type_of = [this](uint32_t id) {
         const render::SnapshotObject* o = drawn_object(static_cast<objects::ObjectId>(id), nullptr);
@@ -336,11 +342,11 @@ bool App::interesting_object_shot(bool first, BattleCamShot& out) {
         return o && (o->flags & kGone) == 0;
     };
     // #571: the hardpoint's target as 0x3856a0 returns it: drawn, with a model.
-    const auto hardpoint_target = [this, &scene](uint32_t id, uint32_t hp) -> uint32_t {
+    const auto hardpoint_target = [this, &scene, &can_frame](uint32_t id, uint32_t hp) -> uint32_t {
         const auto* h = scene->hardpoint(static_cast<objects::ObjectId>(id), hp);
         const objects::ObjectId t = h ? h->target : objects::kNoObjectId;
         const render::SnapshotObject* o = t != objects::kNoObjectId ? drawn_object(t, nullptr) : nullptr;
-        return o && (o->flags & render::kSnapDrawable) != 0 ? static_cast<uint32_t>(t) : 0u;
+        return o && (o->flags & render::kSnapDrawable) != 0 && can_frame(*o) ? static_cast<uint32_t>(t) : 0u;
     };
     w.hardpoint_count = [&scene](uint32_t id) {
         return static_cast<uint32_t>(scene->hardpoints_of(static_cast<objects::ObjectId>(id)).size());
@@ -349,11 +355,11 @@ bool App::interesting_object_shot(bool first, BattleCamShot& out) {
         const auto* h = scene->hardpoint(static_cast<objects::ObjectId>(id), hp);
         return h && !h->destroyed && hardpoint_target(id, hp) != 0;
     };
-    w.target = [this, &current_target, &carrier](uint32_t id) -> uint32_t {
+    w.target = [this, &current_target, &carrier, &can_frame](uint32_t id) -> uint32_t {
         const objects::ObjectId t = current_target(static_cast<objects::ObjectId>(id));
         const render::SnapshotObject* o = t != objects::kNoObjectId ? drawn_object(t, nullptr) : nullptr;
         if (!o || (o->flags & (kGone | render::kSnapFogHidden)) != 0 || (o->flags & render::kSnapDrawable) == 0) return 0;
-        if (carrier(t)) return 0;
+        if (carrier(t) || !can_frame(*o)) return 0;
         return static_cast<uint32_t>(t);
     };
     // Step C: every drawn mobile object (any owner) with a model that is not a wall, not flying on land, not fogged.
@@ -368,7 +374,7 @@ bool App::interesting_object_shot(bool first, BattleCamShot& out) {
     // Step D, pass 2: faded in, in the world, not a TEAM or TRANSPORT. Pass 1's target counts run over step C's list.
     SaliencyTargets targets(SaliencyTargets::SelfTargets::Count);
     const auto cand = targets.candidates(step_c, [&](int32_t id) { return current_target(id); }, [&](const render::SnapshotObject& o) {
-        return (o.flags & kGone) == 0 && o.fade >= 0.9f && !carrier(o.id);
+        return (o.flags & kGone) == 0 && o.fade >= 0.9f && !carrier(o.id) && can_frame(o);
     });
     for (const render::SnapshotObject* o : cand) {
         const ui::Vec3 e = shot_half_extents(o->type);
@@ -393,7 +399,7 @@ bool App::interesting_object_shot(bool first, BattleCamShot& out) {
     // #570 0x397a40(obj, 0): the current target, any drawn object (the attack run and the structure shot read it).
     if (const objects::ObjectId t = current_target(o->id); t != objects::kNoObjectId) {
         ObjectFrame tf;
-        if (const render::SnapshotObject* to = drawn_object(t, &tf)) {
+        if (const auto* to = drawn_object(t, &tf); to && can_frame(*to)) {
             io.combat_target.id = static_cast<uint32_t>(t);
             io.combat_target.model = (to->flags & render::kSnapDrawable) != 0;
             io.combat_target.half_extents = shot_half_extents(to->type);
@@ -622,7 +628,14 @@ void App::battle_cam_step() {
     }
     if (cine().cam.shot().bombing_run && !scene->bombing_run_in_progress)  // #563 0x4aaf00: the run ended
         cine().cam.bombing_run_ended(battle_cam_picks());
-    if (cine().cam.active() && !drawn_object(static_cast<objects::ObjectId>(cine().cam.shot().target), nullptr)) cine().cam.stop();  // [port] the object is gone
+    if (cine().cam.active()) {
+        const auto& shot = cine().cam.shot();
+        const auto* subject = drawn_object(static_cast<objects::ObjectId>(shot.target), nullptr);
+        // Death glory deliberately tracks the clone until the authored cinematic ends.
+        if (!subject || (shot.interesting && demo_session() && !bview_.space() && (subject->flags & render::kSnapDeathClone) == 0 &&
+                         !land_demo_subject(*subject, bview_.start_info().bounds)))
+            cine().cam.stop();
+    }
     battle_cam_sync();
     if (!cine().cam.active()) return;
     // #568 0x4aaf00: a timed shot expires, freezes while the Movie Mode key or Tab is held, or chains.

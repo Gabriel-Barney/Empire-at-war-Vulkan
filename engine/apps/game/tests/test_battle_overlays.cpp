@@ -7,6 +7,7 @@
 
 #include "../app/battle_capture.hpp"
 #include "../app/battle_overlays.hpp"
+#include "../app/demo_subject.hpp"
 #include "alamo/game/battle_notice_batch.hpp"
 #include "alamo/game/battle_observers.hpp"
 #include "alamo/game/hud_feeds.hpp"
@@ -32,6 +33,23 @@
 using ::alamo::test::g_fail;
 using namespace alamo;
 
+
+// #1846: a company marker can still have a model and a live id after it leaves the battlefield.
+static void test_land_demo_subject() {
+    const tactical::Aabb bounds{{0, 0, 0}, {5000, 5000, 0}};
+    render::SnapshotObject unit;
+    unit.flags = render::kSnapDrawable;
+    unit.position = {2550, 2450, 250};
+    CHECK(alamo_game_app::land_demo_subject(unit, bounds));
+    unit.position = {-910, -940, 35};
+    CHECK(!alamo_game_app::land_demo_subject(unit, bounds));
+    unit.position = {2500, 5001, 0};
+    CHECK(!alamo_game_app::land_demo_subject(unit, bounds));
+    unit.position = {2500, 5000, 0};
+    CHECK(alamo_game_app::land_demo_subject(unit, bounds));
+    unit.flags |= render::kSnapCorpse;
+    CHECK(!alamo_game_app::land_demo_subject(unit, bounds));
+}
 
 // #2262: the space weapon button finds the local player's planetary gun in the store (it has no space model, so no
 // snapshot object): the first ready one, else the first; the hotkey skips a station.
@@ -604,6 +622,7 @@ ALAMO_TEST_MAIN("alamo_game_battle_overlay_tests") {
     CHECK(state.frame(picks, hud, {.battle = true, .space = true}, 5).drop_models.empty());
     const auto& clear = state.frame(picks, hud, {.battle = true, .space = true}, 5);
     CHECK(!clear.space_reinforcement && clear.heal_selection.empty());
+    test_land_demo_subject();
     test_pick_space_weapon();
     test_ordered_battle_notices_05b();
 
