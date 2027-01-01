@@ -330,11 +330,12 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
     const PerceptionType* enemy_in_area(const PerceptionObject& o, int32_t player, const Vec3f& at, int32_t zone,
                                         int32_t exclude) const;
     // the host answers every solve of one player's proposal slice or commit reads (build pads, reinforcement pool,
-    // population). They only change in the battle tick or through an executed order, which clears them (a Script_
-    // evaluator or a plan the commit starts may issue one), so the bracket asks the host once per answer instead of once
-    // per goal (BattleAi::build_pads scans every object per pad). player < 0: no bracket open, solves ask the host.
+    // population). They only change in the battle tick or through a write the host reports (BattleFacts::version(): an
+    // order, a unit's release), so the bracket asks the host once per answer and version instead of once per goal
+    // (BattleAi::build_pads scans every object per pad). player < 0: no bracket open, solves ask the host.
     struct PpSliceHost {
         int32_t player = -1;
+        uint64_t version = 0;  // of the host's facts the answers below were read at
         bool pads_ok = false, pool_ok = false, pop_ok = false;
         std::vector<TacticalPad> pads;
         std::vector<TacticalReinforcement> pool;

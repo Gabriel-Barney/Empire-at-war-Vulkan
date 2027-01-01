@@ -110,7 +110,7 @@ public:
     void restore_pools(std::vector<std::vector<std::unique_ptr<lua::LuaVm>>> pools, size_t created,
                        std::vector<std::unique_ptr<lua::LuaVm>> pristine_from = {});
     void set_vms_created(size_t created) { created_ = created; }  // undoes the count of VMs a failed load made
-    // Teardown: moves every pooled VM to the end of `out` (plan order, pool order) and empties the pools.
+    // Teardown: moves every pooled and staged VM to the end of `out` (plan order, pool order) and empties the pools.
     void take_vms(std::vector<std::unique_ptr<lua::LuaVm>>& out);
     // N1 save size: the VM load() pooled for `plan` while it has never been acquired - pooled VMs only run between
     // acquire and release, so it is still exactly as load() left it, and every session rebuilt from the same data

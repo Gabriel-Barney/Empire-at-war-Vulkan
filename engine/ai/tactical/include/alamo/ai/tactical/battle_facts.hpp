@@ -3,7 +3,8 @@
 //
 // Each fact family has ONE rule, written by the host from the battle. The object answers a read in one of two modes:
 //   * live (the default): the read asks the rule now. The lane-off AI runs here: its own orders change the battle inside
-//     an AI frame (a Reinforce deploys a pool entry, an ability locks a unit), so no answer is held across reads.
+//     an AI frame (a Reinforce deploys a pool entry, an ability locks a unit), so an answer is held across reads only at
+//     an unchanged version().
 //   * snapshot (TacticalAiHost sets it while the AI lane's think() runs): the read answers from what the host captured on
 //     the critical lane at the AI slot, and never asks the battle. A FactTable family captures the rule's answers over the
 //     host's key list (one rule for both lanes; a key the capture did not list answers the family's `missing` value). A

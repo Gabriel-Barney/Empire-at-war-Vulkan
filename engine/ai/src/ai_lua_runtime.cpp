@@ -511,9 +511,10 @@ std::unique_ptr<lua::LuaVm> PlanScriptRuntime::blank_vm(const std::string& name)
 
 void PlanScriptRuntime::take_vms(std::vector<std::unique_ptr<lua::LuaVm>>& out) {
     for (Entry& e : entries_) {
-        e.staged.clear();
-        for (std::unique_ptr<lua::LuaVm>& vm : e.free) out.push_back(std::move(vm));
-        e.free.clear();
+        for (auto* vms : {&e.free, &e.staged}) {
+            for (std::unique_ptr<lua::LuaVm>& vm : *vms) out.push_back(std::move(vm));
+            vms->clear();
+        }
         e.pristine = nullptr;
         e.digest_known = false;
     }

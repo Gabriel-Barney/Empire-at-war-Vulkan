@@ -1323,8 +1323,10 @@ public:
         }
     }
     int pad_asks = 0;
+    bool reask = false;  // every answer comes with a new version: the AI holds none
     std::vector<TacticalPad> build_pads(int32_t player) {
         ++pad_asks;
+        if (reask) facts_.wrote();
         if (player != 0) return {};  // the Empire's pad
         TacticalPad p;
         p.id = pad_;
@@ -4207,8 +4209,8 @@ void test_order_results_bounded(int variant, int32_t frames) {
                 variant, frames, static_cast<unsigned long long>(a.world->orders_issued()), a.host.executed.size(), worst);
 }
 
-// #2619: a goal commit asks the host for its pads once however many goals it solves again, stages its plan scripts on any
-// thread and frees the closed ones in the background. No answer, order or state depends on it.
+// #2619: a goal commit holds the host's pads, pool and population for its solves, stages its plan scripts on any thread and
+// frees the closed ones in the background. Every frame is the one of a world that asks the host for every solve.
 void test_commit_work_shared() {
     std::vector<std::thread> jobs;
     const BackgroundStart background = [&jobs](std::function<void()> work) -> std::function<void()> {
@@ -4217,24 +4219,25 @@ void test_commit_work_shared() {
         jobs.emplace_back(std::move(job));
         return [done] { done.get(); };
     };
-    int worst = 0;
+    int held = 0, asked = 0;
     {
         SaveSession serial(0), threaded(0, SaveProbe::None, false, test::make_thread_parallel_for(4), background);
+        serial.host.reask = true;
         bool same = true;
         for (int32_t f = 1; f <= 30 * 120 && same; ++f) {
-            const int before = serial.host.pad_asks;
             serial.step(f);
             threaded.step(f);
-            worst = std::max(worst, serial.host.pad_asks - before);
             same = serial.crc() == threaded.crc();
             if (!same) std::printf("  commit work: first difference on frame %d\n", f);
         }
         CHECK(same && serial.ai_bytes() == threaded.ai_bytes());
         CHECK(serial.host.executed == threaded.host.executed);
+        held = threaded.host.pad_asks;
+        asked = serial.host.pad_asks;
     }
-    std::printf("commit work: %zu background frees, at most %d pad queries in a frame\n", jobs.size(), worst);
+    std::printf("commit work: %zu background jobs, %d pad queries for %d solves\n", jobs.size(), held, asked);
     for (std::thread& t : jobs) t.join();
-    CHECK(!jobs.empty() && worst <= 2);  // one proposal slice and one commit
+    CHECK(!jobs.empty() && held < asked);
 }
 
 // q6 (AI_GALACTIC_TOKENS 9.3, AI_TACTICAL_PERCEPTION 3.4): the battle budget. Filled at the first AI service from the active

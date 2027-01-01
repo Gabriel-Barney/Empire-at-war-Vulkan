@@ -126,16 +126,24 @@ std::function<void()> TacticalAiWorld::release_scripts() {
     w.scripts.take_vms(vms);
     if (w.runtime) w.runtime->take_vms(vms);
     lua::prepare_detached_close(vms);
-    if (vms.empty()) return {};
+    vms.insert(vms.end(), std::make_move_iterator(w.closing_vms.begin()), std::make_move_iterator(w.closing_vms.end()));
+    w.closing_vms.clear();
+    std::function<void()> earlier = std::exchange(w.close_wait, nullptr);
+    if (vms.empty()) return earlier;
     if (!w.cfg.background) {
         lua::destroy_detached(vms, w.cfg.lua_gc_pf);
         return {};
     }
     auto owned = std::make_shared<std::vector<std::unique_ptr<lua::LuaVm>>>(std::move(vms));
-    return w.cfg.background([owned] {
+    std::function<void()> wait = w.cfg.background([owned] {
         ALAMO_PROFILE_SCOPE("lua.close.job");
         owned->clear();
     });
+    if (!earlier) return wait;
+    return [earlier = std::move(earlier), wait = std::move(wait)] {
+        earlier();
+        if (wait) wait();
+    };
 }
 
 lua::ObjectBridge& TacticalAiWorld::object_bridge() { return impl_->bridge; }
@@ -429,7 +437,6 @@ void TacticalAiWorld::end_battle() {
             append_script_errors(*a->fs_vm, "free store " + std::to_string(a->player) + ": ", w.errors);  // S7 t27
             a->fs_vm.reset();
         }
-    w.close_vms();
 }
 
 void TacticalAiWorld::order_replaced(int32_t object_id) { impl_->order_signal(object_id); }

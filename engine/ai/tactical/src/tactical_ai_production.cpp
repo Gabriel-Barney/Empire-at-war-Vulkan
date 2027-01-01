@@ -262,6 +262,10 @@ void TacticalAiWorld::Impl::pp_input(PlayerAi& p, uint32_t plan, const Goal& g, 
     // inside a proposal slice or a commit the solves share the host's answers (PpSliceHost).
     PpSliceHost& sh = pp_slice;
     const bool shared = sh.player == p.player;
+    if (const uint64_t version = battle().version(); shared && sh.version != version) {
+        sh.clear();
+        sh.version = version;
+    }
     if (shared && !sh.pool_ok) {
         sh.pool = battle().reinforcement_pool(p.player);
         sh.pool_ok = true;
