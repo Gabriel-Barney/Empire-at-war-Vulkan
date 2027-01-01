@@ -588,6 +588,9 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
         sp.type = t;
         sp.owner = owner;
         sp.position = pos;
+        // #1419: a team marker creates a new station at the marker, like a deployed ship. Saved map
+        // placements already carry their height, so only the replacement adds its type's layer.
+        if (space_ && is_swap) sp.position.z += types.get(t, objects::tags::Layer_Z_Adjust);
         sp.facing = face;
         const uint8_t kind = marker_kind(names[t]);
         if (kind == kMkDeathStar && !bt_.have_ds) {  // battle host: super-weapon spawner 0x2a00b0 (TACTICAL_GAPS §4.8)

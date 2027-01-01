@@ -442,11 +442,11 @@ private:
     // a1i t05 (A1_READINGS §35.4 item 4): the space Reinforce members' positions around (x, y), in spawn order (one member:
     // the point). False when a member's model box is not loaded (no model data) [port: the rows of 6 then].
     bool space_member_spots(TacticalMode& mode, const Participant& p, float x, float y, std::vector<Vec3>& out) const;
-    // q6 (OBJECT_SCRIPTS §10.4 step 5): Spawn_Unit's member spots around `at`, in member order: per member the free
-    // placement ring search (radius 2500, start angle yaw - 45), land candidates on a pure-Clear cell with z := terrain
-    // height; each placed member blocks the later ones; no free spot -> `at`.
+    // OBJECT_SCRIPTS §10.4: search rings out to 2500 from yaw - 45, else use the centre. Each placement blocks
+    // later members. Land needs a Clear cell at terrain height. Space starts exclude the selected marker.
     void script_member_spots(const TacticalMode& mode, std::span<const uint32_t> members, Vec3 at, float yaw_deg,
-                             std::vector<Vec3>& out, const tactical::movement::AvoidModel* placed_model = nullptr) const;
+                             std::vector<Vec3>& out, const tactical::movement::AvoidModel* placed_model = nullptr,
+                             const BattleHostState::MapMarker* space_start = nullptr) const;
     // #709: a land campaign defender's start entry at the next Defending Forces marker (then the anchor), its members at
     // the carrier's Exit_Door (0x2a00b0 [H]); fills parts_[pi].spots.
     void bt_door_layout(const TacticalMode& mode, uint32_t pi, std::span<const size_t> markers, size_t& next);

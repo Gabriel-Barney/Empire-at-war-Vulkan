@@ -2616,7 +2616,7 @@ void skirmish_map_real_test() {
         for (const std::string& d : diag) std::printf("  diag: %s\n", d.c_str());
         if (!s.started()) continue;
         uint64_t t = 0;
-        while (t < 300 && !(s.in_battle() && s.battle() && s.battle()->frame() >= 2)) {
+        while (t < 300 && !(s.in_battle() && s.battle() && (!land || s.battle()->frame() >= 2))) {
             s.tick();
             ++t;
         }
@@ -2628,8 +2628,32 @@ void skirmish_map_real_test() {
         int32_t bases[2] = {0, 0};
         const objects::ObjectStore& st = s.host().modes().top_tactical()->primary();
         for (const objects::ObjectHandle h : st.all_objects())
-            if (st.active(h) && kStarBase != objects::kNoBehavior && st.has_behavior(h, kStarBase) && st.owner(h) >= 0 && st.owner(h) < 2)
+            if (st.active(h) && kStarBase != objects::kNoBehavior && st.has_behavior(h, kStarBase) && st.owner(h) >= 0 && st.owner(h) < 2) {
                 ++bases[st.owner(h)];
+                // #1419: Geonosis station origins in all eleven retail traces. The firing bones inherit this height.
+                if (!land) CHECK(st.position(h).z == (st.owner(h) == 0 ? -150.0f : 0.0f));
+            }
+        if (!land) {
+            // #1419: at frame zero the first X-wing is on its own marker, the second one
+            // collision-box step out at marker yaw - 45 degrees. The two sides face their markers' way.
+            const auto wing = data.types.raw().find("X-Wing");
+            const auto tie = data.types.raw().find("TIE_Interceptor");
+            int wings = 0, ties = 0;
+            for (const auto h : st.all_objects()) {
+                const auto pos = st.position(h);
+                const auto face = st.facing(h);
+                if (st.type(h) == wing) {
+                    if (wings == 0) CHECK(std::fabs(pos.x - 2111.45f) < 0.1f && std::fabs(pos.y - 3270.06f) < 0.1f);
+                    if (wings == 1) CHECK(std::fabs(pos.x - 2039.96f) < 0.1f && std::fabs(pos.y - 3271.31f) < 0.1f);
+                    CHECK(std::fabs(face.x + 0.719f) < 0.001f && std::fabs(face.y + 0.695f) < 0.001f);
+                    ++wings;
+                } else if (st.type(h) == tie) {
+                    CHECK(std::fabs(face.x - 1.0f) < 0.001f && std::fabs(face.y) < 0.001f);
+                    ++ties;
+                }
+            }
+            CHECK(wings >= 2 && ties > 0);
+        }
         std::printf("skirmish map battle %s: started at tick %" PRIu64 ", skirmish_map %d, credits %.1f / %.1f, win records 0x%x / 0x%x, "
                     "star bases %d / %d, pre-built pads %u of %u\n",
                     spec.skirmish_map.c_str(), t, b->skirmish_map() ? 1 : 0, static_cast<double>(c0), static_cast<double>(c1),

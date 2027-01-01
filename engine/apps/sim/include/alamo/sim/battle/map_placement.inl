@@ -63,4 +63,4 @@ private:
     // t50 setup: skirmish start positions from the slot's map markers (the last match in map order); s78n t20:
     // returns bit `side` set for each side whose spawn-point marker was found (that side's anchor and facing then come from
     // the marker only).
-    uint8_t bt_skirmish_anchors();
+    uint8_t bt_skirmish_anchors(std::span<const MapMarker*, kMaxSides> markers);

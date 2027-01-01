@@ -556,6 +556,9 @@ void test_space(const Data& d) {
 void test_space_skirmish_spawn_marker(const Data& d) {
     const uint32_t fr = type_of(d, "S10_Frigate");
     terrain::MapData m = space_map();
+    // #1419: campaign anchors must not displace a skirmish squadron from its marker.
+    m.objects.push_back(place("Defending Forces Position", 800.0f, 0.0f, 0));
+    m.objects.push_back(place("Attacker Entry Position", -2000.0f, 0.0f, 1));
     m.objects.push_back(place("Team_00_Spawn_Point_Marker", 1000.0f, 0.0f, 2));
     m.objects.push_back(place("Team_01_Spawn_Point_Marker", -1000.0f, 0.0f, 2));
     m.objects.push_back(place("Team_01_Spawn_Point_Marker", -1000.0f, 500.0f, 2));

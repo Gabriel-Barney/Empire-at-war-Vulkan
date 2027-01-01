@@ -524,7 +524,8 @@ bool TacticalBattle::script_invulnerable(objects::ObjectId id, bool on) {
 }
 
 void TacticalBattle::script_member_spots(const TacticalMode& mode, std::span<const uint32_t> members, Vec3 at, float yaw_deg,
-                                         std::vector<Vec3>& out, const mv::AvoidModel* placed_model) const {
+                                         std::vector<Vec3>& out, const mv::AvoidModel* placed_model,
+                                         const MapMarker* space_start) const {
     out.clear();
     const objects::GameObjectTypes& types = catalog_->types();
     auto has_model = [&](uint32_t t) { return types.has_model(t, space_ ? objects::ModeKind::Space : objects::ModeKind::Land); };
@@ -541,6 +542,7 @@ void TacticalBattle::script_member_spots(const TacticalMode& mode, std::span<con
             st.has_behavior(h, objects::beh::Projectile))
             continue;
         if (space_ && types.get(t, objects::tags::Space_Layer) == kLayer20) continue;
+        if (space_start && st.id(h) == space_start->id) continue;  // #1419: the first ship can take its own spawn point
         const tactical::Aabb b = mode.bounds_of(h);
         blockers.push_back({b.min.x, b.min.y, b.max.x, b.max.y});
     }
@@ -556,9 +558,10 @@ void TacticalBattle::script_member_spots(const TacticalMode& mode, std::span<con
         FreePlacementBox local;
         // Find_Free_Placement (0x2a9670) reads model vf +0x58. A marker without collision
         // meshes has unit half-extents regardless of its visible geometry or Scale_Factor.
-        if (placed_model) {
-            const auto& c = placed_model->bound_c;
-            const auto& h = placed_model->bound_h;
+        const auto* model = space_start ? catalog_->avoid_model(t, true) : placed_model;
+        if (model) {
+            const auto& c = model->bound_c;
+            const auto& h = model->bound_h;
             local = {c.x - h.x, c.y - h.y, c.x + h.x, c.y + h.y};
         } else if (const auto* m = catalog_->model_info(t, space_, true); m && m->has_bounds) {
             local = {m->min[0], m->min[1], m->max[0], m->max[1]};
@@ -567,6 +570,15 @@ void TacticalBattle::script_member_spots(const TacticalMode& mode, std::span<con
             drop_half_extents(t, hx, hy);
             local = {-hx, -hy, hx, hy};
         }
+        const auto placed_box = [&](const mv::AvoidModel* m) {
+            mv::AvoidObstacle ship{};
+            ship.model = m;
+            ship.scale = types.scale_factor(t);
+            dmath::sincos(yaw_deg * (dmath::kPiF / 180.0f), ship.facing.y, ship.facing.x);
+            mv::avoid_place(ship);
+            return FreePlacementBox{ship.box_c.x - ship.box_h.x, ship.box_c.y - ship.box_h.y,
+                                    ship.box_c.x + ship.box_h.x, ship.box_c.y + ship.box_h.y};
+        };
         float qx = 0.0f, qy = 0.0f;
         auto place = [&] { return find_free_placement(at.x, at.y, local, blockers, 2500.0f, qx, qy, yaw_deg - 45.0f, accept); };
         if (!place()) {
@@ -574,19 +586,17 @@ void TacticalBattle::script_member_spots(const TacticalMode& mode, std::span<con
             // Retry single demo ships with the scaled, facing-dependent bounds used by the blockers.
             qx = at.x;
             qy = at.y;
-            mv::AvoidObstacle ship{};
-            if (space_demo() && members.size() == 1) ship.model = catalog_->avoid_model(t, true);
-            if (ship.model) {
-                ship.scale = types.scale_factor(t);
-                dmath::sincos(yaw_deg * (dmath::kPiF / 180.0f), ship.facing.y, ship.facing.x);
-                mv::avoid_place(ship);
-                local = {ship.box_c.x - ship.box_h.x, ship.box_c.y - ship.box_h.y,
-                         ship.box_c.x + ship.box_h.x, ship.box_c.y + ship.box_h.y};
-                place();
+            if (space_demo() && members.size() == 1) {
+                if (const auto* m = catalog_->avoid_model(t, true)) {
+                    local = placed_box(m);
+                    place();
+                }
             }
         }
         const float z = (!space_ && map_state_.map.terrain.present) ? map_state_.map.terrain.sample_height(qx, qy) : at.z;
         out.push_back(Vec3{qx, qy, z});
+        // #1419: the next search sees this ship as placed, like the members of earlier squadrons.
+        if (space_start && model) local = placed_box(model);
         blockers.push_back({qx + local.min_x, qy + local.min_y, qx + local.max_x, qy + local.max_y});
     }
 }
