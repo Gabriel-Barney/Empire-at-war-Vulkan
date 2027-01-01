@@ -112,6 +112,7 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <variant>
 #include <span>
 #include <string>
@@ -128,6 +129,7 @@
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/hash.hpp"
 #include "alamo/core/log.hpp"
+#include "alamo/core/log_file.hpp"
 #include "alamo/core/profile.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
@@ -157,6 +159,7 @@
 #include "audit_out.hpp"  // #1666 --audit-out
 #include "crc_out.hpp"  // header-only (core): the --crc-checkpoint options parse without the sim too
 #include "headless_usage.hpp"
+#include "run_log.hpp"
 #include "sweep_run.hpp"  // #1668 --sweep (a stub without the sim)
 #ifdef ALAMO_HEADLESS_HAVE_SIM
 #include "ai_run.hpp"  // A2
@@ -416,6 +419,7 @@ RunResult run_campaign(const alamo::GalaxyMap& map, const Options& opt, int32_t 
                        const alamo::commands::CommandRecording* recording = nullptr, alamo::CrcLog* crc_log = nullptr,
                        uint64_t rng_seed = 0, const alamo::ai::GalacticSnapshot* initial_snapshot = nullptr) {
     namespace gal = alamo::galactic;
+    alamo::log::publish_tick(0);  // --check-workers and --selfcheck run several in turn
     RunResult res;
     res.name = map.campaign_name;
     res.planets = static_cast<uint32_t>(map.planets.size());
@@ -1423,6 +1427,12 @@ static int headless_main(int argc, char** argv) {
 int main(int argc, char** argv) {
     // Install before the Q5 terminate handler so it can print the exception and abort into the dump.
     alamo::crash::install({"alamo_headless", {}});
+    // #338: the arguments as UTF-8 from the wide command line (core host_args_utf8), so a save, scenario or output path
+    // in a folder outside the ANSI code page arrives whole; every file call takes them through path_from_host_string /
+    // path_from_utf8.
+    std::vector<std::string> utf8_args = alamo::host_args_utf8(argc, argv);
+    std::optional<alamo::log::FileSession> log_file;
+    if (!alamo_headless::open_run_log(utf8_args, log_file)) return usage();
     alamo::crash::crash_if_requested();
     alamo::crash::set_screen("headless");
     alamo::diagnostics::WatchThread watch(alamo::diagnostics::ThreadRole::Headless);
@@ -1439,10 +1449,6 @@ int main(int argc, char** argv) {
         }
         std::abort();
     });
-    // #338: the arguments as UTF-8 from the wide command line (core host_args_utf8), so a save, scenario or output path
-    // in a folder outside the ANSI code page arrives whole; every file call takes them through path_from_host_string /
-    // path_from_utf8.
-    std::vector<std::string> utf8_args = alamo::host_args_utf8(argc, argv);
     std::vector<char*> utf8_argv;
     for (std::string& s : utf8_args) utf8_argv.push_back(s.data());
     utf8_argv.push_back(nullptr);
@@ -1489,5 +1495,6 @@ int main(int argc, char** argv) {
             }
         }
     }
+    alamo::log::file_infof("headless", "finished: exit code %d", rc);
     return rc;
 }

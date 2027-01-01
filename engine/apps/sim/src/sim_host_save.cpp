@@ -7,6 +7,7 @@
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/sim/story_session.hpp"
+#include "alamo/core/heartbeat.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/lua/script_remaining.hpp"  // GlobalValueStore
 #include "alamo/lua/script_save.hpp"       // the GameScoring script block
@@ -195,6 +196,7 @@ bool SimHost::read_frame(ByteReader& r) {
     }
     if (!r.ok() || (!load_base_depth_ && !r.done())) return false;
     frame_ = frame;
+    diagnostics::publish_headless_tick(frame_);
     batch_crc_ = batch;
     applied_ = applied;
     rejected_ = rejected;

@@ -142,7 +142,7 @@ Required before declaring done:
 ## In this repository
 
 - Feedback loops, roughly in this order: one CTest entry (`dev.cmd test -R <name>`), a headless run or replay (`alamo_headless`, for example `--replay <stream.acmd>`), a worker-count check, then the game itself.
-- A build or test failure: start from the first diagnostic `dev.cmd` prints and the log it names; `build\logs\dev-last.json` holds the last result.
+- A build or test failure: start from the first diagnostic `dev.cmd` prints and the log it names; `build\logs\dev-last.json` holds the last result. A failed test's engine logs and crash reports are in its evidence folder (`docs/DEVELOPMENT.md` "Evidence of a failed test").
 - The regression test goes through the same seam as the loop, and the fix lands with `dev.cmd check` passing.
 
 ### From symptom to tool
@@ -159,6 +159,6 @@ Run the first tool before you form a hypothesis. Its section has the commands.
 | Wrong image | A GFXReconstruct capture of the frame | `docs/DEVELOPMENT.md` "Capture a Vulkan frame" |
 | Vulkan error | `dev.cmd suite validation` | `docs/DEVELOPMENT.md` "Validation suite" |
 
-For other symptoms, and in Phase 4, use what already reports before adding a print: in the game, `--log` raises a channel's level (`docs/DEVELOPMENT.md` "Game logs"), and the developer console's `inspect` and `draw_*` settings show a live battle's orders, targets, paths and AI assignments (`docs/DEVELOPMENT.md` "Developer console").
+For other symptoms, and in Phase 4, use what already reports before adding a print: `--log` raises a channel's level in the game and in `alamo_headless` (`docs/DEVELOPMENT.md` "Game logs"), and in the game the developer console's `inspect` and `draw_*` settings show a live battle's orders, targets, paths and AI assignments (`docs/DEVELOPMENT.md` "Developer console").
 
-A temporary print is right when none of these shows the value a Phase 3 prediction depends on. Send it, tagged as in Phase 4, through the logger (`alamo::log::infof`, `alamo/core/log.hpp`). Info lines reach the game's engine log, and stderr in headless runs. Some test programs show only warnings or errors, so use `warnf` or `errorf` there.
+A temporary print is right when none of these shows the value a Phase 3 prediction depends on. Send it, tagged as in Phase 4, through the logger (`alamo::log::infof`, `alamo/core/log.hpp`). Info lines reach the engine log of the game and of `alamo_headless`, which also prints them to stderr. Some test programs show only warnings or errors, so use `warnf` or `errorf` there.

@@ -655,7 +655,7 @@ void GameSession::publish_diagnostics(uint64_t previous_mode) const {
         }
     }
     log::publish_tick(host_->frame());
-    if (previous_mode == 0 && log::FileSession::active()) log::infof("session", "seed %u", spec_.seed);
+    if (previous_mode == 0) log::file_infof("session", "seed %u", spec_.seed);
 }
 
 bool GameSession::pause_for_story() {

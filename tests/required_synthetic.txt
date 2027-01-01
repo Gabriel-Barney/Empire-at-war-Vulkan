@@ -56,6 +56,7 @@ alamo_core_tests
 alamo_core_ui_text_lint
 alamo_core_ui_text_lint_selftest
 alamo_cpu_check_tests
+alamo_crash_headless_log
 alamo_crash_tests
 alamo_data_tests
 alamo_dev_selftest
@@ -137,6 +138,7 @@ alamo_headless_audit_out
 alamo_headless_bench_synthetic
 alamo_headless_crc_checkpoint
 alamo_headless_divergence
+alamo_headless_log
 alamo_headless_lua_debug
 alamo_headless_replay_golden
 alamo_headless_replay_workers

@@ -3,6 +3,8 @@
 //   alamo_crash_tests --child <dump dir> <kind>
 // `--symbols <alamo_headless.exe>` (CTest alamo_crash_symbols, builds with PDBs): that program crashes, and its minidump and
 // PDB give the name of the function it crashed in.
+// `--headless-log <alamo_headless.exe>` (CTest alamo_crash_headless_log): that program crashes, and its engine log holds the
+// lines written before.
 #include "alamo/crash/crash_handler.hpp"
 #include "alamo/core/heartbeat.hpp"
 #include "alamo/core/log.hpp"
@@ -253,6 +255,19 @@ int check_symbols(const fs::path& exe) {
     }
     return alamo::test::report("alamo_crash_symbols");
 }
+
+int check_headless_log(const fs::path& exe) {
+    const fs::path dir = fresh_dir("headless-log");
+    SetEnvironmentVariableW(L"ALAMO_CRASHDUMP_DIR", dir.c_str());
+    SetEnvironmentVariableW(L"ALAMO_LOG_DIR", dir.c_str());
+    SetEnvironmentVariableA("ALAMO_CRASH_TEST", "access");
+    CHECK(static_cast<unsigned long>(run_command(L"\"" + exe.wstring() + L"\" --synthetic 4")) == EXCEPTION_ACCESS_VIOLATION);
+    CHECK(files_with(dir, ".dmp").size() == 1);
+    const auto logs = files_with(dir, ".log");
+    CHECK(logs.size() == 1);
+    if (logs.size() == 1) CHECK(alamo::test::read_file(logs[0]).ends_with("[info] headless: started: --synthetic 4\n"));
+    return alamo::test::report("alamo_crash_headless_log");
+}
 #endif
 
 }  // namespace
@@ -304,6 +319,7 @@ int main(int argc, char** argv) {
     // CTest gives every entry a crash folder. It would win over the folders the children are given.
     CHECK(_wputenv_s(L"ALAMO_CRASHDUMP_DIR", L"") == 0);
     if (argc == 3 && std::string_view(argv[1]) == "--symbols") return check_symbols(argv[2]);
+    if (argc == 3 && std::string_view(argv[1]) == "--headless-log") return check_headless_log(argv[2]);
     alamo::test::section("retiring an old session preserves its replacement");
     {
         static char storage[alamo::diagnostics::kSnapshotBytes];

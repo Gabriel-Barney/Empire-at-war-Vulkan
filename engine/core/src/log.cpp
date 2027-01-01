@@ -97,7 +97,7 @@ bool enqueue(std::string& line, Level level) {
 }
 
 // Only remove names we generate. Open sessions deny delete sharing, including other games.
-void rotate(const std::filesystem::path& dir) {
+void rotate(const std::filesystem::path& dir, size_t keep) {
     std::error_code ec;
     std::vector<std::filesystem::path> logs;
     for (const auto& path : list_directory(dir, ec)) {
@@ -108,7 +108,6 @@ void rotate(const std::filesystem::path& dir) {
             logs.push_back(path);
     }
     std::sort(logs.begin(), logs.end());
-    constexpr size_t keep = 5;
     for (size_t i = 0; i + keep < logs.size(); ++i) DeleteFileW(logs[i].c_str());
 }
 
@@ -123,8 +122,37 @@ const char* level_name(Level l) {
     return "?";
 }
 
-void vwrite(Level level, const char* channel, const char* fmt, va_list ap) {
-    if (level < min_level() && !g_session.load(std::memory_order_relaxed)) return;
+void emit(Level level, std::string_view channel, std::string_view message, bool console) {
+    const bool session = g_session.load();
+    if (!console && !session) return;
+    std::lock_guard lock(g_mu);
+    const auto it = g_channels.find(channel);
+    const bool keep = !session || level >= (it == g_channels.end() ? g_default : it->second);
+    if (!console && !keep) return;
+    std::string label = "[";
+    label.append(level_name(level)).append("] ").append(channel).append(": ");
+    if (keep) {
+        auto rest = message;
+        do {
+            const auto end = rest.find('\n');
+            auto line = session ? prefix() : std::string{};
+            line.append(label).append(rest.substr(0, end));
+            if (!session || enqueue(line, level)) {
+                if (g_recent.size() == kRecentLines) g_recent.pop_front();
+                diagnostics::record_line(line);
+                g_recent.push_back(std::move(line));
+            }
+            if (end == rest.npos) break;
+            rest.remove_prefix(end + 1);
+        } while (!rest.empty());
+    }
+    if (!console) return;
+    if (g_sink) g_sink(level, channel, message);
+    else std::fprintf(stderr, "%s\n", label.append(message).c_str());
+}
+
+void vwrite(Level level, const char* channel, const char* fmt, va_list ap, bool console) {
+    if (!console && !g_session.load(std::memory_order_relaxed)) return;
     char buf[2048];
     va_list copy;
     va_copy(copy, ap);
@@ -132,12 +160,12 @@ void vwrite(Level level, const char* channel, const char* fmt, va_list ap) {
     va_end(copy);
     if (n < 0) return;
     if (static_cast<size_t>(n) < sizeof buf) {
-        write(level, channel, buf);
+        emit(level, channel, buf, console);
         return;
     }
     std::string full(static_cast<size_t>(n), '\0');
     std::vsnprintf(full.data(), full.size() + 1, fmt, ap);
-    write(level, channel, full);
+    emit(level, channel, full, console);
 }
 }  // namespace
 
@@ -150,14 +178,14 @@ Level min_level() { return g_min.load(std::memory_order_relaxed); }
 void publish_tick(uint64_t tick) noexcept { g_tick.store(tick, std::memory_order_relaxed); }
 uint64_t current_tick() noexcept { return g_tick.load(std::memory_order_relaxed); }
 
-FileSession::FileSession(std::filesystem::path directory) {
+FileSession::FileSession(std::filesystem::path directory, std::string_view subfolder, size_t keep) {
     bool keep_all = false;
     if (directory.empty()) {
         if (const auto chosen = host_env_utf8("ALAMO_LOG_DIR"); !chosen.empty()) {
             directory = path_from_host_string(chosen);
             keep_all = true;
         } else if (const auto local = host_env_utf8("LOCALAPPDATA"); !local.empty()) {
-            directory = path_from_host_string(local) / "alamo" / "logs";
+            directory = path_from_host_string(local) / "alamo" / "logs" / subfolder;
         }
     }
     owner_ = !g_session.exchange(true);
@@ -180,7 +208,7 @@ FileSession::FileSession(std::filesystem::path directory) {
                 warnf("log", "cannot start the log writer");
                 return;
             }
-            if (!keep_all) rotate(directory);
+            if (!keep_all) rotate(directory, keep);
             return;
         }
     }
@@ -243,33 +271,7 @@ void drain_on_crash() noexcept {
 }
 
 void write(Level level, std::string_view channel, std::string_view message) {
-    const bool console = level >= min_level();
-    const bool session = g_session.load();
-    if (!console && !session) return;
-    std::lock_guard lock(g_mu);
-    const auto it = g_channels.find(channel);
-    const bool keep = !session || level >= (it == g_channels.end() ? g_default : it->second);
-    if (!console && !keep) return;
-    std::string label = "[";
-    label.append(level_name(level)).append("] ").append(channel).append(": ");
-    if (keep) {
-        auto rest = message;
-        do {
-            const auto end = rest.find('\n');
-            auto line = session ? prefix() : std::string{};
-            line.append(label).append(rest.substr(0, end));
-            if (!session || enqueue(line, level)) {
-                if (g_recent.size() == kRecentLines) g_recent.pop_front();
-                diagnostics::record_line(line);
-                g_recent.push_back(std::move(line));
-            }
-            if (end == rest.npos) break;
-            rest.remove_prefix(end + 1);
-        } while (!rest.empty());
-    }
-    if (!console) return;
-    if (g_sink) g_sink(level, channel, message);
-    else std::fprintf(stderr, "%s\n", label.append(message).c_str());
+    emit(level, channel, message, level >= min_level());
 }
 
 std::vector<std::string> recent() {
@@ -281,7 +283,7 @@ std::vector<std::string> recent() {
     void fn(const char* channel, const char* fmt, ...) { \
         va_list ap;                                   \
         va_start(ap, fmt);                            \
-        vwrite(lvl, channel, fmt, ap);                \
+        vwrite(lvl, channel, fmt, ap, lvl >= min_level()); \
         va_end(ap);                                   \
     }
 ALAMO_LOG_FN(tracef, Level::Trace)
@@ -290,5 +292,12 @@ ALAMO_LOG_FN(infof, Level::Info)
 ALAMO_LOG_FN(warnf, Level::Warn)
 ALAMO_LOG_FN(errorf, Level::Error)
 #undef ALAMO_LOG_FN
+
+void file_infof(const char* channel, const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vwrite(Level::Info, channel, fmt, ap, false);
+    va_end(ap);
+}
 
 }  // namespace alamo::log
