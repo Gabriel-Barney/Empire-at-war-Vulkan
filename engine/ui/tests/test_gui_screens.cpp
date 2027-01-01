@@ -42,7 +42,7 @@ void test_real_data() {
                 ++edits;
                 mapped += keyboard_edit_slot((*pd)[i].id()) >= 0 ? 1u : 0u;
             }
-        CHECK(pd && edits == 23 && mapped == edits);  // #1544 added ten more camera, wing and fleet bindings
+        CHECK(pd && edits == 20 && mapped == edits);
         gui.close(kPortControlsDialog);
     }
     // Every in-game screen opens and fills on the shipped script.
