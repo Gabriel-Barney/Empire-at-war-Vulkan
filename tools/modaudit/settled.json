@@ -268,28 +268,6 @@
    ]
   },
   {
-   "family": "reader_sites",
-   "kind": "retail_reads_more",
-   "subject": "GameObjectType.Out_Of_Combat_Defense_Adjustment",
-   "verdict": "matches_retail",
-   "evidence": "Consumed with RE; the retail counts were inflated by UI functions (#1862)",
-   "date": "2026-12-17",
-   "setups": [
-    "1125571106"
-   ]
-  },
-  {
-   "family": "quirk_comments",
-   "subject": "TACTICAL_UNDER_CONSTRUCTION does not work as a Land_Behavior",
-   "match": "contains",
-   "verdict": "mod_side",
-   "evidence": "An inherited vanilla comment; TR declares it under <Behavior>",
-   "date": "2026-12-17",
-   "setups": [
-    "1125571106"
-   ]
-  },
-  {
    "family": "quirk_comments",
    "subject": "Setting a global to nil directly doesn't work",
    "match": "contains",
@@ -318,21 +296,6 @@
    "verdict": "mod_side",
    "evidence": "TR's scripts avoid it",
    "date": "2026-12-17",
-   "setups": [
-    "1125571106"
-   ]
-  },
-  {
-   "family": "sweep",
-   "kind": "lua",
-   "subject": "SCRIPT ERROR: FindAllObjectsOfType -- unknown filter parameter #.",
-   "match": "contains",
-   "types": [
-    "Vermel_Ascian"
-   ],
-   "verdict": "mod_side",
-   "evidence": "#2014: the ceasefire script (Ability_Ceasefire.lua:21) asks for Find_Player(\"Independent_Forces\"), and a two-player battle has none. Retail returns nil without an error (0x1406a4820, 0x294d30), Find_All_Objects_Of_Type(nil) then logs \"unknown filter parameter 1\" and returns nil (0x540b20), and ipairs(nil) fails at line 67, as in the port. In a campaign battle that has the player the script gets it.",
-   "date": "2026-12-25",
    "setups": [
     "1125571106"
    ]
