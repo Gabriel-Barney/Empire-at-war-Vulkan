@@ -78,6 +78,7 @@ void FrontEnd::Campaign::fill_custom_staging(FrontEnd& host, GuiDialog& d) {
     // #1032 (0xfacb0 / 0x102c50 [H]): the map picture, the galaxy with the selected campaign's planets as grey dots.
     d.set_image("IDC_IMAGE", std::string(kGalacticMapImage));
     if (GuiControl* img = d.get("IDC_IMAGE")) {
+        img->image_frame = true;
         img->markers.clear();
         if (s)
             for (const Vec2f& p : s->map_dots) img->markers.push_back({p, {}, kGalacticMapDotColor, std::string(kGalacticMapDot)});

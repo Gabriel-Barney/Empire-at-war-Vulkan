@@ -387,7 +387,7 @@ void FrameOverlay::read_ticks() {
 void FrameOverlay::build(ui::HudDrawList& dl, const ui::HudCanvas& c, ui::FontCache& fonts, double now_s,
                          std::span<const PixelRect> hud) const {
     ui::HudTextStyle st;
-    st.font = fonts.font("Arial", std::max(kTextPoints, kMinTextPx / ui::font_pixel_height(1.0f, c.font_height())), c.font_height());
+    st.font = fonts.font("Arial", std::max(kTextPoints, (kMinTextPx + 0.5f) / ui::font_pixel_height(1.0f, c.font_height())), c.font_height());
     if (st.font < 0) return;
     const float view_w = static_cast<float>(c.screen_width), view_h = static_cast<float>(c.screen_height);
     st.color = {235, 235, 235, 255};

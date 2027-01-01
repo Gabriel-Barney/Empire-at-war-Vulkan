@@ -670,11 +670,12 @@ void test_real(Gpu& g, [[maybe_unused]] const std::string& src_dir) {
                   o->get("IDC_PORT_MAIN_OPTIONS_GRAPHICS")->visible);
             const char* column[] = {"IDC_MAIN_OPTIONS_AUDIO", "IDC_MAIN_OPTIONS_VIDEO", "IDC_PORT_MAIN_OPTIONS_GRAPHICS", "IDC_MAIN_OPTIONS_MODS",
                                     "IDC_MAIN_OPTIONS_KEYBOARD", "IDC_MAIN_OPTIONS_GAMEPLAY", "IDC_OK_MAIN"};
-            for (size_t k = 1; k < std::size(column); ++k) {  // one row (36 units) apart, top to bottom
+            for (size_t k = 1; k < std::size(column); ++k) {  // one row (34 units) apart, top to bottom
                 const ui::GuiRect a = o->control_rect(static_cast<size_t>(o->find(column[k - 1])));
                 const ui::GuiRect b = o->control_rect(static_cast<size_t>(o->find(column[k])));
-                CHECK(std::fabs((a.max.y - b.max.y) - 36.0f) < 0.01f);
+                CHECK(std::fabs((a.max.y - b.max.y) - 34.0f) < 0.01f && a.min.y >= b.max.y);
             }
+            CHECK(o->control_rect(static_cast<size_t>(o->find("IDC_OK_MAIN"))).min.y >= -0.5f * gui.canvas().height);  // on the screen
         }
         clicked("IDD_MAIN_OPTIONS_DIALOG", "IDC_MAIN_OPTIONS_MODS");
         CHECK(fe2.top() == ui::kPortControlsDialog);

@@ -135,6 +135,7 @@ void FrontEnd::Skirmish::fill_skirmish_preview(FrontEnd& host, GuiDialog& d) {
     if (m && host.p_.skirmish_preview) pv = host.p_.skirmish_preview(*m);
     d.set_image("IDC_IMAGE", pv.texture);
     if (GuiControl* c = d.get("IDC_IMAGE")) {
+        c->image_frame = true;
         c->markers.clear();
         for (size_t i = 0; i < pv.starts.size(); ++i)  // start i shows the number i + 1, opaque white
             c->markers.push_back({pv.starts[i], ascii32(std::to_string(i + 1)), Rgba8{255, 255, 255, 255}});

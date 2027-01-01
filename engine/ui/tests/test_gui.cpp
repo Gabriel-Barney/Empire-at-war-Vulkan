@@ -304,6 +304,7 @@ const char* kSkinXml = R"(<?xml version="1.0" encoding="utf-8"?>
       <Progress_Bar_Middle_On>bar_full.tga</Progress_Bar_Middle_On>
     </Default>
     <!-- override -->
+    <IDC_MENU_PETRO_LOGO><Button_Middle>i_button_petro.tga</Button_Middle></IDC_MENU_PETRO_LOGO>
     <IDC_RADIO_CUSTOM_MEDIUM><Radio_On>wide.tga</Radio_On><Radio_Off>off.tga</Radio_Off></IDC_RADIO_CUSTOM_MEDIUM>
     <IDC_RADIO_CUSTOM_HARD><Radio_On>wide.tga</Radio_On></IDC_RADIO_CUSTOM_HARD>
     <IDC_RADIO_CUSTOM_EASY><Radio_On>wide.tga</Radio_On></IDC_RADIO_CUSTOM_EASY>
@@ -532,6 +533,13 @@ void test_placement() {
     GuiDialog* mm = env.gui.open("IDD_MAIN_MENU_DIALOG");
     CHECK(mm != nullptr);
     if (!mm) return;
+    env.gui.set_image_resolver([](std::string_view name) {
+        GuiImage image;
+        image.valid = name == "i_button_petro.tga";
+        image.page = kHudPageImageBase;
+        image.size = {118, 118};
+        return image;
+    });
     // Column dialog (taller than the canvas): top-right corner; 1 dialog unit = 1 canvas unit = 1 pixel at 1024 x 768.
     CHECK(mm->origin() == (Vec2f{0.0f, 384.0f}));
     const Vec2f sp = env.gui.canvas().canvas_to_pixel(mm->control_rect(static_cast<size_t>(mm->find("IDC_MAIN_MENU_SINGLE_PLAYER_GAMES"))).min.x,
@@ -540,7 +548,7 @@ void test_placement() {
     const GuiRect logo = mm->control_rect(static_cast<size_t>(mm->find("IDC_MENU_PETRO_LOGO")));
     CHECK(std::fabs(logo.min.x - (-374.0f)) < 0.01f);  // left of the column
     GuiDialog* qc = env.gui.open("IDD_DIALOG_BOX_QUIT_CONFIRM");
-    CHECK(qc && qc->origin() == (Vec2f{-169.0f, 72.0f}));  // centred (337 x 144)
+    CHECK(qc && qc->origin() == (Vec2f{-168.5f, 72.0f}));  // centred (337 x 144)
     if (!qc) return;
     // Widescreen: canvas widens to 1365.3 units, the column moves to the screen's right edge (base 20.jpg), units stay
     // 768 tall; the Petroglyph hotspot follows the stretched backdrop (GALAXY_MAP_PRESENTATION §5: 4:3 x x 1365.3 / 1024).
@@ -563,8 +571,8 @@ void test_placement() {
         env.gui.build(dl, 0.0);
         const GuiRect lw = mm->control_rect(static_cast<size_t>(mm->find("IDC_MENU_PETRO_LOGO")));
         const float sx = env.gui.canvas().width / 1024.0f;
-        CHECK(std::fabs(0.5f * (lw.min.x + lw.max.x) - (-374.0f + 59.0f) * sx) < 0.01f && std::fabs(lw.width() - 118.0f * sx) < 0.01f &&
-              std::fabs(lw.height() - 118.0f) < 0.01f);
+        CHECK(std::fabs(lw.min.x + 374.0f * sx) < 0.01f && std::fabs(lw.width() - 128.0f * sx) < 0.01f &&
+              std::fabs(lw.height() - 128.0f) < 0.01f);
         const Vec2f lp = env.gui.canvas().canvas_to_pixel(lw.min.x, lw.max.y);
         std::printf("placement: petro hotspot left edge %.1f px at 1920 x 1080\n", lp.x);
     }
@@ -572,7 +580,7 @@ void test_placement() {
     CHECK(mm->origin().x == 0.0f && std::fabs(mm->origin().y - 409.6f) < 0.01f);
     // Playtest 3 t13: the Petroglyph button's art lands on the logo painted into MenuBack_overlay at every aspect. Measured
     // from the shipped art (Patch2.meg): the logo's opaque pixels span x 145..262, y 668..748 of the 1024 x 768 overlay;
-    // i_button_petro (118 x 118, drawn grown to 128 x 128 by three_piece) has its content at x 7..115, y 24..98. The overlay
+    // i_button_petro (118 x 118, drawn at 128 x 128) has its content at x 7..115, y 24..98. The overlay
     // is one quad over the whole canvas, so the content must map through the same stretch.
     {
         struct Size {
@@ -583,8 +591,7 @@ void test_placement() {
             HudDrawList dl;
             env.gui.build(dl, 0.0);
             const GuiRect r = mm->control_rect(static_cast<size_t>(mm->find("IDC_MENU_PETRO_LOGO")));
-            const float grow = 128.0f / 118.0f;  // the quad three_piece draws: top-left anchored, grown to the next power of two
-            const float qw = r.width() * grow, qh = r.height() * grow;
+            const float qw = r.width(), qh = r.height();
             const GuiRect content{{r.min.x + qw * 7.0f / 118.0f, r.max.y - qh * 99.0f / 118.0f},  // art edges x 7 .. 116, y 24 .. 99 of 118
                                   {r.min.x + qw * 116.0f / 118.0f, r.max.y - qh * 24.0f / 118.0f}};
             const float cw = env.gui.canvas().width, ch = env.gui.canvas().height;

@@ -1966,10 +1966,10 @@ END
             CHECK(o->get("IDC_PORT_MAIN_OPTIONS_GRAPHICS")->skin_id == "IDC_MAIN_OPTIONS_VIDEO");
             const char* column[] = {"IDC_MAIN_OPTIONS_AUDIO",    "IDC_MAIN_OPTIONS_VIDEO",    "IDC_PORT_MAIN_OPTIONS_GRAPHICS", "IDC_MAIN_OPTIONS_NETWORK",
                                     "IDC_MAIN_OPTIONS_KEYBOARD", "IDC_MAIN_OPTIONS_GAMEPLAY", "IDC_OK_MAIN"};
-            for (size_t k = 1; k < std::size(column); ++k) {  // one row (36 units) apart, top to bottom
+            for (size_t k = 1; k < std::size(column); ++k) {  // one row (34 units) apart, top to bottom
                 const GuiRect a = o->control_rect(static_cast<size_t>(o->find(column[k - 1])));
                 const GuiRect b = o->control_rect(static_cast<size_t>(o->find(column[k])));
-                CHECK(std::fabs((a.max.y - b.max.y) - 36.0f) < 0.01f);
+                CHECK(std::fabs((a.max.y - b.max.y) - 34.0f) < 0.01f);
             }
         }
         fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, "IDD_MAIN_OPTIONS_DIALOG", "IDC_MAIN_OPTIONS_NETWORK")}, InputFrame{}, acts);

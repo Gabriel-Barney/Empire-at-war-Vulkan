@@ -321,6 +321,7 @@ alamo_test_slots_selftest
 alamo_test_suite_selftest
 alamo_ui_camera_rework_tests
 alamo_ui_colour_arrows_tests
+alamo_ui_dialog_layout_tests
 alamo_ui_draw_tests
 alamo_ui_gui_draw_tests
 alamo_ui_gui_tests

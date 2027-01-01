@@ -77,7 +77,8 @@ float font_pixel_height(float point_size, uint32_t screen_height) {
 }
 
 int32_t font_pixel_height_int(float point_size, uint32_t screen_height) {
-    const auto h = static_cast<int32_t>(std::floor(font_pixel_height(point_size, screen_height) + 0.5f));
+    const auto em = static_cast<float>(screen_height * 96 / 600);
+    const auto h = static_cast<int32_t>(em * point_size / 72.0f);
     return h < 1 ? 1 : h;
 }
 

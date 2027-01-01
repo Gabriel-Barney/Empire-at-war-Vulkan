@@ -131,6 +131,7 @@ add_executable(alamo_ui_unit_tests
   tests/test_gui_screens_c.cpp
   tests/test_gui_skirmish_maps.cpp
   tests/test_gui_colour_arrows.cpp
+  tests/test_gui_layout.cpp
   tests/test_ui.cpp
   tests/test_camera_rework.cpp
   tests/test_gui_organizer.cpp
@@ -168,6 +169,7 @@ set_tests_properties(alamo_ui_screens_tests PROPERTIES TIMEOUT 120)
 # p4ui t03 (CPU): colour combos draw item text in the item colour, tech-tree arrows / tints, battle-end arrows, fleet
 # summary dividers (legacy docs/re/UI.md §3.7).
 alamo_add_test_case(alamo_ui_unit_tests alamo_ui_colour_arrows_tests)
+alamo_add_test_case(alamo_ui_unit_tests alamo_ui_dialog_layout_tests)
 set_tests_properties(alamo_ui_colour_arrows_tests PROPERTIES TIMEOUT 120)
 alamo_add_test_case(alamo_ui_unit_tests alamo_ui_tests)
 set_tests_properties(alamo_ui_tests PROPERTIES TIMEOUT 60)

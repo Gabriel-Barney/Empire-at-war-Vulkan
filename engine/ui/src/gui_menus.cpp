@@ -29,7 +29,7 @@ std::string trimmed(std::string_view s) {
 }
 
 // [port: Gabriel] Display / Graphics split (2026-11-13): the options menus get a Graphics button under Video (renamed
-// Display); the buttons below it move down one row. Main options: rows 36 units apart already. In-game options: the
+// Display); the buttons below it move down one row. In-game options: the
 // seven buttons are re-spaced 36 apart in the shipped dialog's height (Audio at 60, Back at 275 stay).
 struct ButtonMove {
     const char* id;
@@ -37,9 +37,11 @@ struct ButtonMove {
 };
 // EaW's main options dialog (Thrawn's Revenge ships it) has IDC_MAIN_OPTIONS_NETWORK where FoC has IDC_MAIN_OPTIONS_MODS
 // (265, 598): it moves too, or the Graphics button lands on it.
-constexpr ButtonMove kMainOptionsMoves[] = {{"IDC_MAIN_OPTIONS_MODS", -36.0f},     {"IDC_MAIN_OPTIONS_NETWORK", -36.0f},
-                                            {"IDC_MAIN_OPTIONS_KEYBOARD", -36.0f}, {"IDC_MAIN_OPTIONS_GAMEPLAY", -36.0f},
-                                            {"IDC_OK_MAIN", -36.0f}};
+// Seven rows 34 units apart, not 36: the last button, 32 high with its skin, stays on the screen.
+constexpr ButtonMove kMainOptionsMoves[] = {{"IDC_MAIN_OPTIONS_VIDEO", 2.0f},      {"IDC_PORT_MAIN_OPTIONS_GRAPHICS", 4.0f},
+                                            {"IDC_MAIN_OPTIONS_MODS", -30.0f},     {"IDC_MAIN_OPTIONS_NETWORK", -30.0f},
+                                            {"IDC_MAIN_OPTIONS_KEYBOARD", -28.0f}, {"IDC_MAIN_OPTIONS_GAMEPLAY", -26.0f},
+                                            {"IDC_OK_MAIN", -24.0f}};
 constexpr ButtonMove kInGameOptionsMoves[] = {{"IDC_IN_GAME_OPTIONS_VIDEO", 7.0f},
                                               {"IDC_IN_GAME_OPTIONS_NETWORK", -22.0f},
                                               {"IDC_IN_GAME_OPTIONS_KEYBOARD", -15.0f},

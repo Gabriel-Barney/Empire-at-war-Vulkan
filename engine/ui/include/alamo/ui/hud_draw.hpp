@@ -226,6 +226,7 @@ struct HudTextStyle {
     Rgba8 outline_color{0, 0, 0, 255}, emboss_color{0, 0, 0, 200};
     float scale = 1.0f;    // item scale (glyphs are drawn at units-per-pixel x scale)
     float width_scale = 1.0f;  // [port] t47: extra factor on widths and advances only (fit_width_scale); heights stay
+    float line_pitch = 1.0f;   // distance between the lines of a block, in line heights
     TextAlign align = TextAlign::Left;
     bool snap = true;      // left / top edge rounded to whole pixels (§1.2)
     // P4 GUI fonts: Top_Color (= color) / Bottom_Color gradient [port: per glyph box, not per line], and

@@ -11,6 +11,8 @@
 //     is shown as written [port];
 //   * UI sounds: GUI_Common_Dialog_Button_Hilight (button hover), GUI_Common_Dialog_Button_Press (click),
 //     GUI_Common_Dialog_Listbox_Entry_Select (list selection) through a HudSfxHook (§3.6).
+//   * buttons, radio buttons, list boxes, combo boxes and picture borders take their sizes from the skin's textures and the
+//     font (docs/re/DIALOG_LAYOUT.md).
 //
 // [port] choices (legacy docs/re/UI.md §3.3 / §6 leave them open):
 //   * dialog unit -> canvas: 1 dialog unit = 1 HUD canvas unit (the 1024 x 768 Hor+ canvas, hud_canvas.hpp), so the
@@ -26,11 +28,9 @@
 //     button / check box / radio, Up / Down move list / combo selections and radio groups, Left / Right / PageUp /
 //     PageDown / Home / End move sliders (line 1, page = range / 5), Esc closes an open combo, else posts Cancel;
 //   * a check / radio / button click fires on release over the pressed control; list double click = 0.5 s;
-//   * sliders 0..100 and progress bars 0..100 by default (Win32 defaults), list rows = font line height;
+//   * sliders 0..100 and progress bars 0..100 by default (Win32 defaults);
 //   * drawing: frame background stretched over the whole dialog, 16-piece frame with the transition pieces next to
-//     the corners and the edges stretched between; buttons = left cap / stretched middle / right cap, caps scaled to
-//     the button height; check / radio icons at their atlas size (clamped to the control height) left of the caption;
-//     list / edit / combo inside the 9-piece small frame; slider = Dial_Left / Middle / Right track + Dial_Tab thumb +
+//     the corners and the edges stretched between; check boxes of one size left of the caption; slider = Dial_Left / Middle / Right track + Dial_Tab thumb +
 //     Dial_Minus / Dial_Plus step buttons (#1035);
 //     progress = Progress_Bar_Left / Middle_On (filled part) / Middle_Off / Right; a custom image with scanlines on draws
 //     the style's Scanlines texture over itself while the cursor is on it (set_scanlines, below); textures
@@ -169,14 +169,16 @@ struct GuiControl {
     // image, the dialog style's Scanlines texture scrolls over it (vf15 0x1ebb60) and entering plays
     // GUI_Common_Dialog_Button_Hilight.
     bool scanlines = false;
-    // #1489: a custom image's border, the skin's Small_Frame_* pieces round its rectangle (GUIGadgetCustomImageClass +0x138,
-    // built by 0x1e9c40 [H]). The image setter 0x1eb000 colours it, then 0x1c3870 makes it transparent (every image the
-    // game fills) or 0x1c3930 shows it in the image's colour: only the load screens' IDC_MAP_ICON (0x8f6c0 [H]).
+    // #1489: a custom image's border, the skin's Small_Frame_* pieces inside its rectangle (GUIGadgetCustomImageClass +0x138,
+    // built by 0x1e9c40 [H]). Each screen shows it with its image or hides it (docs/re/DIALOG_LAYOUT.md).
     bool image_frame = false;
     int32_t radio_group = -1;        // radio buttons: group index (WS_GROUP rule)
     Vec2f offset{};                    // [port] canvas-unit shift of the control rectangle (backdrop hotspots, +Y up)
     Vec2f scale{1.0f, 1.0f};           // [port] factor on the rectangle's width / height (backdrop hotspots follow the stretch)
+    Vec2f fitted{};                    // size in dialog units its skin gives the control (docs/re/DIALOG_LAYOUT.md); 0 = the .rc size
     std::string_view id() const { return def ? std::string_view(def->id) : std::string_view(); }
+    // A radio button no wider than high without a caption: a separate label stands beside it.
+    bool beside_label() const { return type == GuiGadgetType::RadioButton && text.empty() && def->w <= def->h; }
 };
 
 // Canvas-space rectangle (+Y up).
@@ -233,6 +235,7 @@ public:
     }
     GuiRect rect() const;
     GuiRect control_rect(size_t i) const;
+    GuiRect combo_field(size_t i) const;  // the closed field; the .rc height includes the drop-down
     float stretch_x() const { return stretch_x_; }  // .rc x units to canvas units (GuiManager::place)
     float height() const { return static_cast<float>(def_->h); }  // canvas units
     // Topmost visible control at a canvas point, -1 if none.
@@ -323,7 +326,7 @@ public:
     void set_image_resolver(GuiImageResolver r) { images_ = std::move(r); }
     // Full-window 2D backdrop under every dialog (the front end's MENUBACK_OVERLAY: top logo + LucasArts / Petroglyph
     // logos, GALAXY_MAP_PRESENTATION §5): one quad stretched over the whole canvas at any aspect. "" = none.
-    // Controls named in backdrop_hotspots() (default IDC_MENU_PETRO_LOGO, a 118 x 118 hotspot over the overlay's painted
+    // Controls named in backdrop_hotspots() (default IDC_MENU_PETRO_LOGO, a hotspot over the overlay's painted
     // Petroglyph logo) follow the stretch: their 4:3 base-area rectangle (left / width by canvas width / 1024, and for a
     // column dialog top / height by canvas height / 768) is mapped through it, so the drawn art stays on the painted logo
     // at any aspect (playtest 3 t13: the unstretched 118-unit button sat up to 30 px off the stretched logo at 16:9).
@@ -403,6 +406,26 @@ public:
         int32_t max_top = 0, vis = 1;
     };
     ScrollBar scroll_bar(const GuiDialog& d, size_t i) const;
+    // A list box, or an open combo's drop-down, as drawn. Row k is `row(k)`; its text starts a gap after the row's left edge.
+    struct ListLayout {
+        GuiRect frame;      // left of the scroll bar's column
+        Vec2f margin;       // from the frame to the rows: two small frame borders
+        float row_height = 1.0f;
+        GuiRect row(int32_t k) const {
+            const float top = frame.max.y - margin.y - static_cast<float>(k) * row_height;
+            return {{frame.min.x + margin.x, top - row_height}, {frame.max.x - margin.x, top}};
+        }
+        GuiRect highlight(int32_t k) const {  // the selected row's bar: half a margin wider at each end (0x1cc8f0 [H])
+            GuiRect r = row(k);
+            r.min.x -= 0.5f * margin.x;
+            r.max.x += 0.5f * margin.x;
+            return r;
+        }
+        int32_t row_at(float y) const { return static_cast<int32_t>(std::floor((frame.max.y - margin.y - y) / row_height)); }
+    };
+    ListLayout list_layout(const GuiDialog& d, size_t i) const;
+    // Where custom image i's picture is drawn: inside its border pieces, shown or not.
+    GuiRect image_rect(const GuiDialog& d, size_t i) const;
     // a dialog tooltip's box of `size` (canvas units) for the cursor at `cursor` (HUD_GAPS §2.1 placement, on screen).
     GuiRect tooltip_box(Vec2f cursor, Vec2f size) const;
     // Closed-field height of combo i: the skin's Combo_Box_Popdown_Button height (25 units, legacy docs/re/UI.md §3.7.1), else 15 [port].
@@ -436,6 +459,8 @@ private:
     void edit_keep_caret_visible(GuiDialog& d, size_t i) const;
     bool edit_insert(GuiDialog& d, size_t i, std::u32string_view t) const;
     void place(GuiDialog& d) const;
+    void fit_to_skin(GuiDialog& d) const;
+    Vec2f list_margin(const GuiDialog& d, size_t i) const;
     void click(GuiDialog& d, size_t i, std::vector<GuiEvent>& ev, bool keyboard);
     void move_focus(GuiDialog& d, int32_t dir);
     void key_input(GuiDialog& d, const InputFrame& raw, std::u32string_view typed, std::vector<GuiEvent>& ev);
@@ -448,8 +473,9 @@ private:
     const GuiFontSpec& font_spec(const GuiDialog& d, size_t i) const;
     int32_t visible_rows(const GuiDialog& d, size_t i) const;
     float row_height(const GuiDialog& d, size_t i) const;
-    GuiRect combo_field(const GuiDialog& d, size_t i) const;
-    GuiRect combo_list(const GuiDialog& d, size_t i) const;
+    GuiRect popup_rect(const GuiDialog& d, size_t i) const;
+    float text_pitch(const GuiDialog& d, size_t i) const;
+    bool radio_art(const GuiDialog& d, const GuiControl& c) const;
     GuiDialog* modal_top();
     const GuiDialog* modal_top() const;
     GuiEvent make_event(GuiEvent::Kind k, const GuiDialog& d, int32_t control, int32_t value = 0) const;
@@ -462,8 +488,9 @@ private:
     void frame16(HudDrawList& dl, uint32_t layer, const GuiDialog& d) const;
     void frame9(HudDrawList& dl, uint32_t layer, const GuiDialog& d, std::string_view control, GuiRect r, bool background) const;
     bool compact_radio(HudDrawList& dl, uint32_t layer, const GuiDialog& d, const GuiControl& c, std::string_view state, GuiRect r) const;
+    // `cap_stretch`: the end pieces' width factor, the dialog's stretch where retail sizes them as 1/1024ths of the screen.
     void three_piece(HudDrawList& dl, uint32_t layer, const GuiDialog& d, std::string_view control, std::string_view left,
-                     std::string_view middle, std::string_view right, GuiRect r) const;
+                     std::string_view middle, std::string_view right, GuiRect r, float cap_stretch) const;
     void progress_bar(HudDrawList& dl, uint32_t layer, const GuiDialog& d, std::string_view control, GuiRect r, float fraction) const;
     void draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& d, size_t i, double now) const;
     void draw_text(HudDrawList& dl, uint32_t layer, const GuiDialog& d, size_t i, std::u32string_view text, GuiRect r,
