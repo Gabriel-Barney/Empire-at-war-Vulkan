@@ -16,6 +16,7 @@
 #include "alamo/sim/story_session.hpp"
 #include "alamo/ai/perception_equations.hpp"
 #include "alamo/sim/battle_ai.hpp"
+#include "alamo/sim/battle_sweep.hpp"
 #include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/test/runner.hpp"
 
@@ -1617,6 +1618,7 @@ void test_battle_script_hook_table() {
         src.resume_hyperspace_in = [] {};
         src.battle_planet_corruption = [] { return -1; };
         src.prevent_ai_usage = [](objects::ObjectHandle, bool) { return lua::PreventAiResult::NoAiPlayer; };
+        src.evaluate_player = [](std::string_view, int32_t, double&) { return false; };
         src.evaluate_object = [](std::string_view, int32_t, objects::ObjectHandle, double&) { return false; };
         src.fog_set_globals = [](bool, bool) {};
         BattleScriptHookSlots slots{b, k};
@@ -1649,7 +1651,7 @@ void test_battle_script_hook_table() {
             if (!listed) std::printf("  %s: wired, not in the table\n", q.c_str());
             CHECK(listed);
         }
-        const size_t want_count = vm == BattleVm::Story ? 73 : vm == BattleVm::ObjectScripts ? 80 : 64;
+        const size_t want_count = vm == BattleVm::Story ? 74 : vm == BattleVm::ObjectScripts ? 81 : 64;
         std::printf("  %s VMs: %zu hooks\n", vm == BattleVm::Story ? "story" : vm == BattleVm::ObjectScripts ? "object-script" : "AI", wired);
         CHECK(wired == want_count);
     }
@@ -1683,7 +1685,7 @@ void test_battle_script_hook_table() {
         if (gap != !row.ai_unwired_reason.empty()) std::printf("  %.*s: reason %s\n", static_cast<int>(row.name.size()), row.name.data(), gap ? "missing" : "on a wired row");
         CHECK(gap == !row.ai_unwired_reason.empty());
     }
-    CHECK(story_not_ai == 16);  // the fourteen above, fog globals and the direct AI perception binding
+    CHECK(story_not_ai == 17);  // the fourteen above, fog globals and the two direct AI perception hooks
     CHECK(battle_script_hook_wire(BattleVm::Ai, "ScriptMovementHooks.move_to") == HookWire::host);
     CHECK(battle_script_hook_wire(BattleVm::Story, "ScriptMovementHooks.move_to") == HookWire::battle);
     CHECK(battle_script_hook_wire(BattleVm::Story, "ObjectBridge.no_such_hook") == HookWire::none);
@@ -1782,6 +1784,138 @@ void test_story_battle(const Data& d) {
                 fired("Fog_Point") ? 1 : 0, fired("Fog_Object") ? 1 : 0, a.fog_on_seen ? 1 : 0, a.fog_off_seen ? 1 : 0);
     CHECK(fired("Script_Fog") && fired("Fog_Point") && fired("Fog_Object"));
     CHECK(a.fog_on_seen && a.fog_off_seen);
+}
+
+// #2671: a human with a campaign AI and no orders. The tactical story shares the galaxy's player world.
+void test_story_perception() {
+    const char* prefix = g_temp_prefix;
+    g_temp_prefix = "alamo_story_perception";
+    const auto data = make_data({}, {.types = [](std::string xml) {
+        // Player force sums the threat grid's UNIT_AI list.
+        xml.insert(xml.find("STARSHIP_LOCOMOTOR"), "UNIT_AI, ");
+        return xml;
+    }});
+    g_temp_prefix = prefix;
+    const Data& d = *data;
+    const auto x = d.root / "Data/XML";
+    write_file(x / "Galaxy.xml", "<Story_Mode_Plots><Lua_Script>Story_Galaxy</Lua_Script><Active_Plot>Launch.xml</Active_Plot></Story_Mode_Plots>");
+    write_file(x / "Launch.xml", R"(<Story>
+        <Event Name="Launch"><Event_Type>STORY_SPACE_TACTICAL</Event_Type><Event_Param1>Battle.xml</Event_Param1></Event>
+        <Event Name="Restored"><Event_Type>STORY_AI_NOTIFICATION</Event_Type><Event_Param2>RESTORED</Event_Param2></Event>
+    </Story>)");
+    write_file(x / "Battle.xml", "<Story_Mode_Plots><Lua_Script>Story_Battle</Lua_Script><Active_Plot>Force.xml</Active_Plot></Story_Mode_Plots>");
+    write_file(x / "Force.xml", R"(<Story>
+        <Event Name="Alive"><Event_Type>STORY_AI_NOTIFICATION</Event_Type><Event_Param2>ALIVE</Event_Param2></Event>
+        <Event Name="Defeated"><Event_Type>STORY_AI_NOTIFICATION</Event_Type><Event_Param2>DEFEATED</Event_Param2></Event>
+    </Story>)");
+    write_file(d.root / "Data/Scripts/Story/Story_Galaxy.lua", R"(
+function Base_Definitions() ServiceRate = 0.1 end
+function main()
+    while true do
+        if EvaluatePerception("Galaxy", Find_Player("Empire")) == 2 then Story_Event("RESTORED") end
+        coroutine.yield(true)
+    end
+end
+)");
+    write_file(d.root / "Data/Scripts/Story/Story_Battle.lua", R"(
+function Base_Definitions() ServiceRate = 0.1 end
+function main()
+    local p = Find_Player("Empire")
+    while true do
+        if Evaluate_In_Galactic_Context("Galaxy", p) == 1 and
+           EvaluatePerception("Constant", Find_Player("Underworld")) == 7 and
+           EvaluatePerception("Unbound", p) == nil and EvaluatePerception("Constant", Find_Player("Neutral")) == nil then
+            local defeat = EvaluatePerception("Survival_Defeat", p)
+            if defeat == 0 then Story_Event("ALIVE") end
+            if defeat == 1 then Story_Event("DEFEATED") end
+        end
+        coroutine.yield(true)
+    end
+end
+)");
+    DirectoryProvider files(path_to_utf8(d.root));
+    ai::AiDefinitions defs;
+    defs.add_players("<AIPlayerType><Name>None</Name></AIPlayerType>", "None.xml");
+    ai::EquationSet equations;
+    equations.add("Survival_Defeat", "Variable_Self.Force == 0.0");
+    equations.add("Unbound", "Variable_Target.Health");
+    equations.add("Constant", "7.0");
+    equations.add("Galaxy", "Variable_Self.Planets");
+    equations.link();
+    struct Galaxy final : ai::TokenResolver {
+        bool ended = false;
+        bool resolve(const ai::EvalContext& ctx, const ai::TokenRef&, double& value) const override {
+            value = ctx.target < 0 && ended ? 2 : ctx.target;
+            return true;
+        }
+        bool implements(ai::Root, std::span<const ai::TokenId>, const ai::TokenTable&) const override { return true; }
+    } tokens;
+    auto setup = std::make_shared<TacticalAiSetup>();
+    setup->defs = &defs;
+    setup->equations = &equations;
+    setup->files = &files;
+    setup->ai_type = [](int32_t p, const galactic::GalacticSim&) { return std::string(p == 1 ? "None" : ""); };
+    CampaignBattleOptions opt;
+    opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    opt.tactical_ai = setup;
+    opt.galactic_resolver = [&tokens]() -> const ai::TokenResolver* { return &tokens; };
+    opt.has_galactic_ai = [](int32_t p) { return p == 0 || p == 1; };
+    SaveFile save;
+    auto run = [&](int workers, bool reload) -> CrcLog {
+        tokens.ended = false;
+        jobs::JobSystem js(jobs::JobSystemConfig{workers});
+        SimConfig cfg;
+        cfg.players = 4;
+        cfg.story_crc = true;
+        SimHost host(d.types, js, cfg);
+        auto* gs = host.start_galactic(d.rules, make_setup(d, false));
+        CHECK(gs);
+        if (!gs) return {};
+        CHECK(host.start_story({.files = &files, .plot_sets = {{0, "Galaxy.xml"}}}));
+        host.story()->player_world()->set_perception({&equations, &tokens}, {});
+        CampaignBattles battles(host, d.crules, *d.catalog, [](const std::string&, terrain::MapData& m) {
+            m = space_map();
+            return true;
+        }, opt);
+        CHECK(battles.attach());
+        std::string why;
+        if (reload) {
+            CHECK(host.load(save, &why));
+        } else {
+            for (auto fleet : gs->fleets_at(2, 1)) CHECK(gs->move_fleet(1, fleet, 1) == commands::RejectReason::None);
+        }
+        while (host.frame() < 550) {
+            host.tick_once();
+            if (!battles.battle()) continue;
+            const auto frame = battles.battle()->frame();
+            if (frame == 60 && workers == 0) CHECK(host.save(save, &why));
+            if (frame == 120) {
+                const auto* parent = host.story()->player_world()->tactical_galactic();
+                CHECK(parent && parent->target == 1);
+                CHECK(sweep_prepare_battle(host, battles, 0, 1, 0));
+            }
+            if (frame == 220) {
+                CHECK(sweep_end_battle(host, battles, 1));
+                tokens.ended = true;
+            }
+        }
+        const auto log = host.story()->log_text("perception");
+        for (const auto& msg : host.story()->lua_messages()) std::printf("perception: %s\n", msg.c_str());
+        CHECK(log.find(" Restored ") != std::string::npos);
+        CHECK(host.story()->lua_messages().empty());
+        CHECK(log.find(" Alive ") < log.find(" Defeated ") && log.find(" Defeated ") != std::string::npos);
+        CHECK(!host.story()->player_world()->tactical_galactic());
+        return host.crc_log();
+    };
+    for (bool lane : {false, true}) {
+        setup->ai_lane = lane;
+        const CrcLog serial = run(0, false);
+        CHECK(!serial.records.empty());
+        CHECK(!first_divergence(serial, run(4, false)).diverged);
+        const auto resumed = run(4, true);
+        CHECK(!resumed.records.empty() && resumed.records.size() < serial.records.size() &&
+              std::equal(resumed.records.rbegin(), resumed.records.rend(), serial.records.rbegin()));
+    }
 }
 
 // --- S4 (owner: S4 agent): the remaining S4 event sources in story land battles (s4_types data; docs/re/
@@ -2374,6 +2508,7 @@ ALAMO_TEST_MAIN_ARGS("alamo_sim_battle_story_tests") {
     test_battle_script_hook_table();
     std::printf("story battle (L1/S4 wave 2a)\n");
     test_story_battle(*d);
+    test_story_perception();
     std::printf("mcx6 t03: WIN/LOSE_BATTLES composition recorded at an auto-resolved space conflict\n");
     test_story_composition(*d);
     std::printf("linked battle flag (REMAINING_GAPS 6.4)\n");

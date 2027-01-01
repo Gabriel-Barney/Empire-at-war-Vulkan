@@ -446,7 +446,9 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     // (CampaignAggressor / AI data missing) they do nothing. 6. AI players: A2's galactic AI (T7, player index order),
     // started last; without it the S10 stand-in (campaign only).
     so.galactic_resolver = true;
-    bo.has_galactic_ai = [this, human_has_ai](int32_t p) { return p == local_player_ ? human_has_ai : galactic_ai_->is_ai_player(p); };
+    bo.has_galactic_ai = [this, human_has_ai](int32_t p) {
+        return p == local_player_ ? human_has_ai : galactic_ai_ && galactic_ai_->is_ai_player(p);
+    };
     so.galactic_ai = use_ai;
     if (use_ai) {
         sim::GalacticAiStart& ga = so.galactic_ai_start;

@@ -103,6 +103,14 @@ void CampaignBattles::galactic_context_end() {
 }
 
 void CampaignBattles::ai_script_hooks(BattleScriptHookSource& src, SimHost& host) {
+    src.evaluate_player = [this](std::string_view name, int32_t player, double& value) {
+        if (!ai_) return false;
+        ai_->lane_sync();
+        auto& world = ai_->world();
+        const bool human_ai = !opt_.battle.skirmish && world.player_world().is_human(player) &&
+                              opt_.has_galactic_ai && opt_.has_galactic_ai(player);
+        return world.evaluate_player(name, player, human_ai, value);
+    };
     src.evaluate_object = [this](std::string_view name, int32_t player, objects::ObjectHandle object, double& value) {
         if (!ai_) return false;
         ai_->lane_sync();

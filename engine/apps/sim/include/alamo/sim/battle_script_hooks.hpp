@@ -59,6 +59,7 @@ struct BattleScriptHookSource {
     std::function<int()> battle_planet_corruption;
     std::function<lua::PreventAiResult(objects::ObjectHandle, bool)> prevent_ai_usage;
     std::function<bool(std::string_view, int32_t, objects::ObjectHandle, double&)> evaluate_object;
+    std::function<bool(std::string_view, int32_t, double&)> evaluate_player;
     std::function<void(bool fow_active, bool render_option)> fog_set_globals;
 };
 

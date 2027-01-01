@@ -19,6 +19,7 @@
 {"ObjectBridge", "opportunity_fire_changed", [](const void* p) { return static_cast<bool>(static_cast<const ObjectBridge*>(p)->opportunity_fire_changed); }},
 {"ObjectBridge", "prevent_ai_usage", [](const void* p) { return static_cast<bool>(static_cast<const ObjectBridge*>(p)->prevent_ai_usage); }},
 {"ObjectBridge", "evaluate_object", [](const void* p) { return static_cast<bool>(static_cast<const ObjectBridge*>(p)->evaluate_object); }},
+{"ObjectBridge", "evaluate_player", [](const void* p) { return static_cast<bool>(static_cast<const ObjectBridge*>(p)->evaluate_player); }},
 {"ObjectBridge", "has_model", [](const void* p) { return static_cast<bool>(static_cast<const ObjectBridge*>(p)->has_model); }},
 {"ObjectBridge", "spawn_facing", [](const void* p) { return static_cast<bool>(static_cast<const ObjectBridge*>(p)->spawn_facing); }},
 {"ObjectBridge", "representative_type", [](const void* p) { return static_cast<bool>(static_cast<const ObjectBridge*>(p)->representative_type); }},
