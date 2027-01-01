@@ -583,6 +583,8 @@ public:
     // #452: the campaign FoC's New Campaign dialog (IDD_MAIN_CAMPAIGN_DIALOG) starts, nullptr when the data lacks the
     // dialog or the campaign (New Campaign then opens IDD_CAMPAIGN_SELECTION_DIALOG).
     const CampaignChoice* main_campaign() const;
+    // Scripted menu clicks need the same localized row order as the staging dialog.
+    const CampaignMenu& campaign_menu() const { return menu_; }
 
     // Consumes this frame's GUI events (and, for the key-capture fields, the raw key presses). Call after
     // GuiManager::update.

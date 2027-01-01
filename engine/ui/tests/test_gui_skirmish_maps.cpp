@@ -932,6 +932,8 @@ END
     const GuiControl* maps = d->get("IDC_STAGING_MAP_LIST");
     const std::vector<std::u32string> expected{U"known Galaxy - Large", U"The Clone Wars - Small", U"Another campaign"};
     CHECK(maps && maps->items == expected);
+    const auto& rows = fe.campaign_menu().custom;
+    CHECK(rows.size() == 3 && rows[0].set == "Known_Galaxy_Large" && rows[1].set == "CloneWars_Small");
     const GuiControl* fc = d->get("IDC_FACTION_COMBO");
     const GuiControl* play = d->get("IDC_PLAY_BUTTON");
     const GuiControl* options = d->get("IDC_SELECT_OPTIONS");

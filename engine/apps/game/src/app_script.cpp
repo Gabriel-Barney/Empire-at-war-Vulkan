@@ -529,7 +529,7 @@ std::vector<ScriptStep> script::make_script(const SmokeOptions& opt, AppProbe& p
         // skips the staging dialog's faction pick].
         std::optional<ui::CampaignChoice> custom_choice, tutorial_choice;
         if (!want.empty()) {
-            const ui::CampaignMenu menu = ui::build_campaign_menu(probe.data().db);
+            const ui::CampaignMenu& menu = probe.ui().front.campaign_menu();
             for (size_t i = 0; i < menu.custom.size() && *custom_row < 0; ++i)
                 if (ascii_iequals(menu.custom[i].set, want)) *custom_row = static_cast<int64_t>(i);
             for (size_t i = 0; i < menu.custom.size() && *custom_row < 0; ++i)

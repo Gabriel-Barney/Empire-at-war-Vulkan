@@ -429,7 +429,7 @@ ScriptStep step_start_campaign() {
     return step_wait("start the campaign", [](AppProbe& a) {
         std::error_code ec;
         std::filesystem::remove(host_path(save_path(a.saves_dir(), kSaveName)), ec);  // a re-run's save
-        const ui::CampaignMenu menu = ui::build_campaign_menu(a.data().db);
+        const ui::CampaignMenu& menu = a.ui().front.campaign_menu();
         const std::string want = env_or_empty("ALAMO_SMOKE_CAMPAIGN_SET");
         std::optional<ui::CampaignChoice> pick;
         for (const auto& set : menu.custom)
