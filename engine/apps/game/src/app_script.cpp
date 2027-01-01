@@ -479,6 +479,17 @@ std::vector<ScriptStep> script::make_script(const SmokeOptions& opt, AppProbe& p
             return a.ui().front.skirmish_space_type() || !staging_has_game_types(a);
         }, 60));
         s.push_back(step_skirmish_faction());
+        if (env_or_empty("ALAMO_SMOKE_STARTING_UNITS") == "1") {
+            constexpr const char* options = "IDD_INTERNET_STAGING_DIALOG_ADVANCED_SKIRMISH_OPTIONS";
+            constexpr const char* units = "IDC_ALLOW_STARTING_UNIT_PURCHASE";
+            s.push_back(step_click_control("IDD_SKIRMISH_STAGING_DIALOG", "IDC_SELECT_OPTIONS"));
+            s.push_back({"enable free starting units", [click = step_click_control(options, units)](AppProbe& a, ui::InputFrame& f) {
+                             const auto* d = a.ui().gui.find(options);
+                             const auto* c = d ? d->get(units) : nullptr;
+                             return (c && c->checked) || click.run(a, f);
+                         }, 120});
+            s.push_back(step_click_control(options, "IDC_BUTTON_ACCEPT"));
+        }
         s.push_back(step_shot("game_skirmish_staging.png"));
         s.push_back(step_click_control("IDD_SKIRMISH_STAGING_DIALOG", "IDC_SKIRMISH_START_GAME_BUTTON"));
         buy_steps("game_skirmish");
