@@ -1,7 +1,9 @@
 // alamo_sim_battle_fighter_tests: S10 battle transitions, host side (legacy docs/re/BATTLE_TRANSITIONS.md): fighter squadrons in battles (formation push, chase rule, escorts, hangar guards, fog toggle).
 // Split out of test_battles.cpp; the fixture (synthetic data, maps, run_campaign) is battle_test_fixture.hpp.
 
+#include <set>
 #include "battle_test_fixture.hpp"
+#include "alamo/sim/battle_sweep.hpp"
 #include "tactical_battle_test_access.hpp"
 #include "alamo/sim/battle_ai.hpp"
 #include "alamo/lua/script_remaining.hpp"
@@ -342,6 +344,44 @@ bool start_fighter_battle(FighterBattle& fb, bool fog, bool carrier = false, uin
     return true;
 }
 }  // namespace
+
+// #2510: a fresh firing attempt must not inherit the preceding carrier's squadron.
+void test_sweep_replaces_launched_fighters() {
+    FighterBattle fb;
+    // A very slow projectile leaves the weapon without damage, forcing all four retries.
+    const auto slow = [](std::string xml) {
+        const std::string speed = "<Max_Speed>40</Max_Speed>";
+        xml.replace(xml.find(speed), speed.size(), "<Max_Speed>0.01</Max_Speed>");
+        return xml;
+    };
+    if (!start_fighter_battle(fb, false, true, 0, 0, {}, {.types = slow})) return;
+    for (int i = 0; i < 1000 && !fb.battles->battle(); ++i) fb.host->tick_once();
+    CHECK(sweep_prepare_battle(*fb.host, *fb.battles));
+    const auto carrier = type_of(*fb.d, "S10_Carrier");
+    const auto fighter = type_of(*fb.d, "S10_TIE");
+    std::set<objects::ObjectId> carriers;
+    size_t peak = 0;
+    fb.host->set_object_animation_hook([&](SimHost& host) {
+        if (!fb.battles->battle()) return;
+        size_t launched = 0;
+        for (const auto& u : fb.battles->battle()->units()) {
+            if (!u.alive || host.tactical()->primary().owner(u.h) != 0) continue;
+            if (u.type == carrier) carriers.insert(u.id);
+            if (u.type == fighter) ++launched;
+        }
+        peak = std::max(peak, launched);
+    });
+    SweepLimits limits;
+    limits.group = 1;
+    limits.attack_frames = 60;
+    const auto frigate = type_of(*fb.d, "S10_Frigate");
+    limits.plain_targets.push_back({frigate, false, fb.d->types.get(frigate, objects::tags::CategoryMask)});
+    const auto result = sweep_group(*fb.host, *fb.battles, carrier, false, frigate, false, limits);
+    fb.host->set_object_animation_hook({});
+    CHECK(result.error.empty());
+    CHECK(carriers.size() > 1);
+    CHECK(peak == 3);  // one squadron
+}
 
 // S7 t22 (FIGHTER_FLYING §4.9): an auto target moves a squadron only after it is pushed into the squadron's formation. One
 // battle, in phases:
@@ -3073,6 +3113,7 @@ ALAMO_TEST_MAIN_ARGS("alamo_sim_battle_fighter_tests") {
     std::printf("S7 t22: squadron auto targets through the formation push (chase test, Stop, idle chase, enter_idle)\n");
     test_fighter_chase_rule();
     test_fighter_auto_push();
+    test_sweep_replaces_launched_fighters();
     std::printf("#1823: a squadron without an order holds its place and engages by itself; Stop and MoveAttackWhileStopped\n");
     test_fighter_hold(false);
     test_fighter_hold(true);
