@@ -19,7 +19,7 @@
 // | a0 (vs_2_x mova)      | round to nearest, floor(x + 0.5); both clamped to +-65536 before the int conversion |
 // | relative c[a0 + n]    | out-of-range index reads (0,0,0,0); def constants are visible through relative reads |
 // | def / defi / defb     | inlined literals; they override the constant buffer at that register (D3D9 rule) |
-// | ps_1_x ranges         | every write to r#/t# is clamped to [-1, 1] (ps_1_1..1_3) or [-8, 8] (ps_1_4) after the shift and _sat; c# reads clamp to [-1, 1]; v# reads saturate (all models) |
+// | ps_1_x ranges         | float arithmetic (D3D9 HAL PixelShader1xMaxValue = FLT_MAX); saturate the final r0; c# reads clamp to [-1, 1]; v# reads saturate (all models) |
 // | ps_1_x modifiers      | _bias x-0.5, _bx2 2(x-0.5), 1-x, _x2, neg; dest _x2/_x4/_x8/_d2/_d4/_d8 then _sat |
 // | cnd / cmp             | cnd: src0 > 0.5 per component (ps_1_1..1_3 src0 is r0.a replicated); cmp: src0 >= 0 |
 // | co-issue (+)          | both instructions read their sources before either writes |
@@ -193,7 +193,6 @@ struct Emitter {
     const TranslateOptions& opt;
     std::string* err;
     bool vs = false, ps1 = false, ps14 = false, sm3 = false;
-    const char* range = "1.0";
 
     std::array<bool, 256> cdef{};
     std::array<std::array<uint32_t, 4>, 256> cval{};
@@ -246,7 +245,6 @@ struct Emitter {
         ps1 = p.ps1();
         ps14 = ps1 && p.minor >= 4;
         sm3 = p.major >= 3;
-        range = ps14 ? "8.0" : "1.0";
     }
 
     bool bad(const Instr& in, const char* what) {
@@ -521,7 +519,7 @@ struct Emitter {
             static const char* const kShift[] = {"0.125", "0.25", "0.5", "", "2.0", "4.0", "8.0"};
             if (d.shift) v = "(" + v + " * " + kShift[d.shift + 3] + ")";
             if (d.saturate) v = "saturate(" + v + ")";
-            if (ps1 && (d.type == reg::kTemp || d.type == reg::kTexture)) v = "clamp(" + v + ", -" + range + ", " + range + ")";
+            if (ps14 && in.op == Op::TexCoord) v = "clamp(" + v + ", -8.0, 8.0)";
             if (vs && d.type == reg::kAddr) v = (p.major >= 2 ? "xl_addr_round(" : "xl_addr_floor(") + v + ")";
         }
         const std::string vm = d.mask == 0xF ? v : "(" + v + ")" + m;
@@ -1309,7 +1307,7 @@ struct Emitter {
             if (depth) o += "    oDepth = float4(0.0, 0.0, 0.0, 0.0);\n";
             o += "    xl_main();\n    PSOutput OUT;\n";
             o += sm3 ? std::string("    OUT.color = xl_epilogue(oC0, IN.vpos);\n")
-                     : std::string("    OUT.color = xl_epilogue(") + (ps1 ? "r0" : "oC0") + ", IN.fog, IN.vpos);\n";
+                     : std::string("    OUT.color = xl_epilogue(") + (ps1 ? "saturate(r0)" : "oC0") + ", IN.fog, IN.vpos);\n";
             for (uint32_t r = 1; r < ncol; ++r) o += "    OUT.color" + std::to_string(r) + " = oC" + std::to_string(r) + ";\n";
             if (depth) o += "    OUT.depth = saturate(oDepth.x);\n";
             o += "    return OUT;\n}\n";

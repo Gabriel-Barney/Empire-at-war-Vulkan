@@ -39,7 +39,8 @@ namespace alamo::shaderxlat {
 //     names in the interface text, source-hashed cache keys.
 // v3: constant blocks and instance strides sized to constant_registers(), image base registers in the push block.
 // v4: the PS epilogue's dither (kPushDitherMask).
-constexpr uint32_t kTranslatorVersion = 4;
+// v5: ps_1_x floating-point intermediates and saturated output.
+constexpr uint32_t kTranslatorVersion = 5;
 
 // Translation parameters that are not in the bytecode (the "interface key" of the cache). Defaults
 // reproduce what the bytecode + CTAB say.
