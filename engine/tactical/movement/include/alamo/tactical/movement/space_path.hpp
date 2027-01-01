@@ -176,8 +176,9 @@ public:
         uint32_t layer = 0;
         uint32_t bits = 0;  // of a static entry
         V2 axis{};          // of a hull that is not round; of a leg it is the way of one frame
-        float t0 = 0.0f, t1 = 0.0f;  // the frames of a leg
-        float slice = 1.0f;          // and of a slice it is tested in
+        float begin = 0.0f;          // the frame its leg begins
+        float t0 = 0.0f, t1 = 0.0f;  // the frames in which it goes from a to b
+        float slice = 1.0f;          // the frames of a slice it is tested in
         // The ground comes nearer to `p` than `reach`.
         bool within(V2 p, float reach) const { return maybe_within(p, reach) && (hull.round() || hull_within(p, reach)); }
         // The same with the hull taken for a circle, the larger one round it or the smaller one inside it.

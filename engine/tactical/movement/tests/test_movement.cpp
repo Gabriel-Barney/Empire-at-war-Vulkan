@@ -3197,10 +3197,17 @@ static void test_space_hull_bearing() {
     // to where it passes.
     SpaceOccupancy passing;
     passing.set_track(1, kLayerFrigate, hull, 0, {{{-180.0f, 0.0f}, 0.0f, 4.0f, 0.0f}, {{180.0f, 0.0f}, 0.0f, 4.0f, 90.0f}});
-    const auto abeam = [&](float y) {
-        return passing.query_segment({0.0f, y}, {0.0f, y}, 45.0f, 46.0f, 10.0f, kLayerFrigate, 9, true, 0) != 0;
+    const auto meets = [&](V2 p, float from) {
+        return passing.query_segment(p, p, from, from + 1.0f, 10.0f, kLayerFrigate, 9, true, 0) != 0;
     };
-    CHECK(abeam(20.0f) && !abeam(80.0f));
+    CHECK(meets({0.0f, 20.0f}, 45.0f) && !meets({0.0f, 80.0f}, 45.0f));
+    CHECK(meets({-170.0f, 30.0f}, 9.0f) && meets({170.0f, 30.0f}, 80.0f));
+    // The ground it covers from now on, for a ship that looks for a place, is seen the same way.
+    for (const float y : {20.0f, 30.0f, 50.0f, 80.0f}) {
+        bool covered = false;
+        for (const SpaceOccupancy::Covered& c : passing.covered_near(45, {0.0f, y}, 10.0f)) covered |= c.within({0.0f, y}, 10.0f);
+        CHECK(covered == (passing.query_segment({0.0f, y}, {0.0f, y}, 45.0f, 1e6f, 10.0f, kLayerFrigate, 9, true, 45) != 0));
+    }
     // A unit's type extents: x ahead, y to the side.
     MovementConfig cfg;
     cfg.mode = MoveMode::Space;
@@ -3208,6 +3215,7 @@ static void test_space_hull_bearing() {
     UnitDesc d;
     d.id = 1;
     d.radius = 50.0f;
+    d.turn_rate = 0.5f;
     d.type_hx = hull.ahead;
     d.type_hy = hull.side;
     d.space_layer = kLayerFrigate;
@@ -3216,6 +3224,9 @@ static void test_space_hull_bearing() {
     sys.tick(0, none, serial_for);
     const auto near_unit = [&](V2 p) { return sys.space().query_point(p, 1.0f, 10.0f, kLayerFrigate, 9, 1) != 0; };
     CHECK(near_unit({19.0f, 0.0f}) && !near_unit({21.0f, 0.0f}) && near_unit({0.0f, 109.0f}) && !near_unit({0.0f, 111.0f}));
+    // Once it turns in place it lies as it will after the turn.
+    CHECK(sys.turn_in_place(1, 90.0f, 1));
+    CHECK(near_unit({0.0f, 19.0f}) && !near_unit({0.0f, 21.0f}) && near_unit({109.0f, 0.0f}));
     // A long test leaves out the slices in which the two are too far apart. That changes no answer: it finds what one test
     // for each slice finds. The hull is a little smaller or larger there, for the rounding.
     SimRng rng(2217);

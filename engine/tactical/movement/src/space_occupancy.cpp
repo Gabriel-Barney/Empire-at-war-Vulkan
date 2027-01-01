@@ -738,7 +738,7 @@ uint32_t SpaceOccupancy::query_segment(V2 a, V2 b, float t0, float t1, SpaceHull
 
 bool SpaceOccupancy::Covered::hull_within(V2 p, float reach) const {
     const V2 v = a == b ? V2{} : axis;
-    return hulls_meet_sliced({reach, {}}, {{hull, axis}, v, t0, t1}, p - a, v * -1.0f, t0, t1, slice);
+    return hulls_meet_sliced({reach, {}}, {{hull, axis}, v, begin, t1}, p - a, v * -1.0f, t0, t1, slice);
 }
 
 std::span<const SpaceOccupancy::Covered> SpaceOccupancy::covered_near(uint32_t now, V2 p, float reach) {
@@ -771,7 +771,7 @@ void SpaceOccupancy::build_covered(uint32_t now) {
             if (a == b && tr.hull.round() && !covered_.empty() && covered_.back().id == id && covered_.back().layer != 0 &&
                 covered_.back().b == a)
                 continue;
-            covered_.push_back({a, b, tr.hull, id, tr.layer, 0, p.axis, from, p.pe, slice_});
+            covered_.push_back({a, b, tr.hull, id, tr.layer, 0, p.axis, p.ps, from, p.pe, slice_});
         }
     }
     covered_valid_ = true;

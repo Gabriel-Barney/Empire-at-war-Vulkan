@@ -243,7 +243,7 @@ void test_grid() {
 void test_space_occupancy() {
     SpaceOccupancy a;
     a.set_box({-3000.0f, -2000.0f}, {3000.0f, 2500.0f});
-    a.set_window(40, 90);
+    a.set_window(40, 60);
     a.add_static(-3, {100.0f, 200.0f}, 300.0f, kSpaceStatic | kSpaceAsteroid);
     a.add_static(-1, {-900.0f, 50.0f}, 120.0f);
     a.add_static(7, {0.0f, 0.0f}, 40.0f, kSpaceMoving);

@@ -199,7 +199,7 @@ stern. This follows retail's code; no recording shows two such ships pass. Speed
 use the same planner and the same rule. A ship that looks for a place at its goal still keeps its own soft radius from the
 hulls of the others (0x59caa0).
 
-`[port]` Retail tests a track as one straight piece for each slice of 90 frames, and takes the heading at the slice's end.
+`[port]` Retail tests a track as one straight piece for each slice of `SpaceObjectTrackingInterval` (90 frames), and takes the heading at the slice's end.
 The port tests every leg of the path within a slice, each along its own way.
 
 A new order does not send a waiting ship back to the end of the queue. In retail it throws the unfinished path away, so

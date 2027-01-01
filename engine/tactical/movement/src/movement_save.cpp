@@ -863,7 +863,7 @@ bool SpaceOccupancy::read(ByteReader& r) {
     const bool has_box = r.boolean();
     const uint32_t window = r.u32();
     const float slice = r.f32();
-    if (!r.ok() || !(slice >= 1.0f)) return false;
+    if (!r.ok() || !(slice >= 1.0f) || slice != std::floor(slice)) return false;
     changed();
     statics_ = std::move(statics);
     tracks_ = std::move(tracks);
