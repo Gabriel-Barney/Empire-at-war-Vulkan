@@ -136,6 +136,8 @@ struct TacPp {
     }
     template <class F>
     void pp_team_candidates(size_t si, F&& add) {  // 0x729550 (no galactic upgrade variants)
+        // A type with a record passed the tests for an earlier slot: this walk makes every record of a solve, a TacPp
+        // serves one solve, and the re-test, which makes records for its picks, never walks the candidates.
         for (const int32_t t : *slot_types[si])
             if (rec_of_type[static_cast<size_t>(t)] != 0 || affiliated(t) || free_store_holds(t)) add(t);
     }
