@@ -111,8 +111,8 @@ void BattleAi::capture_lane_view() {
                     v.mv = 1;
                     v.has_goal = m.has_goal ? 1 : 0;
                     v.arrived = m.arrived ? 1 : 0;
-                    v.gx = m.goal.x;
-                    v.gy = m.goal.y;
+                    v.gx = m.order_goal.x;
+                    v.gy = m.order_goal.y;
                     if (!bt->is_space()) v.mask = bt->movement_system()->mask_of(u.id);  // the attack-position line test
                 }
             }

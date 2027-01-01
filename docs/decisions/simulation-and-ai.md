@@ -182,7 +182,7 @@ Taking the recommended option in the TR parity run, 2026-12-26 (#2185, #2217). R
 about 12,000 search nodes per tick at most; a try is never split, so one of the large last tries has a tick for itself. What
 is left goes on in the next tick, the ship that has waited longest first, and a ship flies its old path until its new one is
 ready. The budget counts nodes, never time, so the result is the same on any machine and worker count. A battle save holds
-each ship's place in its retries and in the queue (movement save version 44).
+each ship's place in its retries and in the queue.
 
 The tries themselves follow retail, also where it looks like a slip. 0x417520 lowers the divisor of the remaining distance
 (CurrentPathCostCoefficientSpace) for the fourth and each later try, which makes a search greedy. But the search 0x59a900
@@ -198,6 +198,17 @@ and half the width ahead. So they still pass beside each other at a distance, bu
 stern. This follows retail's code; no recording shows two such ships pass. Speeders and jetpack troops in the air over land
 use the same planner and the same rule. A ship that looks for a place at its goal still keeps its own soft radius from the
 hulls of the others (0x59caa0).
+
+A ship looks for that place twice, as in retail (#2620): when the order is given, for the whole group, and again before the
+first try of each new path (0x417520). The second search starts at the place the order gave, so a ship that had to step
+aside goes back to it when a later plan finds it free. `UnitView::goal` is where the ship really goes; the interface,
+arrival and saves use it. `UnitView::order_goal` is what the order asked for. A script's Divert and the AI's order lock
+compare that one, or a ship that steps aside would lose its lock. Movement save version 45 holds both.
+
+`[port]` Retail plans one ship after another. Here the plans of one tick run side by side, so a ship whose new place is too
+near the way of one submitted before it in the same tick looks again on the next tick. Fighters do not search again: each
+one of a squadron stands in the occupancy here, and the others can push its leader's goal away. Steered ships (100 and
+more) do not search again either.
 
 `[port]` Retail tests a track as one straight piece for each slice of `SpaceObjectTrackingInterval` (90 frames), and takes the heading at the slice's end.
 The port tests every leg of the path within a slice, each along its own way.

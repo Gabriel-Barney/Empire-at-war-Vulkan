@@ -58,6 +58,14 @@ void MovementSystem::plan_timed_paths(const std::vector<uint32_t>& due, uint32_t
             batch.push_back(r);
         }
         if (batch.empty()) break;
+        // 0x417520: a ship looks for a free place again before its first try. The ships that planned since its order was given
+        // may end in its place or fly through it. [port] not a fighter: here each one of a squadron stands in the occupancy.
+        for (uint32_t r : batch) {
+            Unit& u = units_[due[r]];
+            if (is_fighter(u) || u.space_plan.tries.done != 0) continue;
+            u.goal = find_space_destination(space_, k, u.space_plan.asked, u.m.pos, u.d.radius, u.d.space_layer, u.d.id, frame,
+                                            {}, 0.0f, {}, u.space_plan.avoid);
+        }
         pf(static_cast<uint32_t>(batch.size()), 1, [&](uint32_t b, uint32_t e) {
             for (uint32_t x = b; x < e; ++x) {
                 const uint32_t r = batch[x];
@@ -71,8 +79,8 @@ void MovementSystem::plan_timed_paths(const std::vector<uint32_t>& due, uint32_t
         for (const SpacePath& path : out) used += path.pushes;
     }
     // Retail plans one ship after another, so each sees the paths submitted before its own. The plans above ran side by
-    // side: [port] a path that meets one submitted this tick is dropped, and its ship plans again on the next tick with
-    // that path known. The longest waiting ship always keeps its path.
+    // side: [port] a path that meets one submitted this tick, or ends too near to one, is dropped, and its ship plans again
+    // on the next tick with that path known. The longest waiting ship always keeps its path.
     SpaceOccupancy submitted;
     submitted.set_window(k.space_object_tracking_tree_count, k.space_object_tracking_interval);
     const auto meets = [&](const Unit& u, const std::vector<SpaceWaypoint>& wps) {
@@ -81,7 +89,7 @@ void MovementSystem::plan_timed_paths(const std::vector<uint32_t>& due, uint32_t
             if (submitted.query_segment(wps[w - 1].pos, wps[w].pos, base + wps[w - 1].time, base + wps[w].time, path_hull(u),
                                         u.d.space_layer, u.d.id, false, frame, dir_from_deg(wps[w].heading)) != 0)
                 return true;
-        return false;
+        return !space_place_free(submitted, k, u.goal, u.d.radius, u.d.space_layer, u.d.id, frame, u.space_plan.avoid);
     };
     for (uint32_t r : queue) {
         if (!planned[r]) continue;

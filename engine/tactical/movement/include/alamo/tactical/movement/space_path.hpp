@@ -476,6 +476,7 @@ struct SpacePlan {
     SpaceTries tries;                    // those that failed so far
     uint32_t avoid = kSpaceDefaultMask;  // SpaceCollisionType bits, set by the order (block +0x4c)
     uint32_t since = 0;                  // the frame it began to wait for a path; another order does not begin again
+    V2 asked;                            // the place its order gave it; each plan looks for a free one from here
 };
 uint32_t space_try_budget(const MovementConstants& k, const SpaceTries& chain);
 bool plan_space_try(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& scratch,
@@ -500,6 +501,9 @@ V2 find_space_destination(SpaceOccupancy& occ, const MovementConstants& k, V2 go
                           uint32_t layer, ObjectId self, uint32_t now, std::span<const ReservedSpot> reserved,
                           float start_radius = -1.0f, std::span<const ObjectId> group = {},
                           uint32_t mask = kSpaceDefaultMask);
+// Whether that search would take `p` itself.
+bool space_place_free(SpaceOccupancy& occ, const MovementConstants& k, V2 p, float radius, uint32_t layer, ObjectId self,
+                      uint32_t now, uint32_t mask);
 // The destinations and start delays of one order's ships of one space layer (0x5d2a60, 0x5d4730). The group keeps its
 // arrangement: the ship nearest the centre goes beside the goal, every other one to the first free spot outward from it on
 // its own side. `taken` = spots already given out, in and out; without `validate` only those keep a ship away.

@@ -456,7 +456,7 @@ void wire_battle_script_hooks(BattleVm vm, BattleScriptHookSource source, const 
             if (!bt->movement().has_unit(id)) return false;
             const tactical::movement::UnitView v = bt->movement().view(id);
             if (!v.has_goal) return false;
-            goal = Vec3{v.goal.x, v.goal.y, 0.0f};
+            goal = Vec3{v.order_goal.x, v.order_goal.y, 0.0f};
             return true;
         };
     if (wired("ScriptCombatHooks.in_hero_clash"))  // s78n t06
