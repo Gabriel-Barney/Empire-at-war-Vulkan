@@ -4858,6 +4858,25 @@ static void test_fighter_retreat_turn() {
     CHECK(std::fabs(fighter_wrap180(sys.view(30).yaw - 270.0f)) < std::fabs(fighter_wrap180(y0 - 270.0f)));
 }
 
+// #1419 (MOVEMENT §4.6.4): the formation places a squadron once. Its fighters fly their own offsets en route.
+static void test_squadron_move_slot() {
+    MovementSystem sys(fighter_cfg());
+    fighter_box(sys);
+    MoveOrder o;
+    const auto first = fighter_squad(sys, 500, 1, {-1800.0f, 100.0f}, 0.0f, 0, 3);
+    const auto second = fighter_squad(sys, 600, 4, {-1800.0f, -100.0f}, 0.0f, 0, 3);
+    o.units = first;
+    o.units.insert(o.units.end(), second.begin(), second.end());
+    o.destination = {1800.0f, 0.0f};
+    SimRng rng(1);
+    sys.move(o, rng, 100);
+    for (uint32_t f = 101; f <= 120; ++f) sys.tick(f, rng);
+    const auto a = sys.space_path_end(first.front()), b = sys.space_path_end(second.front());
+    CHECK(a && b && a != b);
+    for (ObjectId id : first) CHECK(sys.view(id).has_goal && sys.space_path_end(id) == a);
+    for (ObjectId id : second) CHECK(sys.view(id).has_goal && sys.space_path_end(id) == b);
+}
+
 // §4.2 squadron idle: one parking cell, the leader orbits its centre at radius ~60, members hold their slots.
 static void test_fighter_orbit() {
     MovementSystem sys(fighter_cfg());
@@ -5046,7 +5065,9 @@ static CrcLog fighter_crc_run(const ParallelFor& pf) {
 // still the 2026-10-29 value 0x5a7df50c208f33b1 (the motion is unchanged).
 // cu8j t01 (2026-11-08): the fighter formations compose at the next coordinator update (one draw each, first check at
 // creation + 30 + r) and the hash gains the pending composition / adopt state.
-static constexpr uint64_t kGoldenFighter = 0x46b00c623dbe97a0ull;  // #2185: retail's planner operators; #2217: a track's hull is hashed as two numbers
+// #2185: retail's planner operators. #2217: a track's hull is hashed as two numbers.
+// #1419: the opposing squadrons turn their slots with the frame-start leader, including in the orbit after tick 450.
+static constexpr uint64_t kGoldenFighter = 0xbdd6bebf84b1ee6dull;
 
 static void test_fighter_determinism() {
     const unsigned hw = std::max(2u, std::thread::hardware_concurrency());
@@ -5896,6 +5917,7 @@ ALAMO_TEST_MAIN("alamo_tactical_movement_tests") {
         test_fighter_primitives();  // FIGHTER_FLYING §1-§5
         test_fighter_grids();
         test_fighter_moving();
+        test_squadron_move_slot();
         test_fighter_orbit();
         test_fighter_attack_run();
         test_fighter_dogfight();

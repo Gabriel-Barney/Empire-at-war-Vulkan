@@ -281,7 +281,7 @@ struct FighterState {
 struct FighterSquad {
     ObjectId id = -1;
     std::vector<ObjectId> members;
-    std::vector<F3> slots;      // one per member (zero when the host gives none)
+    std::vector<F3> slots;      // local offsets, one per member (zero when the host gives none)
     float tolerance = 25.0f;    // Squadron_Formation_Error_Tolerance of the squadron type
     float error = 1.0e18f;      // E; [port] estimate each frame (the writers are untraced)
     F3 spread;                  // S; [port] estimate each frame
@@ -293,11 +293,14 @@ struct FighterSquad {
     // (path copy, speed cap) applies, a single object block may re-path and step 5 pops instead of 0x4220d0.
     bool guard_follow = true;
     FighterChaseRanges chase;  // the squadron type's ranges (0x4165f0 reads u = the container's type)
+    // Scratch derived before stepping any fighters. Saves and CRCs keep the local slots and the fighters' bodies.
+    FighterBody leader_start;
+    std::vector<F3> world_slots;
 };
 struct FighterSquadDesc {
     ObjectId id = -1;
     std::vector<ObjectId> members;  // team index order; fighter units of this system
-    std::vector<F3> slots;          // slot offsets, parallel to members (missing = zero)
+    std::vector<F3> slots;          // local slot offsets, parallel to members (missing = zero)
     float tolerance = 25.0f;
     bool guard_follow = true;       // FighterSquad::guard_follow (from the first member's type)
     FighterChaseRanges chase;       // FighterSquad::chase (from the squadron type)
@@ -359,6 +362,8 @@ struct FighterFormationHooks {
     std::function<ObjectId(ObjectId object)> attack_target;
     std::function<bool(ObjectId member, ObjectId object)> in_range;
     std::function<bool(ObjectId object, F3& p)> position;
+    // A squadron whose container lacks TEAM_LOCOMOTOR must place its members individually.
+    std::function<bool(ObjectId member)> team_locomotor;  // unset: standard squadron container
 };
 
 // Orders the fighter locomotor issues (the host forwards them to combat as attack orders, 0x38d730):

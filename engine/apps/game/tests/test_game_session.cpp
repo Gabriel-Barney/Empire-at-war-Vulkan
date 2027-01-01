@@ -2663,7 +2663,20 @@ void skirmish_map_real_test() {
         if (!land) CHECK(bases[0] == 1 && bases[1] == 1);  // the Team_00 / Team_01 markers became the slots' star bases
         if (land) CHECK(b->stats().skirmish_pads > 0 && b->stats().skirmish_prebuilt == 0);
         // Income_Stream: the human (idle, spends nothing) earns over 10 s.
-        for (int i = 0; i < 300 && s.in_battle(); ++i) s.tick();
+        for (int i = 0; i < 300 && s.in_battle(); ++i) {
+            s.tick();
+            if (land || i != 1) continue;
+            // #1419: all eleven Geonosis traces show opposite climbs on frame two as the leader banks.
+            const auto tie = data.types.raw().find("TIE_Interceptor");
+            int ties = 0;
+            for (const auto h : st.all_objects()) {
+                if (st.type(h) != tie) continue;
+                if (ties == 1) CHECK(std::fabs(st.position(h).z - 0.12682f) < 0.0001f);
+                if (ties == 2) CHECK(std::fabs(st.position(h).z + 0.13210f) < 0.0001f);
+                ++ties;
+            }
+            CHECK(ties >= 3);
+        }
         std::printf("  after 300 ticks: credits %.1f / %.1f\n", static_cast<double>(g->credits(0)), static_cast<double>(g->credits(1)));
         if (!land) CHECK(g->credits(0) > c0);  // the land slot's income structures are not pre-built here
     }
