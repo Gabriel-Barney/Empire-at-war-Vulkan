@@ -588,6 +588,7 @@ void test_real_data() {
                 serial = player.frame_serial();
                 const int64_t idx = player.current_frame()->index;
                 if (idx < last) ++wraps;
+                check(player.current_frame()->pass_base == wraps * vi.frame_count, "pass follows displayed frame across rewind");
                 last = idx;
             }
         }

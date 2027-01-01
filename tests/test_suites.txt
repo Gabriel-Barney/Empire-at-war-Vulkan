@@ -49,6 +49,7 @@ alamo_ai_retail_batch                    retail:foc,eaw
 alamo_ai_story_save_size                 retail
 alamo_audio_layer_equivalence_tests      retail
 alamo_galactic_retail_batch              retail
+alamo_game_audio_host_movies_tests       retail optional
 alamo_game_mod_faction_eaw               retail:eaw
 alamo_game_mod_faction_foc               retail
 # TR flybys and FotR campaign loaders use ALAMO_TR_DATA / ALAMO_FOTR_DATA or adjacent Workshop installs.

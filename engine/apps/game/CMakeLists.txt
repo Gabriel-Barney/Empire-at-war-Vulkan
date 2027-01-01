@@ -651,6 +651,16 @@ function(alamo_game_add_exe)
     target_sources(alamo_game_app_unit_tests PRIVATE ${_dir}/app/debug_draw.cpp ${_dir}/app/unit_inspector.cpp)
   endif()
 
+  if(TARGET alamo_video AND TARGET alamo_audio)
+    target_sources(alamo_game_app_unit_tests PRIVATE ${_dir}/app/game_movies.cpp ${_dir}/tests/test_game_movies.cpp)
+    target_link_libraries(alamo_game_app_unit_tests PRIVATE alamo_video alamo_ui_draw)
+    target_compile_definitions(alamo_game_app_unit_tests PRIVATE ALAMO_GAME_HAVE_VIDEO=1)
+    if(COMMAND alamo_video_copy_ffmpeg_dlls)
+      alamo_video_copy_ffmpeg_dlls(alamo_game_app_unit_tests)
+    endif()
+    alamo_add_test_case(alamo_game_app_unit_tests alamo_game_audio_host_movies_tests)
+  endif()
+
   # Battle overlay state from a stub view, without a GPU or game data.
   alamo_add_test_case(alamo_game_app_unit_tests alamo_game_battle_overlay_tests)
 

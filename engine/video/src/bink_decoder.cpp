@@ -236,6 +236,7 @@ struct BinkDecoder::Impl {
         ++decoded;
         idx = std::max<int64_t>(idx - index_base, 0);
         out.index = idx;
+        out.pass_base = 0;
         out.pts_s = static_cast<double>(idx) * info.fps_den / static_cast<double>(info.fps_num);
         out.width = w;
         out.height = h;
