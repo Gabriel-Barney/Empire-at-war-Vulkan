@@ -164,6 +164,7 @@ alamo_headless_sweep
 alamo_headless_unicode_paths
 alamo_headless_visual_log
 alamo_injected_compile_failure
+alamo_injected_evidence
 alamo_injected_quarantine
 alamo_injected_wrong_result
 alamo_jobs_crc_tests

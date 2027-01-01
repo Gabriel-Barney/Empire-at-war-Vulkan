@@ -68,6 +68,7 @@ SOURCE_LINTS: dict[str, list[str]] = {
     "alamo_goldens_bench_scenarios_selftest": ["-I", "{root}/tools/goldens/bench_scenarios.py", "--selftest"],
     "alamo_goldens_convert_selftest": ["-I", "{root}/tools/goldens/convert_goldens.py", "--selftest"],
     "alamo_goldens_mod_golden_selftest": ["-I", "{root}/tools/goldens/mod_golden.py", "--selftest"],
+    "alamo_injected_evidence": ["-I", "{root}/tools/injected_failures.py", "evidence"],
     "alamo_injected_quarantine": ["-I", "{root}/tools/injected_failures.py", "quarantine"],
     "alamo_injected_wrong_result": ["-I", "{root}/tools/injected_failures.py", "wrong-result"],
     "alamo_land_selftest": ["-I", "{root}/tools/land.py", "selftest"],
@@ -102,6 +103,7 @@ SOURCE_LINTS: dict[str, list[str]] = {
 # Entries that require a fresh Python interpreter (Windows job objects, sys.executable invocations, or testing this runner).
 SUBPROCESS_ONLY: frozenset[str] = frozenset({
     "alamo_claude_hooks_selftest",
+    "alamo_injected_evidence",
     "alamo_injected_quarantine",
     "alamo_injected_wrong_result",
     "alamo_landing_gate_selftest",
@@ -113,6 +115,7 @@ SUBPROCESS_ONLY: frozenset[str] = frozenset({
 
 # Longest-running entries are scheduled first to avoid a tail straggler across workers.
 _PRIORITY_ORDER: tuple[str, ...] = (
+    "alamo_injected_evidence",
     "alamo_injected_quarantine",
     "alamo_injected_wrong_result",
     "alamo_landing_gate_selftest",

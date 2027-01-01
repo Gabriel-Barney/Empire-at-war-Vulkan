@@ -95,6 +95,20 @@ ALAMO_TEST_MAIN("alamo_core_log_tests") {
     std::string tail;
     for (const auto& line : logger::recent()) tail += line + '\n';
     CHECK(output.ends_with(tail));
+    // ALAMO_LOG_DIR replaces the default folder only, and nothing in it is removed: a test may start the game many times.
+    const auto chosen = dir / L"\u05d0\u05d1_\u4e2d\u6587";
+    const auto files_in = [](const fs::path& folder) {
+        std::error_code ec;
+        return std::distance(fs::directory_iterator(folder, ec), fs::directory_iterator());
+    };
+    CHECK(_wputenv_s(L"ALAMO_LOG_DIR", chosen.c_str()) == 0);
+    for (int i = 0; i < 7; ++i) logger::FileSession file;
+    CHECK(files_in(chosen) == 7);
+    const auto given = dir / "given";
+    for (int i = 0; i < 7; ++i) logger::FileSession file(given);
+    CHECK(files_in(given) == 5);
+    CHECK(files_in(chosen) == 7);
+    CHECK(_wputenv_s(L"ALAMO_LOG_DIR", L"") == 0);
     logger::set_sink(nullptr);
     fs::remove_all(dir);
     return alamo::test::report("alamo_core_log_tests");

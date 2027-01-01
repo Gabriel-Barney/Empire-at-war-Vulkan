@@ -31,12 +31,17 @@ date. A listed test that still fails after the retry is reported as quarantined 
 entry expires; then it fails again, and the run says which entry expired. A test that is never retried cannot be
 listed, and a malformed list fails the run.
 
+Evidence: the engine logs and crash reports of a failed attempt are kept in <results>/evidence/<entry>/first and /retry,
+and the console, the report and flaky.jsonl name the folder. Those of a passed or skipped attempt are removed.
+
 Outputs: <build>/test-results/<suite>.xml (CTest JUnit), <build>/test-results/report-<suite>.md (the report printed at
-the end), flaky.jsonl. Standard library only.
+the end), flaky.jsonl, evidence. Standard library only.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Collection, Iterator
+import contextlib
 import datetime
 import json
 import os
@@ -421,6 +426,134 @@ def parse_junit(path: str) -> dict[str, dict]:
     return out
 
 
+def say(text: str) -> None:
+    """Prints a line whatever the console's encoding: a path may hold characters it lacks."""
+    encoding = sys.stdout.encoding or "utf-8"
+    print(text.encode(encoding, "backslashreplace").decode(encoding), flush=True)
+
+
+def is_link(path: str) -> bool:
+    return os.path.islink(path) or os.path.isjunction(path)
+
+
+def files_below(path: str) -> Iterator[str]:
+    """The files in a folder and its subfolders, without following links or junctions."""
+    if is_link(path):
+        return
+    if not os.path.isdir(path):
+        yield path
+        return
+    for name in sorted(os.listdir(path)):
+        yield from files_below(os.path.join(path, name))
+
+
+def remove_tree(path: str) -> None:
+    """Removes as much of a folder as it can, never what a link or junction leads to, then raises the first problem."""
+    if is_link(path):
+        os.unlink(path)
+    elif os.path.exists(path):
+        problems: list[BaseException] = []
+        shutil.rmtree(path, onexc=lambda _function, _path, problem: problems.append(problem))
+        if problems:
+            raise problems[0]
+
+
+class Evidence:
+    """The engine logs and crash reports of failed entries (docs/DEVELOPMENT.md "Evidence of a failed test").
+
+    An entry's processes write to <build>/test-results/live/<entry> (cmake/AlamoTestSuites.cmake). After each attempt the
+    files of failed entries move to <results>/evidence/<entry>/<attempt>. Nothing here may change a run's result, so every
+    problem is printed and the run goes on."""
+
+    def __init__(self, build: str, results_dir: str, say: Callable[[str], None] = say):
+        self.live = os.path.join(build, "test-results", "live")
+        self.kept = os.path.join(results_dir, "evidence")
+        self.folders: dict[str, str] = {}  # entry -> where its files are, as messages show it
+        self._left: set[str] = set()  # live files of an earlier attempt that could not be moved away
+        self._unkept: set[str] = set()  # entries with a live file that could not be copied either
+        self._say = say
+
+    @contextlib.contextmanager
+    def _report_problems(self, what: str) -> Iterator[None]:
+        try:
+            yield
+        except Exception as e:  # any kind: the results of the run matter more than its evidence
+            self._say(f"evidence: {what}: {e}")
+
+    def clear(self) -> None:
+        """Before a run: removes what an interrupted run left behind."""
+        for folder in (self.live, self.kept):
+            with self._report_problems(f"could not clear {shown_path(folder)}"):
+                remove_tree(folder)
+
+    @contextlib.contextmanager
+    def attempt(self, name: str, junit: str, entries: Collection[str] | None = None) -> Iterator[None]:
+        """Around one CTest run that writes `junit`, of `entries` when it is a retry. Only the entries it reports as
+        passed or skipped lose their files."""
+        before = file_stamp(junit)
+        try:
+            yield
+        finally:
+            with self._report_problems("could not collect the engine logs and crash reports"):
+                written = file_stamp(junit) not in (None, before)  # else the file is an earlier run's
+                results = parse_junit(junit) if written else {}
+                self._collect(name, {n for n, r in results.items() if r["status"] in ("passed", "skipped")}, entries)
+
+    def _collect(self, attempt: str, finished: set[str], entries: Collection[str] | None) -> None:
+        if is_link(self.live) or not os.path.isdir(self.live):
+            return
+        for entry in sorted(os.listdir(self.live)):
+            if entries is not None and entry not in entries:
+                continue
+            folder = os.path.join(self.live, entry)
+            with self._report_problems(f"{entry}: could not clear {shown_path(folder)}"):
+                if entry not in finished:
+                    self._keep(entry, folder, attempt)
+                if entry not in self._unkept:
+                    remove_tree(folder)
+        with contextlib.suppress(OSError):
+            os.rmdir(self.live)  # when empty
+
+    def _keep(self, entry: str, folder: str, attempt: str) -> None:
+        try:
+            paths = [path for path in files_below(folder) if path not in self._left]
+        except OSError:
+            self._unkept.add(entry)
+            raise
+        for path in paths:
+            target = os.path.join(self.kept, entry, attempt, os.path.relpath(path, folder))
+            try:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                self._move(path, target)
+                self.folders.setdefault(entry, shown_path(os.path.join(self.kept, entry)))
+            except OSError as e:
+                self._left.add(path)
+                self._unkept.add(entry)
+                self.folders.setdefault(entry, shown_path(folder))
+                self._say(f"evidence: {entry}: could not keep {shown_path(path)}: {e}")
+        if entry in self.folders:
+            self._say(f"evidence: {entry}: {self.folders[entry]}")
+
+    def _move(self, path: str, target: str) -> None:
+        try:
+            os.replace(path, target)
+        except OSError:  # a leftover process has it open, or the results are on another drive
+            shutil.copy2(path, target)
+            try:
+                os.unlink(path)
+            except OSError:
+                self._left.add(path)
+                self._say(f"evidence: {shown_path(path)} is still open in another process; kept what it held so far")
+
+
+def file_stamp(path: str) -> tuple[int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
 def skip_reasons(case: dict) -> list[str]:
     """The reasons a skipped entry gives: the gate's SKIP-PREREQ / SKIP-PART lines, else the test's own SKIP lines."""
     lines = case["out"].splitlines()
@@ -726,6 +859,8 @@ def main(argv: list[str]) -> int:
     # copies them up as the latest, so concurrent runs on one tree never read each other's files.
     results_dir = opt("--archive") or latest_dir
     os.makedirs(results_dir, exist_ok=True)
+    evidence = Evidence(build, results_dir)
+    evidence.clear()
     run_tag = f"shard-{shard_info[0]}" if shard_info is not None else suite
     junit = os.path.join(results_dir, f"{run_tag}.xml")
     env = dict(os.environ)
@@ -782,8 +917,9 @@ def main(argv: list[str]) -> int:
     try:
         if ctest_has_tests:
             ctest_filters = merge_label_exclude(filters, "^source_lint$") if (selected_lints or (use_source_lints and fast)) else filters
-            rc = run_ctest([ctest_exe(), "--test-dir", build, "--output-on-failure", "--no-tests=error",
-                            "--output-junit", junit, *ctest_filters], env)
+            with evidence.attempt("first", junit):
+                rc = run_ctest([ctest_exe(), "--test-dir", build, "--output-on-failure", "--no-tests=error",
+                                "--output-junit", junit, *ctest_filters], env)
             results = parse_junit(junit)
     finally:
         if lint_proc is not None:
@@ -819,8 +955,9 @@ def main(argv: list[str]) -> int:
         if retry:
             print(f"\nretry: running {len(retry)} failed test(s) once more: {', '.join(retry)}", flush=True)
             junit2 = os.path.join(results_dir, f"{run_tag}-retry.xml")
-            run_ctest([ctest_exe(), "--test-dir", build, "--output-on-failure", "--output-junit", junit2, "-R",
-                       "^(" + "|".join(re.escape(n) for n in retry) + ")$"], env)
+            with evidence.attempt("retry", junit2, retry):
+                run_ctest([ctest_exe(), "--test-dir", build, "--output-on-failure", "--output-junit", junit2, "-R",
+                           "^(" + "|".join(re.escape(n) for n in retry) + ")$"], env)
             again = parse_junit(junit2)
             now = datetime.datetime.now().isoformat(timespec="seconds")
             with open(os.path.join(latest_dir, "flaky.jsonl"), "a", encoding="utf-8") as f:
@@ -828,7 +965,8 @@ def main(argv: list[str]) -> int:
                     if again.get(n, {}).get("status") == "passed":
                         flaky.append(n)
                         f.write(json.dumps({"at": now, "test": n, "suite": suite,
-                                            "first_output": results[n]["out"][-6000:]}) + "\n")
+                                            "first_output": results[n]["out"][-6000:],
+                                            "evidence": evidence.folders.get(n)}) + "\n")
                         results[n] = dict(again[n], flaky=True)
 
     results, expired = apply_quarantine(results, quarantine, datetime.date.today())
@@ -853,7 +991,7 @@ def main(argv: list[str]) -> int:
     bad = any(r["status"] == "failed" for r in results.values()) or bool(missing) or bool(unexpected_skips)
     exit_code = 1 if bad else 0
 
-    lines = report(suite, results, selected, flaky, missing, require, fast, shard_info=shard_info)
+    lines = report(suite, results, selected, flaky, missing, require, fast, shard_info=shard_info, evidence=evidence.folders)
     path = os.path.join(results_dir, f"report-{run_tag}.md")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
@@ -900,7 +1038,8 @@ def _write_shard_json(
     return out_path
 
 
-def report(suite, results, selected, flaky, missing, require, fast, *, shard_info: tuple[int, int] | None = None) -> list[str]:
+def report(suite, results, selected, flaky, missing, require, fast, *, shard_info: tuple[int, int] | None = None,
+           evidence: dict[str, str] | None = None) -> list[str]:
     by_suite: dict[str, dict[str, list[str]]] = {}
     for n, r in results.items():
         s = suite_of(selected.get(n, []))
@@ -950,6 +1089,9 @@ def report(suite, results, selected, flaky, missing, require, fast, *, shard_inf
     if flaky:
         lines += ["", "## Flaky (failed, then passed on one retry; first output in test-results/flaky.jsonl)",
                   *[f"- {n}" for n in sorted(flaky)]]
+    if evidence:
+        lines += ["", "## Engine logs and crash reports of failed attempts (crash output names where they were written: test-results/live)",
+                  *[f"- {n}: {folder}" for n, folder in sorted(evidence.items())]]
     if missing:
         lines += ["", "## Required synthetic entries missing from this build tree (fails the run)",
                   *[f"- {n}" for n in missing],
@@ -1059,6 +1201,132 @@ def publish_latest(run_dir: str, latest_dir: str, tag: str) -> None:
         src = os.path.join(run_dir, name)
         if os.path.isfile(src):
             shutil.copy2(src, os.path.join(latest_dir, name))
+
+
+def selftest_evidence(ok: Callable[[bool, str], None]) -> None:
+    """Evidence through main(), with a stand-in for CTest: each attempt writes an engine log per entry, then the JUnit."""
+    import io
+    import tempfile
+    from unittest import mock
+
+    def suite_run(folder: str, attempts: list[dict[str, str]], *, before: Callable[[str], None] = lambda live: None,
+                  written: Callable[[str], None] = lambda live: None, junit: bool = True) -> tuple[int, str, dict, dict]:
+        """Runs shard 0/1; `attempts` is entry -> JUnit status for each CTest run. Returns the exit code, the output, the
+        shard JSON and the kept files."""
+        build = os.path.join(folder, "build")
+        results = os.path.join(build, "test-results")
+        live = os.path.join(results, "live")
+        runs = iter(enumerate(attempts, 1))
+
+        def ctest(args: list[str], env: dict) -> int:
+            number, statuses = next(runs)
+            for entry in statuses:
+                os.makedirs(os.path.join(live, entry), exist_ok=True)
+                with open(os.path.join(live, entry, f"engine-{number}.log"), "w", encoding="utf-8") as f:
+                    f.write(f"run {number}")
+            written(live)
+            if junit:
+                with open(args[args.index("--output-junit") + 1], "w", encoding="utf-8") as f:
+                    f.write("<testsuite>" + "".join(f'<testcase name="{n}" status="{s}"/>' for n, s in statuses.items())
+                            + "</testsuite>")
+            return 0
+
+        before(live)
+        meta = {n: {"labels": ["synthetic"], "cost": 1.0} for n in attempts[0]}
+        out = io.StringIO()
+        with mock.patch.dict(globals(), run_ctest=ctest, ctest_exe=lambda: "ctest",
+                             show_test_metadata=lambda build, filters: meta), \
+             mock.patch.dict(os.environ, ALAMO_QUARANTINE_FILE=os.path.join(folder, "none")), \
+             contextlib.redirect_stdout(out):
+            code = main(["--build", build, "--suite", "synthetic", "--shard", "0/1"])
+        with open(os.path.join(results, "shard-0.json"), encoding="utf-8") as f:
+            shard = json.load(f)
+        kept = {}
+        root = os.path.join(results, "evidence")
+        for path in files_below(root) if os.path.isdir(root) else ():
+            with open(path, encoding="utf-8") as f:
+                kept[os.path.relpath(path, root).replace(os.sep, "/")] = f.read()
+        return code, out.getvalue(), shard, kept
+
+    def refuse(*args, **kwargs):
+        raise PermissionError(13, "in use")
+
+    def refuse_passed(path, real=shutil.rmtree, **kwargs):
+        refuse() if os.path.basename(path) == "t_pass" else real(path, **kwargs)
+
+    flaky = [{"t_pass": "run", "t_odd": "fail"}, {"t_odd": "run"}]
+    broken = [{"t_pass": "run", "t_odd": "fail"}, {"t_odd": "fail"}]
+    for attempts, expected in ((flaky, 0), (broken, 1)):
+        with tempfile.TemporaryDirectory() as d:
+            code, out, shard, kept = suite_run(d, attempts)
+            files = {"t_odd/first/engine-1.log": "run 1"} | ({"t_odd/retry/engine-2.log": "run 2"} if expected else {})
+            ok(code == expected and kept == files and "could not" not in out, f"evidence kept: {code} {kept}\n{out}")
+            ok(not os.path.exists(os.path.join(d, "build", "test-results", "live")), "nothing stays in the live folder")
+        # Files that can be neither moved nor removed change no result, and the output says where they still are.
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(os, "replace", refuse), \
+             mock.patch.object(shutil, "copy2", refuse), mock.patch.object(shutil, "rmtree", refuse_passed):
+            stuck = suite_run(d, attempts)
+            ok(stuck[0] == code and stuck[2] == shard, f"a failed move changed the result: {stuck}")
+            left = os.path.join(d, "build", "test-results", "live", "t_odd")
+            ok("could not keep" in stuck[1] and "t_pass: could not clear" in stuck[1] and f"evidence: t_odd: {shown_path(left)}" in stuck[1] and not stuck[3]
+               and os.path.isfile(os.path.join(left, "engine-1.log")), f"a failed move is reported: {stuck[1]}")
+
+        # Only the first attempt's file is stuck: it does not turn up among the retry's.
+        def refuse_first(path, target, real=os.replace):
+            refuse() if path.endswith("engine-1.log") else real(path, target)
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(os, "replace", refuse_first), \
+             mock.patch.object(shutil, "copy2", refuse):
+            _, out, _, kept = suite_run(d, attempts)
+            ok(kept == {k: v for k, v in files.items() if "/retry/" in k}
+               and os.path.isfile(os.path.join(d, "build", "test-results", "live", "t_odd", "engine-1.log")),
+               f"a file left from the first attempt: {kept}\n{out}")
+        # Leftover processes have both logs open. Windows then refuses to move or delete them: the failed entry's is
+        # copied once, and the passed entry's is not taken for a failure's.
+        with tempfile.TemporaryDirectory() as d, contextlib.ExitStack() as stack:
+            def hold_first_logs(live: str) -> None:
+                for entry in ("t_pass", "t_odd"):
+                    with contextlib.suppress(FileNotFoundError):  # gone by the retry where open files can be moved
+                        stack.enter_context(open(os.path.join(live, entry, "engine-1.log"), encoding="utf-8"))
+
+            code, out, _, kept = suite_run(d, attempts, written=hold_first_logs)
+            ok(code == expected and kept == files and "- t_pass: " not in out, f"open logs: {code} {kept}\n{out}")
+
+    with tempfile.TemporaryDirectory() as d:
+        outside = os.path.join(d, "outside")
+        os.makedirs(outside)
+        with open(os.path.join(outside, "mine.txt"), "w", encoding="utf-8") as f:
+            f.write("keep")
+
+        def link(path: str) -> None:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            if os.name == "nt":
+                import _winapi
+                _winapi.CreateJunction(outside, path)
+            else:
+                os.symlink(outside, path)
+
+        def link_entries(live: str) -> None:
+            for entry in ("t_pass", "t_odd"):
+                if not os.path.lexists(os.path.join(live, entry, "link")):
+                    link(os.path.join(live, entry, "link"))
+
+        for before in (link, lambda live: link(os.path.join(live, "t_old"))):  # the live folder itself, and an entry's
+            code, out, _, kept = suite_run(d, flaky, before=before, written=link_entries)
+            ok(code == 0 and kept == {"t_odd/first/engine-1.log": "run 1"} and os.listdir(outside) == ["mine.txt"],
+               f"links are not followed: {kept} {os.listdir(outside)}\n{out}")
+
+    # CTest wrote no results, and the JUnit file in the folder is an earlier run's, which had both entries pass.
+    with tempfile.TemporaryDirectory() as d:
+        suite_run(d, [{"t_pass": "run", "t_odd": "run"}])
+        _, out, _, kept = suite_run(d, [{"t_pass": "run", "t_odd": "run"}], junit=False)
+        ok(set(kept) == {"t_pass/first/engine-1.log", "t_odd/first/engine-1.log"}, f"unreported entries: {kept}\n{out}")
+    with tempfile.TemporaryDirectory() as d:
+        code, out, _, kept = suite_run(d, [{"t_pass": "run"}], junit=False)
+        ok(code == 1 and set(kept) == {"t_pass/first/engine-1.log"}, f"no results: {code} {kept}\n{out}")
+        code, out, _, kept = suite_run(d, [{"t_pass": "run"}], before=lambda live: os.makedirs(os.path.join(live, "t_old")))
+        ok(code == 0 and not kept and not os.path.exists(os.path.join(d, "build", "test-results", "live")),
+           f"a run starts without an earlier run's files: {kept}\n{out}")
 
 
 def selftest() -> int:
@@ -1340,6 +1608,8 @@ def selftest() -> int:
     ok(is_fast_skipped_lint("alamo_dev_selftest") and is_fast_skipped_lint("alamo_injected_quarantine"),
        "selftests and injected fixtures skipped in --fast")
     ok(not is_fast_skipped_lint("alamo_core_maintainability_lint"), "real lints stay active in --fast")
+
+    selftest_evidence(ok)
 
     for b in bad:
         print("test_suite selftest FAIL: " + b)

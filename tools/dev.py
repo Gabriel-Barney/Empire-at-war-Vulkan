@@ -93,6 +93,7 @@ import glob
 import filecmp
 from functools import partial
 import hashlib
+import io
 import json
 import re
 import shutil
@@ -104,7 +105,7 @@ import zipfile
 
 import dev_job  # noqa: E402
 import test_slots  # noqa: E402
-from test_suite import game_resources, parse_shard_spec  # noqa: E402
+from test_suite import Evidence, game_resources, parse_shard_spec, say  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLCHAIN = os.path.join(ROOT, "toolchain")
@@ -660,14 +661,20 @@ def prune_runs(parent: str, keep: int = 20) -> None:
         shutil.rmtree(os.path.join(parent, n), ignore_errors=True)
 
 
+def option_values(args: list[str], name: str) -> list[str]:
+    """The values a CTest option is given, in either form. CTest uses the last one."""
+    out = []
+    for i, arg in enumerate(args):
+        if arg == name and i + 1 < len(args):
+            out.append(args[i + 1])
+        elif arg.startswith(name + "="):
+            out.append(arg.split("=", 1)[1])
+    return out
+
+
 def test_directories(bdir: str, args: list[str]) -> list[str]:
     """All presets prune build/tmp. CTest can also be redirected to another tree. Lock in a stable order."""
-    paths = [os.path.join(ROOT, "build"), bdir]
-    for i, arg in enumerate(args):
-        if arg == "--test-dir" and i + 1 < len(args):
-            paths.append(args[i + 1])
-        elif arg.startswith("--test-dir="):
-            paths.append(arg.split("=", 1)[1])
+    paths = [os.path.join(ROOT, "build"), bdir, *option_values(args, "--test-dir")]
     return sorted({os.path.normcase(os.path.realpath(os.path.join(ROOT, path))) for path in paths})
 
 
@@ -1640,11 +1647,23 @@ def cmd_test(r: Runner, args: list[str]) -> None:
     r.env = msvc_env()
     env = test_env(r.env, r.run_id)
     _env_setdefault(env, "CTEST_PARALLEL_LEVEL", str(max(4, min(12, os.cpu_count() or 8))))
+    tree = os.path.join(ROOT, [bdir, *option_values(rest, "--test-dir")][-1])
+    # A relative path is below the tree, as CTest takes it. This run's own file goes to its temporary folder.
+    own_junit = os.path.join(env[_find_key(env, "TEMP")], "ctest.xml")
+    junit = os.path.join(tree, [own_junit, *option_values(rest, "--output-junit")][-1])
+
+    def note(line: str) -> None:
+        say(line)
+        r.log.write(line + "\n")
+
+    evidence = Evidence(tree, run_results_dir(bdir, r.run_id), note)
     with test_slot(r, bdir, rest) as small:
         parallel = ["-j", "1"] if small else []
-        r.run("ctest", ["ctest", "--test-dir", bdir, "--output-on-failure", "--no-tests=error",
-                        *game_resources(rest), *parallel, *rest],
-              env)
+        evidence.clear()
+        with evidence.attempt("first", junit):
+            r.run("ctest", ["ctest", "--test-dir", bdir, "--output-on-failure", "--no-tests=error",
+                            "--output-junit", own_junit, *game_resources(rest), *parallel, *rest],
+                  env)
 
 
 def cmd_suite(r: Runner, args: list[str]) -> None:
@@ -2385,6 +2404,50 @@ class _Tests(unittest.TestCase):
         for command, expected in (("help", 0), ("unknown-command", 2)):
             result = run_captured([os.environ["COMSPEC"], "/d", "/c", "dev.cmd", command], cwd=ROOT)
             self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_a_failed_test_keeps_its_engine_files(self):
+        from unittest import mock
+
+        script = ("import os, pathlib, sys\n"
+                  "folder = pathlib.Path(os.environ['ALAMO_LOG_DIR'])\n"
+                  "folder.mkdir(parents=True)\n"
+                  "(folder / 'engine-1.log').write_text('run')\n"
+                  "sys.exit(int(sys.argv[1]))\n")
+        for given in ([], ["--output-junit", "mine.xml"], ["--output-junit=mine.xml"]):
+            with self.subTest(given=given), tempfile.TemporaryDirectory() as tmp:
+                # `tree` is the redirected one: the preset's own files and results stay out of it.
+                preset, tree, logs = (os.path.join(tmp, name) for name in ("preset", "tree", "logs"))
+                os.makedirs(tree)
+                live = os.path.join(tree, "test-results", "live").replace("\\", "/")
+                other = os.path.join(preset, "test-results", "live", "another_trees_entry")
+                os.makedirs(other)
+                with open(os.path.join(tree, "process.py"), "w", encoding="utf-8") as f:
+                    f.write(script)
+                with open(os.path.join(tree, "CTestTestfile.cmake"), "w", encoding="utf-8") as f:
+                    for name, code in (("good", 0), ("bad", 1)):
+                        f.write(f'add_test({name} "{sys.executable.replace(chr(92), "/")}" "-I" "process.py" "{code}")\n'
+                                f'set_tests_properties({name} PROPERTIES ENVIRONMENT "ALAMO_LOG_DIR={live}/{name}")\n')
+                this = sys.modules[__name__]
+                with mock.patch.multiple(this, LOG_DIR=logs, build_dir=lambda _: preset, require_built=lambda _: None,
+                                         test_slot=lambda *_: contextlib.nullcontext(False)), \
+                        contextlib.redirect_stdout(io.StringIO()) as out:
+                    r = Runner("test", [])
+                    try:
+                        with self.assertRaises(StepFailed):
+                            cmd_test(r, ["--test-dir", tree, *given])
+                    finally:
+                        r.log.close()
+                        shutil.rmtree(os.path.join(ROOT, "build", "tmp", r.run_id), ignore_errors=True)
+                kept = os.path.join(run_results_dir(preset, r.run_id), "evidence")
+                self.assertEqual(os.listdir(kept), ["bad"], out.getvalue())
+                self.assertEqual(os.listdir(os.path.join(kept, "bad", "first")), ["engine-1.log"])
+                self.assertFalse(os.path.exists(live))
+                self.assertTrue(os.path.isdir(other))
+                with open(r.log_path, encoding="utf-8") as f:
+                    for text in (f.read(), out.getvalue()):
+                        shown = re.search(r"^evidence: bad: (.+)$", text, re.M).group(1)
+                        self.assertTrue(os.path.samefile(os.path.join(ROOT, shown), os.path.join(kept, "bad")), shown)
+                self.assertEqual(os.path.isfile(os.path.join(tree, "mine.xml")), bool(given))
 
     def test_cancelling_cmd_before_python_dispatch(self):
         # Pause the venv interpreter at the script boundary until its launching cmd has exited.
