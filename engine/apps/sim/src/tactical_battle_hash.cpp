@@ -144,7 +144,6 @@ void TacticalBattle::hash(StateHasher& h) const {
     h.u32(static_cast<uint32_t>(result_.destroyed.size()));
     damage_tracking_.hash(h);
     if (fleet_state_.queue_used) hash_queues(h);  // [port: Gabriel] order queues (absent until an order was queued)
-    if (fleet_state_.groups.used()) fleet_state_.groups.hash(h);  // [port] fleet groups (absent until a group was made; never with the switch off)
     s4_hash(h);                       // S4: garrisons / capture points (absent while none exist)
     if (bt_.used) bt_hash(h);         // battle host: pad units, HIJACK reserves, lead object, attrition (absent until used)
     if (!fighters_.records.empty()) {      // fighter formations (absent while none)

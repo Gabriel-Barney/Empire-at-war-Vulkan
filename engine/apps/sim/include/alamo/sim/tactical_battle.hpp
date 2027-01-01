@@ -602,11 +602,6 @@ private:
     // --- [port: Gabriel] queueable unit actions (tactical_battle_orders.cpp) ---
     using OrderQueue = BattleFleet::OrderQueue;
     BattleFleet fleet_state_;
-    FleetUnitInfo fleet_unit_info(const objects::ObjectStore& store, objects::ObjectId id) const;
-    void fleet_tick(const TacticalMode& mode);  // prune + speed regulation, after apply_speed_factors
-    // #173: units_[first..] just spawned for participant `pi` join its human owner's group of its galactic fleet (#645:
-    // or its reserve pick; `last` = the participant's final unload step, which uses the pick up).
-    void fleet_join_spawned(const TacticalMode& mode, uint32_t pi, size_t first, bool last);
     bool order_busy(objects::ObjectId id, const OrderQueue* q) const;
     std::vector<objects::ObjectId> enqueue(std::span<const objects::ObjectId> ids, const QueuedOrder& o);  // -> run now
     void advance_queues(TacticalMode& mode, SimRng& rng);

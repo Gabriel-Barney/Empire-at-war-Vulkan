@@ -6,7 +6,7 @@
     // between its derivations has one step per service.
     enum class FactMoment : uint8_t {
         TickStart,        // before this tick's orders
-        MovementSpeeds,   // the movement tick, step 1: before the fleet groups scale the speeds
+        MovementSpeeds,   // the movement tick, step 1
         MovementContacts, // step 2: after them
         MovementTargets,  // step 3: after fighter_sync registered the new squadrons
         CombatTick,       // after the movement tick, before the combat tick; also raises signal 0x29 (a jetpack swap)

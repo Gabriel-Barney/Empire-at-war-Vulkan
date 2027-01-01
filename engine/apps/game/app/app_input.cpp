@@ -318,7 +318,6 @@ void App::host_request(const game::host_req::BuildRefused&) {  // a greyed galac
     audio_.negative_feedback();
     ++totals_.galactic.build_refusals;
 }
-void App::host_request(const game::host_req::OpenFleetGroupRename& r) { session_ui_.panels.rename.open_fleet_group(r.group, r.name); }
 void App::host_request(const game::host_req::SelectWing& r) { select_wing(r.wing, r.add, r.centre_only); }
 void App::host_request(const game::host_req::ToggleFleetCohesion&) { toggle_fleet_cohesion(); }
 void App::host_request(const game::host_req::ZoomPlanet&) {
@@ -673,7 +672,6 @@ void App::battle_input() {
     }
     ui_.debug_hud_hit(true, controls_.world.mouse_x(), controls_.world.mouse_y());
     std::vector<ui::HotkeyEvent> hk;
-    set_group_hotkeys();
     controls_.hotkeys.set_keys_swallowed(story_keys_swallowed());  // #1056: Lock_Controls eats the keys (0x44b3a0)
     controls_.hotkeys.update(controls_.world, ui_.hotkeys, session_ui_.orders.selection(), now_s_, cmds, hk);
     // Camera hotkeys (P1): group / selection focus points from the battle snapshot; Centre / Home are the camera's own

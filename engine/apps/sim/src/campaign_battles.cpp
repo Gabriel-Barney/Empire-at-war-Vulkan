@@ -428,15 +428,6 @@ void CampaignBattles::register_battle_chunks() {
         battle_->finalize_load();
     };
     host_->add_save_participant(std::move(st));
-    if (battle_->fleet_groups_enabled()) {  // [port] fleet groups: only with the switch on (no chunk otherwise)
-        SaveParticipant fg;
-        fg.name = "battle.fleet_groups";
-        fg.write = [this](ByteWriter& w) {
-            if (battle_) battle_->write_fleet_groups(w);
-        };
-        fg.read = [this](ByteReader& r) { return battle_ && battle_->read_fleet_groups(r) && r.done(); };
-        host_->add_save_participant(std::move(fg));
-    }
     if (ai_) {
         SaveParticipant ap;
         ap.name = "battle.ai";
@@ -456,7 +447,6 @@ void CampaignBattles::remove_battle_chunks() {
         host_->remove_save_participant(TacticalBattle::save_part_name(static_cast<TacticalBattle::SavePart>(p)));
     host_->remove_save_participant("battle.ai");
     host_->remove_save_participant("battle.types");
-    host_->remove_save_participant("battle.fleet_groups");
 }
 
 // battle.state, second section: this object's battle-level state.

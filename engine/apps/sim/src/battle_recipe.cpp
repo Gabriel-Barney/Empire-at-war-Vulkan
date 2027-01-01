@@ -52,7 +52,6 @@ void play_battle(SessionOptions& session, const PlayBattle& play, const FileProv
     conflicts(session, {.fight_ai = play.attract, .skip_human = true}, play.settings);
     auto& bo = session.battle;
     bo.conflict.overrun_check = !play.never_auto_resolve;
-    bo.fleet_groups = play.fleet_groups;
     auto& b = bo.battle;
     b.end_hold_frames = play.end_hold_frames;
     b.order_interval = play.order_interval;

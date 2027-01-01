@@ -85,8 +85,6 @@ inline constexpr uint16_t kSelectAll = 10, kSelectLike = 11, kNextUnit = 12, kPr
                           kPause = 153, kYawLeft = 154, kYawRight = 155, kPitchUp = 156, kPitchDown = 157, kRollLeft = 158,
                           kRollRight = 159, kZoomIn = 160, kZoomOut = 161,
                           kFleetCohesion = 162,  // [port: Gabriel 2026-11-13] fleet cohesion toggle (O)
-                          // [port] fleet groups (docs/DECISIONS.md "Fleet groups")
-                          kFleetCreate = 163, kFleetUngroup = 164, kFleetLock = 165,
                           // [port: Gabriel] (docs/DECISIONS.md "Camera and controls", #1526): rebindable galactic map FOV zoom
                           kGalacticMapZoomIn = 166, kGalacticMapZoomOut = 167,
                           // [port: Gabriel] (docs/DECISIONS.md "Camera and controls", #1544): rebindable level horizon, Tactical 360 focus selection, fighter / bomber wings
@@ -148,13 +146,6 @@ public:
     // with the sim (e.g. after a HUD pause button).
     void set_paused(bool p) { paused_ = p; }
     bool paused() const { return paused_; }
-    // [port] fleet groups: while `on`, FleetGroupCreate / Ungroup / Lock send fleet group commands (commands/fleet_group.hpp)
-    // for a non-empty selection; Lock sends SetLock(!selection_locked). Off (the default): those slots do nothing. The host
-    // sets it every frame (`selection_locked` = every fleet group of the selection is locked).
-    void set_fleet_groups(bool on, bool selection_locked) {
-        fleet_on_ = on;
-        fleet_locked_ = selection_locked;
-    }
     // #1056 (the story overlay's key-down 0x44b3a0 [H], called by the key handler 0x61fe0 before the hotkey dispatch 0x63f00):
     // while the overlay's +0x81 byte (0x140a28c91: Lua Lock_Controls, or a linked battle's P11 at its start) is set and no
     // GUI dialog is open, every key-down but Esc is eaten. While `on`, update() fires nothing: no control group, no
@@ -164,7 +155,6 @@ public:
 
 private:
     bool paused_ = false;
-    bool fleet_on_ = false, fleet_locked_ = false;
     bool swallowed_ = false;
     int8_t last_group_ = -1;
     double last_recall_ = -1e30;

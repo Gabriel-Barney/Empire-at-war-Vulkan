@@ -105,8 +105,7 @@ std::vector<HudHero> tactical_heroes(const sim::BattleReadView& b, const objects
 // reserve TYPE, not per reserve. Retail counts the local player's reserve objects in a map keyed by type, then fills one
 // r_RRCC button per key with the type's icon and, past one, the count as L"x%d".
 // [M] key order: retail's map is ordered by the type object's address; the port takes the type index (load order).
-// [port] the entry's Reinforce names the first reserve of its type that may come in now (else the first); its fleet group
-// label (#645) is that reserve's.
+// [port] the entry's Reinforce names the first reserve of its type that may come in now (else the first).
 std::vector<ui::HudReinforcement> reinforcement_pad(const sim::BattleReadView& b, const TacticalHudView& v,
                                                     std::span<const ui::HudTypeInfo> hud_types) {
     std::vector<ui::HudReinforcement> out;

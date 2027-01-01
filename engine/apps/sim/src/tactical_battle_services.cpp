@@ -167,8 +167,6 @@ void TacticalBattle::build_service_graph() {
     g.add("attack_block", kAll, kAll, [this] { attack_block_service(*services_.tick.mode, *services_.tick.rng); });
     // CombatSystem::modifier refreshes the serialized per-unit cache after invalidation.
     g.add("speed_factors", kFeedReads, bit(cMovement) | bit(cCombat), [this] { refresh_unit_facts(FactMoment::MovementSpeeds); });
-    // [port] fleet groups: slowest-member cap and straggler wait (no-op while no group exists)
-    g.add("fleet", kAll, kAll, [this] { fleet_tick(*services_.tick.mode); });
     // targets / ranges / hero clashes for the land collision decisions
     g.add("collision_feed", kFeedReads, bit(cMovement), [this] { refresh_unit_facts(FactMoment::MovementContacts); });
     // S7 fighters: new squadrons (map start, reinforcements, hangar launches, wingmen) and params

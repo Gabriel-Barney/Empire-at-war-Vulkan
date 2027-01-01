@@ -189,13 +189,11 @@ private:
     std::optional<TargetBlob> strike_blob_;
 };
 
-// #1916 (07): pure fleet formation preview slot computed from copied PublishedPickView facts (no live sim reads,
-// preserves fleet locks without restoring retired persistent Fleet Groups UI #1773).
+// #1916 (07): formation preview from copied PublishedPickView facts.
 struct FormationPreviewSlot {
     uint32_t unit_id = 0;
     Vec3 position{};
     float facing_rad = 0.0f;
-    bool locked = false;
 };
 
 // Computes pure formation preview destinations for `selection` at `destination` / `facing_rad` from copied unit and

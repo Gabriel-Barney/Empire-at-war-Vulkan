@@ -87,7 +87,6 @@ void add_pause_steps(std::vector<ScriptStep>& s, std::string shot = {});
 ScriptStep step_encyclopedia(std::string name);
 ScriptStep step_unit_tooltip(std::string file);
 ScriptStep step_victory_screen(std::string file);
-void add_fleet_group_steps(std::vector<ScriptStep>& s, const std::string& prefix);
 void add_control_group_steps(std::vector<ScriptStep>& s);
 void add_card_click_steps(std::vector<ScriptStep>& s);
 // The buy screen: one unit of the first affordable row with `part` in its type's name (upper case), else of row 0.

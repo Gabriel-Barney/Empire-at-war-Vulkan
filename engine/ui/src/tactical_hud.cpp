@@ -249,40 +249,6 @@ void ability_button_click(const HudAbilityButton& a, int32_t component, const st
     }
 }
 
-std::vector<size_t> fleet_selected_counts(std::span<const HudUnit> units, std::span<const HudFleetGroup> fleets) {
-    std::vector<size_t> n(fleets.size(), 0);
-    for (size_t k = 0; k < fleets.size(); ++k)
-        for (const HudUnit& u : units)
-            if (u.selected && std::binary_search(fleets[k].members.begin(), fleets[k].members.end(), u.id)) ++n[k];
-    return n;
-}
-
-HudFleetTabState fleet_tab_state(std::span<const HudFleetGroup> fleets, std::span<const size_t> selected, uint16_t id) {
-    HudFleetTabState t;
-    size_t selected_here = 0, groups_selected = 0;
-    bool oldest = true;  // no earlier group has a selected member
-    for (size_t k = 0; k < fleets.size(); ++k) {
-        const size_t n_sel = k < selected.size() ? selected[k] : 0;
-        if (n_sel > 0) ++groups_selected;
-        if (fleets[k].id == id) {
-            t.group = &fleets[k];
-            selected_here = n_sel;
-        } else if (!t.group && n_sel > 0) {
-            oldest = false;
-        }
-    }
-    t.merge = oldest && groups_selected >= 2;
-    t.split = t.group && selected_here > 0 && selected_here < t.group->members.size();
-    return t;
-}
-
-std::vector<uint32_t> fleet_tab_select_ids(std::span<const uint32_t> members, std::span<const uint32_t> selection, bool shift) {
-    std::vector<uint32_t> ids = shift ? std::vector<uint32_t>(selection.begin(), selection.end()) : std::vector<uint32_t>{};
-    for (const uint32_t id : members)
-        if (std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
-    return capped(std::move(ids));
-}
-
 Vec2f radar_clip_position(Vec2f p, float min_x, float min_y, float max_x, float max_y) {
     constexpr float kInset = 400.0f;
     auto clamp_axis = [](float v, float lo, float hi) {
@@ -355,12 +321,6 @@ MoveAck radar_move_click(Vec2f world, float ground_z, bool space, bool ctrl, boo
     out.push_back(commands::ev::move_to_position(world.x, world.y, ground_z, flags));
     return ack;
 }
-
-HudAction fleet_rename_action(int32_t component, uint16_t id, const std::string& name) {
-    return HudAction(hud_act::FleetGroupRename{id, name}, component);
-}
-
-commands::EventData fleet_button_event(bool merge) { return merge ? commands::fleet_order::merge() : commands::fleet_order::create(); }
 
 HudAction tactical_cancel_action(int32_t component, const std::string& name, const HudQueueEntry& e) {
     return HudAction(hud_act::TacticalCancel{e.location, e.type_index, e.queue, e.index}, component, name);
@@ -443,29 +403,6 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
 
     palette_.update(routed, cards_.abilities, shift, out, actions);
 
-    // [port: Gabriel] fleet group header tabs (#174): left click selects the whole group; shift adds it to the selection.
-    // Right click (#176): the host opens the rename prompt for the group.
-    const auto in_range = [this](int32_t component, int32_t base) {
-        return component >= base && component - base < static_cast<int32_t>(fleet_tab_ids_.size());
-    };
-    for (const HudPointerEvent& e : routed.hud) {
-        if (e.kind != HudPointerEvent::Kind::Click || e.button != Button::Left) continue;
-        // #177: Merge / Split act on the synced selection (the sim's), as the N / U / Y hotkeys do.
-        if (in_range(e.component, kFleetMergeHitBase)) out.push_back(fleet_button_event(true));
-        else if (in_range(e.component, kFleetSplitHitBase)) out.push_back(fleet_button_event(false));
-    }
-    for (const HudPointerEvent& e : routed.hud) {
-        if (e.kind != HudPointerEvent::Kind::Click || !in_range(e.component, kFleetTabHitBase)) continue;
-        if (e.button == Button::Right) {
-            const auto& [gid, gname] = fleet_tab_group_[static_cast<size_t>(e.component - kFleetTabHitBase)];
-            act(fleet_rename_action(e.component, gid, gname));
-            continue;
-        }
-        if (e.button != Button::Left) continue;
-        const std::vector<uint32_t>& m = fleet_tab_ids_[static_cast<size_t>(e.component - kFleetTabHitBase)];
-        out.push_back(commands::ev::select(fleet_tab_select_ids(m, cards_.ids, shift)));
-    }
-
     for (const ButtonClick& k : clicks) {
         const auto ci = static_cast<uint32_t>(k.component);
         const CommandBarComponent& c = (*table_)[ci];
@@ -543,9 +480,6 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
                         const FlyTextList* flytext) {
     clear_frame();
     blobs_.clear();
-    fleet_tab_ids_.clear();
-    fleet_tab_group_.clear();
-    slot_rects_.clear();
     pad_.slots.clear();
     stats_ = {};
     if (!table_ || !atlas_ || !fonts_) return;
@@ -563,29 +497,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
     wc.canvas = &canvas_;
     world_.build(wc, units, types, *atlas_, *fonts_, dl_, &blobs_, flytext);
     stats_.world = world_.stats();
-    cards_ = frame.fleet_groups_on ? fleet_selection_cards(units, frame.fleet_groups, frame.providers, panel_slot_count(), special_button_.size())
-                                   : selection_cards(units, types, frame.providers, panel_slot_count());
-    fleet_selected_ = frame.fleet_groups_on ? fleet_selected_counts(units, frame.fleet_groups) : std::vector<size_t>{};
-    build_fleet_outlines(frame, units, types);
-    if (frame.fleet_groups_on && !frame.world.targeting_active && !frame.world.cinematic)
-        for (const HudFleetGoal& g : frame.fleet_preview) {  // #179: a faint circle per destination slot
-            const auto it = std::lower_bound(units.begin(), units.end(), g.id, [](const HudUnit& u, uint32_t v) { return u.id < v; });
-            if (it == units.end() || it->id != g.id) continue;
-            static const HudTypeInfo kNoType{};
-            const HudTypeInfo& t = it->type < types.size() ? types[it->type] : kNoType;
-            SelectionBlob sb;
-            sb.id = g.id;
-            sb.center = {g.x, g.y, it->position.z + t.select_box_z_adjust};
-            sb.radius = t.select_box_scale > 0.0f ? selection_blob_radius(t, frame.world.land) : 10.0f;
-            sb.land = frame.world.land;
-            if (!t.selection_blob_material.empty()) sb.material = t.selection_blob_material;
-            else if (frame.world.selection_material)
-                sb.material = frame.world.selection_material(frame.world.local_player, frame.world.land, t.is_hero, false);
-            if (frame.world.selection_color) sb.color = frame.world.selection_color(frame.world.local_player);
-            sb.alpha = 0.4f;
-            blobs_.push_back(std::move(sb));
-            ++stats_.fleet_preview;
-        }
+    cards_ = selection_cards(units, types, frame.providers, panel_slot_count());
     // ui3 t07 (HUD_GAPS §2.1): Tooltip_Text entry 1 in tactical land mode when the component has a second entry, else
     // entry 0; the groups that pick an entry by state (buy buttons, the bombing-run button) override it below.
     for (uint32_t i = 0; i < table_->size(); ++i)
@@ -602,12 +514,6 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
         hits_.clear();
         pad_.slots.clear();
         radar_models_.clear();
-    }
-    // #598: a fleet tab counts once the whole HUD is built and its centre still hits it (nothing drawn later covers it).
-    for (const HudHitBox& h : hits_) {
-        if (h.component < kFleetTabHitBase || h.component - kFleetTabHitBase >= static_cast<int32_t>(fleet_tab_ids_.size())) continue;
-        const Vec2f px = canvas_.canvas_to_pixel(0.5f * (h.min.x + h.max.x), 0.5f * (h.min.y + h.max.y));
-        if (topmost_hit(hits_, canvas_, static_cast<int32_t>(px.x), static_cast<int32_t>(px.y)) == h.component) ++stats_.fleet_tabs;
     }
     stats_.hit_boxes = static_cast<uint32_t>(hits_.size());
     stats_.quads = static_cast<uint32_t>(dl_.total());
@@ -628,7 +534,6 @@ void TacticalHud::build_screen(const TacticalHudFrame& frame, std::span<const Hu
     } else {
         build_panel(types);
     }
-    build_fleet_tabs(frame);
     build_abilities(frame);
     build_queue(frame);
     build_reinforcements(frame);
@@ -964,28 +869,12 @@ void TacticalHud::build_panel(std::span<const HudTypeInfo> types) {
         if (ci < 0 || cards_.slots[s].ids.empty()) continue;
         const ComponentPlacement& p = layout_.placement(static_cast<uint32_t>(ci));
         if (!p.placed) continue;
-        const CommandBarComponent& c = (*table_)[static_cast<size_t>(ci)];
         const SelectedGroup& g = cards_.slots[s];
         const HudTypeInfo& t = g.type < types.size() ? types[g.type] : kNoType;
-        if (slot_rects_.size() <= s) slot_rects_.resize(s + 1);
-        const SlotRect at = slot_rects_[s] = slot_rect(ci);
+        const SlotRect at = slot_rect(ci);
         const Vec2f size = at.size;
         const uint32_t layer = at.layer;
         buttons_.state(static_cast<uint32_t>(ci)).tooltip_text = g.name;  // [port] #157 a named ship's portrait: its name
-        if (g.overflow) {  // [port: Gabriel] fleet groups (#174): "+N", the units past the last slot
-            draw_slot_pad(ci, at, Rgba8{});
-            HudTextStyle st;
-            st.font = fonts_->component_font(c.font_name, c.font_point_size, FontUse::Text, canvas_.font_height());
-            st.color = c.has_text_color ? c.text_color : Rgba8{};
-            st.outline = c.text_outline;
-            st.align = TextAlign::Center;
-            char buf[16];
-            std::snprintf(buf, sizeof buf, "+%zu", g.ids.size());
-            add_text(dl_, layer, HudList::Text, *fonts_, canvas_, ascii32(buf), p.center, st);
-            hit(ci, layer, p.center, size, static_cast<uint32_t>(s));
-            ++stats_.panel_slots;
-            continue;
-        }
         draw_card(ci, at, g, t.icon_name);
         hit(ci, layer, p.center, size, static_cast<uint32_t>(s));
         // Bars under the portrait (their own bones when the shell is loaded).
@@ -1429,171 +1318,10 @@ void TacticalHud::build_objectives(const TacticalHudFrame& f) {
     section(std::move(header), objective_lines, true);
 }
 
-// #602 (from build_fleet_outlines) a fleet group's ground outline: centred on its live members' centroid and enclosing
-// every member and its own selection circle, plus a small margin. Empty with no live member.
-std::optional<FleetOutline> fleet_outline(const HudFleetGroup& g, std::span<const HudUnit> units, std::span<const HudTypeInfo> types) {
-    constexpr float kMargin = 12.0f;
-    std::vector<const HudUnit*> live;
-    for (const uint32_t id : g.members) {
-        const auto it = std::lower_bound(units.begin(), units.end(), id, [](const HudUnit& u, uint32_t v) { return u.id < v; });
-        if (it != units.end() && it->id == id) live.push_back(&*it);
-    }
-    if (live.empty()) return std::nullopt;
-    Vec3 c{};
-    for (const HudUnit* u : live) {
-        c.x += u->position.x;
-        c.y += u->position.y;
-        c.z += u->position.z;
-    }
-    const float n = static_cast<float>(live.size());
-    c = {c.x / n, c.y / n, c.z / n};
-    float r = 0.0f;
-    for (const HudUnit* u : live) {
-        const HudTypeInfo* t = u->type < types.size() ? &types[u->type] : nullptr;
-        const float own = t && t->select_box_scale > 0.0f ? t->select_box_scale * t->scale : 0.0f;
-        const float dx = u->position.x - c.x, dy = u->position.y - c.y;
-        r = std::max(r, std::sqrt(dx * dx + dy * dy) + own);
-    }
-    return FleetOutline{c, r + kMargin};
-}
-
-// [port: Gabriel, 2026-11-22, #178] A selected locked fleet group (any member selected) gets one ground outline
-// (fleet_outline): a selection circle in the local player's selection material (the unit circles' drawing). Not while
-// targeting or in a cinematic, as the unit circles.
-void TacticalHud::build_fleet_outlines(const TacticalHudFrame& f, std::span<const HudUnit> units,
-                                       std::span<const HudTypeInfo> types) {
-    if (!f.fleet_groups_on || f.world.targeting_active || f.world.cinematic) return;
-    for (size_t k = 0; k < f.fleet_groups.size() && k < fleet_selected_.size(); ++k) {
-        const HudFleetGroup& g = f.fleet_groups[k];
-        if (!g.locked || fleet_selected_[k] == 0) continue;
-        const std::optional<FleetOutline> o = fleet_outline(g, units, types);
-        if (!o) continue;
-        SelectionBlob sb;
-        sb.id = 0;
-        sb.center = o->centre;
-        sb.radius = o->radius;
-        sb.land = f.world.land;
-        if (f.world.selection_material) sb.material = f.world.selection_material(f.world.local_player, f.world.land, false, false);
-        if (f.world.selection_color) sb.color = f.world.selection_color(f.world.local_player);
-        blobs_.push_back(std::move(sb));
-        ++stats_.fleet_outlines;
-    }
-}
-
 size_t TacticalHud::panel_slot_count() const {
     size_t n = 0;
     while (n < slot_component_.size() && slot_component_[n] >= 0) ++n;
     return n;
-}
-
-// [port: Gabriel, 2026-11-22, #172 / #174] Fleet groups in the selected-unit bar: each run of panel slots holding one
-// group's units gets a frame (one per row the run spans) and, over the top of its first row (#598), a header tab with the
-// group's number, its name and a lock when locked. The tab is a hit box (kFleetTabHitBase + tab index) that selects every member.
-void TacticalHud::build_fleet_tabs(const TacticalHudFrame& f) {
-    if (!f.fleet_groups_on) return;
-    const int32_t font = font_of(obj_text_, 8.0f);
-    const size_t n = std::min({cards_.slots.size(), slot_component_.size(), slot_rects_.size()});
-    for (size_t s = 0; s < n;) {
-        const uint16_t id = cards_.slots[s].fleet;
-        size_t e = s + 1;
-        while (e < n && cards_.slots[e].fleet == id && !cards_.slots[e].overflow) ++e;
-        if (id == 0 || cards_.slots[s].overflow || slot_rects_[s].size.x <= 0.0f) {
-            s = e;
-            continue;
-        }
-        const HudFleetTabState ts = fleet_tab_state(f.fleet_groups, fleet_selected_, id);
-        const HudFleetGroup* fg = ts.group;
-        const bool locked = fg && fg->locked;
-        const bool merge_button = ts.merge;
-        const bool split_button = ts.split;
-        const Rgba8 edge = locked ? Rgba8{230, 190, 80, 255} : Rgba8{120, 170, 230, 255};
-        bool first = true;
-        for (size_t a = s; a < e;) {  // one frame per row of the run
-            const SlotRect& r0 = slot_rects_[a];
-            Vec2f lo{r0.center.x - 0.5f * r0.size.x, r0.center.y - 0.5f * r0.size.y};
-            Vec2f hi{r0.center.x + 0.5f * r0.size.x, r0.center.y + 0.5f * r0.size.y};
-            size_t b = a + 1;
-            for (; b < e && slot_rects_[b].size.x > 0.0f && std::fabs(slot_rects_[b].center.y - r0.center.y) < 1.0f; ++b) {
-                const SlotRect& r = slot_rects_[b];
-                lo.x = std::min(lo.x, r.center.x - 0.5f * r.size.x);
-                hi.x = std::max(hi.x, r.center.x + 0.5f * r.size.x);
-            }
-            const uint32_t layer = r0.layer + 1;
-            frame_rect(dl_, layer, {0.5f * (lo.x + hi.x), 0.5f * (lo.y + hi.y)}, {hi.x - lo.x + 4.0f, hi.y - lo.y + 4.0f},
-                       Rgba8{0, 0, 0, 0}, edge);
-            if (first) {
-                first = false;
-                // #598: the tab lies inside the frame, over the top of the run's own first row and as wide as that row.
-                // The band above the row is the ability row (in the fallback layout and on the shipped shell), where the
-                // tab covered the ability buttons; a tab wider than its run covered the next run's tab. Merge / Split sit
-                // at the tab's right end when the row has room for them and a 32-unit label, else in a strip under it.
-                constexpr float kButtonW = 34.0f, kButtonH = 12.0f, kLabelMin = 32.0f;
-                const float nbuttons = (merge_button ? 1.0f : 0.0f) + (split_button ? 1.0f : 0.0f);
-                const Vec2f tab_size{hi.x - lo.x + 4.0f, 14.0f};
-                const Vec2f tab{0.5f * (lo.x + hi.x), hi.y - 0.5f * tab_size.y};  // under the frame's top edge
-                const bool inline_buttons = tab_size.x >= kLabelMin + nbuttons * (kButtonW + 2.0f);
-                const Vec2f button_size{
-                    inline_buttons ? kButtonW : std::min(kButtonW, (tab_size.x - 2.0f) / std::max(nbuttons, 1.0f) - 2.0f), kButtonH};
-                const float button_y = inline_buttons ? tab.y : tab.y - 0.5f * tab_size.y - 1.0f - 0.5f * kButtonH;
-                frame_rect(dl_, layer, tab, tab_size, locked ? Rgba8{70, 52, 18, 230} : Rgba8{22, 40, 66, 230}, edge);
-                float text_x = tab.x - 0.5f * tab_size.x + 4.0f;
-                if (locked) {  // a small padlock: shackle over a body
-                    const Vec2f body{text_x + 3.0f, tab.y - 1.5f};
-                    frame_rect(dl_, layer, {body.x, body.y + 4.0f}, {4.0f, 4.0f}, Rgba8{0, 0, 0, 0}, edge);
-                    frame_rect(dl_, layer, body, {6.0f, 5.0f}, edge, edge);
-                    text_x += 9.0f;
-                }
-                if (font >= 0) {
-                    HudTextStyle st;
-                    st.font = font;
-                    st.outline = true;
-                    st.align = TextAlign::Left;
-                    st.color = Rgba8{236, 240, 246, 255};
-                    char num[16];
-                    std::snprintf(num, sizeof num, "%u", static_cast<unsigned>(id));
-                    std::u32string label = ascii32(num);
-                    // #598: narrowed into the tab (the name dropped when even half width does not fit).
-                    const float room = tab.x + 0.5f * tab_size.x - 2.0f - text_x -
-                                       (inline_buttons ? nbuttons * (kButtonW + 2.0f) : 0.0f);
-                    if (fg && !fg->name.empty()) {
-                        const std::u32string named = label + U" " + fg->name;
-                        if (0.5f * measure_text_block(*fonts_, canvas_, named, 0.0f, st).width <= room) label = named;
-                    }
-                    st.width_scale = fit_width_scale(measure_text_block(*fonts_, canvas_, label, 0.0f, st).width, room);
-                    add_text(dl_, layer, HudList::Text, *fonts_, canvas_, label, {text_x, tab.y}, st);
-                }
-                hit(kFleetTabHitBase + static_cast<int32_t>(fleet_tab_ids_.size()), layer, tab, tab_size);
-                // #177: Merge / Split buttons from the tab's right end (above the tab's own hit box).
-                float bx = tab.x + 0.5f * tab_size.x - 1.0f;
-                const auto button = [&](int32_t hit_base, const char* text) {
-                    const Vec2f bc{bx - 0.5f * button_size.x, button_y};
-                    bx -= button_size.x + 2.0f;
-                    frame_rect(dl_, layer + 1, bc, button_size, Rgba8{40, 62, 92, 240}, Rgba8{170, 200, 240, 255});
-                    if (font >= 0) {
-                        HudTextStyle bst;
-                        bst.font = font;
-                        bst.outline = true;
-                        bst.align = TextAlign::Center;
-                        bst.color = Rgba8{236, 240, 246, 255};
-                        bst.width_scale =
-                            fit_width_scale(measure_text_block(*fonts_, canvas_, ascii32(text), 0.0f, bst).width, button_size.x - 2.0f);
-                        add_text(dl_, layer + 1, HudList::Text, *fonts_, canvas_, ascii32(text), bc, bst);
-                    }
-                    hit(hit_base + static_cast<int32_t>(fleet_tab_ids_.size()), layer + 1, bc, button_size);
-                };
-                if (split_button) button(kFleetSplitHitBase, "Split");
-                if (merge_button) button(kFleetMergeHitBase, "Merge");
-                std::vector<uint32_t> members;
-                if (fg) members = fg->members;
-                else
-                    for (size_t k = s; k < e; ++k) members.insert(members.end(), cards_.slots[k].ids.begin(), cards_.slots[k].ids.end());
-                fleet_tab_ids_.push_back(std::move(members));
-                fleet_tab_group_.emplace_back(id, fg ? utf32_to_utf8(fg->name) : std::string{});
-            }
-            a = b;
-        }
-        s = e;
-    }
 }
 
 }  // namespace alamo::ui

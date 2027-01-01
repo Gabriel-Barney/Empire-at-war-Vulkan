@@ -134,7 +134,6 @@ void BattleObservers::capture_changes(const PublishedRadarTickBatch& batch, cons
 void BattleObservers::fill_published(const PublishedPickView* pv, uint64_t tick, int32_t me,
                                      const std::function<std::u32string(objects::TypeIndex)>& label, ui::TacticalHudFrame& hf) {
     hf.radar_events = &radar_events;
-    hf.fleet_preview = goals_;
     // A valid offer behind the camera stays open.
     if (pv && sell_object_ != 0) {
         const PublishedPickObject* po = pv->find(sell_object_);
@@ -160,19 +159,6 @@ void BattleObservers::fill_published(const PublishedPickView* pv, uint64_t tick,
             palette_unit_ = 0;
         }
     }
-}
-
-void BattleObservers::preview(const sim::BattleReadView* view, const sim::TacticalMode& mode, int32_t player,
-                              std::span<const uint32_t> selection, const std::optional<ui::MoveAim>& aim) {
-    goals_.clear();
-    if (!view || !aim) return;
-    std::vector<objects::ObjectId> sel;
-    for (const uint32_t id : selection) sel.push_back(static_cast<objects::ObjectId>(id));
-    const float facing = aim->has_facing ? aim->facing_deg : tactical::movement::kNoFacing;
-    for (const sim::FleetGroups::LockedMove& m :
-         view->fleet_move_preview(mode, static_cast<uint8_t>(player), sel, aim->anchor.x, aim->anchor.y, facing))
-        for (const sim::FleetGroups::MemberGoal& g : m.goals)
-            goals_.push_back(ui::HudFleetGoal{static_cast<uint32_t>(g.id), g.goal.x, g.goal.y});
 }
 
 void BattleObservers::flash(uint32_t ship, uint32_t index, double now) {

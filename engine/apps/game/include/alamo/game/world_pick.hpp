@@ -86,12 +86,8 @@ struct PublishedPickObject {
     bool is_corpse = false;
     bool is_death_clone = false;
 
-    // Squad & formation facts
+    // Squad facts
     objects::ObjectId squad_container = objects::kNoObjectId;
-    uint32_t fleet_group_id = 0;
-    bool fleet_group_locked = false;
-    float formation_offset_x = 0.0f;
-    float formation_offset_y = 0.0f;
 
     // #1934: land & general interaction facts captured on owner (zero live BattleReadView reads on presentation)
     bool has_movement = false;
@@ -172,7 +168,6 @@ struct PublishedPickView {
     uint64_t mode_instance = 0;
     int32_t local_player = -1;
     bool space = true;
-    bool fleet_groups_enabled = false;
     bool fog_setup_phase = false;
     bool special_weapons_allowed = false;
     std::vector<int32_t> hostile_players;  // sorted

@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <cstdio>
 
-#include "alamo/commands/fleet_group.hpp"
-
 namespace alamo::ui {
 
 namespace {
@@ -117,10 +115,8 @@ constexpr HotkeySlotInfo kSlots[kHotkeySlots] = {
     // 162 [port: Gabriel 2026-11-13] fleet cohesion toggle (space battles: tight = the fleet flies at its slowest ship's
     // speed); the host acts on the event (GameSession::toggle_fleet_cohesion).
     {"FleetCohesion", HK::Interface, {K('O'), N}},
-    // 163..165 [port] fleet groups (docs/DECISIONS.md "Fleet groups"): N new group, U ungroup,
-    // Y lock / unlock (G, L and O are Guard, Waypoint and FleetCohesion; Ctrl+Y is Select All).
-    {"FleetGroupCreate", HK::Order, {K('N'), N}}, {"FleetGroupUngroup", HK::Order, {K('U'), N}},
-    {"FleetGroupLock", HK::Order, {K('Y'), N}},
+    // Keep later profile indices stable. Retired slots are always unbound.
+    {"", HK::Order, {}}, {"", HK::Order, {}}, {"", HK::Order, {}},
     // 166..167 [port: Gabriel] (docs/DECISIONS.md "Camera and controls", #1526): rebindable galactic map FOV zoom.
     {"GalacticMapZoomIn", HK::Camera, {vk::kWheelUp, N}}, {"GalacticMapZoomOut", HK::Camera, {vk::kWheelDown, N}},
     // 168..171 [port: Gabriel] (docs/DECISIONS.md "Camera and controls", #1544): level horizon (\), Tactical 360 focus selection (Ctrl+Space), fighter/bomber wings (F2/F3).
@@ -133,6 +129,7 @@ constexpr HotkeySlotInfo kSlots[kHotkeySlots] = {
 std::span<const HotkeySlotInfo, kHotkeySlots> hotkey_slots() { return std::span<const HotkeySlotInfo, kHotkeySlots>(kSlots); }
 
 int32_t hotkey_slot(std::string_view name) {
+    if (name.empty()) return -1;
     for (uint16_t i = 0; i < kHotkeySlots; ++i)
         if (name == kSlots[i].name) return i;
     return -1;
@@ -230,7 +227,7 @@ void HotkeyTable::reset_defaults() {
 }
 
 void HotkeyTable::bind(uint16_t slot, HotkeyBinding b) {
-    if (slot >= kHotkeySlots) return;
+    if (slot >= kHotkeySlots || kSlots[slot].name[0] == 0) return;
     auto set = [&](uint16_t s, HotkeyBinding v) {
         if (v.key >= 0)
             for (uint16_t o = 0; o < kHotkeySlots; ++o)
@@ -291,6 +288,7 @@ bool HotkeyTable::load(const HotkeyProfile& in) {
     if (cnt == in.end()) return false;
     const int32_t n = std::clamp<int32_t>(cnt->second, 0, kHotkeySlots);
     for (int32_t i = 0; i < n; ++i) {
+        if (kSlots[static_cast<size_t>(i)].name[0] == 0) continue;
         const SlotKeys names(static_cast<unsigned>(i));
         const auto k = in.find(names.code);
         if (k == in.end()) continue;
@@ -518,13 +516,6 @@ void HotkeyDispatcher::update(const InputState& in, const HotkeyTable& table, st
         }
         if (s == hk::kRetreat) {
             cmds.push_back(commands::ev::retreat(true));
-            continue;
-        }
-        if (s == hk::kFleetCreate || s == hk::kFleetUngroup || s == hk::kFleetLock) {  // [port] fleet groups
-            if (!fleet_on_ || selection.empty()) continue;
-            cmds.push_back(s == hk::kFleetCreate    ? commands::fleet_order::create()
-                           : s == hk::kFleetUngroup ? commands::fleet_order::dissolve()
-                                                    : commands::fleet_order::set_lock(!fleet_locked_));
             continue;
         }
         events.push_back(e);

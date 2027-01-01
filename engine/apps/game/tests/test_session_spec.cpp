@@ -17,12 +17,11 @@ using ::alamo::test::g_fail;
 
 namespace {
 
-// Host options as alamo_game passes them (--seed 77 --battle-max-frames 9000 --fleet-groups).
+// Host options as alamo_game passes them (--seed 77 --battle-max-frames 9000).
 game::SessionOptions app_options() {
     game::SessionOptions o;
     o.seed = 77;
     o.battle_max_frames = 9000;
-    o.fleet_groups = true;
     return o;
 }
 
@@ -33,7 +32,6 @@ void check_options(const game::SessionSpec& s, const game::SessionOptions& o) {
     CHECK(s.aggressor_period == o.aggressor_period);
     CHECK(s.battle_order_interval == o.battle_order_interval);
     CHECK(s.tactical_ai == o.tactical_ai && s.animation == o.animation && s.galactic_ai == o.galactic_ai && s.story == o.story);
-    CHECK(s.fleet_groups == o.fleet_groups);
 }
 
 void test_difficulty_names() {
@@ -132,7 +130,7 @@ void test_benchmark_skirmish() {
     c.skirmish.ground_human = {"A", "A"};
     const game::SessionSpec s = game::make_session_spec(c, o);
     CHECK(s.seed == 12345 && s.battle_max_frames == 27000 && s.battle_end_hold_frames == 150);
-    CHECK(!s.fleet_groups && !s.ask_battle_choice && s.difficulty == 1);
+    CHECK(!s.ask_battle_choice && s.difficulty == 1);
     CHECK(s.skirmish.ground_human.size() == 2 && !s.skirmish_options.set);
 }
 
@@ -148,7 +146,7 @@ void test_attract() {
     CHECK(s.skirmish_map == "_SPACE_PLANET_HOTH_01");
     CHECK(s.seed == 80);                           // the run's seed + the controller's start count
     CHECK(s.battle_max_frames == 120u * 30u + 300u);  // past the cycle (the controller reloads first)
-    CHECK(s.battle_end_hold_frames == 0 && !s.fleet_groups && !s.ask_battle_choice);
+    CHECK(s.battle_end_hold_frames == 0 && !s.ask_battle_choice);
     c.attract_cycle_seconds = 5.0;  // at least 60 s
     s = game::make_session_spec(c, o);
     CHECK(s.battle_max_frames == 60u * 30u + 300u);
@@ -181,7 +179,7 @@ void test_story_campaign() {
     CHECK(s.interventions_off && !s.interventions_enabled());
     CHECK(s.ask_battle_choice);
     check_options(s, game::session_options_of(running));
-    CHECK(!s.tactical_ai && s.seed == 77 && s.fleet_groups);
+    CHECK(!s.tactical_ai && s.seed == 77);
 
     c.difficulty = 0;
     s = game::make_session_spec(c, game::session_options_of(running));
@@ -239,7 +237,7 @@ void test_options_round_trip() {
     const game::SessionOptions back = game::session_options_of(game::make_session_spec(c, o));
     CHECK(back.seed == o.seed && back.battle_max_frames == o.battle_max_frames && back.battle_end_hold_frames == o.battle_end_hold_frames);
     CHECK(back.aggressor_period == 0 && back.battle_order_interval == 30 && !back.animation && !back.story && back.tactical_ai);
-    CHECK(back.ask_battle_choice && back.fleet_groups);
+    CHECK(back.ask_battle_choice);
 }
 
 void test_new_game_seed() {

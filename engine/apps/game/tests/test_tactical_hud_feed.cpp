@@ -6,7 +6,7 @@
 //   * command buttons: the reinforcement pad count / gate, the population cap and the retreat dial;
 //   * queue markers and the movement line of a moving unit with a queued move point;
 //   * special weapons: the land bombing run, pb_switch and the Death Star switch;
-//   * fleet groups, the reinforcement pad and the build queue provider.
+//   * the reinforcement pad and the build queue provider.
 // The live adapter (sim::LiveBattleReadView over a running battle) is covered by alamo_game_session_tests'
 // tactical_hud_feed_test.
 #include <algorithm>
@@ -93,17 +93,9 @@ struct Scene {
     }
 };
 
-// Select the fleet tab from the first frame. Its second member enables Move on the next frame.
 void battle_hud() {
     Scene s;
-    s.view.groups_on = true;
-    s.v.fleet_groups_option = true;
     s.v.standalone = true;
-    sim::FleetGroup group;
-    group.id = 3;
-    group.owner = kMe;
-    group.members = {{.id = 10}, {.id = 11}};
-    s.view.groups = {group};
     game::SessionPresentation session;
     auto& hud = session.battle.hud;
     const auto draw = [&] {
@@ -116,9 +108,7 @@ void battle_hud() {
     hud.toggle_objectives();
     auto frame = draw();
     CHECK(frame.objectives_hidden && frame.order_buttons.can_attack && !frame.order_buttons.can_move);
-    CHECK(frame.fleet_groups.size() == 1);
-    if (frame.fleet_groups.empty()) return;
-    s.selection = ui::fleet_tab_select_ids(frame.fleet_groups.front().members, s.selection, false);
+    s.selection = {10, 11};
     frame = draw();
     CHECK(frame.order_buttons.can_attack && frame.order_buttons.can_move && frame.objectives_hidden);
     session.end_battle();
@@ -615,34 +605,15 @@ void special_weapons() {
     CHECK(!s.frame().tsw.shown);
 }
 
-void fleet_groups_and_queue() {
+void reinforcements_and_queue() {
     Scene s;
-    s.view.groups_on = true;
-    s.v.fleet_groups_option = true;
-    sim::FleetGroup a;
-    a.id = 3;
-    a.owner = kMe;
-    a.name = "Strike";
-    a.members = {{.id = 10}, {.id = 11}};
-    sim::FleetGroup b;
-    b.id = 4;
-    b.owner = kEnemy;
-    s.view.groups = {a, b};
     StubBattleView::Player& me = s.view.player(kMe);
     me.reserves = {{.galactic_id = 601, .type = 0}, {.galactic_id = 602, .type = 1}, {.galactic_id = 603, .type = 2}};
     ui::TacticalHudFrame hf = s.frame();
-    CHECK(hf.fleet_groups_on && hf.fleet_groups.size() == 1);
-    if (hf.fleet_groups.size() == 1) CHECK(hf.fleet_groups[0].id == 3 && hf.fleet_groups[0].name == U"Strike" && hf.fleet_groups[0].members.size() == 2);
     std::vector<ui::HudReinforcement> pad;
     if (hf.providers.reinforcements) hf.providers.reinforcements(pad);
     CHECK(pad.size() == 3);
     if (pad.size() == 3) CHECK(pad[0].unit == 601 && pad[1].unit == 602 && pad[2].unit == 603);
-    s.v.fleet_groups_option = false;
-    hf = s.frame();
-    CHECK(!hf.fleet_groups_on);
-    pad.clear();
-    if (hf.providers.reinforcements) hf.providers.reinforcements(pad);
-    CHECK(pad.size() == 3);
     // the build queue provider: queue order, index = position among the builder's orders, built fraction
     s.view.production_on = true;
     s.view.production_price = 60;
@@ -1410,7 +1381,7 @@ ALAMO_TEST_MAIN("alamo_game_tactical_hud_feed_tests") {
     queues_and_path_lines();
     one_queue_per_squadron();
     special_weapons();
-    fleet_groups_and_queue();
+    reinforcements_and_queue();
     reinforcement_pad_by_type();
     copied_hud();
     copied_hud_ticks();

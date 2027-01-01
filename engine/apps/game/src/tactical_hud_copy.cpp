@@ -93,8 +93,6 @@ struct FullData {
     ui::HudTswSwitch tsw;
     ui::HudCommandButtons command_buttons;
     std::vector<ui::HudWing> wings;
-    bool fleet_groups_on = false;
-    std::vector<ui::HudFleetGroup> fleet_groups;
     std::vector<HudHero> heroes;
     std::vector<ui::HudReinforcement> reinforcements;
     std::vector<ui::HudObjective> objectives;
@@ -236,7 +234,6 @@ size_t full_data_bytes(const FullData& f) {
     n += f.sidebar_completed.size() * sizeof(int32_t);
     n += f.sidebar_building.size() * sizeof(std::pair<int32_t, float>);
     for (const ui::HudWing& w : f.wings) n += sizeof(ui::HudWing) + w.ids.size() * sizeof(uint32_t);
-    for (const ui::HudFleetGroup& g : f.fleet_groups) n += sizeof(ui::HudFleetGroup) + g.members.size() * sizeof(uint32_t);
     for (const ui::HudReinforcement& r : f.reinforcements) n += sizeof(ui::HudReinforcement) + r.icon.size();
     for (const ui::HudObjective& o : f.objectives) n += sizeof(ui::HudObjective) + o.text_key.size();
     for (const ui::HudWaypointLine& w : f.waypoints) n += sizeof(ui::HudWaypointLine) + w.points.size() * sizeof(ui::Vec3);
@@ -378,13 +375,6 @@ std::shared_ptr<const TacticalHudCopy> HudFocusChannel::newest(std::shared_ptr<c
 std::span<const AutofireCandidate> TacticalHudCopy::autofire() const {
     if (!data_ || !data_->full.present) return {};
     return data_->full.autofire;
-}
-
-bool TacticalHudCopy::fleet_groups_on() const { return data_ && data_->full.present && data_->full.fleet_groups_on; }
-
-std::span<const ui::HudFleetGroup> TacticalHudCopy::fleet_groups() const {
-    if (!data_ || !data_->full.present) return {};
-    return data_->full.fleet_groups;
 }
 
 std::span<const HudHero> TacticalHudCopy::heroes() const {
@@ -788,19 +778,6 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
     capture_wings(b, view, f.wings);
     f.heroes.clear();
     if (store) f.heroes = tactical_heroes(b, *store, d.me, view.hud_types, extra->galaxy);
-    f.fleet_groups.clear();
-    f.fleet_groups_on = view.fleet_groups_option && b.fleet_groups_enabled();
-    if (f.fleet_groups_on) {
-        for (const sim::FleetGroup& fg : b.fleet_groups()) {
-            if (static_cast<int32_t>(fg.owner) != d.me) continue;
-            ui::HudFleetGroup h;
-            h.id = fg.id;
-            h.name = ui::utf8_to_utf32(fg.name);
-            h.locked = fg.locked;
-            for (const sim::FleetMember& m : fg.members) h.members.push_back(static_cast<uint32_t>(m.id));
-            f.fleet_groups.push_back(std::move(h));
-        }
-    }
     f.reinforcements = reinforcement_pad(b, view, view.hud_types);
     f.objectives.assign(extra->objectives.begin(), extra->objectives.end());
 
@@ -1066,9 +1043,6 @@ void TacticalHudReader::fill_full(const TacticalHudCopy& copy, const ui::HudCons
 
     wings_ = f.wings;
     frame.wings = wings_;
-    frame.fleet_groups_on = f.fleet_groups_on;
-    fleet_groups_ = f.fleet_groups;
-    frame.fleet_groups = fleet_groups_;
 
     frame.providers.reinforcements = [reinf = f.reinforcements](std::vector<ui::HudReinforcement>& out) { out = reinf; };
 

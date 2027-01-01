@@ -487,15 +487,6 @@ void test_published_pick_view_and_displayed_pose_1916() {
     // Squad container linking id_own and id_sq2.
     battle.unit(mode.primary().id(h_own)).container = 999;
     battle.unit(mode.primary().id(h_squad2)).container = 999;
-    // Locked fleet group with h_own + h_hero.
-    battle.groups_on = true;
-    sim::FleetGroup fg;
-    fg.id = 4;
-    fg.owner = 0;
-    fg.locked = true;
-    fg.members = {sim::FleetMember{mode.primary().id(h_own)}, sim::FleetMember{mode.primary().id(h_hero)}};
-    battle.groups.push_back(fg);
-
     std::array<std::vector<uint32_t>, 10> cgroups{};
     cgroups[1] = {id_hero, id_own};
 
@@ -513,8 +504,7 @@ void test_published_pick_view_and_displayed_pose_1916() {
     const auto* p_hid = pv.find(id_hid);
     const auto* p_nonsel = pv.find(id_nonsel);
     CHECK(p_own && near(p_own->sphere.radius, 45.0f, 1e-4f) && p_own->selectable && p_own->ally_to_local && !p_own->enemy_to_local);
-    CHECK(p_own && p_own->fleet_group_id == 4 && p_own->fleet_group_locked && near(p_own->formation_offset_x, 100.0f, 1e-3f));
-    CHECK(p_hero && p_hero->is_hero && p_hero->fleet_group_id == 4 && near(p_hero->formation_offset_x, -100.0f, 1e-3f));
+    CHECK(p_hero && p_hero->is_hero);
     CHECK(p_evis && p_evis->is_structure && p_evis->has_hardpoints && p_evis->enemy_to_local && !p_evis->fog_hidden);
     CHECK(p_efog && p_efog->fog_hidden && !pv.pickable_target(*p_efog));
     CHECK(p_estealth && p_estealth->stealthed && !pv.pickable_target(*p_estealth));

@@ -39,7 +39,6 @@ bool capture_battle_start(const GameSession& session, BattleStartInfo& out, std:
     const sim::StorySession* story = session.host().story();
     out.skirmish_rules = !out.standalone && story && story->tutorial().skirmish_rules;
     out.faction_hulls = session.spec().attract || (!out.standalone && !out.skirmish_rules);
-    out.fleet_groups_option = session.spec().fleet_groups;
     out.terrain_env_count = view.map().info.counts[4];
     out.terrain_type = view.terrain_type();
     out.env_wanted = view.environment_index();

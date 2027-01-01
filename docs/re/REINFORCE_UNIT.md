@@ -131,8 +131,7 @@ Port: `game::reinforcement_pad` (`engine/apps/game/src/tactical_hud_feed.cpp`). 
 reserve its own button, so a fleet with more than 20 reserves left the rest without one.
 
 - [M] Map order: retail's key is the type object's address. The port orders by type index (load order).
-- [port] An entry's Reinforce names the first reserve of its type that may come in now, else the first. The #645
-  fleet-group label is that reserve's.
+- [port] An entry's Reinforce names the first reserve of its type that may come in now, else the first.
 
 ## Arrival facing: the entry-facing record [H]
 

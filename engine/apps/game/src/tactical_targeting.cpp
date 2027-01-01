@@ -462,7 +462,6 @@ std::vector<FormationPreviewSlot> compute_formation_preview(const PublishedPickV
     struct Entry {
         const PublishedPickObject* obj = nullptr;
         Vec3 pos{};
-        bool locked = false;
     };
     std::vector<Entry> entries;
     entries.reserve(selection.size());
@@ -476,7 +475,7 @@ std::vector<FormationPreviewSlot> compute_formation_preview(const PublishedPickV
                 break;
             }
         }
-        entries.push_back({o, p, view.fleet_groups_enabled && o->fleet_group_id != 0 && o->fleet_group_locked});
+        entries.push_back({o, p});
     }
     std::vector<FormationPreviewSlot> out;
     if (entries.empty()) return out;
@@ -492,7 +491,6 @@ std::vector<FormationPreviewSlot> compute_formation_preview(const PublishedPickV
     const float dx = destination.x - static_cast<float>(cx);
     const float dy = destination.y - static_cast<float>(cy);
     const float heading = facing_rad ? *facing_rad : (std::hypot(dx, dy) > 1e-4f ? std::atan2(dy, dx) : 0.0f);
-    const float ca = std::cos(heading), sa = std::sin(heading);
 
     out.reserve(entries.size());
     for (size_t i = 0; i < entries.size(); ++i) {
@@ -500,18 +498,9 @@ std::vector<FormationPreviewSlot> compute_formation_preview(const PublishedPickV
         FormationPreviewSlot slot;
         slot.unit_id = e.obj->id;
         slot.facing_rad = heading;
-        slot.locked = e.locked;
-        if (e.locked) {
-            // Preserve rigid copied formation offsets rotated into the target heading for locked fleet groups.
-            const float ox = e.obj->formation_offset_x;
-            const float oy = e.obj->formation_offset_y;
-            slot.position = {destination.x + ox * ca - oy * sa, destination.y + ox * sa + oy * ca, destination.z};
-        } else {
-            // Preserve relative displayed offset around centroid without restoring persistent Fleet Groups UI.
-            const float ox = e.pos.x - static_cast<float>(cx);
-            const float oy = e.pos.y - static_cast<float>(cy);
-            slot.position = {destination.x + ox, destination.y + oy, destination.z};
-        }
+        const float ox = e.pos.x - static_cast<float>(cx);
+        const float oy = e.pos.y - static_cast<float>(cy);
+        slot.position = {destination.x + ox, destination.y + oy, destination.z};
         out.push_back(slot);
     }
     return out;

@@ -252,7 +252,7 @@ std::vector<ScriptStep> script::make_script(const SmokeOptions& opt, AppProbe& p
     } else {
         s.push_back(step_click_control("IDD_MAIN_MENU_DIALOG", "IDC_MAIN_MENU_SINGLE_PLAYER_GAMES"));
     }
-    auto battle_steps = [&s, &opt](const std::string& prefix) {
+    auto battle_steps = [&s](const std::string& prefix) {
         s.push_back(step_wait("load screen ready", [](AppProbe& a) { return a.screen() == Screen::BattleLoad && a.ui().load.ready(); }, 6000));
         s.push_back(step_shot(prefix + "_load.png"));
         s.push_back(step_load_begin());
@@ -281,7 +281,6 @@ std::vector<ScriptStep> script::make_script(const SmokeOptions& opt, AppProbe& p
         s.push_back(step_ticks("selection drained", 3));
         add_control_group_steps(s);
         add_card_click_steps(s);
-        if (opt.fleet_groups) add_fleet_group_steps(s, prefix);
         s.push_back(step_encyclopedia("encyclopedia over a unit"));
         s.push_back(step_shot(prefix + "_encyclopedia.png"));
         if (env_or_empty("ALAMO_SMOKE_SCREENS") == "1") s.push_back(step_unit_tooltip(prefix + "_screen_tooltip.png"));

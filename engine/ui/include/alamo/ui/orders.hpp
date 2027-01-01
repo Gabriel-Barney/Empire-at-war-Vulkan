@@ -157,14 +157,6 @@ struct OrderContext {
     std::function<int32_t(uint32_t)> owner_of;
 };
 
-// [port: Gabriel, 2026-11-22, #179] The ground move being aimed (OrderTranslator::move_aim): the press point on the move
-// plane and, once the drag passes the drag threshold, the facing (degrees, 0 = +x) the release would give.
-struct MoveAim {
-    Vec3 anchor{};
-    bool has_facing = false;
-    float facing_deg = 0.0f;
-};
-
 class OrderTranslator {
 public:
     static constexpr size_t kMaxSelect = 127;
@@ -209,9 +201,6 @@ public:
     // tactical left click newly added to the selection (a plain click, or a Shift click on an unselected object);
     // 0 for every other selection order (a box, a double click, a Shift-click deselect, a clear). Cleared by the call.
     uint32_t take_click_added() { return std::exchange(click_added_, 0u); }
-    // [port: Gabriel, #179] While the order button is held after a press on the ground (tactical, a selection, no object
-    // under the press point): the move it would give on release. nullopt otherwise. Reads only.
-    std::optional<MoveAim> move_aim(const InputState& in, const OrderContext& ctx) const;
     void set_selection(std::vector<uint32_t> ids);  // sorted + deduplicated
 
     // Galactic local UI request: planet id to zoom onto (double click), consumed by the host.

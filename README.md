@@ -82,7 +82,7 @@ Still in progress:
 - Command Center: clearer mod and save handling, keyboard focus and screen reader support.
 - The milestone tier-2 parity check against the retail game. In one skirmish scenario the Rebel AI takes about 1.8
   times retail's hull damage.
-- Removing the optional Fleet Groups feature, and interactive QA leftovers from the 4K and galactic playtests.
+- Interactive QA leftovers from the 4K and galactic playtests.
 
 The [roadmap page](https://gabriel-barney.github.io/Empire-at-war-Vulkan/docs/roadmap/) reads its progress live from
 the GitHub issues, so what is done and what is open is kept there only.

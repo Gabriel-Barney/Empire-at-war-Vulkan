@@ -112,7 +112,6 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
       sim/src/tactical_battle_spawners.cpp   # indigenous spawners, debris (TRU1_C_RE §1 / §3)
       sim/src/tactical_battle_spin.cpp       # #357 spin-away death wrecks (docs/re/SPIN_AWAY_DEATH.md)
       sim/src/tactical_battle_turrets.cpp    # #1205 TURRET structures (no movement unit)
-      sim/src/fleet_groups.cpp               # [port] fleet groups, phase 1 (docs/DECISIONS.md "Fleet groups")
       sim/src/battle_object_bridge.cpp       # the battle lifecycle hooks of every battle VM's ObjectBridge
       sim/src/battle_visuals.cpp
       sim/src/battle_read_view.cpp           # #810 the battle read view's live adapter (presentation reads)
@@ -185,7 +184,6 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
       sim/tests/test_battles_ai_thief_and_hero_clash.cpp
       sim/tests/test_battles_ai_land_auto_engage.cpp
       sim/tests/test_battles_fighters.cpp
-      sim/tests/test_fleet_groups.cpp
       sim/tests/test_hangar_glue.cpp
       sim/tests/test_battle_l1.cpp
       sim/tests/test_battle_tru1.cpp
@@ -224,13 +222,6 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     # mode writes / compares its per-tick battle digests; each count has its own fixture folder).
     alamo_add_worker_count_check(alamo_sim_battle_ai_hero_clash REFERENCE
         COMMAND alamo_sim_unit_tests --case alamo_sim_battle_ai_tests --hero-clash
-        TIMEOUT 600)
-    # [port] fleet groups, phase 1 (docs/DECISIONS.md "Fleet groups"): commands, the group
-    # logic and a locked group's block move in a space battle; the --fleet mode is the worker-count check of that battle.
-    alamo_add_test_case(alamo_sim_unit_tests alamo_sim_fleet_groups_tests)
-    set_tests_properties(alamo_sim_fleet_groups_tests PROPERTIES TIMEOUT 600)
-    alamo_add_worker_count_check(alamo_sim_fleet_groups_battle REFERENCE
-        COMMAND alamo_sim_unit_tests --case alamo_sim_fleet_groups_tests --fleet
         TIMEOUT 600)
     # #822: the hangar and production rules (BattleHangarGlue) against a fake BattleHangarHost: no battle, no campaign.
     alamo_add_test_case(alamo_sim_unit_tests alamo_sim_hangar_glue_tests)

@@ -1986,7 +1986,6 @@ END
         p.bindings = &binds;
         CameraSettings cs;
         cs.tactical_fov_deg = 70.0f;
-        cs.fleet_groups = true;  // #175
         p.camera_settings = [&] { return cs; };
         env.text.add("TEXT_KEY_SHIFT", u"Umschalt");  // #45 t08: retail's key name, in a German table
         fe.init(env.gui, {}, p);
@@ -2003,15 +2002,9 @@ END
               d->get("IDC_EDIT_PORT_FOCUS_SELECTION") && d->get("IDC_EDIT_PORT_FOCUS_SELECTION")->text == U"Ctrl + Space" &&
               d->get("IDC_EDIT_PORT_FIGHTER_WING") && d->get("IDC_EDIT_PORT_FIGHTER_WING")->text == U"F2" &&
               d->get("IDC_EDIT_PORT_BOMBER_WING") && d->get("IDC_EDIT_PORT_BOMBER_WING")->text == U"F3" &&
-              d->get("IDC_EDIT_PORT_FLEET_CREATE") && d->get("IDC_EDIT_PORT_FLEET_CREATE")->text == U"N" &&
-              d->get("IDC_EDIT_PORT_FLEET_UNGROUP") && d->get("IDC_EDIT_PORT_FLEET_UNGROUP")->text == U"U" &&
-              d->get("IDC_EDIT_PORT_FLEET_LOCK") && d->get("IDC_EDIT_PORT_FLEET_LOCK")->text == U"Y" &&
               d->get("IDC_EDIT_PORT_FLEET_COHESION") && d->get("IDC_EDIT_PORT_FLEET_COHESION")->text == U"O");
         CHECK((d && d->get("IDC_PORT_QUEUE_MODIFIER")->items ==
                         std::vector<std::u32string>{U"Umschalt", U"Ctrl", U"Alt", U"None"}));  // the table lacks the others
-        // #175: the fleet groups checkbox shows the setting; unticked here, so Accept reports it off.
-        CHECK(d && d->get("IDC_PORT_FLEET_GROUPS") && d->get("IDC_PORT_FLEET_GROUPS")->checked);
-        if (d && d->get("IDC_PORT_FLEET_GROUPS")) d->set_checked("IDC_PORT_FLEET_GROUPS", false);
         // Tactical camera mode defaults to Current Controls (the chord-orbit box greyed, ticked by default since #1181);
         // selecting Tactical 360 enables it.
         CHECK((d && d->get("IDC_PORT_CAMERA_MODE") && d->get("IDC_PORT_CAMERA_MODE")->selected == 0 &&
@@ -2071,7 +2064,6 @@ END
         fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kPortControlsDialog, "IDC_PORT_CAMERA_MODE", 1)},
                   InputFrame{}, acts);
         d->set_checked("IDC_PORT_CHORD_ORBIT", true);
-        d->set_checked("IDC_PORT_FLEET_GROUPS", false);
         d->set_value("IDC_PORT_TACTICAL_FOV_SLIDER", 70);
         d->set_value("IDC_PORT_GALACTIC_FOV_SLIDER", 35);
         d->focus("IDC_EDIT_PORT_PAUSE");
@@ -2096,7 +2088,7 @@ END
         acts.clear();
         fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, kPortControlsDialog, "IDC_BUTTON_ACCEPT")}, InputFrame{}, acts);
         CHECK(acts.size() == 2 && acts[0].kind == MenuAction::Kind::ApplyCamera && acts[0].camera.galactic_fov_deg == 35.0f &&
-              acts[0].camera.tactical_fov_deg == 70.0f && acts[0].camera.queue_mods == kModCtrl && !acts[0].camera.fleet_groups &&
+              acts[0].camera.tactical_fov_deg == 70.0f && acts[0].camera.queue_mods == kModCtrl &&
               acts[0].camera.tactical_camera_mode == TacticalCameraMode::Tactical360 && acts[0].camera.chord_orbit &&
               acts[1].kind == MenuAction::Kind::KeybindingsChanged);
         CHECK(keys.binding(hk::kPause).key == 0x77 && binds.binding(Action::Pause, 0).key == 0x77 && binds.queue_mods() == kModCtrl);

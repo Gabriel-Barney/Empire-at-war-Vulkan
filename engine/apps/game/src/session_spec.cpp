@@ -17,7 +17,6 @@ SessionOptions session_options_of(const SessionSpec& s) {
     o.galactic_ai = s.galactic_ai;
     o.story = s.story;
     o.ask_battle_choice = s.ask_battle_choice;
-    o.fleet_groups = s.fleet_groups;
     return o;
 }
 
@@ -53,7 +52,6 @@ void apply_options(SessionSpec& s, const SessionOptions& o) {
     s.galactic_ai = o.galactic_ai;
     s.story = o.story;
     s.ask_battle_choice = o.ask_battle_choice;
-    s.fleet_groups = o.fleet_groups;
 }
 
 void apply_campaign_options(SessionSpec& s, const CampaignOptions& c) {
@@ -104,7 +102,6 @@ SessionSpec make_session_spec(const SessionChoice& c, const SessionOptions& o) {
             apply_skirmish(s, c);
             s.attract = true;
             s.ask_battle_choice = false;
-            s.fleet_groups = false;
             s.battle_end_hold_frames = 0;
             s.seed = o.seed + static_cast<uint32_t>(c.attract_start);
             // The controller reloads the demo at the end of its cycle, so the battle limit lies past it.

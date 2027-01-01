@@ -168,28 +168,6 @@ void App::dedicated_tsw_press() {
 #endif
 }
 
-// #2069: the fleet-group lock hotkey's state in dedicated play, from the owner's fleet groups (the copy keeps the
-// option and the battle's switch). Returns whether fleet groups are on.
-bool App::dedicated_fleet_groups(bool& any, bool& all_locked) const {
-#ifdef ALAMO_GAME_HAVE_CONTROLS
-    const auto pub = bview_.latest_publication();
-    const auto hc = pub ? published_hud_copy(*pub) : nullptr;
-    if (!hc || !hc->fleet_groups_on()) return false;
-    for (const ui::HudFleetGroup& g : hc->fleet_groups())
-        for (const uint32_t id : session_ui_.orders.selection())
-            if (std::binary_search(g.members.begin(), g.members.end(), id)) {
-                any = true;
-                all_locked = all_locked && g.locked;
-                break;
-            }
-    return true;
-#else
-    (void)any;
-    (void)all_locked;
-    return false;
-#endif
-}
-
 // ui1 t04 (HUD_GAPS §9.1, SCRIPT_GAPS §1.1 steps 4 / 5): the local player's space special weapon - a SPECIAL_WEAPON object
 // (Special_Weapon_Index = the button icon) or a station with a special-weapon hard point (icon 2, "station turret").
 // #431 (docs/re/SPACE_SPECIAL_WEAPON_UI.md, 0x2ad280 [H]): the aim pointer comes from Special_Weapon_Target_Action_Index,

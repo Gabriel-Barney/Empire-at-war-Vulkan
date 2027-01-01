@@ -1,6 +1,6 @@
 // the battle save ledger. Every data member of TacticalBattle is listed here once, as
 //   SAVED(member, how, crc) written to a save: `state` by state_io, `part` by write_part (a module system), `chunk`
-//                           by a save chunk of its own (fleet groups: write_fleet_groups); crc is `hashed` (a battle
+//                           by a save chunk of its own; crc is `hashed` (a battle
 //                           hash function names it: TacticalBattle::hash* / *_hash, or an accessor that
 //                           CampaignBattles::hash_* calls) or "unhashed: <reason>" (#797; a "follow-up candidate" is
 //                           read by a sim rule, and adding one to the hash is a declared behaviour change of its own);
@@ -76,8 +76,6 @@
     SAVED(fleet_state_.queues, state, hashed) \
     SAVED(fleet_state_.queue_group, state, hashed) \
     SAVED(fleet_state_.queue_used, state, hashed) \
-    SAVED(fleet_state_.groups, chunk, hashed) \
-    REBUILT(fleet_state_.enabled, "set by the host that starts the battle, the same on a rebuild") \
     SAVED(teams_.team_attacks, state, "unhashed: follow-up candidate (#797): team attack orders") \
     SAVED(teams_.attack_blocks, state, hashed) \
     SAVED(fleet_state_.cohesion, state, hashed) \

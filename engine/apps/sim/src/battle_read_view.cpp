@@ -32,10 +32,6 @@ const BattleRecords* LiveBattleReadView::tick_records() const {
 std::optional<int32_t> LiveBattleReadView::sell_refund(const objects::ObjectStore& store, uint8_t player, ObjectId id) const {
     return b_->sell_refund(store, player, id);
 }
-std::vector<FleetGroups::LockedMove> LiveBattleReadView::fleet_move_preview(const TacticalMode& mode, uint8_t player,
-                                                                           std::span<const ObjectId> units, float x, float y, float facing) const {
-    return b_->fleet_move_preview(mode, player, units, x, y, facing);
-}
 uint32_t LiveBattleReadView::frame() const { return b_->frame(); }
 const BattleStats& LiveBattleReadView::stats() const { return b_->stats(); }
 bool LiveBattleReadView::combat_alive(ObjectId id) const { return b_->combat().alive(id); }
@@ -155,9 +151,6 @@ std::vector<BattleReadView::Reserve> LiveBattleReadView::reserves(int32_t player
 commands::RejectReason LiveBattleReadView::reinforce_block(int32_t player, ObjectId galactic_id) const {
     return b_->reinforce_block(player, galactic_id);
 }
-bool LiveBattleReadView::fleet_groups_enabled() const { return b_->fleet_groups_enabled(); }
-std::span<const FleetGroup> LiveBattleReadView::fleet_groups() const { return b_->fleet_groups().groups(); }
-const FleetGroup* LiveBattleReadView::fleet_group(uint16_t id) const { return b_->fleet_groups().group(id); }
 
 bool LiveBattleReadView::production_enabled() const { return b_->production_enabled(); }
 std::vector<BattleReadView::BuildOptionInfo> LiveBattleReadView::station_build_options(const objects::ObjectStore& st, int32_t player,
@@ -283,9 +276,6 @@ float LiveBattleReadView::special_weapon_readiness(ObjectId id, uint32_t frame) 
 float LiveBattleReadView::tsw_eta_seconds(ObjectId tsw, tactical::Vec3 position) const {
     return b_->special_weapons().tsw_eta_seconds(tsw, position);
 }
-
-const FleetGroup* LiveBattleReadView::fleet_group_of(ObjectId id) const { return b_->fleet_groups().group_of(id); }
-uint16_t LiveBattleReadView::fleet_reserve_assignment(uint32_t reserve) const { return b_->fleet_groups().reserve_assignment(reserve); }
 
 std::span<const tactical::combat::HeroClashManager::Clash> LiveBattleReadView::hero_clashes() const { return b_->hero_clashes().clashes(); }
 std::span<const tactical::combat::HeroClashManager::ActionClash> LiveBattleReadView::hero_action_clashes() const {

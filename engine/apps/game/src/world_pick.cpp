@@ -296,7 +296,6 @@ PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::Ba
     out.mode_instance = mode_instance;
     out.local_player = local_player;
     out.space = battle ? battle->is_space() : (mode.kind() == objects::ModeKind::Space);
-    out.fleet_groups_enabled = battle && battle->fleet_groups_enabled();
     out.fog_setup_phase = battle && battle->fog_setup_phase();
     out.special_weapons_allowed = battle && local_player >= 0 && battle->special_weapons_allowed(local_player);
     if (battle && local_player >= 0) {
@@ -349,33 +348,6 @@ PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::Ba
     const tactical::SpatialTree& all_tree = mode.trees().all();
     const std::span<const objects::ObjectHandle> all = st.all_objects();
     out.objects.reserve(all.size());
-
-    // Precompute fleet group centroids for pure formation offsets.
-    struct CentroidAccum {
-        double x = 0.0, y = 0.0;
-        uint32_t n = 0;
-        bool locked = false;
-    };
-    std::unordered_map<uint32_t, CentroidAccum> group_centroids;
-    if (battle && out.fleet_groups_enabled) {
-        for (const sim::FleetGroup& g : battle->fleet_groups()) {
-            CentroidAccum acc;
-            acc.locked = g.locked;
-            for (const sim::FleetMember& m : g.members) {
-                const objects::ObjectHandle mh = st.find(m.id);
-                if (!st.alive(mh)) continue;
-                const Vec3 p = st.position(mh);
-                acc.x += p.x;
-                acc.y += p.y;
-                ++acc.n;
-            }
-            if (acc.n > 0) {
-                acc.x /= static_cast<double>(acc.n);
-                acc.y /= static_cast<double>(acc.n);
-            }
-            group_centroids.emplace(static_cast<uint32_t>(g.id), acc);
-        }
-    }
 
     std::set<int32_t> seen_players;
     std::vector<objects::ObjectId> local_units;
@@ -475,17 +447,6 @@ PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::Ba
                             if (const auto rad = battle->ability_radii(oid, ab))
                                 out.land_targeting.ability_radii.push_back({id, ab, rad->effective, rad->decal});
                         }
-                    }
-                }
-            }
-            if (out.fleet_groups_enabled) {
-                if (const sim::FleetGroup* fg = battle->fleet_group_of(oid)) {
-                    po.fleet_group_id = static_cast<uint32_t>(fg->id);
-                    po.fleet_group_locked = fg->locked;
-                    const auto cit = group_centroids.find(po.fleet_group_id);
-                    if (cit != group_centroids.end() && cit->second.n > 0) {
-                        po.formation_offset_x = po.position.x - static_cast<float>(cit->second.x);
-                        po.formation_offset_y = po.position.y - static_cast<float>(cit->second.y);
                     }
                 }
             }

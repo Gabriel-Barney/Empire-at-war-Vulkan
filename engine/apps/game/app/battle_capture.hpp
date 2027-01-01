@@ -133,7 +133,6 @@ private:
     int32_t local_player_ = 0;
     bool space_ = true;
     bool standalone_ = false;
-    bool fleet_groups_option_ = false;
     int32_t faction_icon_ = 3;
     uint64_t generation_ = 1;
     uint64_t mode_instance_ = 1;

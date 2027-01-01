@@ -167,7 +167,6 @@ struct Options {
     // #1498 / #1515: live play and live_space recipes use space steering, parallel combat and AI amortization for
     // every session (GameData::battle_settings, the tactical AI setup's amortize_ai)
     bool live_play_modes = false;
-    bool fleet_groups = false;  // [port] --fleet-groups: fleet groups in tactical battles (docs/DECISIONS.md "Fleet groups")
     rhi::PresentMode mode = rhi::PresentMode::Fifo;
     int32_t frame_cap = 0;  // --frame-cap N|display (0 none, -1 = ui::kFrameCapDisplay, the display's refresh rate)
     bool mode_set = false, frame_cap_set = false;  // --vsync / --mailbox / --immediate / --frame-cap given: they win over the video options file
@@ -403,7 +402,7 @@ private:
     const CrcRegistry* crc_registry() override { return session_ ? &session_->host().crc_registry() : nullptr; }
     std::string check_save() override { return session_ ? session_->check_save() : std::string(); }
     const GameData& data() const override { return data_; }
-    SmokeOptions options() const override { return {opt_.smoke, opt_.png_dir, opt_.fleet_groups}; }
+    SmokeOptions options() const override { return {opt_.smoke, opt_.png_dir}; }
     const std::string& saves_dir() const override { return menu_.saves.directory; }
     uint64_t saves_written() const override { return menu_.saves.written; }
     uint64_t saves_loaded() const override { return menu_.saves.loaded; }
@@ -628,7 +627,6 @@ private:
     // #2069: dedicated play from the owner's published tactical HUD copy
     void queue_published_autofire(std::vector<commands::EventData>& cmds);
     void dedicated_tsw_press();
-    bool dedicated_fleet_groups(bool& any, bool& all_locked) const;
     // #2034: the session's requested pause / fast mode (dedicated play: the owner's published state).
     bool pause_requested_now() const;
     bool fast_forward_now() const;
@@ -662,7 +660,6 @@ private:
     void host_request(const game::host_req::BeginReinforcement& r);
     void host_request(const game::host_req::BeginTargeting& r);
     void host_request(const game::host_req::BuildRefused& r);
-    void host_request(const game::host_req::OpenFleetGroupRename& r);
     void host_request(const game::host_req::SelectWing& r);
     void host_request(const game::host_req::ToggleFleetCohesion& r);  // [port] #157
     // [port: Gabriel 2026-12-04] #157: the O hotkey and the cohesion line's click - toggle the local player's fleet
@@ -842,14 +839,13 @@ private:
     void show_battle_picks(const game::BattleInputResult& result);
     game::RetreatState retreat_state() const;
     uint32_t battle_planet_id() const;
-    void set_group_hotkeys();
     objects::TypeIndex ability_user_type(uint32_t id) const;
     void target_cursor(ui::CursorContext& c);
     void step_inline(const game::SimGateInput& start, const game::SimTickPlan& plan);
     void step_dedicated_live_session();
     void report_stopped_owner(game::LiveSessionHost& live);
     void note_owner_tick_time(const game::LiveSessionHost& live, uint32_t drained);
-    // the run options every new session takes (--seed, --battle-max-frames, --fleet-groups, kBattleEndHoldFrames).
+    // the run options every new session takes (--seed, --battle-max-frames, kBattleEndHoldFrames).
     SessionOptions session_options() const;
     void init_session_panels();
     void set_session_faction(std::string_view faction);

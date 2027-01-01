@@ -10,7 +10,7 @@ namespace alamo::sim {
 struct PlayBattle {
     const terrain::MapData* map = nullptr;  // null for a campaign
     bool map_rules = false, land = false, control_points = false;
-    bool attract = false, never_auto_resolve = false, interventions = true, fleet_groups = false;
+    bool attract = false, never_auto_resolve = false, interventions = true;
     uint32_t max_frames = 27000, end_hold_frames = 0, order_interval = 60;
     BattleSettings settings;
     BattleConfig::SkirmishOptions options;

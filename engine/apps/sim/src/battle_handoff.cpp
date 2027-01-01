@@ -31,7 +31,6 @@ void BattleStartInputs::services(TacticalBattle& battle, const CampaignBattleOpt
     battle.set_weather_data(options.weather);       // L1 systems
     battle.set_hero_clash_data(options.hero_clash);  // s78n t06
     battle.set_l1_factions(options.l1_factions);    // L1 systems
-    battle.enable_fleet_groups(options.fleet_groups);  // [port] fleet groups (off by default)
 }
 
 void BattleStartInputs::bind_galaxy(TacticalBattle& battle) {

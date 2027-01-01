@@ -189,9 +189,6 @@ struct Planner {
     void operator()(const WingSelect& w) {  // [port: Gabriel] squadron wing button: shift adds, ctrl centres only
         if (w.wing >= 0) ask(hr::SelectWing{static_cast<size_t>(w.wing), w.shift, w.ctrl});
     }
-    void operator()(const FleetGroupRename& f) {  // [port: Gabriel] right click on a fleet group tab (#176)
-        if (f.group > 0 && c.battle) ask(hr::OpenFleetGroupRename{f.group, f.name});
-    }
     // #455: a fleet dropped on its own planet's g_special_ability row -> SpecialAbility kind 1 there; the sim's
     // SpecialDialog then opens the panel.
     void operator()(const FleetAbilityDrop& d) { ask(hr::ActivateSpecialFleet{d.fleet, d.planet}); }

@@ -213,7 +213,7 @@ def selftest():
         'const char* s = "battle.movement().view(";',
         "weather(weather_name(x), 1.0f, true);",
         "const render::FogRenderer& fog = bview_.fog();",
-        "for (const auto& g : rv.fleet_groups()) {}",
+        "for (const auto& r : rv.reserves(p)) {}",
         "b->frame(); b->map(); b->reserves(p);",
         "",
     ])

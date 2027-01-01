@@ -1048,20 +1048,17 @@ void App::frame() {
     }
     cinematic_input(raw);  // the cinematic controller takes the mouse first (legacy docs/re/TSW_PLANET_DESTROY.md §11.2)
     // [port: Gabriel] The fleet / ship rename prompt takes the keyboard while open (typed text, Backspace, Enter, Esc): no
-    // key reaches the camera, the hotkeys, the dialogs or the pause menu. It closes when its screen does (galactic for
-    // fleets and ships, the battle for a fleet group, #176).
+    // key reaches the camera, the hotkeys, the dialogs or the pause menu. It closes when leaving the galactic map.
     auto& prompt = session_ui_.panels.rename;
     if (prompt.active()) {
-        if (screen() != (prompt.fleet_group() ? Screen::Battle : Screen::Galactic) || !has_game() ||
+        if (screen() != Screen::Galactic || !has_game() ||
             ui_.gui.has_focus()) {  // #2068 a dedicated session's prompt stays open
             prompt.close();
         } else {
             const ui::RenamePrompt::Result r =
                 prompt.update(typed, raw.keys_pressed.test(ui::vk::kBack), raw.keys_pressed.test(ui::vk::kReturn),
                                raw.keys_pressed.test(ui::vk::kEscape));
-            if (r == ui::RenamePrompt::Result::Submit && prompt.fleet_group()) {
-                submit(commands::fleet_order::rename(static_cast<uint16_t>(prompt.object()), prompt.utf8()), false);
-            } else if (r == ui::RenamePrompt::Result::Submit) {
+            if (r == ui::RenamePrompt::Result::Submit) {
                 const std::string raw_name = prompt.utf8();
                 const uint32_t object = prompt.object();
                 std::string name;

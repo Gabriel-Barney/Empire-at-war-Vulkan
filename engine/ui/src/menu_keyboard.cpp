@@ -97,9 +97,6 @@ constexpr EditSlot kEditSlots[] = {
     {"IDC_EDIT_PORT_FOCUS_SELECTION", "CameraFocusSelection"},
     {"IDC_EDIT_PORT_FIGHTER_WING", "SelectFighterWing"},
     {"IDC_EDIT_PORT_BOMBER_WING", "SelectBomberWing"},
-    {"IDC_EDIT_PORT_FLEET_CREATE", "FleetGroupCreate"},
-    {"IDC_EDIT_PORT_FLEET_UNGROUP", "FleetGroupUngroup"},
-    {"IDC_EDIT_PORT_FLEET_LOCK", "FleetGroupLock"},
     {"IDC_EDIT_PORT_FLEET_COHESION", "FleetCohesion"},
 };
 // [port-text-end]
