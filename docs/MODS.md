@@ -1162,6 +1162,10 @@ completion time, population after completion and any build limit reached. When a
 category the probe also attempts a forbidden order there. It compares fleet movement with jump capability and
 checks sell offers against explicit eligibility before attempting a sale. Inspect `build_gate:N` against
 step N of `GalacticSim::build_check`. An unmet prerequisite can reflect the probe setup.
+A completed non-tech order without a live product reports `spawn` unless the type lacks a galactic dummy
+behaviour and the probe saw no new object IDs. That case reports `no_galactic_dummy` at weight 1.
+Retail creates nothing for such a type (0x400b40) and refunds the order (0x402840). A tactical type can
+have queue prerequisites without declaring a galactic product.
 The probe adds temporary units to reach the current limit and repeats production to reach the lifetime
 limit. `current_limit_checked` and `lifetime_limit_checked` indicate which thresholds it could exercise.
 The probe stops after 128 copies or 108,000 galactic updates per type. The `limit_hit` array lists exhausted budgets separately from failed production checks.

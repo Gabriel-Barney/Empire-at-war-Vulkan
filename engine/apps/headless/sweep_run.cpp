@@ -318,6 +318,15 @@ bool synthetic_files(Data& d, const Args& a) {
   <Hyperspace>Yes</Hyperspace><Hyperspace_Speed>2</Hyperspace_Speed>
   <Build_Limit_Current_Per_Player>2</Build_Limit_Current_Per_Player>
   <Build_Limit_Lifetime_Per_Player>2</Build_Limit_Lifetime_Per_Player></SpaceUnit>
+ <GroundInfantry Name="SWP_No_Dummy"><Affiliation>Sweep_Blue</Affiliation>
+  <Build_Cost_Credits>35</Build_Cost_Credits><Build_Time_Seconds>2</Build_Time_Seconds>
+  <Required_Ground_Base_Level>1</Required_Ground_Base_Level></GroundInfantry>
+ <StarBase Name="SWP_First_Base"><Behavior>DUMMY_STAR_BASE</Behavior><Affiliation>Sweep_Blue</Affiliation>
+  <Base_Level>1</Base_Level></StarBase>
+ <StarBase Name="SWP_Base_Upgrade"><Variant_Of_Existing_Type>SWP_First_Base</Variant_Of_Existing_Type>
+  <Build_Cost_Credits>40</Build_Cost_Credits><Build_Time_Seconds>1</Build_Time_Seconds>
+  <Base_Level>2</Base_Level><Required_Star_Base_Level>1</Required_Star_Base_Level></StarBase>
+ <SpaceUnit Name="SWP_Lost_Ship"><Variant_Of_Existing_Type>SWP_Probe_Ship</Variant_Of_Existing_Type></SpaceUnit>
 )");
     }
     if (a.perception()) {

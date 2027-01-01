@@ -61,7 +61,8 @@ INVARIANTS = (("crash", "process ended", 5), ("exception", "exception", 5), ("cr
               ("limit_current", "current limits", 4), ("limit_lifetime", "lifetime limits", 4),
               ("sellable", "sell eligibility", 4), ("sell", "failed sales", 4), ("move", "fleet movement", 3),
               ("start", "galaxy start failures", 4), ("no_eligible_planet", "types without a suitable planet", 3),
-              ("missing_queue", "missing build entries", 4), ("spawn", "missing production objects", 4))
+              ("missing_queue", "missing build entries", 4), ("spawn", "missing production objects", 4),
+              ("no_galactic_dummy", "queued types without a galactic dummy", 1))
 WEIGHT = {k: w for k, _, w in INVARIANTS}
 # #2560: why a result did not come from the battle a continuous sweep has (the document's `restarts`).
 RESTART_REASONS = {"crash": "the sweep resumed after a group ended the process", "restart": "the sweep resumed in another battle",
@@ -723,6 +724,12 @@ def selftest(exe: str | None, out: str | None) -> int:
                 ship = built["SWP_Probe_Ship"]
                 assert ship["completed"] and ship["moved"] and ship["sold"] and not ship["failed"], ship
                 assert ship["lifetime_limit_checked"] and ship["current_limit_checked"], ship
+                upgrade = built["SWP_Base_Upgrade"]
+                assert upgrade["completed"] and not upgrade["failed"], upgrade
+                findings = sweep_family({}, Sweeps.from_paths([output]))["findings"]
+                signals = {x["name"]: (x["kind"], x["weight"]) for x in findings}
+                assert signals["SWP_Lost_Ship"] == ("spawn", 4), signals
+                assert signals["SWP_No_Dummy"] == ("no_galactic_dummy", 1), signals
                 assert built["SWP_Misread_Factory"]["failed"] == ["build_cost"] and not built["SWP_Misread_Factory"]["sold"], built
             else:
                 assert len(cases) == 24, cases
