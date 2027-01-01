@@ -143,5 +143,22 @@ Required before declaring done:
 
 - Feedback loops, roughly in this order: one CTest entry (`dev.cmd test -R <name>`), a headless run or replay (`alamo_headless`, for example `--replay <stream.acmd>`), a worker-count check, then the game itself.
 - A build or test failure: start from the first diagnostic `dev.cmd` prints and the log it names; `build\logs\dev-last.json` holds the last result.
-- A simulation divergence: compare per-tick CRC logs; `first_divergence` names the first diverging tick and system (`docs/SIMULATION.md` "Checksums").
 - The regression test goes through the same seam as the loop, and the fix lands with `dev.cmd check` passing.
+
+### From symptom to tool
+
+Run the first tool before you form a hypothesis. Its section has the commands.
+
+| Symptom | First tool | Section |
+| --- | --- | --- |
+| Crash or hang | The `.txt` report beside the minidump | `docs/DEVELOPMENT.md` "Crash reports"; to open the dump, "Profile a tick and debug a replay" |
+| Simulation divergence | `alamo_headless --divergence` on a save; with only two CRC logs, `--compare` (`docs/SIMULATION.md` "CRC log comparison") | `docs/DEVELOPMENT.md` "Replay diagnostics" |
+| A unit or the AI decides wrongly | `alamo_headless --visual-log` on a save and its order recording | `docs/DEVELOPMENT.md` "Replay diagnostics" |
+| A Lua script misbehaves | The Lua debugger (`--lua-debug`), which a person drives from VS Code | `docs/DEVELOPMENT.md` "Debug a Lua script" |
+| Slow tick or frame | `alamo_game --profile-trace` | `docs/DEVELOPMENT.md` "Profile a tick and debug a replay" |
+| Wrong image | A GFXReconstruct capture of the frame | `docs/DEVELOPMENT.md` "Capture a Vulkan frame" |
+| Vulkan error | `dev.cmd suite validation` | `docs/DEVELOPMENT.md` "Validation suite" |
+
+For other symptoms, and in Phase 4, use what already reports before adding a print: in the game, `--log` raises a channel's level (`docs/DEVELOPMENT.md` "Game logs"), and the developer console's `inspect` and `draw_*` settings show a live battle's orders, targets, paths and AI assignments (`docs/DEVELOPMENT.md` "Developer console").
+
+A temporary print is right when none of these shows the value a Phase 3 prediction depends on. Send it, tagged as in Phase 4, through the logger (`alamo::log::infof`, `alamo/core/log.hpp`). Info lines reach the game's engine log, and stderr in headless runs. Some test programs show only warnings or errors, so use `warnf` or `errorf` there.
