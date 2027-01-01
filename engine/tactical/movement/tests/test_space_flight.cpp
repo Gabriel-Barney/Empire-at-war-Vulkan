@@ -40,12 +40,9 @@ struct Model {
     bool brakes_when_held;
     // An object without a locomotor is turned in place by the planned tick only.
     bool turns_without_locomotor;
-    // A threat route between two points of one navgrid cell has one waypoint, and a steered ship plans it anew on every tick
-    // until its goal is less than 40 units away.
-    uint32_t short_threat_plans;
 };
-constexpr Model kPlanned{"planned", false, kSpeed * 1.01f, true, true, false, true, 1};
-constexpr Model kSteered{"steered", true, 15.0f, false, false, true, false, 8};
+constexpr Model kPlanned{"planned", false, kSpeed * 1.01f, true, true, false, true};
+constexpr Model kSteered{"steered", true, 15.0f, false, false, true, false};
 
 MovementConfig config(const Model& m) {
     MovementConfig cfg;
@@ -207,7 +204,7 @@ void test_short_threat_route(const Model& m) {
     while (b.frame < 400 && !b.sys.view(1).arrived) b.tick();
     CHECK(b.sys.view(1).arrived && b.sys.view(1).pos == o.destination);
     std::printf("%s short threat route: %u plans\n", m.name, b.sys.stats().paths_planned);
-    CHECK(b.sys.stats().paths_planned == m.short_threat_plans);
+    CHECK(b.sys.stats().paths_planned == 1);
 }
 
 // A save made in flight, on a turn, after a speed bonus and in the turn in place goes on as the battle does, plans nothing
@@ -245,9 +242,7 @@ void test_save_in_flight(const Model& m) {
     }
 }
 
-// Steering takes over from planned flight while a ship is held at speed 0 and so gets no route. It gives up its order but
-// flies its old path on. Within reach of the path's first waypoint it steers on along it at once; further on it asks for a
-// route on every tick until it is free again.
+// Steering takes over while a ship is held. It keeps the order, stays in place and plots the route on release.
 void test_takeover_of_a_held_ship() {
     for (const uint32_t held_from : {1u, 101u}) {
         MovementConfig cfg = config(kSteered);
@@ -265,15 +260,15 @@ void test_takeover_of_a_held_ship() {
         CHECK(sys.set_speed_factor(1, 0.0f));
         run(1);
         CHECK(sys.add_unit(Battle::ship(2, {5000.0f, 0.0f})));
+        const V2 held = sys.view(1).pos;
         run(5);
-        const uint32_t tried = held_from == 1 ? 1 : 5;
-        CHECK(sys.stats().path_failures == tried && sys.stats().paths_planned == 1 + tried);
-        CHECK(sys.view(1).failed && !sys.view(1).has_goal && !sys.view(1).arrived);
+        CHECK(sys.stats().path_failures == 0 && sys.stats().paths_planned == 1);
+        CHECK(sys.view(1).pos == held && !sys.view(1).failed && sys.view(1).has_goal && !sys.view(1).arrived);
         CHECK(sys.set_speed_factor(1, 1.0f));
         run(1);
-        CHECK(sys.stats().path_failures == tried && sys.stats().paths_planned == (held_from == 1 ? 2 : 7));
+        CHECK(sys.view(1).steered && sys.stats().paths_planned == 2);
         run(1200);
-        CHECK(sys.view(1).arrived && sys.view(1).pos == (V2{0.0f, 3000.0f}) && sys.view(1).failed);
+        CHECK(sys.view(1).arrived && sys.view(1).pos == (V2{0.0f, 3000.0f}) && !sys.view(1).failed);
     }
 }
 
@@ -308,6 +303,31 @@ void test_steering_ships() {
     CHECK(sys.add_unit(fixed) && sys.add_unit(fighter));
     CHECK(!steered_with(99));
     CHECK(steered_with(100));
+    CHECK(steered_with(80));
+    for (int i = 0; i < 4000 && !sys.view(1).arrived; ++i) sys.tick(frame++, rng);
+    CHECK(sys.view(1).arrived);
+    sys.tick(frame++, rng);
+    ByteWriter save;
+    sys.write(save);
+    MovementSystem loaded(cfg);
+    ByteReader r(save.bytes());
+    CHECK(loaded.read(r) && r.done());
+    ByteWriter copy;
+    loaded.write(copy);
+    CHECK(copy.bytes() == save.bytes());
+    SimRng replay_rng = rng;
+    const auto back = Battle::move({1}, {-4000.0f, -4000.0f});
+    sys.move(back, rng, frame);
+    loaded.move(back, replay_rng, frame);
+    for (int i = 0; i < 12; ++i) {
+        sys.tick(frame, rng);
+        loaded.tick(frame++, replay_rng);
+        StateHasher x, y;
+        sys.hash_units(x);
+        loaded.hash_units(y);
+        CHECK(x.digest() == y.digest());
+    }
+    CHECK(sys.view(1).steered && loaded.view(1).steered);
     CHECK(steered_with(76) && steered_with(75));
     CHECK(!steered_with(74));
     CHECK(!steered_with(75) && !steered_with(99));

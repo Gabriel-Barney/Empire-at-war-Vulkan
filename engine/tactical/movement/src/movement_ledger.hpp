@@ -24,7 +24,7 @@
     SAVED(units_, hashed) \
     SAVED(tree_, unhashed) \
     DERIVED(qctx_, "query scratch") \
-    SAVED(quota_used_, hashed) \
+    SAVED(planning_, hashed) \
     SAVED(coll_, hashed) \
     SAVED(stats_, unhashed) \
     DERIVED(attack_failed_, "records of one tick, cleared by the battle at the tick start") \

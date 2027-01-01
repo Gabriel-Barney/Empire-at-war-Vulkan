@@ -12,9 +12,10 @@ combat with per-unit random streams, and tactical AI amortization when tactical 
 benchmark runs leave all three off. Steering changes how ships navigate. Parallel combat and spreading AI work across
 ticks reduce the work on the critical path during play. Scripted runs keep their existing comparison baseline.
 
-Ships are steered only in a battle with 100 ships or more, all sides together and fighters not counted
-(`sim::kLiveSteeringShips`); ships in flight are steered until fewer than 75 are left. At each change they fly on from
-where they are and get a new path to the same goal. In every smaller battle they fly the paths of retail's planner.
+Steering starts at 100 ships on the field, all sides together and fighters excluded (`sim::kLiveSteeringShips`).
+It stays active until fewer than 75 remain, even while every ship is idle. Movement save version 46 stores that choice
+(#2405). At each switch, ships get a new path from their position to the same goal. A ship held at zero speed when
+steering begins waits until released to plan its route (#2386). Outside steering, ships fly retail's timed paths.
 Taking the recommended option in the TR parity run, 2026-12-26 (#2185, #2217): the planner reproduces retail's
 recorded flights, steering does not. Above that number the planner no longer fits a 16.7 ms tick when every ship gets
 a new order every two seconds.

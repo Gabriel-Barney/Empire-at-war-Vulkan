@@ -407,7 +407,7 @@ bool MovementSystem::path_around(const CollisionObject& c, Unit& u, const Unit* 
         AroundResult res;
         searched = true;
         const bool ok = around_search(grid_, k, q, res);
-        quota_used_ += res.complexity;
+        planning_.land_quota_used += res.complexity;
         // mov2 t08 (legacy docs/re/MOV2_T05_TERRAIN_STOPS.md [H]: one tracker pointer kept across the goals, rebuilt with each window):
         // a goal that builds no window leaves the last window's tracker in place ([port] [M]: an empty one would accept
         // every later candidate)

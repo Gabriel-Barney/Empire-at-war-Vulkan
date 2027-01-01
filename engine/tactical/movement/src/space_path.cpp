@@ -961,7 +961,9 @@ bool plan_space_steering_route(const SpaceOccupancy& occ, const MovementConstant
     if (!(req.speed > 0.0f)) return false;
     const float dist = distance(req.start, req.goal);
     const bool threat = req.threat_mode();
-    if (dist < 40.0f || (!threat && (occ.query_static(req.start, req.goal, req.radius) & req.mask) == 0)) {
+    // A steered route starts at the ship and targets waypoint one, even when both ends share a grid cell.
+    const auto direct = [&] {
+        out.wps.clear();
         out.wps.push_back(SpaceWaypoint{req.start, wrap_deg(req.start_heading), req.speed, 0.0f});
         const V2 d = req.goal - req.start;
         const float h = length_sq(d) > 0.0f ? heading_deg(d) : wrap_deg(req.start_heading);
@@ -970,9 +972,11 @@ bool plan_space_steering_route(const SpaceOccupancy& occ, const MovementConstant
         out.skipped = dist < 40.0f;
         out.tries = 1;
         return true;
-    }
+    };
+    if (dist < 40.0f || (!threat && (occ.query_static(req.start, req.goal, req.radius) & req.mask) == 0)) return direct();
     if (!threat) {
         if (static_route(occ, req, req.speed, sc.sroute, out.wps)) {
+            if (out.wps.size() == 1) return direct();
             out.ok = true;
             out.tries = 1;
             return true;
@@ -993,6 +997,7 @@ bool plan_space_steering_route(const SpaceOccupancy& occ, const MovementConstant
                 return V2{mn.x + static_cast<float>(i % W) * c, mn.y + static_cast<float>(i / W) * c};
             };
             const int32_t si = cell_of(req.start), gi = cell_of(req.goal);
+            if (si == gi) return direct();
             const size_t total = static_cast<size_t>(W) * static_cast<size_t>(H);
             SpaceScratch::StaticRouteScratch& sr = sc.sroute;
             sr.blocked.assign(total, 0);

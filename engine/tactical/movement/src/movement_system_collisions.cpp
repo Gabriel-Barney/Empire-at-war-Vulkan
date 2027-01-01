@@ -186,7 +186,7 @@ void MovementSystem::drive_collisions(uint32_t frame, SimRng& rng) {
             layer_box_query((pa + pb) * 0.5f, half, crowd);
             return static_cast<uint32_t>(crowd.size());
         },
-        [&] { return quota_used_ < cfg_.constants.dynamic_land_complexity_quota; },
+        [&] { return planning_.land_quota_used < cfg_.constants.dynamic_land_complexity_quota; },
         [&](CollisionObject& c, bool full) { resolve_collision(c, full, frame, rng); });
     stats_.collisions_cancelled += coll_.last_cancelled();
     stats_.collisions_resolved += coll_.last_resolved();
