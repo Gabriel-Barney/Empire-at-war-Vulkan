@@ -21,7 +21,8 @@ gui_dialog.cpp). `alamo_ui_dialog_layout_tests` tests each rule, except the dial
 | Dialog frame | drawn outside the dialog by the width of `Frame_Left` and `Frame_Right` and the height of `Frame_Top` and `Frame_Bottom`; the background ends at the dialog | 0x1e07a0 |
 | Font height | `int(int(screen height * 96 / 600) * points / 72)`. 8 points are 25 pixels at 1440, not 26 | 0x2706c0 |
 | Line height | the font's line height, plus `int(screen height / 600 + 0.5)` pixels when the font entry has an emboss or an outline | 0x25b880 |
-| Repeated `<Fonts>` entry of one control | the first counts (a map insert that does not overwrite) | 0x1c4ed0, 0x1bf300 |
+| Repeated `<Fonts>` entry of one control (`<IDC_...>`) | the first counts (a map insert that does not overwrite) | 0x1c4ed0, 0x1bf300 |
+| Repeated `<Fonts>` entry in `<Default>` or `<IDD_...>` | the last counts for a gadget key (including across two blocks of one `<IDD_...>`); the first `<Global_Default>` counts and fills only unset gadget slots (only the first `<Default>` block is read) | 0x1c4ed0, 0x1beec0, 0x1c4bc0 |
 | Repeated texture set of one control | the first counts | 0x1c5d20, 0x1bf7e0 |
 | List box, margin | twice `Small_Frame_Left`'s width and twice `Small_Frame_Top`'s height | 0x1cfca0 |
 | List box, height | cut to whole rows plus both margins; a row is one line height | 0x1cfca0, 0x1cb500 |
@@ -30,12 +31,17 @@ gui_dialog.cpp). `alamo_ui_dialog_layout_tests` tests each rule, except the dial
 | List row | text 3/1024 of the screen after the margin (constant 0x13ce0); the selection bar reaches half a margin further at each end | 0x1d02a0, 0x1cc8f0 |
 | Combo box | the arrow has its texture's size and the field its height; the drop-down is a list as wide as the field, its scroll bar outside | 0x1e7b30, 0x1e8f60 |
 | Push button | the height of `Button_Middle`, the end pieces at their own texture's size from the same top, the caption in the middle of the new height | 0x1eec40, 0x1f0270 |
+| Push button, loose texture | width and height of the uploaded D3D9 level-0 surface (`GetLevelDesc`), after `D3DXCreateTextureFromFileInMemoryEx` with `D3DX_DEFAULT` rounds each dimension up to a power of two | 0x1eec40, 0x271cd0, 0x271c80, 0x18db50, 0x18d9f0 |
 | Radio button | the size of `Radio_Off`; the caption starts 14/1024 of the screen after it (0x13ec0), centred on its height | 0x1f14a0, 0x1f2090 |
 | Text | lines are 1.05 line heights apart, the first at the control's top | 0x1ee440 |
 | Picture | drawn inside its four `Small_Frame_*` border pieces, whether the border is shown or not | 0x1e9c40 |
 
 The picture's setter `0x1eb000` changes the texture and the colours, never the rectangle, so the small arrows of the tech
 tree are inset too.
+
+Confirmed loose push-button sizes: the base game's `IDC_MENU_PETRO_LOGO` (`i_button_petro.dds`, 118 x 118) is drawn at
+128 x 128, and Awakening of the Rebellion (1397421866) `IDC_MENU_CREDITS` (`i_button_credits.tga` / `.dds`, 320 x 70) is
+drawn at 512 x 128 in both retail and the port (measured at 2560 x 1440: 0 px shift, MAE 3.04).
 
 ## Where a picture shows its border [H]
 
@@ -53,11 +59,9 @@ It is hidden for the weather, native and victory pictures, the overlays, the sum
 
 - **Check boxes** are one size, `kCheckGlyph`: a port choice older than this document.
 - **A radio button with a caption** can be clicked over its whole `.rc` width. The original's clickable area is the art.
-- **A button whose texture is not in the atlas** takes the texture's size grown to a power of two [M]. The Petroglyph logo
-  (118 x 118) covers the logo painted into the backdrop only at 128 x 128.
 - **A push-like radio button** without radio textures of its own is drawn as a push button and keeps its `.rc` size. One
   no wider than high beside a separate label shows only the leading square of a wide texture (#1541).
-- **Repeated `<Default>` sets** still merge, the later key winning. The original's behaviour there was not traced and no known skin
+- **Repeated `<Default>` sets in `<Textures>`** still merge, the later key winning. The original's behaviour there was not traced and no known skin
   repeats them.
 - **Borders without a picture.** The tutorial setup dialog and `IDD_STORY_SUMMARY_DIALOG` get no picture in the port, and so no
   border.
