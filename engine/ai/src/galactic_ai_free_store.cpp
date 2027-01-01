@@ -46,8 +46,7 @@ bool GalacticAiWorld::Impl::free_store_move(int32_t script, ObjectHandle unit, c
 // FreeStoreMovementBlockStatus::Get_Next_Hop (0x71f710, FIXPASS_GALACTIC §1.3) [H]: the AI execution path finder's
 // matrix of the last 90-frame recompute (never A*), the Friendly_Only test (every planet after the start has node cost
 // 0), no fallback on failure (the unit stays in its split fleet), the orbit-owner check on path[1], then the hop
-// executed directly. Re-queried at every arrival. [port] The arrival / pause signals are the execution service's poll of
-// a stationary fleet (step_free_store_moves, before that service's matrix recompute).
+// executed directly. [port] Poll for arrivals each active frame before the execution service refreshes the matrix.
 void GalacticAiWorld::Impl::step_free_store_move(FreeStoreMove& m) {
     if (!store.alive(m.unit) || store.owner(m.unit) != m.player || tf_owns(m.unit)) {
         m.done = true;

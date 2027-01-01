@@ -439,7 +439,8 @@ bool GalacticAiWorld::Impl::step_status(StatusRec& s) {
                     if (tf.sync && unit_jumps(u)) continue;
                     const uint32_t here = movable_tf_fleet_at(tf, at);
                     if (here != gal::kNoFleet) {  // launch (op 4) then form (op 0) into that fleet; it waits this pass
-                        tf_launch(tf, at, u, here);
+                        // With delayed orders the unit is still on the surface during the departure pass.
+                        if (tf_launch(tf, at, u, here)) held.push_back(u);
                         busy.push_back(here);
                     } else if (unit_jumps(u)) {
                         // a company with its own transport (SG 1.7) launches into a fleet of its own below

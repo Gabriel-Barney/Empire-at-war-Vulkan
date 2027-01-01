@@ -2233,6 +2233,8 @@ void test_force_members() {
     EquationSet eqs;
     std::vector<std::string> plan_files;
     syn_data(files, defs, eqs, plan_files);
+    eqs.add("Space_Present", "Variable_Target.EnemyForce.HasSpaceForce");
+    eqs.add("Ground_Present", "Variable_Target.EnemyForce.HasGroundForce");
     eqs.add("Space_All", "Variable_Target.EnemyForce.SpaceTotalUnnormalized");
     eqs.add("Space_Capital", "Variable_Target.EnemyForce.SpaceTotalUnnormalized {Parameter_Category = \"Capital\"}");
     eqs.add("Space_Frigate", "Variable_Target.EnemyForce.SpaceTotalUnnormalized {Parameter_Category = \"Frigate\"}");
@@ -2351,11 +2353,12 @@ void test_force_members() {
     EvalContext c;
     c.self = 0;
     c.target = 7;
-    auto value = [&](const char* name) {
-        const EvalResult r = evaluate(eqs, eqs.find(name), c, world.resolver());
+    auto read_force = [&](const GalacticSimTokenResolver& resolver, const char* name) {
+        const EvalResult r = evaluate(eqs, eqs.find(name), c, resolver);
         CHECK(r.ok);
         return r.value;
     };
+    auto value = [&](const char* name) { return read_force(world.resolver(), name); };
     CHECK(value("Space_All") == 3750.0);
     CHECK(value("Space_Capital") == 1200.0);
     CHECK(value("Space_Frigate") == 1000.0);
@@ -2363,6 +2366,20 @@ void test_force_members() {
     CHECK(value("Ground_All") == 800.0);
     CHECK(value("Ground_Infantry") == 800.0);
     CHECK(value("Game_Space") == 3750.0);  // Σ planets: only P7 holds Rebel force
+    // The totals warmed the planet summary before stealth changed in this frame.
+    const auto ship = sim.fleets()[p7.orbit.front()].contents.front();
+    sim.set_galactic_stealth(ship, true);
+    sim.set_galactic_stealth(p7.surface.front(), true);
+    CHECK(value("Space_Present") == 0.0);
+    CHECK(value("Ground_Present") == 0.0);
+    GalacticSimTokenResolver fresh(sim, ti, {});
+    fresh.refresh(sim.frame());
+    CHECK(read_force(fresh, "Space_All") == 3750.0);
+    CHECK(read_force(fresh, "Ground_All") == 800.0);
+    sim.set_galactic_stealth(ship, false);
+    sim.set_galactic_stealth(p7.surface.front(), false);
+    CHECK(read_force(fresh, "Space_Present") == 1.0);
+    CHECK(read_force(fresh, "Ground_Present") == 1.0);
     // Player root (Self = Rebel): space = frigate 1000 + the special weapon SB2's 1200 + the orbital pod's 50 (0x66b1c0:
     // a type that is not a starship / squadron counts when +0x1E is set or it is DUMMY_ORBITAL_STRUCTURE and the category
     // meets its +0x1658 mask, A2I_TOKENS_RE §2.4); a galactic starbase is not a GOM object, so 0x66b1c0 never adds it
