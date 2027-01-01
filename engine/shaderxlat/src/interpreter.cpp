@@ -222,7 +222,6 @@ bool Interpreter::execute(Frame& f) const {
     const bool ps1 = p.ps1();
     const bool ps14 = ps1 && p.minor >= 4;
     const bool sm3 = p.major >= 3;
-    const float range = ps14 ? 8.0f : 1.0f;
     const auto& ins = p.instrs;
     const size_t n = ins.size();
 
@@ -599,7 +598,7 @@ bool Interpreter::execute(Frame& f) const {
         for (float& x : v) {
             if (d.shift) x = x * kScale[d.shift + 3];
             if (d.saturate) x = sat(x);
-            if (ps1 && (d.type == reg::kTemp || d.type == reg::kTexture)) x = clampf(x, -range, range);
+            if (ps14 && in.op == Op::TexCoord) x = clampf(x, -8.0f, 8.0f);
         }
         if (vs && d.type == reg::kAddr) {
             for (size_t i = 0; i < 4; ++i)
@@ -822,6 +821,8 @@ bool Interpreter::run_ps(const PsInputs& inputs, const ConstantState& constants,
         return true;
     }
     F4 c = prog_.ps1() ? f.r[0] : f.oC[0];
+    if (prog_.ps1())
+        for (float& x : c) x = sat(x);
     // Epilogue: alpha test, then fog, then dither.
     if (push.alpha_func < 7u) {
         const uint32_t a = static_cast<uint32_t>(std::floor(sat(c[3]) * 255.0f + 0.5f));

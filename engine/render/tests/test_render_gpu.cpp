@@ -2569,6 +2569,10 @@ int run_gpu(const std::string& src_dir) {
                 add_mesh(*m, "SPOT", {vtx(-0.05f, 0, -0.05f, 0, -1, 0), vtx(0.05f, 0, -0.05f, 0, -1, 0), vtx(0.05f, 0, 0.05f, 0, -1, 0),
                                       vtx(-0.05f, 0, 0.05f, 0, -1, 0)},
                          {0, 1, 2, 0, 2, 3}, nullptr, "alD3dVertNU2C", 0);
+                // A uniform patch above the cutoff should survive every blur and screen-blend with itself.
+                add_mesh(*m, "PATCH", {vtx(-0.95f, 0, -0.4f, 0, -1, 0, 238), vtx(-0.3f, 0, -0.4f, 0, -1, 0, 238),
+                                       vtx(-0.3f, 0, 0.4f, 0, -1, 0, 238), vtx(-0.95f, 0, 0.4f, 0, -1, 0, 238)},
+                         {0, 1, 2, 0, 2, 3}, nullptr, "alD3dVertNU2C", 0);
                 m->bounds = {{-1, -1, -1}, {1, 1, 1}};
                 m->sphere = {{0, 0, 0}, 1.8f};
                 render::GpuModel sg;
@@ -2614,6 +2618,8 @@ int run_gpu(const std::string& src_dir) {
                 }
                 CHECK(bloom_ran[0] && !bloom_ran[1] && !bloom_ran[2]);
                 CHECK(near_on[0] > near_off[0] + 5 && near_on[1] > near_off[1] + 5);  // the glow spreads past the spot
+                CHECK(std::abs(at(2, 96, 256)[0] - 238) <= 1);
+                CHECK(std::abs(at(0, 96, 256)[0] - 254) <= 1);  // 238 + 238 * (1 - 238 / 255)
                 CHECK(diff0 == 0);                                                    // strength 0: no-op
                 g.ring.wait_idle();
                 rr.destroy_model(sg);

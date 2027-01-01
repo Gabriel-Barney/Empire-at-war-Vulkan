@@ -257,6 +257,20 @@ void test_parser_malformed() {
     CHECK(!tr("ps_1_1\ntexm3x2tex t1, t0\n"));  // no pad
 }
 
+void test_ps1_range() {
+    // SceneBloom adds four taps before averaging. Values above one must survive until the last write.
+    const auto p = asm_parse("ps_1_1\ndef c0, 0.25, 0.25, 0.25, 0.25\nadd r0, v0, v0\nadd r0, r0, v0\n"
+                             "add r0, r0, v0\nmul r0.xyz, r0, c0\n");
+    Interpreter in;
+    CHECK(in.init(p, {}));
+    PsInputs pi;
+    pi.color[0] = {0.75f, 0.5f, 1.0f, 0.5f};
+    PsResult out;
+    CHECK(in.run_ps(pi, {}, {}, nullptr, out));
+    const F4 expected{0.75f, 0.5f, 1.0f, 1.0f};  // alpha retains the sum until output saturation
+    CHECK(out.color[0] == expected);
+}
+
 // Regressions for the 2026-10-27 review: out-of-range stage / register indices, bump_env, escaped
 // sampler names, source-keyed cache.
 void test_review_regressions() {
@@ -996,6 +1010,7 @@ int main(int argc, char** argv) {
         if (cpu_syn) {
             test_parser_units();
             test_parser_malformed();
+            test_ps1_range();
             test_review_regressions();
             test_emitter(syn);
             std::vector<Blob> seeds = syn;
