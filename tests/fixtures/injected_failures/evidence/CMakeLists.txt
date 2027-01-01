@@ -6,15 +6,16 @@ enable_testing()
 cmake_path(SET PROJECT_SOURCE_DIR NORMALIZE "${CMAKE_CURRENT_SOURCE_DIR}/../../../..")
 include("${PROJECT_SOURCE_DIR}/cmake/AlamoTestSuites.cmake")
 
-# PASS_FROM: the run of the entry that passes first.
+# PASS_FROM: the run of the entry that passes first. A third argument makes each run leave a crash report.
 function(add_injected name pass_from)
   add_test(NAME alamo_injected_evidence_${name}
-           COMMAND ${CMAKE_COMMAND} -DPASS_FROM=${pass_from} "-DRUNS=${CMAKE_CURRENT_BINARY_DIR}/${name}.runs"
+           COMMAND ${CMAKE_COMMAND} -DPASS_FROM=${pass_from} "-DCRASH=${ARGN}" "-DRUNS=${CMAKE_CURRENT_BINARY_DIR}/${name}.runs"
                    -P "${CMAKE_CURRENT_SOURCE_DIR}/process.cmake")
 endfunction()
 foreach(i RANGE 1 6)
   add_injected(pass${i} 1)
 endforeach()
+add_injected(crash 1 ON)
 add_injected(fail 99)
 add_injected(flaky 2)
 add_injected(fail_w4 99)  # a worker-count entry, which is never retried
