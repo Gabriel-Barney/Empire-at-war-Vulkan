@@ -1,9 +1,9 @@
 {
- "commit": "18f2308f",
+ "commit": "34f425837",
  "mode": "distribution",
  "scenarios": {
   "geonosis_skirmish": {
-   "commit": "364eb204",
+   "commit": "34f425837",
    "references": [
     "20261030-062751-skirmish-vanilla-lua",
     "20261108-204213-skirmish-vanilla-lua",
@@ -37,8 +37,8 @@
     "ai.build_mix[Empire]": "PASS",
     "ai.build_mix[Rebel]": "PASS",
     "ai.first_build_frame[Rebel]": "PASS",
-    "combat.damage_taken[Empire]": "FAIL",
-    "combat.damage_taken[Rebel]": "FAIL",
+    "combat.damage_taken[Empire]": "PASS",
+    "combat.damage_taken[Rebel]": "PASS",
     "combat.first_shot_frame": "PASS",
     "econ.credits_at_1800[Empire]": "PASS",
     "econ.credits_at_1800[Rebel]": "PASS",
@@ -60,8 +60,7 @@
      "PASS": 5
     },
     "damage": {
-     "FAIL": 2,
-     "PASS": 1
+     "PASS": 3
     },
     "income": {
      "PASS": 6
