@@ -338,7 +338,6 @@ bool synthetic_files(Data& d, const Args& a) {
     write_file(x / "FactionFiles.xml", "<FactionFiles><File>SWPFactions.xml</File></FactionFiles>\n");
     write_file(x / "SWPFactions.xml", kFactions);
     write_file(x / "TradeRouteFiles.xml", "<TradeRouteFiles></TradeRouteFiles>\n");
-    write_file(x / "CampaignFiles.xml", "<CampaignFiles></CampaignFiles>\n");
     write_file(x / "GameConstants.xml", "<GameConstants>\n <Damage_Types>Damage_Default, Damage_Laser</Damage_Types>\n"
                                         " <Armor_Types>Armor_Default, Armor_Ship</Armor_Types>\n"
                                         " <Game_Scoring_Script_Name>SWP_Scoring</Game_Scoring_Script_Name>\n</GameConstants>\n");
