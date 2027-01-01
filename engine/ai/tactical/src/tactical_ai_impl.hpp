@@ -819,8 +819,15 @@ struct PlayerAi final : GoalModeHooks, ContextModeServices {
     bool prepare_evaluation(uint32_t, const std::string& function) override { return w->concurrent_equation(function); }
     bool evaluate_prepared(uint32_t, const std::string& function, int32_t target, double& out) const override;
     void evaluated(uint32_t, const std::string&, int32_t, bool, double) override { ++w->eval_count; }
-    void slice_begin() override { w->pp_slice.open(player); }  // OPT2 t10 (PpSliceHost)
-    void slice_end() override { w->pp_slice.player = -1; }
+    // Goal values and their solves: shared host answers (OPT2 t10, PpSliceHost) and shared force sums.
+    void slice_begin() override {
+        w->pp_slice.open(player);
+        w->perc.grid().begin_force_memo();
+    }
+    void slice_end() override {
+        w->perc.grid().end_force_memo();
+        w->pp_slice.player = -1;
+    }
     void commit_begin() override { w->pp_slice.open(player); }  // the re-solves and re-tests
     void commit_end() override { w->pp_slice.player = -1; }
     bool accept(Goal& g) override;
