@@ -4018,7 +4018,8 @@ void test_pp_pending_save() {
 // #2154: a world that is destroyed, or loads a save, while a planner solve runs. The solve here starts only when it is
 // waited for, as on a busy machine; the world must wait before it takes anything apart.
 void test_end_during_solve(bool load) {
-    int waited = 0;
+    bool ending = false;
+    int waited = 0;  // since `ending`; the solve is the first job waited for (a closed VM's free may follow)
     const TacticalAiWorld* world = nullptr;
     const auto pending = [&world] {
         for (int32_t p = 0; p < 2; ++p)
@@ -4027,8 +4028,7 @@ void test_end_during_solve(bool load) {
     };
     const BackgroundStart late = [&](std::function<void()> work) {
         return [&, work = std::move(work)] {
-            ++waited;
-            CHECK(pending() && !world->world().types.empty());
+            if (ending && ++waited == 1) CHECK(pending() && !world->world().types.empty());
             work();
         };
     };
@@ -4036,7 +4036,7 @@ void test_end_during_solve(bool load) {
     world = s.world.get();
     for (int32_t f = 1; f <= 30 * 60 && !pending(); ++f) s.step(f);
     CHECK(pending());
-    waited = 0;
+    ending = true;
     if (load) {
         SaveSession saved(0);
         for (int32_t f = 1; f <= 30; ++f) saved.step(f);
@@ -4234,7 +4234,7 @@ void test_commit_work_shared() {
     }
     std::printf("commit work: %zu background frees, at most %d pad queries in a frame\n", jobs.size(), worst);
     for (std::thread& t : jobs) t.join();
-    CHECK(!jobs.empty());
+    CHECK(!jobs.empty() && worst <= 2);  // one proposal slice and one commit
 }
 
 // q6 (AI_GALACTIC_TOKENS 9.3, AI_TACTICAL_PERCEPTION 3.4): the battle budget. Filled at the first AI service from the active
