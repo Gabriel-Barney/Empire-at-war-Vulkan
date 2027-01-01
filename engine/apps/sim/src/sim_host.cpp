@@ -677,6 +677,7 @@ bool SimHost::end_game_mode() {
 bool SimHost::tick_once() {
     diagnostics::Work tick;
     if (modes_.empty()) return false;
+    diagnostics::publish_headless_tick(frame_);  // the last completed tick of a loaded or another host
     if (recorder_->log().records.empty()) recorder_->capture(frame_);  // initial state (after load)
     // T1 Begin_Tick.
     ++frame_;

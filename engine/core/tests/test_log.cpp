@@ -101,6 +101,10 @@ ALAMO_TEST_MAIN("alamo_core_log_tests") {
         std::error_code ec;
         return std::distance(fs::directory_iterator(folder, ec), fs::directory_iterator());
     };
+    const auto logs_in = [](const fs::path& folder) {
+        std::error_code ec;
+        return std::count_if(fs::directory_iterator(folder, ec), fs::directory_iterator(), [](const auto& e) { return e.is_regular_file(); });
+    };
     CHECK(_wputenv_s(L"ALAMO_LOG_DIR", chosen.c_str()) == 0);
     for (int i = 0; i < 7; ++i) logger::FileSession file;
     CHECK(files_in(chosen) == 7);
@@ -109,6 +113,38 @@ ALAMO_TEST_MAIN("alamo_core_log_tests") {
     CHECK(files_in(given) == 5);
     CHECK(files_in(chosen) == 7);
     CHECK(_wputenv_s(L"ALAMO_LOG_DIR", L"") == 0);
+    // A program with its own folder under the default one: neither rotation removes or counts the other's logs, and a log
+    // that is open stays.
+    const auto local = dir / "local", game_logs = local / "alamo" / "logs", headless_logs = game_logs / "headless";
+    CHECK(_wputenv_s(L"LOCALAPPDATA", local.c_str()) == 0);
+    for (int i = 0; i < 7; ++i) logger::FileSession file;
+    CHECK(logs_in(game_logs) == 5);
+    fs::create_directories(headless_logs);
+    const auto running = headless_logs / "engine-0000000000000001-00000001.log";
+    const HANDLE open = CreateFileW(running.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(open != INVALID_HANDLE_VALUE);
+    for (int i = 0; i < 12; ++i) logger::FileSession file({}, "headless", 10);
+    CHECK(fs::exists(running));
+    CHECK(logs_in(headless_logs) == 11);
+    CloseHandle(open);
+    CHECK(logs_in(game_logs) == 5);
+    for (int i = 0; i < 7; ++i) logger::FileSession file;
+    CHECK(logs_in(game_logs) == 5);
+    CHECK(logs_in(headless_logs) == 11);
+    // A line for the file only, whatever the console shows. Without a session it goes nowhere.
+    logger::set_min_level(logger::Level::Info);
+    console.clear();
+    {
+        logger::FileSession file(dir / "file_only");
+        CHECK(logger::min_level() == logger::Level::Info);
+        logger::file_infof("run", "only %s", "here");
+        logger::infof("run", "both");
+    }
+    CHECK(console == std::vector<std::string>{"both"});
+    const auto both = alamo::test::read_file(fs::directory_iterator(dir / "file_only")->path());
+    CHECK(both.find("[info] run: only here\n") != std::string::npos && both.ends_with("[info] run: both\n"));
+    logger::file_infof("run", "nowhere");
+    CHECK(console.size() == 1 && logger::recent().back().ends_with("run: both"));
     logger::set_sink(nullptr);
     fs::remove_all(dir);
     return alamo::test::report("alamo_core_log_tests");

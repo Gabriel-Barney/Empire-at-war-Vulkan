@@ -40,6 +40,7 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/hash.hpp"
+#include "alamo/core/heartbeat.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/data/game_database.hpp"
 #include "alamo/galactic/campaign.hpp"
@@ -1336,6 +1337,26 @@ static Run run(const World& w, const FileProvider& files, int32_t workers, uint6
     for (const auto& m : host.story()->lua_messages()) std::printf("  lua: %s\n", m.c_str());
     CHECK(host.story()->lua_messages().empty());
     return out;
+}
+
+// #2633: a headless run logs the last tick its host completed, also when the run ticks another host in turn.
+static void test_headless_log_tick(const World& w) {
+    const diagnostics::WatchThread headless(diagnostics::ThreadRole::Headless);
+    const GalacticRules r = rules();
+    const GalacticSetup s = setup();
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    SimHost a(w.types, js, SimConfig{}), b(w.types, js, SimConfig{});
+    std::vector<uint64_t> logged;
+    for (SimHost* host : {&a, &b}) {
+        CHECK(host->start_galactic(r, s) != nullptr);
+        host->set_controller(0, [&logged](SimHost&, uint8_t, uint64_t) { logged.push_back(log::current_tick()); });
+    }
+    a.run_fast(3);
+    CHECK(log::current_tick() == 3);
+    b.run_fast(2);
+    a.run_fast(1);
+    CHECK(logged == std::vector<uint64_t>({0, 1, 2, 0, 1, 3}));
+    CHECK(log::current_tick() == 4);
 }
 
 // Q6: a campaign with more players than the default session (Thrawn's Revenge: 22). The host refuses it at the default
@@ -4433,6 +4454,7 @@ ALAMO_TEST_MAIN_ARGS("alamo_sim_tests") {
         test_story_wave1();
         test_story_wave2a();
         story_test::test_many_players(*world);  // Q6
+        story_test::test_headless_log_tick(*world);
         story_test::test_scoring_script(*world);  // q6 t06
         story_test::test_scoring_service(*world);  // q6 t09
         story_test::test_story_service_gate_51(*world);  // #51 t05

@@ -389,6 +389,9 @@ alamo_use_cpu_check(alamo_headless)
 target_link_libraries(alamo_headless PRIVATE alamo_core alamo_vfs alamo_data alamo_jobs alamo_galactic alamo_commands
                                              alamo_ai alamo_objects)
 target_link_libraries(alamo_headless PRIVATE alamo_crash)
+# #2633: the log of a headless run that crashes.
+add_test(NAME alamo_crash_headless_log COMMAND alamo_crash_tests --headless-log $<TARGET_FILE:alamo_headless>)
+set_tests_properties(alamo_crash_headless_log PROPERTIES TIMEOUT 120 LABELS no_asan)
 if(ALAMO_RELEASE_PDB)  # the package preset: a crash dump of the shipped configuration names its function through the PDB
   add_test(NAME alamo_crash_symbols COMMAND alamo_crash_tests --symbols $<TARGET_FILE:alamo_headless>)
   set_tests_properties(alamo_crash_symbols PROPERTIES TIMEOUT 120 LABELS no_asan)
@@ -954,6 +957,11 @@ add_test(NAME alamo_headless_replay_golden
          COMMAND alamo_headless --replay ${_q1_data}/replay_stream.acmd --check-workers
                  --crc-out ${CMAKE_CURRENT_BINARY_DIR}/replay_actual.crc)
 set_tests_properties(alamo_headless_replay_golden PROPERTIES TIMEOUT 300)
+# #2633: the engine log of a run, its options, and ten runs at once beside the game's logs.
+add_test(NAME alamo_headless_log
+         COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:alamo_headless> -DSTREAM=${_q1_data}/replay_stream.acmd
+                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/headless_log -P ${CMAKE_CURRENT_SOURCE_DIR}/headless/check_log.cmake)
+set_tests_properties(alamo_headless_log PROPERTIES TIMEOUT 300)
 
 # Golden checkpoints (ALAMO_CRC 2; docs/SIMULATION.md "CRC log formats"): --crc-checkpoint / --crc-convert / --compare on a v2 log,
 # the C++ and the Python (tools/goldens/convert_goldens.py) writers byte for byte, and the game smoke golden check

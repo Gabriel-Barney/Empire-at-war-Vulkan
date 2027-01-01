@@ -71,12 +71,17 @@ To play and test mods directly from the build tree without making a test package
 
 Each game run creates a separate `%LOCALAPPDATA%\alamo\logs\engine-*.log` file. The engine keeps the newest five
 runs and leaves files open in other games alone. Command Center also keeps its own console capture.
-`ALAMO_LOG_DIR` sends the logs to another folder, where every file is kept. Test runs set it ("Evidence of a failed test").
+`alamo_headless` writes the same file to `%LOCALAPPDATA%\alamo\logs\headless`, where the newest 50 stay and files open in
+other runs are left alone. Its first line has the arguments and its last line the exit code. Modes that only print or
+convert something (`--list`, `--compare`, `--crc-convert`, `--record-stream`, `--selfcheck`) leave no file unless `--log` is given.
+`ALAMO_LOG_DIR` sends the logs of both programs to another folder, where every file is kept. Set it for a sweep or audit
+whose logs you want to keep. Test runs set it ("Evidence of a failed test").
 Each file line gives UTC time, Windows thread ID, the last completed simulation tick, level and channel.
 
-The file and the 200 recent lines default to Info. Use `--log jobs=debug,vk=warn` to change channels or
-`--log "*=trace"` to change the default. Levels are trace, debug, info, warn and error. The console
-continues to show warnings and errors. The file writer flushes warnings and errors. Use `--log-flush`
+The file and the 200 recent lines default to Info. In the game and in `alamo_headless`, use `--log jobs=debug,vk=warn`
+to change channels or `--log "*=trace"` to change the default. Levels are trace, debug, info, warn and error. These
+options do not change the console: the game's shows warnings and errors, and headless prints Info and above to stderr. The
+file writer flushes warnings and errors. Use `--log-flush`
 to flush every line. If the disk stalls and the queue fills, the writer reports a gap in the file.
 
 ## Developer console

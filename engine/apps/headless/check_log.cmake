@@ -1,0 +1,82 @@
+# The engine log of alamo_headless (#2633; docs/DEVELOPMENT.md "Game logs"):
+#   cmake -DEXE=<alamo_headless> -DSTREAM=<replay_stream.acmd> -DWORK=<scratch dir> -P check_log.cmake
+# The default folder is under LOCALAPPDATA, which points into the scratch dir here.
+file(REMOVE_RECURSE "${WORK}")
+set(logs "${WORK}/alamo/logs")
+file(MAKE_DIRECTORY "${logs}")
+set(ENV{LOCALAPPDATA} "${WORK}")
+unset(ENV{ALAMO_LOG_DIR})
+set(run "${EXE}" --replay "${STREAM}" --frames 40 --workers 0)
+
+function(_expect what text)
+  if(NOT (${ARGN}))
+    message(FATAL_ERROR "headless log: ${what}\n${text}")
+  endif()
+endfunction()
+# _log(<text> <args...>): the log that one run leaves.
+function(_log out)
+  file(REMOVE_RECURSE "${logs}/headless")
+  execute_process(COMMAND ${ARGN} RESULT_VARIABLE rc OUTPUT_VARIABLE so ERROR_VARIABLE se)
+  _expect("the run failed (exit ${rc})" "${so}${se}" rc EQUAL 0)
+  _expect("the run printed to stderr" "${se}" NOT se)
+  _expect("the log went to stdout too" "${so}" NOT so MATCHES "headless: (started|finished)")
+  file(GLOB files "${logs}/headless/engine-*.log")
+  list(LENGTH files n)
+  _expect("expected one log, got ${n}" "${files}" n EQUAL 1)
+  file(READ "${files}" text)
+  set(${out} "${text}" PARENT_SCOPE)
+endfunction()
+
+# A replay's log has the tick on each line.
+_log(text ${run})
+set(stamp "20[0-9-]+T[0-9:.]+Z thread=[0-9]+")
+_expect("the first line" "${text}" text MATCHES "^${stamp} tick=0 \\[info\\] headless: started: [^\n]*--replay")
+_expect("the last line" "${text}" text MATCHES "\n${stamp} tick=40 \\[info\\] headless: finished: exit code 0\n$")
+_expect("debug lines by default" "${text}" NOT text MATCHES "\\[debug\\]")
+
+# --log raises one channel, and takes the game's form of value.
+_log(text ${run} --log jobs=debug --log-flush)
+_expect("--log jobs=debug" "${text}" text MATCHES "\\[debug\\] jobs: ")
+_log(text ${run} --log lua=debug)
+_expect("--log lua=debug raised another channel" "${text}" NOT text MATCHES "\\[debug\\]")
+foreach(bad "jobs" "jobs=loud")
+  execute_process(COMMAND ${run} --log ${bad} RESULT_VARIABLE rc OUTPUT_QUIET ERROR_VARIABLE se)
+  _expect("--log ${bad} was accepted (exit ${rc})" "${se}" rc EQUAL 2 AND se MATCHES "^usage: ")
+endforeach()
+
+# --check-workers runs the replay several times. Each run starts again at tick 0.
+_log(text ${run} --check-workers --log jobs=debug)
+string(REGEX MATCHALL "tick=[0-9]+ \\[debug\\] jobs: job system started" starts "${text}")
+list(REMOVE_DUPLICATES starts)
+_expect("a later run started at the last run's tick" "${text}" starts STREQUAL "tick=0 [debug] jobs: job system started")
+
+# A mode that only prints a result leaves no log, unless --log asks for one.
+file(REMOVE_RECURSE "${logs}/headless")
+execute_process(COMMAND "${EXE}" --record-stream "${WORK}/stream.acmd" --frames 5 RESULT_VARIABLE rc OUTPUT_QUIET)
+_expect("--record-stream failed" "" rc EQUAL 0)
+_expect("--record-stream left a log" "" NOT EXISTS "${logs}/headless")
+_log(text "${EXE}" --record-stream "${WORK}/stream.acmd" --frames 5 --log *=trace)
+
+# Ten runs at once each keep a whole log and leave the game's five alone.
+file(REMOVE_RECURSE "${logs}/headless")
+foreach(i RANGE 1 5)
+  file(WRITE "${logs}/engine-000000000000000${i}-00000001.log" "game ${i}\n")
+endforeach()
+set(ten "")
+foreach(i RANGE 1 10)
+  list(APPEND ten COMMAND ${run})
+endforeach()
+execute_process(${ten} RESULTS_VARIABLE codes OUTPUT_QUIET ERROR_VARIABLE se)
+list(REMOVE_DUPLICATES codes)
+_expect("ten runs at once: exit codes ${codes}" "${se}" codes STREQUAL "0")
+file(GLOB files "${logs}/headless/engine-*.log")
+list(LENGTH files n)
+_expect("ten runs at once left ${n} logs" "${files}" n EQUAL 10)
+foreach(f IN LISTS files)
+  file(READ "${f}" text)
+  _expect("an incomplete log: ${f}" "${text}" text MATCHES "headless: started.*headless: finished: exit code 0\n$")
+endforeach()
+file(GLOB games "${logs}/engine-*.log")
+list(LENGTH games n)
+_expect("${n} of five game logs are left" "${games}" n EQUAL 5)
+message(STATUS "headless log: OK")
