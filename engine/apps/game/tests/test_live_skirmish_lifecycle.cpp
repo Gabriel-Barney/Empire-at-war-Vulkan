@@ -610,6 +610,10 @@ void test_live_commands_controls_and_save_ops(const Fixture& f) {
     CHECK(stepped_ok);
     CHECK(stepped_frame >= frame_at_pause);
 
+    // The session is stopped, so this stays the latest until Resume. It can be newer than pub_paused (#2640).
+    const auto pub_before_resume = host.owner()->latest_publication();
+    const uint64_t seq_before_resume = pub_before_resume ? pub_before_resume->timing.sequence : 0;
+
     // Resume via CommandAdmissionQueue.
     const auto resume_ack = queue.enqueue_control(gen, mode, {game::ControlOpKind::Resume});
     CHECK(resume_ack.accepted());
@@ -619,7 +623,7 @@ void test_live_commands_controls_and_save_ops(const Fixture& f) {
     if (!resume_replies.empty()) CHECK(resume_replies[0].resume_hold_cleared);
 
     // Verify ticks continue advancing after Resume.
-    const auto pub_after = host.owner()->wait_publication(pub_paused->timing.sequence + 1, 3000);
+    const auto pub_after = host.owner()->wait_publication(seq_before_resume + 1, 3000);
     CHECK(pub_after != nullptr);
     if (pub_after) CHECK(pub_after->timing.sim_frame > stepped_frame);
 
