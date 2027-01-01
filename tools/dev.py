@@ -36,6 +36,9 @@
                                           where the preset tree's last build spent its time, from its .ninja_log:
                                           wall and CPU time, compile / link / archive, the costliest targets and
                                           files (tools\\build_report.py)
+  dev.cmd crashes [FOLDER]                the crash, hang and GPU-loss reports of a folder, one line per fault, newest
+                                          first (default: ALAMO_CRASHDUMP_DIR, else %LOCALAPPDATA%\\alamo\\crashes); only
+                                          reads the folder
   dev.cmd launcher | launcher-test        build (and stage into build\\bin\\) or test the Rust Command Center launcher
   dev.cmd ab COMMAND [OPTIONS]            start retail|port, status, snap, stop, list-monitors, refs, extract-video, compare, verify
   dev.cmd retail-tr | port-tr [OPTIONS]   A/B shortcuts, defaulting to Thrawn's Revenge
@@ -105,7 +108,8 @@ import zipfile
 
 import dev_job  # noqa: E402
 import test_slots  # noqa: E402
-from test_suite import Evidence, game_resources, parse_shard_spec, say  # noqa: E402
+from test_suite import (Evidence, crash_lines, files_below, game_resources, is_link, parse_shard_spec,  # noqa: E402
+                        read_crashes, say, shown_path)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLCHAIN = os.path.join(ROOT, "toolchain")
@@ -450,6 +454,11 @@ class Runner:
         self.log_path = os.path.join(LOG_DIR, f"dev-{self.run_id}-{command}.log")
         self.log = open(self.log_path, "w", encoding="utf-8", newline="\n")
         self.env: dict[str, str] | None = None
+
+    def note(self, line: str) -> None:
+        """Prints a line, and writes it to the log."""
+        say(line)
+        self.log.write(line + "\n")
 
     def run(self, step: str, cmd: list[str], env: dict[str, str] | None = None, cwd: str = ROOT) -> None:
         self.log.write(f"\n=== {step}: {subprocess.list2cmdline(cmd)}\n")
@@ -1651,19 +1660,18 @@ def cmd_test(r: Runner, args: list[str]) -> None:
     # A relative path is below the tree, as CTest takes it. This run's own file goes to its temporary folder.
     own_junit = os.path.join(env[_find_key(env, "TEMP")], "ctest.xml")
     junit = os.path.join(tree, [own_junit, *option_values(rest, "--output-junit")][-1])
-
-    def note(line: str) -> None:
-        say(line)
-        r.log.write(line + "\n")
-
-    evidence = Evidence(tree, run_results_dir(bdir, r.run_id), note)
+    evidence = Evidence(tree, run_results_dir(bdir, r.run_id), r.note)
     with test_slot(r, bdir, rest) as small:
         parallel = ["-j", "1"] if small else []
         evidence.clear()
-        with evidence.attempt("first", junit):
-            r.run("ctest", ["ctest", "--test-dir", bdir, "--output-on-failure", "--no-tests=error",
-                            "--output-junit", own_junit, *game_resources(rest), *parallel, *rest],
-                  env)
+        try:
+            with evidence.attempt("first", junit):
+                r.run("ctest", ["ctest", "--test-dir", bdir, "--output-on-failure", "--no-tests=error",
+                                "--output-junit", own_junit, *game_resources(rest), *parallel, *rest],
+                      env)
+        finally:
+            for line in evidence.crash_report():
+                r.note(line)
 
 
 def cmd_suite(r: Runner, args: list[str]) -> None:
@@ -1683,6 +1691,24 @@ def cmd_build_report(r: Runner, args: list[str]) -> None:
     bdir = build_dir(preset)
     r.run("build report", [sys.executable, "-I", os.path.join(ROOT, "tools", "build_report.py"), "report", "--build",
                            bdir, *rest])
+
+
+def cmd_crashes(r: Runner, args: list[str]) -> None:
+    if len(args) > 1 or args and args[0].startswith("-"):
+        raise StepFailed("crashes", 2, ["error: usage: dev.cmd crashes [FOLDER]"])
+    folder = os.path.abspath(args[0] if args else os.environ.get("ALAMO_CRASHDUMP_DIR")
+                             or os.path.join(os.environ["LOCALAPPDATA"], "alamo", "crashes"))  # default_dump_dir()
+    if args and not os.path.isdir(folder):
+        raise StepFailed("crashes", 1, [f"error: no folder {folder}"])
+    try:
+        # A link given on purpose is followed, links inside the folder are not.
+        crashes = read_crashes(files_below(os.path.realpath(folder) if is_link(folder) else folder))
+    except OSError as e:
+        raise StepFailed("crashes", 1, [f"error: {e}"]) from None
+    lines = crash_lines(crashes)
+    r.note(f"crash reports in {folder}: {len(crashes)}, different faults: {len(lines)}")
+    for line in lines:
+        r.note(line)
 
 
 PLAY_TARGETS = ("alamo_game", "alamo_mod_check", "alamo_play")
@@ -2320,6 +2346,7 @@ COMMANDS = {
     "package": cmd_package,
     "train-profile": cmd_train_profile,
     "build-report": cmd_build_report,
+    "crashes": cmd_crashes,
     "launcher": lambda r, a: cmd_launcher(r, a, "build"),
     "launcher-test": lambda r, a: cmd_launcher(r, a, "test"),
     "sync": cmd_sync,
@@ -2412,6 +2439,7 @@ class _Tests(unittest.TestCase):
                   "folder = pathlib.Path(os.environ['ALAMO_LOG_DIR'])\n"
                   "folder.mkdir(parents=True)\n"
                   "(folder / 'engine-1.log').write_text('run')\n"
+                  "(folder / 'app_20261231-210000_1.txt').write_text('reason: abort')\n"
                   "sys.exit(int(sys.argv[1]))\n")
         for given in ([], ["--output-junit", "mine.xml"], ["--output-junit=mine.xml"]):
             with self.subTest(given=given), tempfile.TemporaryDirectory() as tmp:
@@ -2439,15 +2467,70 @@ class _Tests(unittest.TestCase):
                         r.log.close()
                         shutil.rmtree(os.path.join(ROOT, "build", "tmp", r.run_id), ignore_errors=True)
                 kept = os.path.join(run_results_dir(preset, r.run_id), "evidence")
-                self.assertEqual(os.listdir(kept), ["bad"], out.getvalue())
-                self.assertEqual(os.listdir(os.path.join(kept, "bad", "first")), ["engine-1.log"])
+                files = {os.path.relpath(path, kept).replace(os.sep, "/") for path in files_below(kept)}
+                crash = "first/app_20261231-210000_1.txt"
+                self.assertEqual(files, {"bad/first/engine-1.log", f"bad/{crash}", f"good/{crash}"}, out.getvalue())
                 self.assertFalse(os.path.exists(live))
                 self.assertTrue(os.path.isdir(other))
                 with open(r.log_path, encoding="utf-8") as f:
                     for text in (f.read(), out.getvalue()):
+                        self.assertRegex(text, r"(?m)^- 2 x app: abort, build unknown, newest 2026-12-31 21:00:00: .+_1\.txt$")
                         shown = re.search(r"^evidence: bad: (.+)$", text, re.M).group(1)
                         self.assertTrue(os.path.samefile(os.path.join(ROOT, shown), os.path.join(kept, "bad")), shown)
                 self.assertEqual(os.path.isfile(os.path.join(tree, "mine.xml")), bool(given))
+
+    def test_crashes_summarises_a_folder_and_only_reads_it(self):
+        from unittest import mock
+
+        def write(folder: str, name: str, place: str) -> str:
+            os.makedirs(folder, exist_ok=True)
+            path = os.path.join(folder, name)
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(f"reason: unhandled exception\naddress: 00007FF6 ({place})\nbuild: 6B37087A-1410000\n")
+            return path
+
+        logs = os.path.join(ROOT, "build", "tmp", f"crashes-selftest-{os.getpid()}")  # the log is shown relative to ROOT
+        self.addCleanup(shutil.rmtree, logs, True)
+        with tempfile.TemporaryDirectory() as tmp:
+            crashes, other = os.path.join(tmp, "alamo", "crashes"), os.path.join(tmp, "other")
+            paths = [write(crashes, f"app_20261231-2100{i // 5:02}_{i}.txt", f"app.exe+0x{i % 3}") for i in range(300)]
+            write(os.path.join(other, "entry", "first"), "app_20261231-210000_1.txt", "b.exe+0x1")
+            before = {path: os.stat(path).st_mtime_ns for path in paths}
+
+            def run(args: list[str], folder: str) -> tuple[int, str]:
+                with mock.patch.object(sys.modules[__name__], "LOG_DIR", logs), \
+                        mock.patch.dict(os.environ, LOCALAPPDATA=tmp, ALAMO_CRASHDUMP_DIR=folder), \
+                        contextlib.redirect_stdout(io.StringIO()) as out:
+                    return main(["crashes", *args]), out.getvalue()
+
+            code, text = run([], "")
+            self.assertEqual(code, 0, text)
+            self.assertIn(f"crash reports in {crashes}: 300, different faults: 3", text)
+            self.assertIn("- 100 x app.exe+0x2 (unhandled exception), build 6B37087A-1410000, newest 2026-12-31 21:00:59: "
+                          + shown_path(paths[299]), text)
+            self.assertEqual({entry.path: entry.stat().st_mtime_ns for entry in os.scandir(crashes)}, before)
+            for args, folder in (([], other), ([other], "")):
+                code, text = run(args, folder)
+                self.assertEqual(code, 0, text)
+                self.assertIn("- 1 x b.exe+0x1", text)
+            missing = os.path.join(tmp, "none")
+            self.assertEqual(run([], missing)[0], 0)
+            self.assertEqual(run([missing], "")[0], 1)
+            self.assertEqual(run(["--all"], "")[0], 2)
+
+    @unittest.skipUnless(os.path.isfile(os.path.join(ROOT, "build", "bin", "alamo_headless.exe")), "alamo_headless is not built")
+    def test_reports_of_real_crashes_are_understood(self):
+        # Crashes on purpose: a folder of their own keeps them out of this run's own crash report.
+        for kind, fault in (("access", r"alamo_headless\.exe\+0x[0-9A-F]+ \(access violation\)"), ("abort", "alamo_headless: abort"),
+                            ("hang", r"alamo_headless: hang of the .+ thread")):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                env = {**os.environ, "ALAMO_CRASHDUMP_DIR": tmp, "ALAMO_LOG_DIR": tmp, "ALAMO_CRASH_TEST": kind,
+                       "ALAMO_HANG_SECONDS": "1", "ALAMO_HANG_ACTION": "terminate"}
+                result = run_captured([os.path.join(ROOT, "build", "bin", "alamo_headless.exe")], env=env, timeout=60)
+                self.assertNotEqual(result.returncode, 0)
+                lines = crash_lines(read_crashes(files_below(tmp)))
+                self.assertEqual(len(lines), 1, lines)
+                self.assertRegex(lines[0], rf"^- 1 x {fault}, build [0-9A-F]{{8}}-[0-9A-F]+, newest \S+ \S+: .+\.txt$")
 
     def test_cancelling_cmd_before_python_dispatch(self):
         # Pause the venv interpreter at the script boundary until its launching cmd has exited.

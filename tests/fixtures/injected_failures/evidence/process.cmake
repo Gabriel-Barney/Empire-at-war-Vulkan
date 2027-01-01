@@ -1,4 +1,4 @@
-# Stands in for an engine process: writes a log and a crash report named after the run, then passes or fails.
+# Stands in for an engine process: writes a log and another file named after the run, then passes or fails.
 set(run 0)
 if(EXISTS "${RUNS}")
   file(READ "${RUNS}" run)
@@ -7,6 +7,10 @@ math(EXPR run "${run} + 1")
 file(WRITE "${RUNS}" "${run}")
 file(WRITE "$ENV{ALAMO_LOG_DIR}/engine-${run}.log" "run ${run}\n")
 file(WRITE "$ENV{ALAMO_CRASHDUMP_DIR}/crash-${run}.dmp" "MDMP")
+if(CRASH)
+  file(WRITE "$ENV{ALAMO_CRASHDUMP_DIR}/app_20261231-210000_${run}.txt"
+       "reason: unhandled exception\nexception: 0xC0000005 (access violation)\naddress: 00007FF6 (app.exe+0x1F)\n")
+endif()
 if(run LESS PASS_FROM)
   message(FATAL_ERROR "injected failure in run ${run}")
 endif()

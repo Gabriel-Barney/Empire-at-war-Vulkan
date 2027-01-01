@@ -32,7 +32,8 @@ entry expires; then it fails again, and the run says which entry expired. A test
 listed, and a malformed list fails the run.
 
 Evidence: the engine logs and crash reports of a failed attempt are kept in <results>/evidence/<entry>/first and /retry,
-and the console, the report and flaky.jsonl name the folder. Those of a passed or skipped attempt are removed.
+and the console, the report and flaky.jsonl name the folder. Of a passed or skipped attempt only crash reports stay. The
+report lists the run's crashes by fault, which never changes its result.
 
 Outputs: <build>/test-results/<suite>.xml (CTest JUnit), <build>/test-results/report-<suite>.md (the report printed at
 the end), flaky.jsonl, evidence. Standard library only.
@@ -40,8 +41,9 @@ the end), flaky.jsonl, evidence. Standard library only.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 import contextlib
+import dataclasses
 import datetime
 import json
 import os
@@ -427,7 +429,7 @@ def parse_junit(path: str) -> dict[str, dict]:
 
 
 def say(text: str) -> None:
-    """Prints a line whatever the console's encoding: a path may hold characters it lacks."""
+    """Prints text whatever the console's encoding: a path may hold characters it lacks."""
     encoding = sys.stdout.encoding or "utf-8"
     print(text.encode(encoding, "backslashreplace").decode(encoding), flush=True)
 
@@ -458,18 +460,91 @@ def remove_tree(path: str) -> None:
             raise problems[0]
 
 
+# The files of one crash, hang or GPU loss: <program>_<time>_<pid>.dmp and .txt, <program>-hang-<time>_<pid> or
+# <program>_<time>_<pid>_gpu (engine/apps/crash/src/crash_handler.cpp).
+CRASH_FILE = re.compile(r"(?P<program>.+?)(?:_|-hang-)(?P<day>\d{8})-(?P<time>\d{6})_\d+(?:_gpu)?\.(?:dmp|txt|bin)")
+
+
+@dataclasses.dataclass(frozen=True)
+class Crash:
+    program: str
+    build: str
+    place: str
+    title: str  # program, place and kind as messages show them
+    time: str
+    path: str
+
+    @property
+    def fault(self) -> tuple[str, str, str]:
+        return self.program, self.build, self.place
+
+
+def read_crash(path: str) -> Crash:
+    """A crash from its text report. A dump without a report, or a report cut short, tells only what its name says."""
+    name = CRASH_FILE.fullmatch(os.path.basename(path))
+    text = ""
+    if path.endswith(".txt"):
+        with contextlib.suppress(OSError), open(path, "rb") as f:
+            text = f.read(16384).decode("utf-8", "replace")  # the fields stand before the mod list and the log
+    text = re.split(r"^(?:recent log|last \d+ log lines):", text, maxsplit=1, flags=re.M)[0]
+
+    def field(pattern: str) -> str:
+        found = re.search(pattern, text, re.M)
+        return found[1].strip() if found else ""
+
+    program, build = name["program"], field(r"build: ([0-9A-Fa-f]{8}-[0-9A-Fa-f]+)\n")
+    reason = field(r"^reason: (.+)") or "no readable report"
+    address = re.search(r"^address: ([0-9A-Fa-f]+) \((.+)\+(0x[0-9A-Fa-f]+)\)", text, re.M)
+    if address:
+        place = address[3]
+        if address[2] == "?":
+            place = f"0x{address[1]} outside any module"
+        else:
+            program = address[2]
+        title = f"{program}+{place} ({field(r'^exception: .+ [(](.+)[)]') or reason})"
+    elif reason == "unhandled exception":  # cut short, or the handler could not write the name of the module
+        place = f"{reason}, address not recorded"
+        title = f"{program}: {place}"
+    else:
+        stalled, call = field(r"^stalled: (.+) for \d+ s"), field(r"^call: (.+)")
+        place = reason + (f" of the {stalled} thread" if stalled else "") + (f" in {call}" if call else "")
+        title = f"{program}: {place}"
+    day, time = name["day"], name["time"]
+    return Crash(program, build, place, "".join(c if c.isprintable() else "?" for c in title),
+                 f"{day[:4]}-{day[4:6]}-{day[6:]} {time[:2]}:{time[2:4]}:{time[4:]}", path)
+
+
+def read_crashes(paths: Iterable[str]) -> list[Crash]:
+    """The crashes among some files, one for each report and for each dump without one."""
+    found = {path: os.path.basename(path) for path in paths if CRASH_FILE.fullmatch(os.path.basename(path))}
+    reports = {name for name in found.values() if name.endswith(".txt")}
+    return [read_crash(path) for path, name in sorted(found.items())
+            if name in reports or name.endswith(".dmp") and name[:-4] + ".txt" not in reports]
+
+
+def crash_lines(crashes: list[Crash]) -> list[str]:
+    """One line for each fault, the newest first, with its newest report. Report text is shown, never acted on."""
+    faults: dict[tuple[str, str, str], list[Crash]] = {}
+    for crash in sorted(crashes, key=lambda c: (c.time, c.path), reverse=True):
+        faults.setdefault(crash.fault, []).append(crash)
+    return [f"- {len(same)} x {same[0].title}, build {same[0].build or 'unknown'}, newest {same[0].time}: "
+            f"{shown_path(same[0].path)}" for same in faults.values()]
+
+
 class Evidence:
-    """The engine logs and crash reports of failed entries (docs/DEVELOPMENT.md "Evidence of a failed test").
+    """The engine logs and crash reports of failed entries (docs/DEVELOPMENT.md "Evidence of a failed test"), and the crash
+    reports of the others.
 
     An entry's processes write to <build>/test-results/live/<entry> (cmake/AlamoTestSuites.cmake). After each attempt the
-    files of failed entries move to <results>/evidence/<entry>/<attempt>. Nothing here may change a run's result, so every
-    problem is printed and the run goes on."""
+    files to keep move to <results>/evidence/<entry>/<attempt>. Nothing here may change a run's result, so every problem is
+    printed and the run goes on."""
 
     def __init__(self, build: str, results_dir: str, say: Callable[[str], None] = say):
         self.live = os.path.join(build, "test-results", "live")
         self.kept = os.path.join(results_dir, "evidence")
-        self.folders: dict[str, str] = {}  # entry -> where its files are, as messages show it
-        self._left: set[str] = set()  # live files of an earlier attempt that could not be moved away
+        self.folders: dict[str, str] = {}  # failed entry -> where its files are, as messages show it
+        self._kept_files: list[str] = []
+        self._left: set[str] = set()  # live files of an earlier attempt or run that could not be moved away
         self._unkept: set[str] = set()  # entries with a live file that could not be copied either
         self._say = say
 
@@ -485,11 +560,22 @@ class Evidence:
         for folder in (self.live, self.kept):
             with self._report_problems(f"could not clear {shown_path(folder)}"):
                 remove_tree(folder)
+        if os.path.isdir(self.live):
+            with self._report_problems(f"could not list {shown_path(self.live)}"):
+                self._left.update(files_below(self.live))
+
+    def crash_report(self) -> list[str]:
+        """What to print about the run's crashes, if any. Those a test causes on purpose are not among them: it gives the
+        crashing process a folder of its own."""
+        with self._report_problems("could not read the crash reports"):
+            if lines := crash_lines(read_crashes(self._kept_files)):
+                return ["## New crash reports (also those of tests that passed; they do not change the result)", *lines]
+        return []
 
     @contextlib.contextmanager
     def attempt(self, name: str, junit: str, entries: Collection[str] | None = None) -> Iterator[None]:
         """Around one CTest run that writes `junit`, of `entries` when it is a retry. Only the entries it reports as
-        passed or skipped lose their files."""
+        passed or skipped lose their files, except crash reports."""
         before = file_stamp(junit)
         try:
             yield
@@ -507,16 +593,16 @@ class Evidence:
                 continue
             folder = os.path.join(self.live, entry)
             with self._report_problems(f"{entry}: could not clear {shown_path(folder)}"):
-                if entry not in finished:
-                    self._keep(entry, folder, attempt)
+                self._keep(entry, folder, attempt, failed=entry not in finished)
                 if entry not in self._unkept:
                     remove_tree(folder)
         with contextlib.suppress(OSError):
             os.rmdir(self.live)  # when empty
 
-    def _keep(self, entry: str, folder: str, attempt: str) -> None:
+    def _keep(self, entry: str, folder: str, attempt: str, failed: bool) -> None:
         try:
-            paths = [path for path in files_below(folder) if path not in self._left]
+            paths = [path for path in files_below(folder) if path not in self._left
+                     and (failed or CRASH_FILE.fullmatch(os.path.basename(path)))]
         except OSError:
             self._unkept.add(entry)
             raise
@@ -525,13 +611,17 @@ class Evidence:
             try:
                 os.makedirs(os.path.dirname(target), exist_ok=True)
                 self._move(path, target)
-                self.folders.setdefault(entry, shown_path(os.path.join(self.kept, entry)))
+                self._kept_files.append(target)
+                place = os.path.join(self.kept, entry)
             except OSError as e:
                 self._left.add(path)
                 self._unkept.add(entry)
-                self.folders.setdefault(entry, shown_path(folder))
+                self._kept_files.append(path)
+                place = folder
                 self._say(f"evidence: {entry}: could not keep {shown_path(path)}: {e}")
-        if entry in self.folders:
+            if failed:
+                self.folders.setdefault(entry, shown_path(place))
+        if failed and entry in self.folders:
             self._say(f"evidence: {entry}: {self.folders[entry]}")
 
     def _move(self, path: str, target: str) -> None:
@@ -939,6 +1029,8 @@ def main(argv: list[str]) -> int:
     selected_lints_set = set(selected_lints)
     if (ctest_has_tests and not any(n not in selected_lints_set for n in results)) or (not ctest_has_tests and not results and shard_info is None):
         print(f"test_suite.py: ctest wrote no results (exit {rc})")
+        for line in evidence.crash_report():
+            say(line)
         if shard_info is not None:
             _write_shard_json(results_dir, latest_dir, shard_info, suite, results, [], exit_code=1, copy_latest=True)
         return 1
@@ -991,13 +1083,14 @@ def main(argv: list[str]) -> int:
     bad = any(r["status"] == "failed" for r in results.values()) or bool(missing) or bool(unexpected_skips)
     exit_code = 1 if bad else 0
 
-    lines = report(suite, results, selected, flaky, missing, require, fast, shard_info=shard_info, evidence=evidence.folders)
+    lines = report(suite, results, selected, flaky, missing, require, fast, shard_info=shard_info, evidence=evidence.folders,
+                   crashes=evidence.crash_report())
     path = os.path.join(results_dir, f"report-{run_tag}.md")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
     if shard_info is not None:
         _write_shard_json(results_dir, latest_dir, shard_info, suite, results, flaky, exit_code=exit_code)
-    print("\n" + "\n".join(lines))
+    say("\n" + "\n".join(lines))
     print(f"\n(report: {path})")
     if results_dir != latest_dir:
         publish_latest(results_dir, latest_dir, run_tag)
@@ -1039,7 +1132,7 @@ def _write_shard_json(
 
 
 def report(suite, results, selected, flaky, missing, require, fast, *, shard_info: tuple[int, int] | None = None,
-           evidence: dict[str, str] | None = None) -> list[str]:
+           evidence: dict[str, str] | None = None, crashes: Collection[str] = ()) -> list[str]:
     by_suite: dict[str, dict[str, list[str]]] = {}
     for n, r in results.items():
         s = suite_of(selected.get(n, []))
@@ -1101,6 +1194,8 @@ def report(suite, results, selected, flaky, missing, require, fast, *, shard_inf
     if unl:
         lines += ["", "Unlabelled entries (not created through cmake/AlamoTestSuites.cmake): " +
                   ", ".join(sorted(n for v in unl.values() for n in v))]
+    if crashes:
+        lines += ["", *crashes]
     total = {k: sum(len(c[k]) for c in by_suite.values()) for k in ("passed", "failed", "skipped")}
     lines += ["", f"Total: {total['passed']} passed, {total['failed']} failed, {total['skipped']} skipped"
               + (f", {len(quarantined)} quarantined" if quarantined else "")
@@ -1201,6 +1296,67 @@ def publish_latest(run_dir: str, latest_dir: str, tag: str) -> None:
         src = os.path.join(run_dir, name)
         if os.path.isfile(src):
             shutil.copy2(src, os.path.join(latest_dir, name))
+
+
+def selftest_crashes(ok: Callable[[bool, str], None]) -> None:
+    """The fault lines of a folder of made-up crash reports."""
+    import tempfile
+
+    address = "reason: unhandled exception\nthread: 7\nexception: 0xC0000005 (access violation)\naddress: 00007FF6 ({})\n"
+    first, second = "build: 6B37087A-1410000\n", "build: 6B370900-1410000\n"
+    log = "recent log:\naddress: 00007FF6 (log.exe+0x1)\nbuild: 11111111-1\n"
+    files = {
+        "app_20261231-210000_1.txt": address.format("lib.dll+0x4047D") + first + log,
+        "app_20261231-210000_1.dmp": "MDMP",
+        "sub/app_20261231-220000_2.dmp": "MDMP",  # its report could be moved, it could not
+        "app_20261231-220000_2.txt": address.format("lib.dll+0x4047D").replace("7FF6", "7ff6") + first,
+        "app_20261231-210500_3.txt": address.format("lib.dll+0x4047D") + second,
+        "app_20261230-120000_4.txt": address.format("?+0x0") + first,
+        "app_20261229-120000_5.txt": "reason: abort\nthread: 7\n" + first + log,
+        "app_20261229-110000_14.txt": "reason: abort\nthread: 7\nbuild: 6B37087A-14",  # cut short
+        "app-hang-20261228-120000_6.txt": "reason: hang\nthread: 7\n" + first + "stalled: Simulation for 10 s\n",
+        "app_20261227-120000_7_gpu.txt": "reason: GPU device lost\ncall: vkQueueSubmit2\nlast 1 log lines:\n  build: 11111111-1\n",
+        "app_20261227-120000_7_gpu.bin": "vendor",
+        "app_20261226-120000_8.txt": "reason: unhandled exception\naddress: 00007FF6 (lib.dll+0x40",  # cut short
+        "app_20261225-120000_9.txt": "",
+        "app_20261224-120000_10.dmp": "MDMP",
+        "app_20261223-120000_11.txt": address.format("\x1b[2J\u05d0.exe+0x1"),
+        # The handler cannot write some program names. The report then lacks the address line and the line break before it.
+        "sub/app_20261222-120000_12.txt": "reason: unhandled exception\nthread: 7access: write 0x0\n" + first,
+        "sub/app_20261222-110000_15.txt": "reason: unhandled exception\nthread: 7" + first,
+        "notes.txt": address.format("lib.dll+0x1"),
+        "engine-20261231-210000-1.log": "run",
+    }
+    with tempfile.TemporaryDirectory() as d:
+        for name, text in files.items():
+            path = os.path.join(d, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+        with open(os.path.join(d, "app_20261221-120000_13.txt"), "wb") as f:
+            f.write(b"reason: \xff\xfe\n")
+        crashes = read_crashes(files_below(d))
+        gone = read_crashes([os.path.join(d, "app_20261231-210000_99.txt")])
+        lines = crash_lines(crashes)
+        got = [line.replace(shown_path(d), "D").replace(os.sep, "/") for line in lines]
+    old, new, none = "build 6B37087A-1410000", "build 6B370900-1410000", "build unknown"
+    want = [
+        f"- 2 x lib.dll+0x4047D (access violation), {old}, newest 2026-12-31 22:00:00: D/app_20261231-220000_2.txt",
+        f"- 1 x lib.dll+0x4047D (access violation), {new}, newest 2026-12-31 21:05:00: D/app_20261231-210500_3.txt",
+        f"- 1 x app+0x00007FF6 outside any module (access violation), {old}, newest 2026-12-30 12:00:00: D/app_20261230-120000_4.txt",
+        f"- 1 x app: abort, {old}, newest 2026-12-29 12:00:00: D/app_20261229-120000_5.txt",
+        f"- 1 x app: abort, {none}, newest 2026-12-29 11:00:00: D/app_20261229-110000_14.txt",
+        f"- 1 x app: hang of the Simulation thread, {old}, newest 2026-12-28 12:00:00: D/app-hang-20261228-120000_6.txt",
+        f"- 1 x app: GPU device lost in vkQueueSubmit2, {none}, newest 2026-12-27 12:00:00: D/app_20261227-120000_7_gpu.txt",
+        f"- 1 x app: unhandled exception, address not recorded, {none}, newest 2026-12-26 12:00:00: D/app_20261226-120000_8.txt",
+        f"- 2 x app: no readable report, {none}, newest 2026-12-25 12:00:00: D/app_20261225-120000_9.txt",
+        f"- 1 x ?[2J\u05d0.exe+0x1 (access violation), {none}, newest 2026-12-23 12:00:00: D/app_20261223-120000_11.txt",
+        f"- 2 x app: unhandled exception, address not recorded, {old}, newest 2026-12-22 12:00:00: D/sub/app_20261222-120000_12.txt",
+        f"- 1 x app: \ufffd\ufffd, {none}, newest 2026-12-21 12:00:00: D/app_20261221-120000_13.txt",
+    ]
+    ok(got == want, "crash faults:\n" + "\n".join(got))
+    ok(len(crashes) == 15 and len(gone) == 1, f"one crash per report, or per dump without one: {len(crashes)} {len(gone)}")
+    ok(crash_lines([]) == [], "no crashes, no lines")
 
 
 def selftest_evidence(ok: Callable[[bool, str], None]) -> None:
@@ -1327,6 +1483,54 @@ def selftest_evidence(ok: Callable[[bool, str], None]) -> None:
         code, out, _, kept = suite_run(d, [{"t_pass": "run"}], before=lambda live: os.makedirs(os.path.join(live, "t_old")))
         ok(code == 0 and not kept and not os.path.exists(os.path.join(d, "build", "test-results", "live")),
            f"a run starts without an earlier run's files: {kept}\n{out}")
+
+    # Crash reports: those of passed entries are kept and named too, and change no result.
+    def crash(entry: str, pid: int) -> Callable[[str], None]:
+        def write(live: str) -> None:
+            os.makedirs(os.path.join(live, entry), exist_ok=True)
+            with open(os.path.join(live, entry, f"app_20261231-210000_{pid}.txt"), "w", encoding="utf-8") as f:
+                f.write("reason: unhandled exception\naddress: 00007FF6 (\u05d0.exe+0x1F)\n")
+        return write
+
+    def faults(out: str) -> list[str]:
+        return re.findall(r"^- (\d+) x \S+\+0x1F \(unhandled exception\), build unknown, newest 2026-12-31 21:00:00: (.+)$", out, re.M)
+
+    passed = [{"t_pass": "run", "t_odd": "run"}]
+    with tempfile.TemporaryDirectory() as d:
+        clean = suite_run(d, passed)
+        ok("crash" not in clean[1] and not clean[3], f"a run without crashes says nothing of them: {clean[1]}")
+        code, out, shard, kept = suite_run(d, passed, written=lambda live: (crash("t_pass", 1)(live), crash("t_odd", 2)(live)))
+        ok((code, shard) == (0, clean[2]) and set(kept) == {"t_pass/first/app_20261231-210000_1.txt", "t_odd/first/app_20261231-210000_2.txt"},
+           f"crashes of passed entries: {code} {kept}\n{out}")
+        found = faults(out)
+        ok(len(found) == 1 and found[0][0] == "2" and os.path.isfile(os.path.join(ROOT, found[0][1])), f"one line per fault: {found}\n{out}")
+        with open(os.path.join(d, "build", "test-results", "report-shard-0.md"), encoding="utf-8") as f:
+            ok(len(faults(f.read())) == 1, "the report file names the crashes")
+        ok("evidence: " not in out and "of failed attempts" not in out, f"a passed entry is not a failed one: {out}")
+    with tempfile.TemporaryDirectory() as d:  # flaky: a crash in each attempt
+        code, out, _, kept = suite_run(d, flaky, written=lambda live: crash("t_odd", len(os.listdir(live)))(live))
+        ok(code == 0 and faults(out)[0][0] == "2" and set(kept) == {"t_odd/first/engine-1.log", "t_odd/first/app_20261231-210000_2.txt",
+                                                                 "t_odd/retry/app_20261231-210000_1.txt"}, f"both attempts: {kept}\n{out}")
+    with tempfile.TemporaryDirectory() as d:  # no results: the run fails, and still names the crash
+        code, out, _, _ = suite_run(d, [{"t_pass": "run"}], written=crash("t_pass", 1), junit=False)
+        ok(code == 1 and len(faults(out)) == 1, f"a crash without results: {code}\n{out}")
+    with tempfile.TemporaryDirectory() as d, mock.patch.dict(globals(), read_crashes=refuse):
+        broken_report = suite_run(d, passed, written=crash("t_pass", 1))
+        ok((broken_report[0], broken_report[2]) == (0, clean[2]) and "could not read the crash reports" in broken_report[1],
+           f"a problem with the crash reports changes no result: {broken_report}")
+    with tempfile.TemporaryDirectory() as d, mock.patch.object(shutil, "copy2", refuse), mock.patch.object(os, "replace", refuse):
+        code, out, _, kept = suite_run(d, passed, written=crash("t_pass", 1))
+        found = faults(out)
+        ok(code == 0 and not kept and len(found) == 1 and os.path.isfile(os.path.join(ROOT, found[0][1])),
+           f"a report that cannot be moved is named where it is: {code}\n{out}")
+
+    # An earlier run's report that cannot be removed is not this run's.
+    def refuse_live(path, real=shutil.rmtree, **kwargs):
+        refuse() if os.path.basename(path) == "live" else real(path, **kwargs)
+
+    with tempfile.TemporaryDirectory() as d, mock.patch.object(shutil, "rmtree", refuse_live):
+        code, out, _, kept = suite_run(d, passed, before=crash("t_pass", 1))
+        ok(code == 0 and not kept and not faults(out), f"an earlier run's crash: {kept}\n{out}")
 
 
 def selftest() -> int:
@@ -1609,6 +1813,7 @@ def selftest() -> int:
        "selftests and injected fixtures skipped in --fast")
     ok(not is_fast_skipped_lint("alamo_core_maintainability_lint"), "real lints stay active in --fast")
 
+    selftest_crashes(ok)
     selftest_evidence(ok)
 
     for b in bad:

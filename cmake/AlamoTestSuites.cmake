@@ -163,7 +163,8 @@ function(_alamo_suite_apply_env name suites)
   file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}/tmp/${name}" _tmp)
   file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/tmp/${name}")
   list(APPEND _mods "TEMP=set:${_tmp}" "TMP=set:${_tmp}")
-  # The engine log and crash reports of the entry's processes. tools/test_suite.py keeps them when the entry fails.
+  # The engine log and crash reports of the entry's processes. tools/test_suite.py keeps them when the entry fails, and
+  # crash reports always.
   set(_live "${CMAKE_BINARY_DIR}/test-results/live/${name}")
   list(APPEND _mods "ALAMO_LOG_DIR=set:${_live}" "ALAMO_CRASHDUMP_DIR=set:${_live}")
   if(NOT "retail" IN_LIST suites AND NOT "traces" IN_LIST suites AND NOT "validation" IN_LIST suites)

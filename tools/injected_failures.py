@@ -9,7 +9,8 @@ measures of success", step 3).
   injected_failures.py quarantine     the same wrong result, quarantined with a current entry, is reported and does not
                                       fail the run; with an expired entry it fails again and the entry is named
   injected_failures.py evidence       entries of tests/fixtures/injected_failures/evidence leave an engine log and a
-                                      crash report: a failed attempt's are kept and named, a passed one's removed
+                                      crash report: a failed attempt's are kept and named, a passed one keeps only
+                                      a crash report, which is named too and does not fail the run
 
 CTest runs them (alamo_injected_compile_failure, alamo_injected_wrong_result, alamo_injected_quarantine,
 alamo_injected_evidence; synthetic), so landing runs them. The fixtures are separate CMake projects, configured into a
@@ -161,7 +162,7 @@ class Quarantine(_InjectedCase):
 class Evidence(_InjectedCase):
     """docs/DEVELOPMENT.md "Evidence of a failed test"."""
 
-    def test_failed_attempts_keep_their_files_and_passed_ones_do_not(self):
+    def test_failed_attempts_keep_their_files_and_passed_ones_only_crash_reports(self):
         _configure_none_project(os.path.join(FIXTURES, "evidence"), self.bdir, self.env)
         # As when CTest runs this check: the folder of the outer entry is in the environment and is not this run's to clear.
         outer = os.path.join(self.work, "outer")
@@ -184,6 +185,8 @@ class Evidence(_InjectedCase):
                 with open(os.path.join(folder, name), encoding="utf-8") as f:
                     kept[os.path.relpath(os.path.join(folder, name), root).replace(os.sep, "/")] = f.read()
         prefix = "alamo_injected_evidence_"
+        crash = kept.pop(f"{prefix}crash/first/app_20261231-210000_1.txt", "")
+        self.assertIn("app.exe+0x1F", crash, out)
         self.assertEqual(kept, {
             f"{prefix}fail/first/engine-1.log": "run 1\n", f"{prefix}fail/first/crash-1.dmp": "MDMP",
             f"{prefix}fail/retry/engine-2.log": "run 2\n", f"{prefix}fail/retry/crash-2.dmp": "MDMP",
@@ -192,7 +195,11 @@ class Evidence(_InjectedCase):
         }, out)
         with open(os.path.join(results, "report-synthetic.md"), encoding="utf-8") as f:
             report = f.read()
-        self.assertIn("| synthetic | 7 | 2 | 0 | 1 |", report)
+        self.assertIn("| synthetic | 8 | 2 | 0 | 1 |", report)
+        for text in (report, out):
+            named = re.search(r"^- 1 x app[.]exe[+]0x1F [(]access violation[)], build unknown, newest 2026-12-31 21:00:00: (.+)$",
+                              text, re.M)
+            self.assertTrue(named and os.path.isfile(os.path.join(ROOT, named.group(1))), text)
         for name in ("fail", "flaky", "fail_w4"):
             shown = re.search(rf"^- {prefix}{name}: (.+)$", report, re.M).group(1)
             self.assertTrue(os.path.samefile(os.path.join(ROOT, shown), os.path.join(root, prefix + name)), shown)

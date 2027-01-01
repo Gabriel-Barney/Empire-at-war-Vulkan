@@ -47,6 +47,7 @@ Open PowerShell in the project root.
 | `.\dev.cmd package --commit <sha>` | Build that commit (it must be `HEAD`, with a clean tree) and stage an internal package outside the checkout ("Internal packages") |
 | `.\dev.cmd train-profile` | Play the training scenes on a counting build and write `cmake\package.profdata`, which packages are optimised with ("Package profile") |
 | `.\dev.cmd build-report --preset full` | Show where that tree's last build spent its time: wall and CPU seconds, the costliest targets and files (`tools\build_report.py`) |
+| `.\dev.cmd crashes [folder]` | List the crash, hang and GPU-loss reports of a folder, one line per fault ("Crash reports") |
 | `.\dev.cmd launcher` | Build `launcher\target\release\command-center.exe` and stage a copy in `build\bin\command-center.exe` |
 | `.\dev.cmd launcher-test` | Run the launcher tests |
 | `.\dev.cmd play` | Launch `build\bin\command-center.exe` against `build\bin\alamo_game.exe` (builds missing binaries first; `--build` forces a rebuild; extra args go to Command Center) |
@@ -132,6 +133,18 @@ build identifier (PE timestamp and image size), seed, mode, map, last tick, mods
 200 recent log lines. Before a session starts the report says “session: none”. The snapshot reserves
 2,304 bytes per line, 4 KiB for session details and 32 KiB for mods. Longer entries end in an ellipsis.
 Command Center’s **Copy bug report** includes the newest dump filename for that process and launch window.
+
+`.\dev.cmd crashes` lists that folder's reports, newest fault first, without changing anything. Name another folder to list that
+one and its subfolders. Each line counts the reports of one fault and names the newest one:
+
+```text
+- 30 x alamo_headless.exe+0x40428 (access violation), build 6B37087A-1410000, newest 2026-12-31 21:00:12: <path>.txt
+```
+
+Reports belong to one fault when the program, the build and the address agree. The program is the file the address lies in, which
+can be a DLL or a renamed executable. An abort has no address, so its reason counts instead, as does the stalled thread of a hang
+and the failed call of a lost GPU. GPU reports do not name a build. A program whose name is not plain ASCII leaves no address in its reports: these read "address
+not recorded". Compare the dumps before calling two aborts, or two such reports, the same fault.
 
 The watchdog writes an `<app>-hang-<time>_<pid>.dmp` and matching note when a busy engine thread
 makes no progress for 10 seconds. The note identifies the screen, the stalled thread and each watched
@@ -568,7 +581,9 @@ Tests write images and reports to `build\artifacts\<entry>\`, never to the sourc
 
 When a test fails, the engine logs and crash reports (`.dmp` and `.txt`) of the processes it started are kept in `build\test-results\runs\<run>\evidence\<entry>\`: those of the first attempt in `first\`, those of the retry in `retry\`. The console prints the folder as `evidence: <entry>: <folder>`, and the report and `flaky.jsonl` name it too. A test that left no such files has no folder. `dev.cmd test`, which does not retry, keeps them the same way; with CTest's own `--repeat` only the last attempt's result counts.
 
-Each CTest entry sets `ALAMO_LOG_DIR` and `ALAMO_CRASHDUMP_DIR` to its own `build\test-results\live\<entry>\`, so a test run leaves `%LOCALAPPDATA%\alamo\logs` and `%LOCALAPPDATA%\alamo\crashes` alone. The files move from there after each attempt, so a path in the crash output itself is out of date. Files of tests that pass or are skipped are deleted. What an interrupted run leaves in `live\` stays until the next run on that build tree. A test that gives the game a log or crash folder of its own is not covered.
+Each CTest entry sets `ALAMO_LOG_DIR` and `ALAMO_CRASHDUMP_DIR` to its own `build\test-results\live\<entry>\`, so a test run leaves `%LOCALAPPDATA%\alamo\logs` and `%LOCALAPPDATA%\alamo\crashes` alone. The files move from there after each attempt, so a path in the crash output itself is out of date. Files of tests that pass or are skipped are deleted, except crash reports. What an interrupted run leaves in `live\` stays until the next run on that build tree. A test that gives the game a log or crash folder of its own is not covered.
+
+The report of `check` and `suite`, and the output of `dev.cmd test`, list the run's crash reports under "New crash reports", in the form `dev.cmd crashes` uses ("Crash reports"). They include crashes in tests that passed, and never change the result. A test that crashes a process on purpose must give it a crash folder of its own with `ALAMO_CRASHDUMP_DIR`, as `alamo_crash_tests` and the device-loss tests do. That folder is not searched.
 
 In hosted CI, download the artifact `test-evidence-<shard>-<attempt>` of a test shard job. Every other job has the files in its `landing-<run>-<attempt>` or `nightly-<preset>-<run>-<attempt>` artifact. The logs, dumps and saves of runs with game data stay on your machine.
 
