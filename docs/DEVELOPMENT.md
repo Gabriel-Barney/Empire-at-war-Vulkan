@@ -149,8 +149,11 @@ one and its subfolders. Each line counts the reports of one fault and names the 
 
 Reports belong to one fault when the program, the build and the address agree. The program is the file the address lies in, which
 can be a DLL or a renamed executable. An abort has no address, so its reason counts instead, as does the stalled thread of a hang
-and the failed call of a lost GPU. GPU reports do not name a build. A program whose name is not plain ASCII leaves no address in its reports: these read "address
-not recorded". Compare the dumps before calling two aborts, or two such reports, the same fault.
+and the failed call of a lost GPU. GPU reports do not name a build. An uncaught C++ exception counts by the first
+part of its message outside quotation marks, so two reports that differ only in a quoted path are one fault. The report's
+`message:` line has the whole text, up to 1,023 bytes. Older reports have no message, and read "address not recorded" when the
+program's name is not plain ASCII. Compare the dumps before calling two aborts without a message, or two such reports, the same
+fault.
 
 The watchdog writes an `<app>-hang-<time>_<pid>.dmp` and matching note when a busy engine thread
 makes no progress for 10 seconds. The note identifies the screen, the stalled thread and each watched

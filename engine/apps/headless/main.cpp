@@ -105,7 +105,6 @@
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
-#include <exception>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -1425,7 +1424,7 @@ static int headless_main(int argc, char** argv) {
 // and prints p50 / p99 / max tick time, per-zone shares and the 20 worst ticks after it. Wall-clock data only: the run's
 // results and CRCs are unchanged. Runs that tick several hosts in turn (--selfcheck, --check-workers) report them together.
 int main(int argc, char** argv) {
-    // Install before the Q5 terminate handler so it can print the exception and abort into the dump.
+    // Q5: this also makes an uncaught exception (e.g. mod data past a fixed limit) name itself on stderr.
     alamo::crash::install({"alamo_headless", {}});
     // #338: the arguments as UTF-8 from the wide command line (core host_args_utf8), so a save, scenario or output path
     // in a folder outside the ANSI code page arrives whole; every file call takes them through path_from_host_string /
@@ -1438,17 +1437,6 @@ int main(int argc, char** argv) {
     alamo::diagnostics::WatchThread watch(alamo::diagnostics::ThreadRole::Headless);
     alamo::vfs::install_steam_workshop_lookup();  // STEAMMOD= from the Steam library folders
     (void)alamo::jobs::disable_power_throttling();  // SIMP sp1: wall clock only (the sim thread's priority: bench_run)
-    // Q5: an uncaught exception (e.g. mod data past a fixed limit) names itself instead of a silent 0xC0000409 exit.
-    std::set_terminate([] {
-        try {
-            if (const std::exception_ptr e = std::current_exception()) std::rethrow_exception(e);
-        } catch (const std::exception& x) {
-            std::fprintf(stderr, "alamo_headless: uncaught exception: %s\n", x.what());
-        } catch (...) {
-            std::fprintf(stderr, "alamo_headless: uncaught exception\n");
-        }
-        std::abort();
-    });
     std::vector<char*> utf8_argv;
     for (std::string& s : utf8_args) utf8_argv.push_back(s.data());
     utf8_argv.push_back(nullptr);

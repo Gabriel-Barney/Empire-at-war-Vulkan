@@ -492,7 +492,7 @@ def read_crash(path: str) -> Crash:
         found = re.search(pattern, text, re.M)
         return found[1].strip() if found else ""
 
-    program, build = name["program"], field(r"build: ([0-9A-Fa-f]{8}-[0-9A-Fa-f]+)\n")
+    program, build = name["program"], field(r"^(?:thread: \d+)?build: ([0-9A-Fa-f]{8}-[0-9A-Fa-f]+)\n")
     reason = field(r"^reason: (.+)") or "no readable report"
     address = re.search(r"^address: ([0-9A-Fa-f]+) \((.+)\+(0x[0-9A-Fa-f]+)\)", text, re.M)
     if address:
@@ -507,7 +507,10 @@ def read_crash(path: str) -> Crash:
         title = f"{program}: {place}"
     else:
         stalled, call = field(r"^stalled: (.+) for \d+ s"), field(r"^call: (.+)")
-        place = reason + (f" of the {stalled} thread" if stalled else "") + (f" in {call}" if call else "")
+        # The first text outside quotation marks. What stands in them is often a path.
+        message = next(filter(None, (part.strip(" :,") for part in field(r"^message: (.+)").split('"')[::2])), "")
+        place = (reason + (f" of the {stalled} thread" if stalled else "") + (f" in {call}" if call else "")
+                 + (f": {message}" if message else ""))
         title = f"{program}: {place}"
     day, time = name["day"], name["time"]
     return Crash(program, build, place, "".join(c if c.isprintable() else "?" for c in title),
@@ -1304,7 +1307,8 @@ def selftest_crashes(ok: Callable[[bool, str], None]) -> None:
 
     address = "reason: unhandled exception\nthread: 7\nexception: 0xC0000005 (access violation)\naddress: 00007FF6 ({})\n"
     first, second = "build: 6B37087A-1410000\n", "build: 6B370900-1410000\n"
-    log = "recent log:\naddress: 00007FF6 (log.exe+0x1)\nbuild: 11111111-1\n"
+    thrown = "reason: std::terminate\nmessage: {}\nthread: 7\n"
+    log = "recent log:\naddress: 00007FF6 (log.exe+0x1)\nbuild: 11111111-1\nmessage: log\n"
     files = {
         "app_20261231-210000_1.txt": address.format("lib.dll+0x4047D") + first + log,
         "app_20261231-210000_1.dmp": "MDMP",
@@ -1321,9 +1325,14 @@ def selftest_crashes(ok: Callable[[bool, str], None]) -> None:
         "app_20261225-120000_9.txt": "",
         "app_20261224-120000_10.dmp": "MDMP",
         "app_20261223-120000_11.txt": address.format("\x1b[2J\u05d0.exe+0x1"),
-        # The handler cannot write some program names. The report then lacks the address line and the line break before it.
+        # Older handlers could not write some program names. The report then lacks the address line and the line break before it.
         "sub/app_20261222-120000_12.txt": "reason: unhandled exception\nthread: 7access: write 0x0\n" + first,
         "sub/app_20261222-110000_15.txt": "reason: unhandled exception\nthread: 7" + first,
+        # Uncaught exceptions: the text before the first quote names the fault, or the text after a path at the start.
+        "app_20261220-120000_16.txt": thrown.format('open: too long: "C:\\one", "D:\\one"') + first + log,
+        "app_20261220-110000_17.txt": thrown.format('open: too long: "C:\\two"') + first,
+        "app_20261220-100000_18.txt": thrown.format("open: denied, build: 11111111-1") + first,
+        "app_20261220-090000_19.txt": thrown.format('"C:\\one" is missing') + first,
         "notes.txt": address.format("lib.dll+0x1"),
         "engine-20261231-210000-1.log": "run",
     }
@@ -1353,9 +1362,12 @@ def selftest_crashes(ok: Callable[[bool, str], None]) -> None:
         f"- 1 x ?[2J\u05d0.exe+0x1 (access violation), {none}, newest 2026-12-23 12:00:00: D/app_20261223-120000_11.txt",
         f"- 2 x app: unhandled exception, address not recorded, {old}, newest 2026-12-22 12:00:00: D/sub/app_20261222-120000_12.txt",
         f"- 1 x app: \ufffd\ufffd, {none}, newest 2026-12-21 12:00:00: D/app_20261221-120000_13.txt",
+        f"- 2 x app: std::terminate: open: too long, {old}, newest 2026-12-20 12:00:00: D/app_20261220-120000_16.txt",
+        f"- 1 x app: std::terminate: open: denied, build: 11111111-1, {old}, newest 2026-12-20 10:00:00: D/app_20261220-100000_18.txt",
+        f"- 1 x app: std::terminate: is missing, {old}, newest 2026-12-20 09:00:00: D/app_20261220-090000_19.txt",
     ]
     ok(got == want, "crash faults:\n" + "\n".join(got))
-    ok(len(crashes) == 15 and len(gone) == 1, f"one crash per report, or per dump without one: {len(crashes)} {len(gone)}")
+    ok(len(crashes) == 19 and len(gone) == 1, f"one crash per report, or per dump without one: {len(crashes)} {len(gone)}")
     ok(crash_lines([]) == [], "no crashes, no lines")
 
 

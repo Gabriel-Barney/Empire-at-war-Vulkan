@@ -6,12 +6,14 @@
 // handlers. On a crash the failing thread hands its exception record to a dump thread created at install time (Microsoft's
 // advice for MiniDumpWriteDump when no separate process is available) and waits; the dump thread writes
 //   <dir>\<app>_<YYYYMMDD-HHMMSS>_<pid>.dmp   (MiniDumpWithThreadInfo | IndirectlyReferencedMemory | UnloadedModules)
-//   <dir>\<app>_<YYYYMMDD-HHMMSS>_<pid>.txt   (reason, exception code, faulting module + offset, thread id)
+//   <dir>\<app>_<YYYYMMDD-HHMMSS>_<pid>.txt   (reason, message, exception code, faulting module + offset, thread id)
 // The .txt is also a CommentStreamA in the dump. It includes the build, published session context and log tail.
 // An uncaught C++ exception is passed on to the CRT's filter (std::terminate, so a terminate handler set after install() still
-// runs) and dumped from the terminate / abort handler.
+// runs) and dumped from the terminate / abort handler, with its what() as the message.
 // The dump thread prints one "crash: ..." line to stderr; the process then exits with the exception code (3 for abort / terminate).
-// Reads no sim state and changes nothing the simulation computes. Windows only; elsewhere install() returns "" and does nothing.
+// With dumps off, an uncaught C++ exception still prints such a line, and the exit code is the one abort() gives.
+// Reads no sim state and changes nothing the simulation computes. Windows only; elsewhere install() returns "" and does nothing
+// (the C++ runtimes there name an uncaught exception themselves).
 #include <cstdint>
 #include <string>
 #include <string_view>
