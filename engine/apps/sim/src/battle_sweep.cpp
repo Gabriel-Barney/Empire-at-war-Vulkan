@@ -329,9 +329,6 @@ private:
         ++frame_;
         read_ability_events(r);
         measure_abilities(r);
-        hit_mods_.clear();
-        for (const TacticalBattle::Unit& u : b->units())  // every unit: a shot also hits the fighters a target launched
-            if (alive(u.id)) hit_mods_[u.id] = hit_mods(u.id);
         recharge_.clear();
         for (const ObjectId id : group_) {
             if (!alive(id)) continue;
@@ -466,45 +463,21 @@ private:
         }
     }
 
-    // What a hit takes from the shooter (cause, damage) and the victim (take, defense).
-    struct HitMods {
-        float cause = 1.0f, take = 1.0f, damage = 0.0f, defense = 0.0f;
-    };
-    HitMods hit_mods(ObjectId id) {
-        const tc::CombatSystem& c = battle()->combat();
-        return {c.mod_multiplier(id, tc::ModKind::CauseDamage), c.mod_multiplier(id, tc::ModKind::TakeDamage),
-                c.modifier_cached(id, tc::ModList::Damage), c.modifier_cached(id, tc::ModList::Defense)};
-    }
-
-    // A hit of the group's projectile: after_multipliers against the shot's damage times Take_Damage's multipliers of the
-    // shooter and the victim (CAUSE_DAMAGE, TAKE_DAMAGE, Get_Damage_Multiplier without the AI and cover terms, which only
-    // lower a hit) and the largest diminishing-firepower factor. The hit fell inside the tick, so the multipliers are
-    // those before it or those after it (a hit that kills or ends an ability changes them): the most takes the larger
-    // product, the least the smaller.
+    // Compare each recipient's hit to that recipient's share. The combat event captures the factors
+    // at impact, including modifiers that disappear before the end of the tick (#2665).
     void measure_damage(const tc::DamageEvent& e, SweepResult& r) {
         if (!e.source_is_projectile || e.kind != tc::kKindNormal || e.projectile_desc < 0) return;
         if (ability_index_.contains(ta::kLuckyShot)) return;  // a lucky hit is x the ability's CAUSE_DAMAGE (#1867's to measure)
         const tc::CombatSystem& c = battle()->combat();
         const auto it = shot_kinds_.find({c.desc_index(e.source), e.projectile_desc});
         if (it == shot_kinds_.end() || !(it->second.most > 0.0f)) return;
-        const auto both = [&](ObjectId id) {
-            const HitMods now = hit_mods(id);
-            const auto before = hit_mods_.find(id);
-            return std::array<HitMods, 2>{before == hit_mods_.end() ? now : before->second, now};
-        };
-        double low = std::numeric_limits<double>::max(), high = 0.0;
-        for (const HitMods& s : both(e.source))
-            for (const HitMods& v : both(e.victim)) {
-                const double scale = static_cast<double>(s.cause) * v.take * tc::damage_multiplier(s.damage, v.defense, 1.0f, 1.0f);
-                low = std::min(low, scale);
-                high = std::max(high, scale);
-            }
-        const double most = it->second.most * high * diminishing_peak();
+        const double scale = e.sweep_scale;
+        const double most = it->second.most * scale * diminishing_peak();
         if (!(most > 0.0)) return;
         for (const size_t slot : it->second.slots) {
             SweepMeasure& w = r.weapons[slot].damage;
             if (keep(w, e.after_multipliers, most, best_[slot].damage, e.after_multipliers / most) && it->second.least > 0.0f)
-                w.least = it->second.least * low * c.diminishing_at(kNeverHit);
+                w.least = it->second.least * scale * c.diminishing_at(kNeverHit);
         }
     }
 
@@ -1158,7 +1131,6 @@ private:
     std::map<size_t, Best> best_;  // per weapon slot: the ratio of the sample each SweepMeasure keeps
     uint32_t frame_ = 0;           // ticks since the group spawned
     using Multipliers = std::array<float, tc::kModKindCount>;
-    std::map<ObjectId, HitMods> hit_mods_;   // every live unit's after the last tick
     std::map<std::pair<ObjectId, int32_t>, RechargeBounds> recharge_;
     std::map<ObjectId, Multipliers> mults_;  // each member's Mod_Multipliers after the last tick
     struct AbilityTrack {

@@ -345,6 +345,72 @@ bool start_fighter_battle(FighterBattle& fb, bool fog, bool carrier = false, uin
 }
 }  // namespace
 
+// #2665: one controlled hit between ticks. Keep the real laser in flight so it cannot mask the sample.
+void test_sweep_shot_damage() {
+    namespace tc = tactical::combat;
+    const auto patch = [](std::string xml) {
+        const std::string laser = "<Max_Speed>40</Max_Speed>";
+        xml.replace(xml.find(laser), laser.size(), "<Max_Speed>0.01</Max_Speed>");
+        constexpr std::string_view tie = R"(<SpaceUnit Name="S10_TIE">)";
+        xml.insert(xml.find(tie) + tie.size(), "<Redirect_Damage_To_Teammates>Yes</Redirect_Damage_To_Teammates>");
+        xml.insert(xml.find("S10_TIE, S10_TIE, S10_TIE"), "S10_TIE, S10_TIE, ");
+        return xml;
+    };
+    FighterBattle fb;
+    if (!start_fighter_battle(fb, false, false, 0, 0, {}, {.types = patch})) return;
+    for (int i = 0; i < 1000 && !fb.battles->battle(); ++i) fb.host->tick_once();
+    CHECK(sweep_prepare_battle(*fb.host, *fb.battles));
+    const auto shooter = type_of(*fb.d, "S10_Corvette");
+    const auto fighter = type_of(*fb.d, "S10_TIE");
+    const auto check = [&](bool squadron, float amount, double measured, double expected, bool failure) {
+        bool sent = false;
+        fb.host->set_object_animation_hook([&](SimHost&) {
+            auto* b = fb.battles->battle();
+            if (!b || sent) return;
+            tc::DamageRequest hit;
+            for (const auto& u : b->units()) {
+                if (!u.alive) continue;
+                if (u.type == shooter) hit.source = u.id;
+                if (u.type == fighter) hit.victim = u.id;
+            }
+            if (hit.source == tc::kNoObject || hit.victim == tc::kNoObject) return;
+            auto& c = TacticalBattleTestAccess::combat(*b);
+            const auto hp = c.data().units[c.desc_index(hit.source)].hardpoints.front();
+            hit.projectile_desc = c.data().hardpoints[hp].projectile;
+            hit.source_is_projectile = true;
+            hit.amount = amount;
+            // An exposed fighter can lose the defense modifier before the sweep reads the tick.
+            if (!squadron) {
+                c.unit_modifiers(hit.victim)->insert(tc::ModList::Defense, 1, -1.0f, tc::kPermanent);
+                c.modifier(hit.victim, tc::ModList::Defense);
+            }
+            c.take_damage(hit, b->frame());
+            if (!squadron) {
+                c.unit_modifiers(hit.victim)->clear();
+                c.modifier(hit.victim, tc::ModList::Defense);
+            }
+            sent = true;
+        });
+        SweepLimits limits;
+        limits.group = 1;
+        limits.attack_frames = 30;
+        const auto target = squadron ? type_of(*fb.d, "S10_TIE_Squadron") : fighter;
+        const auto result = sweep_group(*fb.host, *fb.battles, shooter, false, target, squadron, limits);
+        fb.host->set_object_animation_hook({});
+        CHECK(sent && result.error.empty() && result.weapons.size() == 1);
+        if (result.weapons.empty()) return;
+        const auto& damage = result.weapons.front().damage;
+        CHECK(damage.measured == measured);
+        CHECK(damage.expected == expected);
+        const auto flag = std::ranges::find(result.failed, "shot_damage:S10_Corvette/HP_S10_Laser_B");
+        CHECK((flag != result.failed.end()) == failure);
+    };
+    check(true, 150, 37.5, 37.5, false);  // four recipients
+    check(true, 30, 7.5, 37.5, true);     // a weak shot must still fail
+    check(true, 300, 75, 37.5, true);     // twice the projectile data
+    check(false, 150, 300, 300, false);   // defense -1
+}
+
 // #2510: a fresh firing attempt must not inherit the preceding carrier's squadron.
 void test_sweep_replaces_launched_fighters() {
     FighterBattle fb;
@@ -3113,6 +3179,7 @@ ALAMO_TEST_MAIN_ARGS("alamo_sim_battle_fighter_tests") {
     std::printf("S7 t22: squadron auto targets through the formation push (chase test, Stop, idle chase, enter_idle)\n");
     test_fighter_chase_rule();
     test_fighter_auto_push();
+    test_sweep_shot_damage();
     test_sweep_replaces_launched_fighters();
     std::printf("#1823: a squadron without an order holds its place and engages by itself; Stop and MoveAttackWhileStopped\n");
     test_fighter_hold(false);
