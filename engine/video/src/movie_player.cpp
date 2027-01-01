@@ -50,6 +50,7 @@ bool MoviePlayer::decode_one_() {
             pump_audio_();
             const int64_t global = pass_base_ + f.index;
             pass_frames_ = std::max(pass_frames_, f.index + 1);
+            f.pass_base = pass_base_;
             f.pts_s = due_s_(global);
             last_global_ = global;
             pending_.push_back(std::move(f));

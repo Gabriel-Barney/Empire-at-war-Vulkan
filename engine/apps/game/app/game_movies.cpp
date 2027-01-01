@@ -25,7 +25,9 @@ class CaptionTrack {};
 namespace alamo::game {
 
 MovieSlot::MovieSlot() = default;
-MovieSlot::~MovieSlot() = default;  // owners call stop() first (it needs the audio host)
+MovieSlot::~MovieSlot() {
+    if (audio_) stop(*audio_);
+}
 
 #ifdef ALAMO_GAME_HAVE_VIDEO
 
@@ -108,7 +110,7 @@ std::shared_ptr<const MoviesCache> load_movies_cache(const GameData& data) {
 }  // namespace
 
 bool MovieSlot::open(const GameData& data, GameAudioHost& audio, std::string_view name, bool loop, std::string* err, Lookup lookup) {
-    stop(audio);
+    if (audio_) stop(*audio_);
     if (!video::ffmpeg_available(err)) return false;
     audio::AudioSystem* sys = audio.system();
     // Movies.xml entry (by Name or Movie_File base name): its Movie_File is the path (e.g. Logo1 ->
@@ -158,8 +160,9 @@ bool MovieSlot::open(const GameData& data, GameAudioHost& audio, std::string_vie
             player_->set_audio_latency(audio.output_latency_seconds());  // OI host: P3 video item 3
         }
     }
+    audio_ = &audio;
     player_->set_loop(loop);
-    serial_ = 0;
+    pass_base_ = 0;
     has_frame_ = false;
     alpha_ = entry.alpha;
     overlay_ = entry.overlay;
@@ -189,9 +192,7 @@ bool MovieSlot::open(const GameData& data, GameAudioHost& audio, std::string_vie
     cue_frame_ = 0;
     captions_ = std::make_unique<video::CaptionTrack>();  // Caption_Frame / Caption_Duration
     captions_->reset(entry.captions);
-    caption_frame_ = 0;  // the first step covers (0, 1], so a caption on frame 1 shows
     fps_ = info.fps_num > 0 && info.fps_den > 0 ? static_cast<double>(info.fps_num) / static_cast<double>(info.fps_den) : 30.0;
-    audio_ = &audio;
     // STRATEGIC_GAPS §7.4: the movie-music flag starts mode 14 music, Halt_Game_Music stops the game's music; both are
     // undone when the movie stops (GameAudioHost::movie_ended).
     if (has_credits_ || halt_music_) {
@@ -238,39 +239,30 @@ std::string_view MovieSlot::caption() const { return captions_ ? captions_->text
 
 bool MovieSlot::update(double dt, ui::HudRenderer& hud, uint16_t page) {
     if (!player_) return false;
-    player_->update(dt);
-    if (audio_ && !cues_.empty()) {  // music cues (mode 17) keyed to the movie's frame clock; a loop restarts the list
-        const int64_t frame = static_cast<int64_t>(std::floor(player_->time_s() * fps_));
-        if (next_cue_ > 0 && frame < cues_[next_cue_ - 1].frame) next_cue_ = 0;
-        while (next_cue_ < cues_.size() && cues_[next_cue_].frame <= frame) audio_->movie_cue(cues_[next_cue_++].event);
-    }
-    if (audio_ && (!sfx_frames_.empty() || !speech_frames_.empty())) {  // Bink frame numbers count from 1
-        const int64_t frame = static_cast<int64_t>(std::floor(player_->time_s() * fps_)) + 1;
-        if (frame < cue_frame_) cue_frame_ = 0;  // a loop went back to the start
-        if (frame > cue_frame_) {
-            if (const int32_t i = movie_frame_cue(sfx_frames_, cue_frame_, frame); i >= 0)
-                audio_->ui(sfx_events_[static_cast<size_t>(i)]);  // 2D, not forced (0x5dbd60)
-            if (const int32_t i = movie_frame_cue(speech_frames_, cue_frame_, frame); i >= 0) {
-                if (audio::AudioSystem* sys = audio_->system()) sys->stop_all_speech();  // 0x5dbe70: the cue starts at once
-                audio_->speech(speech_events_[static_cast<size_t>(i)]);
-            }
-            cue_frame_ = frame;
-        }
-    }
-    if (captions_ && !captions_->empty()) {  // ui5 t12 (legacy docs/re/AUDIO.md §3.4): Bink frame numbers count from 1
-        const int64_t frame = static_cast<int64_t>(std::floor(player_->time_s() * fps_)) + 1;
-        if (frame < caption_frame_) {  // a loop went back to the start
-            captions_->restart();
-            caption_frame_ = 0;
-        }
-        if (frame > caption_frame_) {
-            captions_->step(caption_frame_, frame, [this](std::string_view id) { return !caption_shows_ || caption_shows_(id); });
-            caption_frame_ = frame;
-        }
-    }
+    if (!player_->update(dt)) return !player_->finished();
     const video::VideoFrame* vf = player_->current_frame();
-    if (vf && player_->frame_serial() != serial_ && vf->plane_count > 0) {
-        serial_ = player_->frame_serial();
+    // Decode-ahead may already have rewound. Restart only when a new pass reaches the screen,
+    // even when dropped frames leave us on the same local index as the last update.
+    if (pass_base_ != vf->pass_base) {
+        pass_base_ = vf->pass_base;
+        next_cue_ = 0;
+        cue_frame_ = 0;
+        captions_->restart();
+    }
+    while (next_cue_ < cues_.size() && cues_[next_cue_].frame <= vf->index)
+        audio_->movie_cue(cues_[next_cue_++].event);
+
+    // Bink SFX, speech and caption frames count from 1 (legacy docs/re/AUDIO.md §3.4).
+    const int64_t frame = vf->index + 1;
+    if (const int32_t i = movie_frame_cue(sfx_frames_, cue_frame_, frame); i >= 0)
+        audio_->ui(sfx_events_[static_cast<size_t>(i)]);  // 2D, not forced (0x5dbd60)
+    if (const int32_t i = movie_frame_cue(speech_frames_, cue_frame_, frame); i >= 0) {
+        if (audio::AudioSystem* sys = audio_->system()) sys->stop_all_speech();  // 0x5dbe70: the cue starts at once
+        audio_->speech(speech_events_[static_cast<size_t>(i)]);
+    }
+    captions_->step(cue_frame_, frame, [this](std::string_view id) { return !caption_shows_ || caption_shows_(id); });
+    cue_frame_ = frame;
+    if (vf->plane_count > 0) {
         has_frame_ = hud.set_image_rgba(page, static_cast<uint32_t>(vf->width), static_cast<uint32_t>(vf->height), vf->data);
     }
     return !player_->finished();
@@ -296,7 +288,7 @@ void MovieSlot::stop(GameAudioHost&) {
     cues_.clear();
     next_cue_ = 0;
     fps_ = 30.0;
-    serial_ = 0;
+    pass_base_ = 0;
     has_frame_ = false;
     name_.clear();
 }

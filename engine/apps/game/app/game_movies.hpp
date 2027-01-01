@@ -32,6 +32,7 @@ public:
     MovieSlot(const MovieSlot&) = delete;
     MovieSlot& operator=(const MovieSlot&) = delete;
 
+    // The audio host must outlive playback, including slot destruction if still open.
     // Opens Data\Art\Movies\Binked\<name>.BIK (any case). `loop` restarts it at the end. False + err.
     enum class Lookup { NameOrFile, Registered };
     bool open(const GameData& data, GameAudioHost& audio, std::string_view name, bool loop, std::string* err = nullptr,
@@ -73,7 +74,7 @@ public:
 private:
     std::unique_ptr<video::MoviePlayer> player_;
     uint32_t stream_ = 0;
-    uint64_t serial_ = 0;
+    int64_t pass_base_ = 0;
     bool has_frame_ = false;
     bool alpha_ = false;
     bool overlay_ = false;
@@ -97,7 +98,6 @@ private:
     double fps_ = 30.0;
     std::unique_ptr<video::CaptionTrack> captions_;  // ui5 t12
     std::function<bool(std::string_view)> caption_shows_;
-    int64_t caption_frame_ = 1;                      // last Bink frame number stepped (frames count from 1)
     uint32_t width_ = 0, height_ = 0;
     std::string name_;
     std::string crawl_name_;   // storyb t13

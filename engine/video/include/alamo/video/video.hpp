@@ -67,7 +67,8 @@ struct VideoInfo {
 
 struct VideoFrame {
     int64_t index = -1;         // 0-based frame number (= pts in 1/fps units)
-    double pts_s = 0.0;         // index * fps_den / fps_num
+    int64_t pass_base = 0;      // frames in earlier passes when queued by MoviePlayer
+    double pts_s = 0.0;         // (pass_base + index) * fps_den / fps_num
     int width = 0;
     int height = 0;
     PixelFormat format = PixelFormat::Rgba8;
