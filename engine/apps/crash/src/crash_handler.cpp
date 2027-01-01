@@ -70,15 +70,19 @@ struct ExceptionMessage {
     char text[1024] = {};
 
     ExceptionMessage() {
+        write_stderr("diag: enter\n", 12);  // TEMPORARY
         const std::exception_ptr e = std::current_exception();
+        write_stderr("diag: current\n", 14);
         if (!e) return;
         try {
             std::rethrow_exception(e);
         } catch (const std::exception& x) {
+            write_stderr("diag: caught\n", 13);
             std::snprintf(text, sizeof text, "%s", *x.what() ? x.what() : "no message");
         } catch (...) {
             std::snprintf(text, sizeof text, "not a std::exception");
         }
+        write_stderr("diag: left the catch\n", 21);
         for (char* c = text; *c; ++c)
             if (static_cast<unsigned char>(*c) < 0x20 || *c == 0x7F) *c = ' ';
     }

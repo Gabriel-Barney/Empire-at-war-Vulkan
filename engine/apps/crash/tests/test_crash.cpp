@@ -306,6 +306,42 @@ int check_headless_log(const fs::path& exe) {
         std::printf("exit 0x%lX: %s\n", code, alamo::test::read_file(dir_of_run / kErrors).c_str());
         return code;
     };
+    {  // TEMPORARY: what differs on the hosted machine (#2641)
+        const fs::path t1 = on / "fs", t2 = on / "crash-test", t3 = on / "debuggee";
+        for (const auto& d : {t1, t2, t3}) fs::create_directories(d);
+        SetEnvironmentVariableW(L"ALAMO_CRASHDUMP_DIR", nullptr);
+        const long fs_code = run_child(t1, "diag-fs");
+        std::printf("diag fs in this exe: 0x%lX: %s\n", fs_code, alamo::test::read_file(t1 / kErrors).c_str());
+        SetEnvironmentVariableW(L"ALAMO_CRASHDUMP_DIR", t2.c_str());
+        SetEnvironmentVariableA("ALAMO_CRASH_TEST", "throw");
+        std::printf("diag headless runtime_error, TEMP missing\n");
+        run_headless(t2);
+        SetEnvironmentVariableA("ALAMO_CRASH_TEST", nullptr);
+        SetEnvironmentVariableW(L"ALAMO_CRASHDUMP_DIR", t3.c_str());
+        STARTUPINFOW si{};
+        si.cb = sizeof si;
+        PROCESS_INFORMATION pi{};
+        std::wstring line = run;
+        if (CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, DEBUG_ONLY_THIS_PROCESS, nullptr, nullptr, &si, &pi)) {
+            DEBUG_EVENT e{};
+            uint64_t base = 0;
+            while (WaitForDebugEvent(&e, 60000)) {
+                DWORD how = DBG_CONTINUE;
+                if (e.dwDebugEventCode == CREATE_PROCESS_DEBUG_EVENT) base = reinterpret_cast<uint64_t>(e.u.CreateProcessInfo.lpBaseOfImage);
+                if (e.dwDebugEventCode == EXCEPTION_DEBUG_EVENT && e.u.Exception.ExceptionRecord.ExceptionCode != EXCEPTION_BREAKPOINT) {
+                    how = DBG_EXCEPTION_NOT_HANDLED;
+                    std::printf("diag debuggee: exception 0x%lX first %lu base 0x%llX\n", e.u.Exception.ExceptionRecord.ExceptionCode,
+                                e.u.Exception.dwFirstChance, static_cast<unsigned long long>(base));
+                }
+                const bool ended = e.dwDebugEventCode == EXIT_PROCESS_DEBUG_EVENT;
+                ContinueDebugEvent(e.dwProcessId, e.dwThreadId, how);
+                if (ended) break;
+            }
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+        SetEnvironmentVariableW(L"ALAMO_CRASHDUMP_DIR", on.c_str());
+    }
     CHECK(run_headless(on) == 3);
     const auto notes = files_with(on, ".txt");
     CHECK(notes.size() == 1);
@@ -367,6 +403,7 @@ int main(int argc, char** argv) {
         }
         if (kind == "early") alamo::crash::crash_now("access");
         if (kind == "hostile") throw std::runtime_error(hostile_message());
+        if (kind == "diag-fs") (void)fs::temp_directory_path();
         if (kind == "empty") throw std::runtime_error("");
         if (kind == "foreign") throw 7;
         if (kind == "thread-throw") std::thread([] { alamo::crash::crash_now("throw"); }).join();
