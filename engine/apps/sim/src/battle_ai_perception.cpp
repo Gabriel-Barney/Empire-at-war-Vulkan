@@ -234,6 +234,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
         }
     }
     fill_relations(w);
+    const int32_t retreating_player = b_->retreating_player();
     for (uint32_t a = 0; a < players && a < w.players.size(); ++a) {
         w.players[a].credits = a < g.players().size() ? g.credits(static_cast<int32_t>(a)) : 0.0f;
         w.players[a].pad_price_factor = b_->pad_price_factor(static_cast<int32_t>(a));  // b0147: the Score / Commit pad price
@@ -241,6 +242,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
         const float cap = population_cap(static_cast<int32_t>(a));
         w.players[a].pop_cap = cap < 0.0f ? 0 : static_cast<int32_t>(cap);
         w.players[a].can_retreat = b_->ai_retreat_available(static_cast<int32_t>(a));  // cu8 t01
+        w.players[a].is_retreating = retreating_player == static_cast<int32_t>(a);
         // Int-final: IsBombingRunAvailable / IsOrbitalBombardmentAvailable from the battle's land strike managers.
         w.players[a].bombing_run_available = b_->bombing_run_available(static_cast<int32_t>(a));
         w.players[a].orbital_bombardment_available = b_->bombardment_available(static_cast<int32_t>(a));

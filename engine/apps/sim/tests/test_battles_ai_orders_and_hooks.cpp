@@ -718,6 +718,7 @@ void test_neutral_attack_move() {
 // t41: BattleAi::fill hands the perception the station's DUMMY_STAR_BASE and Base_Level (the inputs of Variable_Self.BaseLevel).
 void test_battle_ai_station_level(bool skirmish) {
     auto d = make_data({.prod = true});  // the star bases carry DUMMY_STAR_BASE here
+    d->crules.space_retreat_allowed = 0.0f;
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -781,6 +782,15 @@ void test_battle_ai_station_level(bool skirmish) {
         if (skirmish) {
             CHECK(w.markers.size() == 2);
             for (const ai::tactical::StartMarker& m : w.markers) CHECK(m.kind == ai::tactical::StartMarker::Kind::PlayerPosition);
+        } else {
+            // Enemy_Retreating follows the requesting player through cancellation on a reused snapshot.
+            CHECK(!w.players[0].is_retreating && !w.players[1].is_retreating);
+            CHECK(b->request_retreat(1));
+            ai.fill(w, facts);
+            CHECK(!w.players[0].is_retreating && w.players[1].is_retreating);
+            CHECK(b->cancel_retreat(1, true));
+            ai.fill(w, facts);
+            CHECK(!w.players[0].is_retreating && !w.players[1].is_retreating);
         }
         checked = true;
     }
