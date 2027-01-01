@@ -168,9 +168,8 @@ void arrivals(const Data& d) {
                            Row{"launch without team", launched, 1, late}, Row{"team launch", team, 1, early}})
         check(row);
 
-    // s4_register only adds movable occupants. Today's late movers arrive after that check.
     CHECK(b.garrison().is_unit(deployed) && b.garrison().is_unit(placed) && b.garrison().is_unit(team));
-    CHECK(!b.garrison().is_unit(spawned) && !b.garrison().is_unit(launched));
+    CHECK(b.garrison().is_unit(spawned) && b.garrison().is_unit(launched));
     trace.clear();
     CHECK(TA::board(b, mode, bunker, deployed));
     CHECK(!TA::movement(b).has_unit(deployed));

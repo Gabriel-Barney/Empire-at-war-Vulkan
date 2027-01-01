@@ -2667,7 +2667,36 @@ inline void test_land_squad_garrison_save_load() {
     }
     std::printf("  land squad garrison save / load: approach saved at frame %u, entry at %u, all inside at %u, leave at %u, walked out "
                 "at %u (%d)\n", approach_frame, enter_frame, inside_frame, leave_frame, out_frame, walked_out ? 1 : 0);
-    // 5. a hostile host: the walker changes sides - the garrison order is refused before any side effect (the squad's
+    // 5. A lone script spawn boards the same walker without a team (#2604).
+    objects::SpawnParams sp;
+    sp.type = type_of(*d, "S10_Trooper");
+    sp.owner = 0;
+    sp.position = a.tm->primary().position(a.tm->primary().find(a.walker));
+    sp.position.x += 50.0f;
+    sp.facing = {1, 0, 0};
+    const objects::ObjectId solo = a.tm->primary().id(a.b->script_spawn(*a.tm, sp));
+    const objects::ObjectId order[] = {solo};
+    CHECK(a.b->order_garrison(*a.tm, 0, order, a.walker, rng) == commands::RejectReason::None);
+    for (int i = 0; i < 300 && a.b->garrison_holder_of(solo) != a.walker; ++i) {
+        if (!a.tick()) {
+            CHECK(false);
+            return;
+        }
+    }
+    CHECK(a.b->garrison_holder_of(solo) == a.walker);
+    if (auto f = load_copy("solo occupant")) {
+        CHECK(f->b->garrisoned_units(f->walker) == std::vector<objects::ObjectId>{solo});
+        using Access = alamo::sim::TacticalBattleTestAccess;
+        std::vector<Access::ArrivalNote> trace;
+        Access::set_arrival_trace(*f->b, &trace);
+        CHECK(f->b->eject_garrison(*f->tm, f->walker) == 1);
+        Access::set_arrival_trace(*f->b, nullptr);
+        CHECK(trace.size() == 1 && trace.front().id == solo && trace.front().step == Access::ArrivalStep::Movement);
+        CHECK(f->b->garrison().is_unit(solo) && !f->b->garrison().garrisoned(solo));
+    }
+    CHECK(a.b->eject_garrison(*a.tm, a.walker) == 1);
+
+    // 6. a hostile host: the walker changes sides - the garrison order is refused before any side effect (the squad's
     // order queue, its move and the synced RNG are untouched)
     for (int i = 0; i < 200 && ms.view(a.team).has_goal; ++i) CHECK(a.tick());
     if (!a.b || !a.tm) return;
