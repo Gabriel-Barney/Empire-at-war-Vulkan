@@ -32,7 +32,7 @@ using save_io::put_vec3;
 namespace {
 
 constexpr uint32_t kGridSaveVersion = 1;
-constexpr uint32_t kOccupancySaveVersion = 1;
+constexpr uint32_t kOccupancySaveVersion = 2;  // 2: #2217 a track's hull instead of its radius, the slice length
 constexpr uint32_t kCollisionSaveVersion = 5;  // 5: s78n t24 the TerrainCollision kind (one participant, b = kNoParticipant, no pair key; states Active / Resolving); 4: s78n t23 the MovingVsMoving states of every pair (Pass, MovingWithSpeed, FormationFollow, PassFailed, SwapSlots, Starved, StarvedDetour) and record fields failures / early_pop / hold lines / starvation / redecide; 3: s78n t20 the StoppedVsStopped state Resolving and `master` 2 (nobody is moved); 2: s78n t18 the records' speed answers, "at once" flags and master
 constexpr uint32_t kFighterGridSaveVersion = 1;
 constexpr uint32_t kFighterGridsSaveVersion = 1;
@@ -821,10 +821,10 @@ void SpaceOccupancy::write(ByteWriter& w) const {
     for (const auto& [id, s] : statics_) w.i32(id).f32(s.c.x).f32(s.c.y).f32(s.r).u32(s.bits);
     w.u32(static_cast<uint32_t>(tracks_.size()));
     for (const auto& [id, t] : tracks_) {
-        w.i32(id).u32(t.layer).f32(t.r).u32(t.start);
+        w.i32(id).u32(t.layer).f32(t.hull.ahead).f32(t.hull.side).u32(t.start);
         Out(w).wps(t.wps);
     }
-    w.f32(box_min_.x).f32(box_min_.y).f32(box_max_.x).f32(box_max_.y).boolean(has_box_).u32(window_);
+    w.f32(box_min_.x).f32(box_min_.y).f32(box_max_.x).f32(box_max_.y).boolean(has_box_).u32(window_).f32(slice_);
 }
 
 bool SpaceOccupancy::read(ByteReader& r) {
@@ -849,7 +849,8 @@ bool SpaceOccupancy::read(ByteReader& r) {
         const ObjectId id = r.i32();
         Track t{};
         t.layer = r.u32();
-        t.r = r.f32();
+        t.hull.ahead = r.f32();
+        t.hull.side = r.f32();
         t.start = r.u32();
         in.wps(t.wps);
         if (!r.ok() || t.wps.empty() || (!tracks.empty() && id <= tracks.rbegin()->first)) return false;
@@ -861,7 +862,8 @@ bool SpaceOccupancy::read(ByteReader& r) {
     in.v2(mx);
     const bool has_box = r.boolean();
     const uint32_t window = r.u32();
-    if (!r.ok()) return false;
+    const float slice = r.f32();
+    if (!r.ok() || !(slice >= 1.0f) || slice != std::floor(slice)) return false;
     changed();
     statics_ = std::move(statics);
     tracks_ = std::move(tracks);
@@ -869,6 +871,7 @@ bool SpaceOccupancy::read(ByteReader& r) {
     box_max_ = mx;
     has_box_ = has_box;
     window_ = window;
+    slice_ = slice;
     return true;
 }
 

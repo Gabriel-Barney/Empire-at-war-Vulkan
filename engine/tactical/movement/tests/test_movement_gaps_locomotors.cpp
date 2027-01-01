@@ -183,6 +183,7 @@ void test_threat() {
     q.speed = 5.0f;
     q.turn_rate = 1.5f;
     q.radius = 20.0f;
+    q.hull = 20.0f;
     SpaceScratch sc;
     SpacePath plain;
     CHECK(plan_space_path(occ, k, q, sc, plain) && plain.ok);
@@ -1182,6 +1183,7 @@ void test_jetpack_no_repeated_pose() {
         q.speed = 3.9f;
         q.turn_rate = 9.36f;
         q.radius = 6.0f;
+        q.hull = 6.0f;
         q.accel = 1.56f;
         q.decel = 1.56f;
         q.goal_facing = 45.0f * static_cast<float>(i % 8);

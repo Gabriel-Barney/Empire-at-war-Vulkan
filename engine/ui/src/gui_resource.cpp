@@ -565,6 +565,8 @@ bool yes(std::string_view s) {
 
 bool is_font_entry(const data::XmlNode& n) { return static_cast<bool>(n.child("Name")) || static_cast<bool>(n.child("Size")); }
 
+constexpr std::string_view kGlobalDefaultKey = "GLOBAL_DEFAULT";
+
 GuiFontSpec read_font(const data::XmlNode& n, const GuiFontSpec& base) {
     GuiFontSpec f = base;
     if (const auto v = n.child_text("Name"); !v.empty()) f.face = std::string(v);
@@ -597,7 +599,8 @@ bool GuiSkin::parse(const data::XmlNode& root) {
         compressed_atlas_file = std::string(tex.attribute("Compressed_File"));
         for (data::XmlNode set = tex.first_child(); set; set = set.next_sibling()) {
             const std::string name = ascii_upper(set.name());
-            KeyMap& km = name == "DEFAULT" ? default_ : overrides_[name];  // duplicate sets merge, later keys win [port]
+            if (overrides_.contains(name)) continue;  // the first of two sets with one name counts (0x1bf7e0 [H])
+            KeyMap& km = name == "DEFAULT" ? default_ : overrides_[name];
             for (data::XmlNode k = set.first_child(); k; k = k.next_sibling()) {
                 std::string v(trim(k.text()));
                 if (ascii_iequals(v, "none")) v.clear();
@@ -612,7 +615,8 @@ bool GuiSkin::parse(const data::XmlNode& root) {
             if (const data::XmlNode g = def.child("Global_Default")) global_ = read_font(g, global_);
             for (data::XmlNode e = def.first_child(); e; e = e.next_sibling()) {
                 if (!is_font_entry(e)) continue;
-                default_fonts_[ascii_upper(e.name())] = read_font(e, global_);
+                const std::string key = ascii_upper(e.name());
+                if (key != kGlobalDefaultKey) default_fonts_[key] = read_font(e, global_);  // last gadget entry wins (0x1c4bc0 [H])
                 ++font_entries_;
             }
         }
@@ -620,13 +624,16 @@ bool GuiSkin::parse(const data::XmlNode& root) {
             const std::string name = ascii_upper(e.name());
             if (name == "DEFAULT") continue;
             if (is_font_entry(e)) {
-                control_fonts_[name] = read_font(e, global_);
+                control_fonts_.try_emplace(name, read_font(e, global_));  // the first of two entries counts (0x1bf300 [H])
                 ++font_entries_;
             } else {  // <IDD_...> with nested gadget-key / IDC entries
                 auto& m = dialog_fonts_[name];
                 for (data::XmlNode n = e.first_child(); n; n = n.next_sibling()) {
                     if (!is_font_entry(n)) continue;
-                    m[ascii_upper(n.name())] = read_font(n, global_);
+                    const std::string key = ascii_upper(n.name());
+                    // 0x1beec0, 0x1c4bc0 [H]: Global_Default fills only empty slots (first wins); gadget keys overwrite (last wins).
+                    if (key == kGlobalDefaultKey) m.try_emplace(key, read_font(n, global_));
+                    else m[key] = read_font(n, global_);
                     ++font_entries_;
                 }
             }
@@ -664,11 +671,13 @@ const GuiFontSpec& GuiSkin::font(std::string_view dialog, std::string_view contr
         if (const auto it = dit->second.find(c); it != dit->second.end()) return it->second;
     if (!c.empty())
         if (const auto it = control_fonts_.find(c); it != control_fonts_.end()) return it->second;
-    if (!g.empty()) {
-        if (dit != dialog_fonts_.end())
+    if (dit != dialog_fonts_.end()) {
+        if (!g.empty())
             if (const auto it = dit->second.find(g); it != dit->second.end()) return it->second;
-        if (const auto it = default_fonts_.find(g); it != default_fonts_.end()) return it->second;
+        if (const auto it = dit->second.find(kGlobalDefaultKey); it != dit->second.end()) return it->second;
     }
+    if (!g.empty())
+        if (const auto it = default_fonts_.find(g); it != default_fonts_.end()) return it->second;
     return global_;
 }
 

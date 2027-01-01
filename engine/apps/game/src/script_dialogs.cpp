@@ -39,7 +39,7 @@ ScriptStep step_wait_owner(std::string name, std::function<bool(AppProbe&)> cond
     }, UINT32_MAX);
 }
 
-// Clicks a control of `dialog` at its centre once it is the top dialog.
+// Clicks a control of `dialog` at its centre (a combo box: its closed field) once it is the top dialog.
 ScriptStep step_click_control(std::string dialog, std::string control) {
     std::string name = "click " + dialog + "/" + control;
     auto st = std::make_shared<ClickState>();
@@ -54,7 +54,8 @@ ScriptStep step_click_control(std::string dialog, std::string control) {
                     a.control().failed = true;
                     return true;
                 }
-                const ui::GuiRect r = d->control_rect(static_cast<size_t>(i));
+                const auto k = static_cast<size_t>(i);
+                const ui::GuiRect r = (*d)[k].type == ui::GuiGadgetType::ComboBox ? d->combo_field(k) : d->control_rect(k);
                 const ui::Vec2f p = a.ui().gui.canvas().canvas_to_pixel(0.5f * (r.min.x + r.max.x), 0.5f * (r.min.y + r.max.y));
                 *px = {static_cast<int32_t>(p.x), static_cast<int32_t>(p.y)};
                 return click_at(*st, f, px->first, px->second, ui::Button::Left);

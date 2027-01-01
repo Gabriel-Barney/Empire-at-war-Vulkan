@@ -143,8 +143,8 @@ public:
     // (explicit "none", or the key is not defined anywhere).
     std::string_view texture(std::string_view dialog, std::string_view control, std::string_view key) const;
     bool has_override(std::string_view dialog_or_control) const;
-    // Font of a control: <IDD><IDC>, <IDC>, <IDD><gadget key>, <Default><gadget key>, <Default><Global_Default>
-    // [port: precedence]. Missing fields of an entry inherit Global_Default [port].
+    // Font of a control: <IDD><IDC>, <IDC>, <IDD><gadget key>, <IDD><Global_Default>, <Default><gadget key>,
+    // <Default><Global_Default> (0x1c3140, 0x1c4bc0 [H]; <IDD><IDC> and inheriting missing fields from Global_Default are [port]).
     const GuiFontSpec& font(std::string_view dialog, std::string_view control, GuiGadgetType type, TextAlign align) const;
     const GuiFontSpec& global_font() const { return global_; }
     // <Tooltips>: control id -> MasterTextFile key ("" when none).

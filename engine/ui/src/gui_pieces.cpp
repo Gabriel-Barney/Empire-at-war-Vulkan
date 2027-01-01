@@ -1,6 +1,7 @@
 #include "alamo/ui/gui_dialog.hpp"
 
 #include <algorithm>
+#include <bit>
 
 namespace alamo::ui {
 
@@ -38,20 +39,112 @@ bool GuiManager::compact_radio(HudDrawList& dl, uint32_t layer, const GuiDialog&
     return quad(dl, layer, skin_->texture("", "", state), r);
 }
 
+// #2254 (docs/re/DIALOG_LAYOUT.md [H]): after loading a dialog retail resizes the controls their skin has a size for. The
+// top left corner stays where the .rc puts it.
+void GuiManager::fit_to_skin(GuiDialog& d) const {
+    if (!skin_ || !fonts_) return;
+    for (size_t i = 0; i < d.size(); ++i) {
+        GuiControl& c = d.controls_[i];
+        if (!c.visible) continue;  // its texture is not needed yet
+        const auto piece = [&](std::string_view key) { return image(skin_->texture(d.name(), c.skin_control_id(), key)); };
+        c.fitted = {};
+        switch (c.type) {
+            case GuiGadgetType::PushButton: {
+                const GuiImage middle = piece("Button_Middle");
+                if (!middle.valid) break;
+                if (middle.page < kHudPageImageBase) {
+                    c.fitted.y = middle.size.y * c.scale.y;
+                    break;
+                }
+                // A texture of its own sizes the whole button (docs/re/DIALOG_LAYOUT.md [H]): 0x1eec40 reads the uploaded
+                // D3D9 surface's level-0 size (0x271cd0 / 0x271c80 -> 0x18db50 GetLevelDesc) after 0x18d9f0 creates it with
+                // D3DXCreateTextureFromFileInMemoryEx(..., D3DX_DEFAULT, D3DX_DEFAULT, ...), which rounds each dimension
+                // up to a power of two (e.g. i_button_petro 118 x 118 -> 128 x 128; AotR IDC_MENU_CREDITS 320 x 70 -> 512 x 128).
+                const auto uploaded = [](float s) { return static_cast<float>(std::bit_ceil(static_cast<uint32_t>(std::max(1.0f, s)))); };
+                c.fitted = {uploaded(middle.size.x) * c.scale.x, uploaded(middle.size.y) * c.scale.y};
+                break;
+            }
+            case GuiGadgetType::RadioButton: {
+                const GuiImage off = image(skin_->texture(d.name(), c.id(), "Radio_Off"));
+                if (!off.valid) break;
+                if (!c.def->pushlike) {
+                    c.fitted.y = off.size.y;  // [port] the caption beside the art stays clickable
+                } else if (radio_art(d, c)) {
+                    c.fitted = {c.beside_label() ? std::min(off.size.x, off.size.y) : off.size.x, off.size.y};
+                }
+                break;
+            }
+            case GuiGadgetType::ListBox:  // whole rows
+                if (c.choice_grid) break;
+                c.fitted.y = static_cast<float>(visible_rows(d, i)) * row_height(d, i) + 2.0f * list_margin(d, i).y;
+                break;
+            case GuiGadgetType::ComboBox: c.field_height = combo_field_height(d, i); break;
+            default: break;
+        }
+    }
+}
+
+Vec2f GuiManager::list_margin(const GuiDialog& d, size_t i) const {
+    if (!skin_) return {};
+    const auto piece = [&](std::string_view key) { return image(skin_->texture(d.name(), d[i].id(), key)).size; };
+    return {2.0f * piece("Small_Frame_Left").x * d.stretch_x(), 2.0f * piece("Small_Frame_Top").y};
+}
+
+GuiManager::ListLayout GuiManager::list_layout(const GuiDialog& d, size_t i) const {
+    ListLayout l;
+    l.margin = list_margin(d, i);
+    l.row_height = row_height(d, i);
+    if (d[i].type == GuiGadgetType::ComboBox) {
+        const GuiRect field = d.combo_field(i);
+        l.frame.max = {field.max.x, field.min.y};
+        l.frame.min = {field.min.x, field.min.y - static_cast<float>(combo_rows(d, i)) * l.row_height - 2.0f * l.margin.y};
+    } else {
+        l.frame = d.control_rect(i);
+        l.frame.max.x -= scroll_width(d, i) * d.stretch_x();
+    }
+    return l;
+}
+
+// An open combo's drop-down with its scroll bar.
+GuiRect GuiManager::popup_rect(const GuiDialog& d, size_t i) const {
+    GuiRect r = list_layout(d, i).frame;
+    if (const ScrollBar sb = scroll_bar(d, i); sb.active) r.max.x = sb.col.max.x;
+    return r;
+}
+
+// A push-like radio button is drawn with its own radio textures instead of the button's when it has them.
+bool GuiManager::radio_art(const GuiDialog& d, const GuiControl& c) const {
+    const std::string_view on = skin_->texture(d.name(), c.id(), "Radio_On");
+    return on != skin_->texture("", "", "Radio_On") && image(on).valid;
+}
+
+GuiRect GuiManager::image_rect(const GuiDialog& d, size_t i) const {
+    GuiRect r = d.control_rect(i);
+    if (!skin_) return r;
+    const auto piece = [&](std::string_view key) { return image(skin_->texture(d.name(), d[i].id(), key)).size; };
+    r.min.x += piece("Small_Frame_Left").x * d.stretch_x();
+    r.max.x -= piece("Small_Frame_Right").x * d.stretch_x();
+    r.max.y -= piece("Small_Frame_Top").y;
+    r.min.y += piece("Small_Frame_Bottom").y;
+    return r;
+}
+
 void GuiManager::frame16(HudDrawList& dl, uint32_t layer, const GuiDialog& d) const {
     const std::string_view dn = d.name();
     auto tex = [&](std::string_view key) { return skin_->texture(dn, {}, key); };
     auto size = [&](std::string_view key) {
         const GuiImage im = image(tex(key));
-        return im.valid ? im.size : Vec2f{};
+        return im.valid ? Vec2f{im.size.x * d.stretch_x(), im.size.y} : Vec2f{};
     };
-    const GuiRect r = d.rect();
+    GuiRect r = d.rect();
     const std::string_view bg = tex("Frame_Background");
     if (!bg.empty() && gui_full_screen_art(image(bg))) {  // the centred base area, stretched as the dialog; no frame pieces
         quad(dl, layer, bg, full_screen_art_rect(d));
         return;
     }
     if (!bg.empty() && !quad(dl, layer, bg, r) && style_.fallback_art) fill(dl, layer, r, style_.fallback_background);
+    // 0x1e07a0 [H]: the frame stands outside the dialog by the size of its edge pieces.
+    r = {{r.min.x - size("Frame_Left").x, r.min.y - size("Frame_Bottom").y}, {r.max.x + size("Frame_Right").x, r.max.y + size("Frame_Top").y}};
     const Vec2f tl = size("Frame_Top_Left"), tr = size("Frame_Top_Right"), br = size("Frame_Bottom_Right"),
                 bl = size("Frame_Bottom_Left");
     quad(dl, layer, tex("Frame_Top_Left"), {{r.min.x, r.max.y - tl.y}, {r.min.x + tl.x, r.max.y}});
@@ -97,7 +190,7 @@ void GuiManager::frame9(HudDrawList& dl, uint32_t layer, const GuiDialog& d, std
     auto tex = [&](std::string_view key) { return skin_->texture(dn, control, key); };
     auto size = [&](std::string_view key) {
         const GuiImage im = image(tex(key));
-        return im.valid ? im.size : Vec2f{};
+        return Vec2f{im.size.x * d.stretch_x(), im.size.y};
     };
     if (background) {
         const std::string_view bg = tex("Small_Frame_Background");
@@ -117,34 +210,25 @@ void GuiManager::frame9(HudDrawList& dl, uint32_t layer, const GuiDialog& d, std
 }
 
 void GuiManager::three_piece(HudDrawList& dl, uint32_t layer, const GuiDialog& d, std::string_view control,
-                             std::string_view left, std::string_view middle, std::string_view right, GuiRect r) const {
+                             std::string_view left, std::string_view middle, std::string_view right, GuiRect r, float cap_stretch) const {
     const std::string_view dn = d.name();
-    const GuiImage li = image(skin_->texture(dn, control, left)), ri = image(skin_->texture(dn, control, right));
-    // [port] a stand-alone (non-atlas) middle texture whose size is not a power of two covers the rect grown to the
-    // next power of two from its top-left corner, as the original's D3D upload rescales such textures. Evidence:
-    // IDC_MENU_PETRO_LOGO (118 x 118 control, i_button_petro.dds 118 x 118) matches the logo painted in
-    // MenuBack_overlay only at 128 x 128 (mean error 8 vs 61 at 118; the 118 quad showed the wordmark twice).
-    if (const GuiImage mi = image(skin_->texture(dn, control, middle)); mi.valid && mi.page >= kHudPageImageBase) {
-        auto grow = [](float s) {
-            if (s <= 0.0f) return 1.0f;
-            float p = 1.0f;
-            while (p < s) p *= 2.0f;
-            return p / s;
-        };
-        const float gx = grow(mi.size.x), gy = grow(mi.size.y);
-        r.max.x = r.min.x + r.width() * gx;
-        r.min.y = r.max.y - r.height() * gy;
-    }
-    const float h = r.height();
-    float lw = li.valid && li.size.y > 0 ? li.size.x * h / li.size.y : 0.0f;
-    float rw = ri.valid && ri.size.y > 0 ? ri.size.x * h / ri.size.y : 0.0f;
+    const GuiImage li = image(skin_->texture(dn, control, left)), mi = image(skin_->texture(dn, control, middle)),
+                   ri = image(skin_->texture(dn, control, right));
+    // Each piece keeps its own height from the common top (0x1eec40 [H]): the faction logo over the base game's menus is an end
+    // piece higher than its middle.
+    const auto scale = [&](const GuiImage& cap) { return r.height() / (mi.valid && mi.size.y > 0 ? mi.size.y : cap.size.y); };
+    const auto size = [&](const GuiImage& cap) {
+        return cap.valid && cap.size.y > 0 ? Vec2f{cap.size.x * scale(cap) * cap_stretch, cap.size.y * scale(cap)} : Vec2f{};
+    };
+    const Vec2f ls = size(li), rs = size(ri);
+    float lw = ls.x, rw = rs.x;
     if (lw + rw > r.width() && lw + rw > 0) {
         const float s = r.width() / (lw + rw);
         lw *= s;
         rw *= s;
     }
-    quad(dl, layer, skin_->texture(dn, control, left), {r.min, {r.min.x + lw, r.max.y}});
-    quad(dl, layer, skin_->texture(dn, control, right), {{r.max.x - rw, r.min.y}, r.max});
+    quad(dl, layer, skin_->texture(dn, control, left), {{r.min.x, r.max.y - ls.y}, {r.min.x + lw, r.max.y}});
+    quad(dl, layer, skin_->texture(dn, control, right), {{r.max.x - rw, r.max.y - rs.y}, r.max});
     const float x0 = r.min.x + lw, x1 = r.max.x - rw;
     if (x1 > x0) quad(dl, layer, skin_->texture(dn, control, middle), {{x0, r.min.y}, {x1, r.max.y}});
 }

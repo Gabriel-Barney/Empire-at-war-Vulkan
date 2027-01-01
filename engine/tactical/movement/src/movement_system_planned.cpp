@@ -78,8 +78,8 @@ void MovementSystem::plan_timed_paths(const std::vector<uint32_t>& due, uint32_t
     const auto meets = [&](const Unit& u, const std::vector<SpaceWaypoint>& wps) {
         const float base = static_cast<float>(frame);
         for (size_t w = 1; w < wps.size(); ++w)
-            if (submitted.query_segment(wps[w - 1].pos, wps[w].pos, base + wps[w - 1].time, base + wps[w].time, u.d.radius,
-                                        u.d.space_layer, u.d.id, false, frame) != 0)
+            if (submitted.query_segment(wps[w - 1].pos, wps[w].pos, base + wps[w - 1].time, base + wps[w].time, path_hull(u),
+                                        u.d.space_layer, u.d.id, false, frame, dir_from_deg(wps[w].heading)) != 0)
                 return true;
         return false;
     };
@@ -89,11 +89,11 @@ void MovementSystem::plan_timed_paths(const std::vector<uint32_t>& due, uint32_t
         u.space_plan.tries = {};
         if (!is_fighter(u) && out[r].ok && !u.d.special_submit) {
             if (meets(u, out[r].wps)) continue;
-            submitted.set_track(u.d.id, u.d.space_layer, u.d.radius, frame, out[r].wps);
+            submitted.set_track(u.d.id, u.d.space_layer, path_hull(u), frame, out[r].wps);
         }
         if (!take_space_path(u, out[r], frame)) continue;
         u.make_for(0);
-        if (!u.d.special_submit) space_.set_track(u.d.id, u.d.space_layer, u.d.radius, frame, u.wps);
+        if (!u.d.special_submit) space_.set_track(u.d.id, u.d.space_layer, path_hull(u), frame, u.wps);
         // #1778: the planner used the current speed factor. Keep those times for occupancy,
         // but play the path at the live factor, which can change in flight. Inverse scaling
         // of waypoint speeds preserves the Hermite tangents (speed times duration).
