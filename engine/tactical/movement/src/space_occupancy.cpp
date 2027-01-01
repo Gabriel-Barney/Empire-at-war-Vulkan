@@ -47,6 +47,27 @@ bool hulls_meet(const Body& q, const Body& e, V2 d, V2 way, V2 from, V2 to) {
                         q.hull.reach(q.axis, to) + e.hull.reach(e.axis, to));
 }
 
+// On the segment a -> b the greatest reach is at an end, unless the bearing passes through the long axis.
+float max_reach(const Body& body, V2 a, V2 b) {
+    if (body.axis == V2{} || body.hull.round()) return body.hull.side;
+    const auto across = [&](V2 p) { return body.hull.ahead > body.hull.side ? cross(body.axis, p) : dot(body.axis, p); };
+    if (across(a) * across(b) <= 0.0f) return body.hull.outer();
+    return std::max(body.hull.reach(body.axis, a), body.hull.reach(body.axis, b));
+}
+
+// #2667: a slow ship can take millions of slices to pass another. Test whole runs of complete slices together.
+// If the nearest approach is beyond both hulls' greatest combined reach, every interpolated slice misses too.
+bool hulls_meet_full_slices(const Body& q, const Body& e, V2 d, V2 v, float t0, float from, float to, float slice) {
+    const V2 a = d + v * (from - t0), way = v * (to - from), b = a + way;
+    const float mid = std::floor((from + (to - from) * 0.5f) / slice) * slice;
+    // Once the grid has no representable interior boundary, test the remaining sweep once.
+    if (a == b || !(from < mid && mid < to)) return hulls_meet(q, e, a, way, a, b);
+    const float r = max_reach(q, a, b) + max_reach(e, a, b);
+    if (min_dist_sq(a, way, 1.0f) >= r * r) return false;
+    return hulls_meet_full_slices(q, e, d, v, t0, from, mid, slice) ||
+           hulls_meet_full_slices(q, e, d, v, t0, mid, to, slice);
+}
+
 // The same against a track over the frames [t0, t1], `d` at t0 and `v` per frame as seen from it, in slices of the tracking
 // interval (0x5d7c00). The reach runs evenly between the two ends of a test, so from end to end of a long leg a ship would be
 // as narrow as it is ahead. As in retail, the directions are to where the track is at the two ends of the slice, also when
@@ -60,14 +81,18 @@ bool hulls_meet_sliced(const Body& q, const Leg& e, V2 d, V2 v, float t0, float 
         from = std::max(t0, std::floor((nearest - half) / slice) * slice);
         last = std::min(t1, nearest + half);
     }
-    do {
-        const float begin = std::floor(from / slice) * slice, end = begin + slice, to = std::min(t1, end);
-        const V2 at = d + v * (from - t0), way = v * (to - from);
-        if (hulls_meet(q, e.body, at, way, at + e.v * (from - std::max(begin, e.t0)), at + way - e.v * (std::min(end, e.t1) - to)))
-            return true;
-        from = to;
-    } while (from < last);
-    return false;
+    // The first and last tests can be partial. Their bearings include the rest of the track's motion in the slice.
+    const auto part = [&](float start, float to, float begin, float end) {
+        const V2 at = d + v * (start - t0), way = v * (to - start);
+        return hulls_meet(q, e.body, at, way, at + e.v * (start - std::max(begin, e.t0)),
+                          at + way - e.v * (std::min(end, e.t1) - to));
+    };
+    const float begin = std::floor(from / slice) * slice, end = std::max(from, begin + slice);
+    if (part(from, std::min(t1, end), begin, end)) return true;
+    if (!(end < last)) return false;
+    const float stop = std::clamp(std::floor(last / slice) * slice, end, t1);
+    if (end < stop && hulls_meet_full_slices(q, e.body, d, v, t0, end, stop, slice)) return true;
+    return stop < last && part(stop, std::min(t1, stop + slice), stop, stop + slice);
 }
 
 }  // namespace

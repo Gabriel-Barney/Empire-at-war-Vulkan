@@ -3156,6 +3156,29 @@ static void test_space_retail_crossing() {
     for (unsigned workers : {1u, 4u, 7u}) CHECK(fly(make_thread_pf(workers)) == alone);
 }
 
+// #2667: the two hard extents cross at right angles, so their combined reach is 110 on every bearing.
+// At these speeds the closest pass is after 40 million frames, beyond the first repeating float slice.
+static void test_space_slow_hulls() {
+    const SpaceHull hull{100.0f, 10.0f};
+    const float end = 80000000.0f;
+    SpaceOccupancy parked, moving;
+    parked.set_track_point(1, kLayerFrigate, hull, 0, {{}, 90.0f});
+    moving.set_track(1, kLayerFrigate, hull, 0, {{{0.0f, -40.0f}, 90.0f, 1e-6f, 0.0f}, {{0.0f, 40.0f}, 90.0f, 1e-6f, end}});
+    for (SpaceOccupancy* occ : {&parked, &moving}) {
+        const auto pass = [&](float y) {
+            return occ->query_tracks_only({-400.0f, y}, {400.0f, y}, 0.0f, end, hull, kLayerFrigate, 9, 0);
+        };
+        for (int indexed = 0; indexed < 2; ++indexed) {
+            if (indexed) occ->build_index();
+            CHECK(pass(111.0f) == 0);
+            CHECK(pass(109.0f) == (occ == &parked ? kSpaceStatic : kSpaceMoving));
+        }
+    }
+    // With both long axes across the way the reach only grows to 200 in the middle of the pass.
+    CHECK(parked.query_tracks_only({-400.0f, 199.0f}, {400.0f, 199.0f}, 0.0f, end, {10.0f, 100.0f},
+                                 kLayerFrigate, 9, 0) == kSpaceStatic);
+}
+
 // #2217, 0x6b24f0: the reach of a hull that is not round depends on the bearing. This one takes 10 units ahead and 100 to
 // the side; a circle of 10 meets it.
 static void test_space_hull_bearing() {
@@ -5809,6 +5832,7 @@ ALAMO_TEST_MAIN("alamo_tactical_movement_tests") {
         test_space_group_placement();
         test_space_group_retail();
         test_space_retail_crossing();  // #2217
+        test_space_slow_hulls();
         test_space_hull_bearing();  // #2217
         test_space_ships_meet();
         test_space_steering_ships();
