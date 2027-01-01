@@ -1053,6 +1053,12 @@ The baseline used five runs per setup (space and land with 0 and 4 workers, one 
 `89657d38d49ff920` (AoL 1463042552). The population is the intersection of the three ranked signature sets.
 Its IDs are permanent. Keep new findings separate. A single defect can explain many rows.
 
+The January 1 comparison (#2654, 7a2edef1e) keeps the December baseline (#2509). Of the 1,008
+signatures shared by all three mods in January, 1,006 have December IDs. Track the two additions
+(`run_coverage/function/State_Init` and `sweep/undriven_trigger/undriven_triggers`) separately.
+The 46 that left the intersection can still occur in individual mods. See #2655 for the rechecks
+and #2656 for gaps in the space sweeps.
+
 Run from the checkout root. The first command prints Markdown offline. The second adds live GitHub states
 and flags issue closures with work outstanding. Neither command posts to GitHub.
 

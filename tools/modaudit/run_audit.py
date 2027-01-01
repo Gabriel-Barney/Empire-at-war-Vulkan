@@ -963,17 +963,18 @@ def selftest_settled() -> None:
     assert "## Settled" in md and "**mod_side** `A.LUA(4)`" in md and "## Stale ledger entries" in md, md
     other = build_audit(report, "other", ctx, setup="2")
     assert other["stale_verdicts"] == [] and other["settled_count"] == 0, other  # another setup: neither stale nor mod_side
-    # The checked-in ledger on a unit sweep's script errors, as the audit groups them: #2014's entries settle them for
-    # their own type, and leave the same text ranked once another type raises it too.
+    # Only the script-specific #2014 error is settled for Vermel. The generic filter error
+    # also occurs in unrelated scripts (#2659) and must remain visible.
     raised = ["GenericGameObject: SCRIPT ERROR: FindAllObjectsOfType -- unknown filter parameter #.",
               "GenericGameObject: thread error: thread # (main): ...\\ability-ceasefire\\Ability_Ceasefire.lua:67: "
               "bad argument ## to `ipairs' (table expected, got nil)"]
-    for types, ranked, settled in ((["Vermel_Ascian"], 0, 2), (["Vermel_Ascian", "Other"], 2, 0)):
+    for types, ranked, settled in ((["Vermel_Ascian"], 1, 1), (["Vermel_Ascian", "Other"], 2, 0)):
         doc = {"schema": sweep.SWEEP_SCHEMA, "kind": "space", "types": [
             {"type": t, "failed": ["lua"], "error": "", "lua_texts": raised} for t in types]}
         fam = group_findings(sweep.sweep_family({}, sweep.Sweeps([doc], "canned")))
         apply_settled([fam], load_settled(SETTLED), "1125571106")
         assert (len(fam["findings"]), len(fam["settled"])) == (ranked, settled), fam
+        assert any("unknown filter parameter" in x["error"] for x in fam["findings"]), fam
     bad = os.path.join(tempfile.mkdtemp(prefix="run_audit_settled_"), "settled.json")
     for entry, why in ((dict(day, family="sweep", subject="x", verdict="port_bug"), "names its issue number"),
                        (dict(day, family="nope", subject="x", verdict="mod_side"), "family nope"),
