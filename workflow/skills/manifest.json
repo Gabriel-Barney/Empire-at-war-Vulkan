@@ -16,7 +16,15 @@
         {"file": "SKILL.md", "append": "## In this repository\n\nThis repository is already set up: `docs/agents/issue-tracker.md` (GitHub Issues), `docs/agents/triage-labels.md` (the five default labels) and `docs/agents/domain.md` exist, and `AGENTS.md` has the `## Agent skills` block. Decisions are sections of `docs/decisions/<topic>.md`, not files under `docs/adr/` (`docs/DECISIONS.md` \"Decisions live in DECISIONS.md\"), so never create `docs/adr/`. Re-run this skill only to change the tracker or the label names, and edit the existing files in place."}
       ]
     },
-    "triage": {"path": "skills/engineering/triage", "invocation": "user"},
+    "triage": {
+      "path": "skills/engineering/triage",
+      "invocation": "user",
+      "adaptations": [
+        {"file": "SKILL.md",
+         "find": "For a bug, reproduce it from the reporter's steps.",
+         "replace": "For a bug, reproduce it from the reporter's steps. When they do not reproduce it, read the evidence the bug form asks for (`.github/ISSUE_TEMPLATE/bug.yml` \"Evidence from the run\") and ask for the missing item by name: the **Copy bug report** text, the engine log, the crash report's text file, or a save with its order recording."}
+      ]
+    },
     "grill-with-docs": {"path": "skills/engineering/grill-with-docs", "invocation": "user"},
     "grilling": {"path": "skills/productivity/grilling", "invocation": "model"},
     "domain-modeling": {
@@ -88,7 +96,7 @@
       "path": "skills/engineering/diagnosing-bugs",
       "invocation": "model",
       "adaptations": [
-        {"file": "SKILL.md", "append": "## In this repository\n\n- Feedback loops, roughly in this order: one CTest entry (`dev.cmd test -R <name>`), a headless run or replay (`alamo_headless`, for example `--replay <stream.acmd>`), a worker-count check, then the game itself.\n- A build or test failure: start from the first diagnostic `dev.cmd` prints and the log it names; `build\\logs\\dev-last.json` holds the last result.\n- A simulation divergence: compare per-tick CRC logs; `first_divergence` names the first diverging tick and system (`docs/SIMULATION.md` \"Checksums\").\n- The regression test goes through the same seam as the loop, and the fix lands with `dev.cmd check` passing."}
+        {"file": "SKILL.md", "append": "## In this repository\n\n- Feedback loops, roughly in this order: one CTest entry (`dev.cmd test -R <name>`), a headless run or replay (`alamo_headless`, for example `--replay <stream.acmd>`), a worker-count check, then the game itself.\n- A build or test failure: start from the first diagnostic `dev.cmd` prints and the log it names; `build\\logs\\dev-last.json` holds the last result.\n- The regression test goes through the same seam as the loop, and the fix lands with `dev.cmd check` passing.\n\n### From symptom to tool\n\nRun the first tool before you form a hypothesis. Its section has the commands.\n\n| Symptom | First tool | Section |\n| --- | --- | --- |\n| Crash or hang | The `.txt` report beside the minidump | `docs/DEVELOPMENT.md` \"Crash reports\"; to open the dump, \"Profile a tick and debug a replay\" |\n| Simulation divergence | `alamo_headless --divergence` on a save; with only two CRC logs, `--compare` (`docs/SIMULATION.md` \"CRC log comparison\") | `docs/DEVELOPMENT.md` \"Replay diagnostics\" |\n| A unit or the AI decides wrongly | `alamo_headless --visual-log` on a save and its order recording | `docs/DEVELOPMENT.md` \"Replay diagnostics\" |\n| A Lua script misbehaves | The Lua debugger (`--lua-debug`), which a person drives from VS Code | `docs/DEVELOPMENT.md` \"Debug a Lua script\" |\n| Slow tick or frame | `alamo_game --profile-trace` | `docs/DEVELOPMENT.md` \"Profile a tick and debug a replay\" |\n| Wrong image | A GFXReconstruct capture of the frame | `docs/DEVELOPMENT.md` \"Capture a Vulkan frame\" |\n| Vulkan error | `dev.cmd suite validation` | `docs/DEVELOPMENT.md` \"Validation suite\" |\n\nFor other symptoms, and in Phase 4, use what already reports before adding a print: in the game, `--log` raises a channel's level (`docs/DEVELOPMENT.md` \"Game logs\"), and the developer console's `inspect` and `draw_*` settings show a live battle's orders, targets, paths and AI assignments (`docs/DEVELOPMENT.md` \"Developer console\").\n\nA temporary print is right when none of these shows the value a Phase 3 prediction depends on. Send it, tagged as in Phase 4, through the logger (`alamo::log::infof`, `alamo/core/log.hpp`). Info lines reach the game's engine log, and stderr in headless runs. Some test programs show only warnings or errors, so use `warnf` or `errorf` there."}
       ]
     },
     "code-review": {

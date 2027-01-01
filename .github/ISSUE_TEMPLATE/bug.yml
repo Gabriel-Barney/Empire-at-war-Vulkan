@@ -20,6 +20,20 @@ body:
     validations:
       required: true
   - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence from the run
+      description: |
+        Optional. Attach whichever of these exist, from the run that showed the bug:
+
+        - **Copy bug report**: the button on Command Center's Console page, after the run. Paste its text.
+        - **Engine log**: that run's `engine-*.log` in `%LOCALAPPDATA%\alamo\logs`. Only the last five runs are kept.
+        - **Crash or hang report**: that run's `.txt` file in `%LOCALAPPDATA%\alamo\crashes`. Attach the text file, not the `.dmp` beside it.
+        - **Save**: the last one from before the bug, in `%LOCALAPPDATA%\alamo\Saves`, as a `.zip`. List the orders you gave after it in the steps above.
+        - **Order recording** of that save: `alamo_headless --load <save> --ticks <n> --record-orders <file>`, with the options docs/DEVELOPMENT.md "View a recorded game" gives for a live-play save.
+
+        Check the files for personal paths before posting: only Command Center's report hides your user name. Do not attach game or mod files.
+  - type: textarea
     id: acceptance
     attributes:
       label: Acceptance examples
