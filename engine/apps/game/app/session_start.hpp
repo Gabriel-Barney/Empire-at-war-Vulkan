@@ -61,6 +61,7 @@ struct BattleStartInfo {
     objects::ObjectId entry_ship = objects::kNoObjectId;
     void capture_entry_camera(const sim::BattleReadView& view);
     bool skirmish_rules = false;  // a campaign battle that starts under the story reward SKIRMISH_RULES (owner colours only)
+    bool faction_hulls = false;  // menu demos and campaign battles without SKIRMISH_RULES
     bool fleet_groups_option = false;
     uint32_t terrain_env_count = 0;
     uint32_t terrain_type = 0;

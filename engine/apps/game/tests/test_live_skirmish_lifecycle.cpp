@@ -1254,6 +1254,22 @@ void test_entry_camera_ship() {
     CHECK(start.linked && start.entry_ship == objects::kNoObjectId);
 }
 
+void test_demo_hull_colors(const Fixture& f) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    auto spec = f.make_land_skirmish_spec();
+    for (bool demo : {false, true}) {
+        spec.attract = demo;
+        game::GameSession session(f.data, js, spec);
+        std::vector<std::string> diagnostics;
+        CHECK(session.start(&diagnostics));
+        for (int i = 0; i < 200 && !session.in_battle(); ++i) CHECK(session.tick());
+        game::BattleStartInfo start;
+        CHECK(game::capture_battle_start(session, start));
+        CHECK(start.standalone);
+        CHECK(start.faction_hulls == demo);
+    }
+}
+
 // Use the player's assembly, including the owner-side full HUD, pick view and startup hold.
 // The initial snapshot and three ticks fit in the owner's queue even if this thread is descheduled.
 void test_dedicated_publications(const Fixture& f, const game::SessionSpec& spec) {
@@ -1610,6 +1626,7 @@ int main(int argc, char** argv) {
         test_story_container_position();
         test_entry_camera_ship();
         test_unit_cycle_candidates();
+        test_demo_hull_colors(f);
         test_dedicated_publications(f, f.make_skirmish_spec());
         test_dedicated_publications(f, f.make_land_skirmish_spec());
         test_dedicated_campaign_panels(f, false);
