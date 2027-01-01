@@ -454,6 +454,9 @@ struct DamageEvent {
     float hull_lost = 0.0f;  // DamageResult::hull_lost (A1_READINGS §30.2)
     bool killed = false;
     uint32_t frame = 0;
+    // #2665: live sweep diagnostic only, never read by gameplay or saved. Zero after restore.
+    // Team share x TAKE_DAMAGE x CAUSE_DAMAGE x Get_Damage_Multiplier at impact, before the victim can die.
+    float sweep_scale = 0.0f;
 };
 
 // S10-int (R4 hookup): one projectile detonation, for the host's PARTICLE objects (TACTICAL_COMBAT 3.3 expiry,

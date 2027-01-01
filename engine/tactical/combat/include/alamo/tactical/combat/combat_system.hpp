@@ -753,7 +753,7 @@ private:
                             DetonationPath path = DetonationPath::Object);
     bool ion_stun_unit(Unit& v, uint32_t pdesc, uint32_t frame);
     void apply_or_queue(const DamageRequest& r, float delay_secs, uint32_t frame);
-    DamageResult take_damage_inner(const DamageRequest& r, uint32_t frame, int depth);
+    DamageResult take_damage_inner(const DamageRequest& r, uint32_t frame, int depth, float team_scale);
     // s78n t12 (HERO_CLASH §8.4.1 steps 5 - 8): the gates in front of the incognito clears - +0x37d invulnerable (kinds
     // other than 0 / 13), Immune_To_Damage, a garrisoned victim - then the victim's clear. False: the hit stops here
     // (nothing cleared, no damage).
@@ -896,7 +896,7 @@ private:
     void effect_victims(int32_t owner, bool enemies, Vec3 center, float radius, std::vector<Unit*>& out);
     std::vector<Unit*> effect_scratch_;
     void record_damage(const DamageRequest& r, const Unit& v, const Unit* src, int32_t hp, const DamageResult& out,
-                       uint32_t frame);
+                       uint32_t frame, float sweep_scale);
     std::vector<uint32_t> emitters_;  // unit indices with emitter_radius > 0 (ascending id), phase F scratch
     std::vector<Rocket> rockets_;          // spline-rocket state, serial order
     std::vector<RocketNext> rocket_next_;  // phase E per-projectile scratch

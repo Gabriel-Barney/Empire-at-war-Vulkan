@@ -25,7 +25,7 @@ float CombatSystem::diminishing_at(float secs) const {
     return a * dim_y_[k - 1] + b * dim_y_[k] + ((a * a * a - a) * dim_y2_[k - 1] + (b * b * b - b) * dim_y2_[k]) * (h * h) / 6.0f;
 }
 
-DamageResult CombatSystem::take_damage(const DamageRequest& r, uint32_t frame) { return take_damage_inner(r, frame, 0); }
+DamageResult CombatSystem::take_damage(const DamageRequest& r, uint32_t frame) { return take_damage_inner(r, frame, 0, 1.0f); }
 
 int32_t CombatSystem::pick_death_clone(const UnitDesc& vd, int32_t key, int32_t sub_key) {
     // Pick_Death_Clone (0x3718f0), index -1 (legacy docs/re/S9_DEATH_CLONE_SHIELDS.md §1.3 [H]): key 1 with a sub-key reads 0x18 +
@@ -269,7 +269,7 @@ bool CombatSystem::damage_gates(Unit& v, const DamageRequest& r, uint32_t frame)
     return true;
 }
 
-DamageResult CombatSystem::take_damage_inner(const DamageRequest& r, uint32_t frame, int depth) {
+DamageResult CombatSystem::take_damage_inner(const DamageRequest& r, uint32_t frame, int depth, float team_scale) {
     DamageResult out;
     Unit* vp = unit(r.victim);
     if (vp && (vp->flags & kUnitDead)) {
@@ -292,7 +292,7 @@ DamageResult CombatSystem::take_damage_inner(const DamageRequest& r, uint32_t fr
             DamageRequest r2 = r;
             r2.victim = pc->id;
             r2.hardpoint = -1;
-            return take_damage_inner(r2, frame, depth + 1);
+            return take_damage_inner(r2, frame, depth + 1, team_scale);
         }
     }
     // 2. teams [H]. No mode gate in §3.6, so space squadrons count too (vanilla Luke_XWing / TIE_Prototype carry
@@ -303,7 +303,9 @@ DamageResult CombatSystem::take_damage_inner(const DamageRequest& r, uint32_t fr
         for (const Unit& m : units_)
             if (m.damage_team == dteam && !(m.flags & kUnitDead)) ++count;
         if (vd.redirect_damage_to_teammates && count > 1) {
-            const float each = r.amount / static_cast<float>(count - 1);
+            const float recipients = static_cast<float>(count - 1);
+            const float each = r.amount / recipients;
+            const float share = 1.0f / recipients;
             for (size_t i = 0; i < units_.size(); ++i) {
                 const Unit& m = units_[i];
                 if (m.damage_team != dteam || (m.flags & kUnitDead) || m.id == v.id) continue;
@@ -313,7 +315,7 @@ DamageResult CombatSystem::take_damage_inner(const DamageRequest& r, uint32_t fr
                 r2.hardpoint = -1;
                 r2.no_team = true;
                 r2.self_origin = r.self_origin || r.source == v.id;  // a self hit passed on stays a self hit
-                take_damage_inner(r2, frame, depth + 1);
+                take_damage_inner(r2, frame, depth + 1, share);
             }
             out.applied = true;
             return out;
@@ -326,11 +328,12 @@ DamageResult CombatSystem::take_damage_inner(const DamageRequest& r, uint32_t fr
                     if (m.damage_team != dteam || (m.flags & kUnitDead)) continue;
                     DamageRequest r2 = r;
                     r2.victim = m.id;
-                    r2.amount = unit_max_hull(m) * r.amount / self_max;
+                    const float member_max = unit_max_hull(m);
+                    r2.amount = member_max * r.amount / self_max;
                     r2.no_team = true;
                     r2.self_origin = r.self_origin || r.source == v.id;  // s78n t19
                     if (m.id != v.id) r2.hardpoint = -1;
-                    take_damage_inner(r2, frame, depth + 1);
+                    take_damage_inner(r2, frame, depth + 1, member_max / self_max);
                 }
                 out.applied = true;
                 return out;
@@ -342,7 +345,8 @@ DamageResult CombatSystem::take_damage_inner(const DamageRequest& r, uint32_t fr
     const uint8_t k = r.kind;
     if (!damage_gates(v, r, frame)) return out;
     float x = r.amount;
-    x = x * mult(v, ModKind::TakeDamage);  // 4 (retail step 9)
+    const float take = mult(v, ModKind::TakeDamage);
+    x = x * take;  // 4 (retail step 9)
     // 5 (retail step 10), the source: a projectile's shooter when it resolves (a dead-this-tick shooter still counts
     // until the flush [M]) loses its incognito bit and its CAUSE_DAMAGE applies whether or not it had the bit; a
     // non-projectile source only when it has the bit - cleared, then CAUSE_DAMAGE. The victim's clear ran first, so a
@@ -351,10 +355,12 @@ DamageResult CombatSystem::take_damage_inner(const DamageRequest& r, uint32_t fr
     // source's ALLOW_TARGET_DIMINISHING_FIREPOWER (0x397f60(S, 3), default true). Every other hit (no source, a shooter
     // that is gone, a plain non-projectile source) leaves it false.
     Unit* const src = unit(r.source);
+    float cause = 1.0f;
     bool dim_allowed = false;
     if (src && (r.source_is_projectile || (src->flags & kUnitIncognito))) {
         src->flags &= ~kUnitIncognito;
-        x = x * mult(*src, ModKind::CauseDamage);
+        cause = mult(*src, ModKind::CauseDamage);
+        x = x * cause;
         dim_allowed = src->ability_state.flag[kFlagAllowDiminishingFirepower] != 0;
     }
     if (v.flags & kUnitInBaseShield) x = x * cfg_.base_shield_vulnerability;  // 6
@@ -377,11 +383,12 @@ DamageResult CombatSystem::take_damage_inner(const DamageRequest& r, uint32_t fr
     // 11 lucky shot (S9 hook): consumed on the hit, x its CAUSE_DAMAGE multiplier; a hull hit moves
     //    to the hardpoint closest to the impact.
     if (hooks_ && r.source != kNoObject) x = x * hooks_->lucky_shot(r.source, v.id, hp_index, r.impact, r.has_impact);
-    {  // 12 Get_Damage_Multiplier
-        const float a1 = src ? mod_r(*src, ModList::Damage) : 0.0f;
-        const float ai = (src && player(src->owner).ai) ? player(src->owner).ai_damage_multiplier : 1.0f;
-        x = x * damage_multiplier(a1, mod_r(v, ModList::Defense), ai, cover_factor(v));  // cover
-    }
+    // 12 Get_Damage_Multiplier
+    const float a1 = src ? mod_r(*src, ModList::Damage) : 0.0f;
+    const float ai = (src && player(src->owner).ai) ? player(src->owner).ai_damage_multiplier : 1.0f;
+    const float factor = damage_multiplier(a1, mod_r(v, ModList::Defense), ai, cover_factor(v));
+    x = x * factor;
+    const float sweep_scale = team_scale * take * cause * factor;
     // 13 damage listeners (style Take_Damage special abilities, e.g. Redirect_Blaster) may cancel.
     ListenerShot shot;
     shot.projectile_desc = r.source_is_projectile ? r.projectile_desc : -1;
@@ -482,20 +489,21 @@ DamageResult CombatSystem::take_damage_inner(const DamageRequest& r, uint32_t fr
         if (data_->hardpoints[h.desc].destroyable) {
             if (!hp_dead(h)) hardpoint_damage(v, h, hx, credit, out, frame, false, sub_key);
             track_damage(v, absorbed + out.to_hardpoint, frame);
-            record_damage(r, v, src, hp_index, out, frame);
+            record_damage(r, v, src, hp_index, out, frame, sweep_scale);
             return out;
         }
     }
     // 18 hull
     hull_damage(v, hx, credit, out, frame, k, sub_key);
     track_damage(v, absorbed + hx, frame);
-    record_damage(r, v, src, -1, out, frame);
+    record_damage(r, v, src, -1, out, frame, sweep_scale);
     return out;
 }
 
 void CombatSystem::record_damage(const DamageRequest& r, const Unit& v, const Unit* src, int32_t hp, const DamageResult& out,
-                                 uint32_t frame) {
+                                 uint32_t frame, float sweep_scale) {
     DamageEvent e;
+    e.sweep_scale = sweep_scale;
     e.victim = v.id;
     // s78n t12 review [port]: a self hit is recorded without a source (see above); also its team shares
     const bool self = r.source == v.id || r.self_origin;
