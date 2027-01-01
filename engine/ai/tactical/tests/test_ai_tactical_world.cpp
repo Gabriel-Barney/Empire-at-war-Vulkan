@@ -1324,6 +1324,7 @@ public:
     }
     int pad_asks = 0;
     bool reask = false;  // every answer comes with a new version: the AI holds none
+    bool release_moves_pad = false, pad_closed = false;  // a released unit closes or opens the pad, a write without an order
     std::vector<TacticalPad> build_pads(int32_t player) {
         ++pad_asks;
         if (reask) facts_.wrote();
@@ -1331,7 +1332,7 @@ public:
         TacticalPad p;
         p.id = pad_;
         if (const MockUnit* u = unit(pad_)) p.position = u->pos;
-        p.accepts = {tTurret};
+        if (!pad_closed) p.accepts = {tTurret};
         return {p};
     }
     // STRATEGIC_GAPS §5.3 variant: every 30 frames each Empire corvette reports a laser (5) and a torpedo (7)
@@ -1378,6 +1379,10 @@ public:
     void unit_released(int32_t player, int32_t object_id, UnitRelease path) override {
         released.emplace_back(player, object_id, static_cast<int32_t>(path));
         calls.emplace_back(build_frame_, object_id, 1 + static_cast<int32_t>(path));
+        if (release_moves_pad) {
+            pad_closed = !pad_closed;
+            facts_.wrote();
+        }
     }
     // a1k t01 (A1_READINGS §39.2): task-force leaves (0x5ff610), in call order with unit_released in `calls`.
     void unit_left_task_force(int32_t object_id) override { calls.emplace_back(build_frame_, object_id, 0); }
@@ -4223,6 +4228,7 @@ void test_commit_work_shared() {
     {
         SaveSession serial(0), threaded(0, SaveProbe::None, false, test::make_thread_parallel_for(4), background);
         serial.host.reask = true;
+        serial.host.release_moves_pad = threaded.host.release_moves_pad = true;
         bool same = true;
         for (int32_t f = 1; f <= 30 * 120 && same; ++f) {
             serial.step(f);
@@ -4234,6 +4240,10 @@ void test_commit_work_shared() {
         CHECK(serial.host.executed == threaded.host.executed);
         held = threaded.host.pad_asks;
         asked = serial.host.pad_asks;
+        CHECK(!serial.world->release_scripts());
+        const std::function<void()> wait = threaded.world->release_scripts();
+        CHECK(wait);
+        if (wait) wait();
     }
     std::printf("commit work: %zu background jobs, %d pad queries for %d solves\n", jobs.size(), held, asked);
     for (std::thread& t : jobs) t.join();

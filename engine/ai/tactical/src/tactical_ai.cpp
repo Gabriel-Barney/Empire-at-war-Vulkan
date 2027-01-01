@@ -131,7 +131,7 @@ std::function<void()> TacticalAiWorld::release_scripts() {
     std::function<void()> earlier = std::exchange(w.close_wait, nullptr);
     if (vms.empty()) return earlier;
     if (!w.cfg.background) {
-        lua::destroy_detached(vms, w.cfg.lua_gc_pf);
+        vms.clear();
         return {};
     }
     auto owned = std::make_shared<std::vector<std::unique_ptr<lua::LuaVm>>>(std::move(vms));

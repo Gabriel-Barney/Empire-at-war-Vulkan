@@ -341,7 +341,7 @@ void TacticalAiWorld::Impl::pp_input(PlayerAi& p, uint32_t plan, const Goal& g, 
         return;
     }
     // OPT2 t10 snapshot. TacticalBuild asks can_build_now only for team types of a plan without free-store units / magic
-    // (tactical_pp.cpp TacticalBuildM::score); the answers are shared by the slice (PpSliceHost, cleared by any order).
+    // (tactical_pp.cpp TacticalBuildM::score); the answers are shared by the slice (PpSliceHost, dropped at a host write).
     if (!(in.def->allow_free_store_units || in.def->magic_plan)) {
         ALAMO_PROFILE_SCOPE("pp.can_build");
         std::vector<int32_t> asked;
