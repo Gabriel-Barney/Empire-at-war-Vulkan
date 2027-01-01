@@ -29,6 +29,19 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ALAMO_TEST_SUI
 set(ALAMO_SOURCE_LINTS_FILE "${PROJECT_SOURCE_DIR}/tests/source_lints.txt")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ALAMO_SOURCE_LINTS_FILE}")
 
+# Test programs have no manifest to allow long paths (alamo_skip_test_exe_manifests), so Windows ends their paths at 259
+# characters. The deepest one the tests need below the build folder takes 154 (measured over the synthetic, retail and
+# vulkan suites, without the tests of long paths): /tmp/alamo_render_streamed_assets_tests/.../Shaders/ReinfShield.fxo.
+set(_alamo_build_path_max 105)
+string(HEX "${CMAKE_BINARY_DIR}" _alamo_build_path_bytes)
+string(REGEX MATCHALL ".." _alamo_build_path_bytes "${_alamo_build_path_bytes}")
+list(FILTER _alamo_build_path_bytes EXCLUDE REGEX "^[89ab]")  # the later bytes of a UTF-8 character
+list(LENGTH _alamo_build_path_bytes _alamo_build_path_length)
+if(CMAKE_HOST_WIN32 AND _alamo_build_path_length GREATER _alamo_build_path_max)
+  message(WARNING "The path of the build folder has ${_alamo_build_path_length} characters, which is too long for the tests: some fail "
+                  "to make their files when it has more than ${_alamo_build_path_max}. Build in a folder with a shorter path.")
+endif()
+
 # Pure Python source-tree lints & selftests (run in parallel on Linux CI via tools/source_lints.py; excluded from the
 # Windows CTest pass via -LE ^source_lint$, while remaining part of the synthetic suite locally).
 set(_alamo_source_lints "")
@@ -161,7 +174,15 @@ function(_alamo_suite_apply_env name suites)
   # Each entry gets its own TEMP / TMP. Tests use fixed names under temp_directory_path(), so a test and its companion
   # (or two runs of one tree) running at once overwrote each other's files there (alamo_data_tests under suite all).
   file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}/tmp/${name}" _tmp)
-  file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/tmp/${name}")
+  # CTest includes this script each time it reads the directory's tests, so the folders are there even when something
+  # deleted them after the configure (#2641).
+  set(_script "${CMAKE_CURRENT_BINARY_DIR}/AlamoTestTmp.cmake")
+  get_property(_scripts DIRECTORY PROPERTY TEST_INCLUDE_FILES)
+  if(NOT _script IN_LIST _scripts)
+    file(WRITE "${_script}" "")
+    set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${_script}")
+  endif()
+  file(APPEND "${_script}" "file(MAKE_DIRECTORY [==[${CMAKE_BINARY_DIR}/tmp/${name}]==])\n")
   list(APPEND _mods "TEMP=set:${_tmp}" "TMP=set:${_tmp}")
   # The engine log and crash reports of the entry's processes. tools/test_suite.py keeps them when the entry fails, and
   # crash reports always.

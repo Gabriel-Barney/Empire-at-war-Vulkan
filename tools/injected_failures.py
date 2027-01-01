@@ -55,7 +55,7 @@ def _find_tool(name: str, env: dict[str, str]) -> str | None:
     return shutil.which(name, path=env.get(path_key, ""))
 
 
-def _configure_none_project(src: str, bdir: str, env: dict[str, str]) -> None:
+def _configure_none_project(src: str, bdir: str, env: dict[str, str]) -> str:
     cmake = _find_tool("cmake", env)
     if not cmake:
         raise RuntimeError("cmake not found on PATH or in toolchain/cmake/bin")
@@ -63,9 +63,10 @@ def _configure_none_project(src: str, bdir: str, env: dict[str, str]) -> None:
     if _find_tool("ninja", env):
         cmd += ["-G", "Ninja"]
     cmd += ["-S", src, "-B", bdir]
-    p = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    p = subprocess.run(cmd, env=env, capture_output=True, encoding="utf-8", errors="replace")
     if p.returncode != 0:
         raise AssertionError(f"cmake configure failed ({p.returncode}):\n{p.stdout}\n{p.stderr}")
+    return p.stderr
 
 
 class _InjectedCase(unittest.TestCase):
@@ -164,6 +165,7 @@ class Evidence(_InjectedCase):
 
     def test_failed_attempts_keep_their_files_and_passed_ones_only_crash_reports(self):
         _configure_none_project(os.path.join(FIXTURES, "evidence"), self.bdir, self.env)
+        shutil.rmtree(os.path.join(self.bdir, "tmp"), ignore_errors=True)  # CTest makes the entries' TEMP folders (#2641)
         # As when CTest runs this check: the folder of the outer entry is in the environment and is not this run's to clear.
         outer = os.path.join(self.work, "outer")
         os.makedirs(outer)
@@ -208,6 +210,13 @@ class Evidence(_InjectedCase):
         with open(os.path.join(results, "flaky.jsonl"), encoding="utf-8") as f:
             flaky = json.loads(f.read())
         self.assertTrue(os.path.samefile(os.path.join(ROOT, flaky["evidence"]), os.path.join(root, prefix + "flaky")))
+
+    @unittest.skipUnless(os.name == "nt", "the limit is Windows's")
+    def test_a_build_folder_with_a_path_too_long_for_the_tests_is_named(self):
+        bdir = os.path.join(self.work, "long")
+        bdir += "\u05d0" * (200 - len(bdir))  # two bytes each, but one character
+        errors = _configure_none_project(os.path.join(FIXTURES, "evidence"), bdir, self.env)
+        self.assertRegex(" ".join(errors.split()), "CMake Warning .* path of the build folder has 200 characters", errors)
 
 
 def main(argv: list[str]) -> int:

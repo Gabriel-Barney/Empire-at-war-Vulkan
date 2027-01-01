@@ -10,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -54,6 +55,7 @@ volatile LONG g_crashing = 0;
 EXCEPTION_POINTERS* g_ep = nullptr;
 DWORD g_thread = 0;
 const char* g_reason = "";
+const char* g_message = "";
 LPTOP_LEVEL_EXCEPTION_FILTER g_prev_filter = nullptr;
 constexpr DWORD kCxxException = 0xE06D7363u;
 
@@ -62,6 +64,29 @@ void write_stderr(const char* s, size_t n) {
     const HANDLE h = GetStdHandle(STD_ERROR_HANDLE);
     if (h && h != INVALID_HANDLE_VALUE) WriteFile(h, s, static_cast<DWORD>(n), &written, nullptr);
 }
+
+// What the exception being handled says, on one line so that it cannot pass for other lines of the report; "" without one.
+// Runs on the crashing thread, never on the dump thread: the C++ runtime may copy the exception to the heap.
+struct ExceptionMessage {
+    char text[1024] = {};
+
+    ExceptionMessage() {
+        // Never freed, as the process is ending. On Windows Server 2025 (hosted CI) freeing this copy of a
+        // std::filesystem::filesystem_error ended the process with heap corruption, before the report was written.
+        alignas(std::exception_ptr) unsigned char copy[sizeof(std::exception_ptr)];  // no heap use of its own: it may be broken
+        const std::exception_ptr& e = *new (copy) std::exception_ptr(std::current_exception());
+        if (!e) return;
+        try {
+            std::rethrow_exception(e);
+        } catch (const std::exception& x) {
+            std::snprintf(text, sizeof text, "%s", *x.what() ? x.what() : "no message");
+        } catch (...) {
+            std::snprintf(text, sizeof text, "not a std::exception");
+        }
+        for (char* c = text; *c; ++c)
+            if (static_cast<unsigned char>(*c) < 0x20 || *c == 0x7F) *c = ' ';
+    }
+};
 
 const char* code_name(DWORD code) {
     switch (code) {
@@ -122,6 +147,7 @@ void file_stem(wchar_t (&base)[kPathMax], bool hang = false) {
 void write_dump(bool hang) {
     const DWORD thread = hang ? g_samples[g_stalled].last.id : g_thread;
     const char* reason = hang ? "hang" : g_reason;
+    const char* message = hang ? "" : g_message;
     auto* ep = hang ? nullptr : g_ep;
     const DWORD pid = GetCurrentProcessId();
     wchar_t base[kPathMax];
@@ -133,7 +159,8 @@ void write_dump(bool hang) {
     // The dump thread has a 256 KiB stack. Only this thread uses the report buffer.
     constexpr size_t header_bytes = 8192 + 128 * diagnostics::kThreadSlots;
     static char text[header_bytes + diagnostics::kSnapshotBytes + 64];
-    int n = std::snprintf(text, sizeof text, "reason: %s\nthread: %lu\n", reason, static_cast<unsigned long>(thread));
+    int n = std::snprintf(text, sizeof text, "reason: %s\n%s%s%sthread: %lu\n", reason, *message ? "message: " : "", message,
+                          *message ? "\n" : "", static_cast<unsigned long>(thread));
     if (ep && ep->ExceptionRecord && n > 0 && static_cast<size_t>(n) < sizeof text) {
         const EXCEPTION_RECORD& r = *ep->ExceptionRecord;
         const void* addr = r.ExceptionAddress;
@@ -147,9 +174,12 @@ void write_dump(bool hang) {
         }
         const wchar_t* mod_name = std::wcsrchr(mod_path, L'\\');
         mod_name = mod_name ? mod_name + 1 : mod_path;
+        // #2642: %ls goes through the C locale, which has no characters outside ASCII, and would lose the whole text.
+        char mod_utf8[4 * MAX_PATH] = "?";
+        WideCharToMultiByte(CP_UTF8, 0, mod_name, -1, mod_utf8, sizeof mod_utf8, nullptr, nullptr);
         n += std::snprintf(text + n, sizeof text - static_cast<size_t>(n),
-                           "exception: 0x%08lX (%s)\naddress: %p (%ls+0x%llX)\n", static_cast<unsigned long>(r.ExceptionCode),
-                           code_name(r.ExceptionCode), addr, mod_name, offset);
+                           "exception: 0x%08lX (%s)\naddress: %p (%s+0x%llX)\n", static_cast<unsigned long>(r.ExceptionCode),
+                           code_name(r.ExceptionCode), addr, mod_utf8, offset);
         if (r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r.NumberParameters >= 2 && n > 0 &&
             static_cast<size_t>(n) < sizeof text)
             n += std::snprintf(text + n, sizeof text - static_cast<size_t>(n), "access: %s 0x%llX\n",
@@ -195,9 +225,10 @@ void write_dump(bool hang) {
         WriteFile(tf.get(), text, static_cast<DWORD>(len), &written, nullptr);
     }
     if (hang) return;  // a full stderr pipe may be the reason the game stopped
-    char line[4 * kPathMax + 128];
+    static char line[4 * kPathMax + sizeof(ExceptionMessage) + 128];
     if (!dumped) WideCharToMultiByte(CP_UTF8, 0, txt, -1, path, sizeof path, nullptr, nullptr);
-    const int m = std::snprintf(line, sizeof line, "crash: %s; %s %s\n", reason, dumped ? "dump written to" : "dump FAILED,", path);
+    const int m = std::snprintf(line, sizeof line, "crash: %s%s%s; %s %s\n", reason, *message ? ": " : "", message,
+                                dumped ? "dump written to" : "dump FAILED,", path);
     if (m > 0) write_stderr(line, static_cast<size_t>(m) < sizeof line ? static_cast<size_t>(m) : sizeof line - 1);
 }
 
@@ -215,7 +246,7 @@ DWORD WINAPI dump_thread(LPVOID) {
 }
 
 // The first crashing thread gets the dump; a second one (or a crash inside the dump) just waits for it.
-void request_dump(EXCEPTION_POINTERS* ep, const char* reason) {
+void request_dump(EXCEPTION_POINTERS* ep, const char* reason, const char* message = "") {
     if (InterlockedExchange(&g_crashing, 1) != 0) {
         WaitForSingleObject(g_done, 60000);
         return;
@@ -223,13 +254,14 @@ void request_dump(EXCEPTION_POINTERS* ep, const char* reason) {
     g_ep = ep;
     g_thread = GetCurrentThreadId();
     g_reason = reason;
+    g_message = message;
     SetEvent(g_request);
     WaitForSingleObject(g_done, 120000);
 }
 
 LONG WINAPI unhandled_filter(EXCEPTION_POINTERS* ep) {
-    // An uncaught C++ exception goes to the CRT's filter, which calls std::terminate (where alamo_headless prints the
-    // exception's message); the terminate / abort handler then writes the dump, with the throwing frames still on the stack.
+    // An uncaught C++ exception goes to the CRT's filter, which calls std::terminate; the terminate / abort handler then
+    // writes the exception's message and the dump, with the throwing frames still on the stack.
     if (g_prev_filter && ep && ep->ExceptionRecord && ep->ExceptionRecord->ExceptionCode == kCxxException) return g_prev_filter(ep);
     request_dump(ep, "unhandled exception");
     return EXCEPTION_EXECUTE_HANDLER;  // the process ends with the exception code
@@ -262,13 +294,24 @@ DWORD WINAPI watchdog(LPVOID) {
 }
 
 void on_terminate() {
-    request_dump(nullptr, "std::terminate");
+    request_dump(nullptr, "std::terminate", ExceptionMessage().text);
     kill_process(3);
 }
 
+// Also for an exception on a thread other than the one that called install(): std::set_terminate covers one thread.
 void on_abort(int) {
-    request_dump(nullptr, "abort");
+    std::signal(SIGABRT, on_abort);  // raise() removed it, and another thread's abort() would end the process during the dump
+    request_dump(nullptr, "abort", ExceptionMessage().text);
     kill_process(3);
+}
+
+// The abort handler when dumps are off. abort() then ends the process as it would without a handler.
+void on_abort_without_dumps(int) {
+    std::signal(SIGABRT, on_abort_without_dumps);
+    const ExceptionMessage message;
+    char line[sizeof message.text + 16];
+    const int n = std::snprintf(line, sizeof line, "crash: abort: %s\n", message.text);
+    if (*message.text && n > 0) write_stderr(line, static_cast<size_t>(n));
 }
 
 void on_invalid_parameter(const wchar_t*, const wchar_t*, const wchar_t*, unsigned int, uintptr_t) {
@@ -318,9 +361,8 @@ std::string default_dump_dir() {
     return utf8_of(alamo::path_from_host_string(la) / "alamo" / "crashes");
 }
 
-std::string install(const Options& options) {
 #ifdef _WIN32
-    if (InterlockedExchange(&g_installed, 1) != 0) return g_dir_utf8;
+static std::string install_handlers(const Options& options) {
     if (env_value("ALAMO_CRASHDUMP") == "0") return {};
     std::string dir = env_value("ALAMO_CRASHDUMP_DIR");
     if (dir.empty()) dir = options.dump_dir.empty() ? default_dump_dir() : options.dump_dir;
@@ -371,7 +413,15 @@ std::string install(const Options& options) {
     if (g_threshold_ms) {
         if (HANDLE watch = CreateThread(nullptr, 0, watchdog, nullptr, 0, nullptr)) CloseHandle(watch);
     }
-    g_dir_utf8 = utf8_of(p);
+    return utf8_of(p);
+}
+#endif
+
+std::string install(const Options& options) {
+#ifdef _WIN32
+    if (InterlockedExchange(&g_installed, 1) != 0) return g_dir_utf8;
+    g_dir_utf8 = install_handlers(options);
+    if (g_dir_utf8.empty()) std::signal(SIGABRT, on_abort_without_dumps);
     return g_dir_utf8;
 #else
     (void)options;
