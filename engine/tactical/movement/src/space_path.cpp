@@ -2,6 +2,7 @@
 #include "alamo/core/profile.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <limits>
@@ -749,6 +750,32 @@ void chain_to_waypoints(const std::vector<SpaceScratch::Node>& chain, const Spac
     }
 }
 
+// #2629: On Hoth many ships aim into a pocket of up to 466 cells surrounded by obstacles.
+// Search out from the goal first. Every legal diagonal also has a two-step cardinal path.
+// If the pocket is too large to settle here, leave the original grid and search order to A*.
+bool isolated_goal(std::vector<uint8_t>& blocked, uint32_t width, uint32_t start, uint32_t goal) {
+    constexpr size_t kCells = 512;  // limit: work budget for ruling out an unreachable goal
+    std::array<uint32_t, kCells> cells;
+    size_t n = 0;
+    const auto visit = [&](uint32_t cell) {
+        if (blocked[cell]) return;
+        blocked[cell] = 1;
+        cells[n++] = cell;
+    };
+    visit(goal);
+    size_t i = 0;
+    while (i < n && n + 4 <= cells.size() && !blocked[start]) {
+        const uint32_t cell = cells[i++];
+        if (cell % width != 0) visit(cell - 1);
+        if (cell % width != width - 1) visit(cell + 1);
+        if (cell >= width) visit(cell - width);
+        if (cell + width < blocked.size()) visit(cell + width);
+    }
+    const bool isolated = i == n && !blocked[start];
+    for (size_t j = 0; j < n; ++j) blocked[cells[j]] = 0;
+    return isolated;
+}
+
 // Rescue route when every lattice try failed (PORT ADDITION [L]; the retail outcome after the
 // last try is not traced): 8-connected A* over a 100-unit grid of the playable box whose cells are
 // blocked when their centre is within radius + half a cell diagonal of a static entry (start and
@@ -774,6 +801,7 @@ bool static_route(const SpaceOccupancy& occ, const SpaceRequest& req, float spee
     const size_t total = static_cast<size_t>(W) * static_cast<size_t>(H);
     sr.blocked.assign(total, 0);
     occ.rasterize_static(mn, c, W, H, inflate, req.mask, si, gi, sr.blocked);
+    if (isolated_goal(sr.blocked, static_cast<uint32_t>(W), static_cast<uint32_t>(si), static_cast<uint32_t>(gi))) return false;
     if (sr.g.size() < total) {
         sr.g.resize(total);
         sr.parent.resize(total);

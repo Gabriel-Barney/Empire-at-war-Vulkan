@@ -192,6 +192,34 @@ void test_turn_in_place(const Model& m) {
     CHECK(b.sys.view(1).yaw == (m.turns_without_locomotor ? 90.0f : 0.0f));
 }
 
+// #2629: the wall separates two small regions. Opening its top must restore a detour,
+// including after an unreachable route in the same scratch space.
+void test_isolated_goal() {
+    SpaceScratch scratch;
+    SpaceRequest request;
+    request.start = {100.0f, 0.0f};
+    request.goal = {1100.0f, 0.0f};
+    request.speed = kSpeed;
+    request.turn_rate = kTurn;
+    request.radius = 10.0f;
+    for (const bool closed : {true, false}) {
+        SpaceOccupancy space;
+        space.set_box({0.0f, -600.0f}, {1200.0f, 600.0f});
+        for (int i = 0; i < (closed ? 7 : 5); ++i)
+            space.add_static(-i - 1, {600.0f, 200.0f * static_cast<float>(i) - 600.0f}, 60.0f, kSpaceStatic);
+        SpacePath path;
+        CHECK(plan_space_steering_route(space, MovementConstants{}, request, scratch, path));
+        CHECK(!path.wps.empty() && path.wps.back().pos == request.goal);
+        if (closed) {
+            CHECK(path.wps.size() == 2);  // the existing straight fallback
+        } else {
+            CHECK(path.wps.size() > 2);
+            for (size_t i = 1; i < path.wps.size(); ++i)
+                CHECK(space.query_static(path.wps[i - 1].pos, path.wps[i].pos, request.radius) == 0);
+        }
+    }
+}
+
 void test_short_threat_route(const Model& m) {
     Battle b(m);
     b.sys.set_threat_fn([](int32_t, V2) { return 0.0f; });
@@ -462,6 +490,7 @@ ALAMO_TEST_MAIN("alamo_tactical_movement_space_flight_tests") {
     }
     test_takeover_of_a_held_ship();
     test_steering_ships();
+    test_isolated_goal();
     test_flight_mode_is_saved();
     test_demo_hulls();
     if (g_fail) {
