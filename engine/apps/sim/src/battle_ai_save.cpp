@@ -56,7 +56,7 @@ void BattleAi::visit_saved(A& a) const {
     a(ai_side_);
     a.save_only(stale_, executed_);  // statistics (summary())
     a(opp_prev_, unit_ai_stamps_);
-    a.seq(follows_, [](A& x, const ObjectFollow& f) { follow_fields(x, f); });
+    a.seq(follows_.records, [](A& x, const ObjectFollow& f) { follow_fields(x, f); });
     a(unit_ai_second_);
     if (!world_->ai_lane()) return;
     // the host waited for the running job (lane_sync); a finished job not yet collected is saved as it is
@@ -166,7 +166,7 @@ bool BattleAi::read(ByteReader& r) {
         return false;
     }
     stale_ = stale;
-    follows_ = std::move(follows);
+    follows_.records = std::move(follows);
     executed_ = std::move(executed);
     opp_prev_ = std::move(opp);
     lane_seq_ = lane_seq;

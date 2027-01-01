@@ -17,11 +17,17 @@ using battle_ai_detail::le32;
 // ---- object-goal follow (A1_READINGS §33.4, rule §33.5.2) ----------------------------------------------------
 
 void BattleAi::follow_drop(const std::vector<objects::ObjectId>& units) {
-    for (ObjectFollow& f : follows_)
+    for (ObjectFollow& f : follows_.records)
         f.units.erase(std::remove_if(f.units.begin(), f.units.end(),
                                      [&units](objects::ObjectId id) { return std::find(units.begin(), units.end(), id) != units.end(); }),
                       f.units.end());
-    follows_.erase(std::remove_if(follows_.begin(), follows_.end(), [](const ObjectFollow& f) { return f.units.empty(); }), follows_.end());
+    // A queued waypoint can replace a guard from inside guard_follow_step. Drop the units now,
+    // but keep the records in place until follow_service releases its references and iterators.
+    if (!follows_.servicing) follows_.prune();
+}
+
+void BattleAi::FollowOrders::prune() {
+    std::erase_if(records, [](const ObjectFollow& f) { return f.units.empty(); });
 }
 
 void BattleAi::follow_add(const std::vector<objects::ObjectId>& units, objects::ObjectId target, float x, float y, float threat,
@@ -43,11 +49,11 @@ void BattleAi::follow_add(const std::vector<objects::ObjectId>& units, objects::
     f.threat = threat;
     f.kind = kind;
     f.next = b_->frame() + 30;  // the formation update runs at most once per FPS frames
-    follows_.push_back(std::move(f));
+    follows_.records.push_back(std::move(f));
 }
 
 void BattleAi::follow_retry_at(objects::ObjectId target, uint32_t frame) {
-    if (!follows_.empty() && follows_.back().target == target) follows_.back().next = frame;
+    if (!follows_.records.empty() && follows_.records.back().target == target) follows_.records.back().next = frame;
 }
 
 void BattleAi::stale_target() { ++stale_; }
@@ -55,8 +61,9 @@ void BattleAi::stale_target() { ++stale_; }
 void BattleAi::order_refused(objects::ObjectId unit) { facts_.refused_record().push_back(static_cast<int32_t>(unit)); }
 
 void BattleAi::follow_service() {
+    follows_.servicing = true;
     const objects::ObjectStore& st = mode_->primary();
-    for (ObjectFollow& f : follows_) {
+    for (ObjectFollow& f : follows_.records) {
         f.units.erase(std::remove_if(f.units.begin(), f.units.end(),
                                      [this](objects::ObjectId id) {
                                          const TacticalBattle::Unit* u = b_->unit_by_id(id);
@@ -114,7 +121,8 @@ void BattleAi::follow_service() {
         // (0x4192b0) - no destination check. (s78n t26 review round 2: Move_To(object) adds no follow, it is kind 1.)
         b_->ai_follow_move(*mode_, f.units, tp, f.threat, host_->random().synced());
     }
-    follows_.erase(std::remove_if(follows_.begin(), follows_.end(), [](const ObjectFollow& f) { return f.units.empty(); }), follows_.end());
+    follows_.servicing = false;
+    follows_.prune();
 }
 
 // cmb1 t04 (FIGHTER_FLYING §4.11 A / C 3 / G 1, BKR2 Q6 [H]): one formation step of a land guard follow (the

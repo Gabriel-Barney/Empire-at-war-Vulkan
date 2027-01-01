@@ -378,7 +378,12 @@ private:
         // SpaceAttack (#1529 [port] space non-fighter Attack_Target range-aware pursuit). Saved (battle.ai 8/11) and hashed.
         FollowKind kind = FollowKind::Default;
     };
-    std::vector<ObjectFollow> follows_;  // issue order
+    struct FollowOrders {
+        std::vector<ObjectFollow> records;  // issue order
+        bool servicing = false;  // transient within one tick
+        void prune();
+    };
+    FollowOrders follows_;
     // AiOrderIssuer (#147): the records TacticalBattle::ai_order reads and writes
     void follow_drop(const std::vector<objects::ObjectId>& units) override;
     void follow_add(const std::vector<objects::ObjectId>& units, objects::ObjectId target, float x, float y, float threat,
