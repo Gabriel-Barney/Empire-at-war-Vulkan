@@ -240,7 +240,7 @@ void MovementSystem::plan_steered_routes(const std::vector<uint32_t>& due, uint3
     for (size_t r = 0; r < due.size(); ++r) {
         Unit& u = units_[due[r]];
         if (!take_space_path(u, out[r], frame)) continue;
-        u.make_for(u.wps.size() > 1 ? 1u : 0u);
+        u.make_for(1);
         // A queued approach can begin after the previous leg reported arrival.
         if (cfg_.space_demo) {
             u.has_goal = true;

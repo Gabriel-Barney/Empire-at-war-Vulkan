@@ -121,9 +121,8 @@
         std::vector<SpaceWaypoint> wps;
         uint32_t path_start = 0;
         bool following = false;
-        // How `wps` is flown while following. A steered ship makes for waypoint m.next, which is past the first. While it makes
-        // for the first (a route of one waypoint, or none from the steering planner) it counts as planned, so the next steered
-        // tick plans it again. Not saved or hashed: m.next holds it, 0 for a planned ship. In space only make_for sets either.
+        // In space, m.next is zero for a timed path and at least one for a steered route.
+        // Saving and hashing the waypoint also preserves the flight model.
         Flight flight = Flight::Planned;
         void make_for(uint32_t waypoint) {
             m.next = waypoint;

@@ -171,8 +171,20 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
     const Flight model = choose_flight(frame);
     const bool steered = model == Flight::Steered;
     std::vector<uint32_t> due;
-    for (uint32_t i = 0; i < units_.size(); ++i)
-        if (units_[i].need_path && frame >= units_[i].start_frame) due.push_back(i);
+    for (uint32_t i = 0; i < units_.size(); ++i) {
+        Unit& u = units_[i];
+        if (!u.need_path || frame < u.start_frame) continue;
+        // A held ship cannot plan at zero speed. Keep its order pending and retire the old path on takeover.
+        if (steered && !is_fighter(u) && u.speed_factor == 0.0f) {
+            if (u.following) {
+                u.wps.clear();
+                u.make_for(0);
+                finish_flight(u, frame);
+            }
+            continue;
+        }
+        due.push_back(i);
+    }
     if (steered || !due.empty()) {
         space_.build_index(&pf, static_cast<float>(frame));  // the parallel occupancy queries visit only nearby entries
         ALAMO_PROFILE_STEP(steps, "mov.space.index");
