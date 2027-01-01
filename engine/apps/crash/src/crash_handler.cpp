@@ -10,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -72,7 +73,8 @@ struct ExceptionMessage {
     ExceptionMessage() {
         // Never freed, as the process is ending. On Windows Server 2025 (hosted CI) freeing this copy of a
         // std::filesystem::filesystem_error ended the process with heap corruption, before the report was written.
-        const std::exception_ptr& e = *new std::exception_ptr(std::current_exception());
+        alignas(std::exception_ptr) unsigned char copy[sizeof(std::exception_ptr)];  // no heap use of its own: it may be broken
+        const std::exception_ptr& e = *new (copy) std::exception_ptr(std::current_exception());
         if (!e) return;
         try {
             std::rethrow_exception(e);
