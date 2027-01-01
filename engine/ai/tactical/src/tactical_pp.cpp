@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <deque>
+#include <memory_resource>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
@@ -26,15 +27,16 @@ constexpr float kVeto = kAiBigFloat;
 using ContrastEntry = PpContrastEntry;
 
 struct PpRec {  // rec[i]
-    int32_t type = -1;
+    PpRec(int32_t t, std::pmr::memory_resource* arena) : type(t), teams(arena), pairs(arena) {}
+    int32_t type;
     int32_t free_unit = -1;   // +4: index into units
     int32_t pool = -1;        // Reinforcement: index into the pool
     int32_t pad = -1;         // TacticalBuild: index into the pads
     int32_t start_team = -1;  // +0xC
     int32_t team_slot = -1;   // +0x10
     int32_t contrast_entry = -1;
-    std::vector<int32_t> teams;
-    std::vector<std::pair<int32_t, float>> pairs;
+    std::pmr::vector<int32_t> teams;
+    std::pmr::vector<std::pair<int32_t, float>> pairs;
     bool is_hero = false;
     bool non_escort = false, escort = false;
 };
@@ -59,6 +61,7 @@ struct TacPp {
     const PlanDefinition& def;
     const std::vector<PerceptionType>& types;
 
+    std::pmr::monotonic_buffer_resource rec_arena{size_t{16} * 1024};  // the records' lists: several hundred small ones per solve
     std::vector<PpRec> recs;
     std::vector<uint32_t> rec_of_type;  // per type (last: a type outside the table): its index in `recs` + 1, 0 = none
     std::vector<PpSlot> slots;
@@ -151,9 +154,7 @@ struct TacPp {
         uint32_t& known = rec_of_type[ti(type) ? static_cast<size_t>(type) : types.size()];
         if (known != 0) return known - 1;
         const auto i = static_cast<uint32_t>(recs.size());
-        PpRec r;
-        r.type = type;
-        recs.push_back(std::move(r));
+        recs.emplace_back(type, &rec_arena);
         known = i + 1;
         return i;
     }
