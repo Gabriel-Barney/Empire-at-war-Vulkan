@@ -56,6 +56,7 @@ SimHost::SimHost(const objects::GameObjectTypes& types, jobs::JobSystem& js, Sim
     crc_every_ = std::max<uint32_t>(1u, g_crc_every.load(std::memory_order_relaxed));
     crc_ring_ = g_crc_ring.load(std::memory_order_relaxed);
     make_recorder();
+    diagnostics::publish_headless_tick(frame_);
 }
 
 SimHost::~SimHost() = default;
@@ -677,7 +678,7 @@ bool SimHost::end_game_mode() {
 bool SimHost::tick_once() {
     diagnostics::Work tick;
     if (modes_.empty()) return false;
-    diagnostics::publish_headless_tick(frame_);  // the last completed tick of a loaded or another host
+    diagnostics::publish_headless_tick(frame_);  // another host may have ticked since
     if (recorder_->log().records.empty()) recorder_->capture(frame_);  // initial state (after load)
     // T1 Begin_Tick.
     ++frame_;

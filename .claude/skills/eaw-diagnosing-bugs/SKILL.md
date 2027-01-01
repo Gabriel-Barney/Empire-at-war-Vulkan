@@ -159,6 +159,6 @@ Run the first tool before you form a hypothesis. Its section has the commands.
 | Wrong image | A GFXReconstruct capture of the frame | `docs/DEVELOPMENT.md` "Capture a Vulkan frame" |
 | Vulkan error | `dev.cmd suite validation` | `docs/DEVELOPMENT.md` "Validation suite" |
 
-For other symptoms, and in Phase 4, use what already reports before adding a print: in the game, `--log` raises a channel's level (`docs/DEVELOPMENT.md` "Game logs"), and the developer console's `inspect` and `draw_*` settings show a live battle's orders, targets, paths and AI assignments (`docs/DEVELOPMENT.md` "Developer console").
+For other symptoms, and in Phase 4, use what already reports before adding a print: `--log` raises a channel's level in the game and in `alamo_headless` (`docs/DEVELOPMENT.md` "Game logs"), and in the game the developer console's `inspect` and `draw_*` settings show a live battle's orders, targets, paths and AI assignments (`docs/DEVELOPMENT.md` "Developer console").
 
 A temporary print is right when none of these shows the value a Phase 3 prediction depends on. Send it, tagged as in Phase 4, through the logger (`alamo::log::infof`, `alamo/core/log.hpp`). Info lines reach the engine log of the game and of `alamo_headless`, which also prints them to stderr. Some test programs show only warnings or errors, so use `warnf` or `errorf` there.

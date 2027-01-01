@@ -1342,13 +1342,11 @@ static Run run(const World& w, const FileProvider& files, int32_t workers, uint6
 // #2633: a headless run logs the last tick its host completed, also when the run ticks another host in turn.
 static void test_headless_log_tick(const World& w) {
     const diagnostics::WatchThread headless(diagnostics::ThreadRole::Headless);
-    const GalacticRules r = rules();
-    const GalacticSetup s = setup();
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimHost a(w.types, js, SimConfig{}), b(w.types, js, SimConfig{});
     std::vector<uint64_t> logged;
     for (SimHost* host : {&a, &b}) {
-        CHECK(host->start_galactic(r, s) != nullptr);
+        (void)host->start_game(ModeKind::Galactic);
         host->set_controller(0, [&logged](SimHost&, uint8_t, uint64_t) { logged.push_back(log::current_tick()); });
     }
     a.run_fast(3);
@@ -1356,6 +1354,18 @@ static void test_headless_log_tick(const World& w) {
     b.run_fast(2);
     a.run_fast(1);
     CHECK(logged == std::vector<uint64_t>({0, 1, 2, 0, 1, 3}));
+    CHECK(log::current_tick() == 4);
+    SessionDescriptor session;
+    session.kind = "test";
+    a.set_session(session);
+    SaveFile save;
+    std::string why;
+    CHECK(a.save(save, &why));
+    SimHost loaded(w.types, js, SimConfig{});
+    loaded.set_session(session);
+    CHECK(log::current_tick() == 0);
+    (void)loaded.start_game(ModeKind::Galactic);
+    CHECK(loaded.load(save, &why));
     CHECK(log::current_tick() == 4);
 }
 

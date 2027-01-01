@@ -50,6 +50,16 @@ string(REGEX MATCHALL "tick=[0-9]+ \\[debug\\] jobs: job system started" starts 
 list(REMOVE_DUPLICATES starts)
 _expect("a later run started at the last run's tick" "${text}" starts STREQUAL "tick=0 [debug] jobs: job system started")
 
+# The log changes no result: the CRC logs of a battle at the default level and at trace are the same bytes.
+set(battle "${EXE}" --skirmish-ai synthetic --workers 4 --quiet --crc-out)
+foreach(level info trace)
+  execute_process(COMMAND ${battle} "${WORK}/${level}.crc" --log *=${level} RESULT_VARIABLE rc OUTPUT_QUIET ERROR_VARIABLE se)
+  _expect("the battle at ${level} failed (exit ${rc})" "${se}" rc EQUAL 0)
+endforeach()
+file(SHA256 "${WORK}/info.crc" info)
+file(SHA256 "${WORK}/trace.crc" trace)
+_expect("the CRC log differs at trace" "" info STREQUAL trace)
+
 # A mode that only prints a result leaves no log, unless --log asks for one.
 file(REMOVE_RECURSE "${logs}/headless")
 execute_process(COMMAND "${EXE}" --record-stream "${WORK}/stream.acmd" --frames 5 RESULT_VARIABLE rc OUTPUT_QUIET)

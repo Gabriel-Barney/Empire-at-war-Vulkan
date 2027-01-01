@@ -1420,8 +1420,8 @@ static int headless_main(int argc, char** argv) {
     return rc;
 }
 
-// The modes that print or convert something and exit. They leave no engine log.
-static bool prints_and_exits(std::string_view flag) {
+// The modes that print, convert or check something and exit.
+static bool leaves_no_log(std::string_view flag) {
     return flag == "--help" || flag == "--list" || flag == "--compare" || flag == "--crc-convert" || flag == "--record-stream" ||
            flag == "--selfcheck";
 }
@@ -1453,7 +1453,7 @@ int main(int argc, char** argv) {
     bool keep_log = true, log_asked = false;
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
-        if (prints_and_exits(a)) keep_log = false;
+        if (leaves_no_log(a)) keep_log = false;
         if (a == "--profile") profile_on = true;
         else if (a == "--profile-out" && i + 1 < argc) profile_out = argv[++i];
         else if (a == "--profile-budget" && i + 1 < argc) budget_ms = std::strtod(argv[++i], nullptr);
@@ -1466,7 +1466,10 @@ int main(int argc, char** argv) {
     std::optional<alamo::log::FileSession> log_file;
     if (keep_log || log_asked) log_file.emplace(std::filesystem::path(), "headless", kKeptLogs);
     std::string command_line;
-    for (size_t i = 1; i < utf8_args.size(); ++i) command_line += " " + utf8_args[i];
+    for (size_t i = 1; i < utf8_args.size(); ++i) {
+        const std::string& a = utf8_args[i];
+        command_line += a.find(' ') == a.npos ? " " + a : " \"" + a + "\"";
+    }
     alamo::log::file_infof("headless", "started:%s", command_line.c_str());
     alamo::crash::crash_if_requested();
     alamo::crash::set_screen("headless");
