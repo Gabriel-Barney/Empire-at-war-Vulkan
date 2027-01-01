@@ -244,7 +244,6 @@ RETAIL_UNUSED = {
     ("GameObjectType", "Turret_Targets_Anything_Else"): "docs/re/xml_reference_index.md GameObjectType.Turret_Targets_Anything_Else",
     ("GameObjectType", "Turret_Targets_Ground_Infantry"): "docs/re/xml_reference_index.md GameObjectType.Turret_Targets_Ground_Infantry",
     ("GameObjectType", "Turret_Targets_Ground_Vehicles"): "docs/re/xml_reference_index.md GameObjectType.Turret_Targets_Ground_Vehicles",
-    ("Infection_Ability", "Shoot_Anim"): "docs/re/xml_reference_index.md Infection_Ability.Shoot_Anim",
     ("Laser_Defense_Ability", "Lightning_Effect_Name"): "docs/re/xml_reference_index.md Laser_Defense_Ability.Lightning_Effect_Name",
     ("LightSource", "Blob_Color"): "docs/re/xml_reference_index.md LightSource.Blob_Color",
     ("LightSource", "Blob_Intensity"): "docs/re/xml_reference_index.md LightSource.Blob_Intensity",

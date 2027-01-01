@@ -2735,7 +2735,7 @@
 {"Remote_Bomb_Ability", "Toss_Anim", 0xe, LedgerState::Consumed, "docs/re/xml_reference_index.md", 4, 1},
 {"Remote_Bomb_Ability", "Spawn_Frame", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 5, 1},
 {"Remote_Bomb_Ability", "Spawn_Bone", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 5, 1},
-{"Infection_Ability", "Shoot_Anim", 0xe, LedgerState::RetailUnused, "docs/re/xml_reference_index.md Infection_Ability.Shoot_Anim", 1, 1},
+{"Infection_Ability", "Shoot_Anim", 0xe, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"Infection_Ability", "Spawn_Frame", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 5, 1},
 {"Infection_Ability", "Spawn_Bone", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 5, 1},
 {"Infection_Ability", "Damage_Per_Second", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 8, 1},

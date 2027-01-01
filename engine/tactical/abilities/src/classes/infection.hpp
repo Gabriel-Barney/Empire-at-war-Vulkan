@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
 
+#include "toss.hpp"
+
 namespace alamo::tactical::abilities {
 
 struct InfectionFields {
@@ -11,6 +13,7 @@ struct InfectionFields {
     // Infection_CategoryMask (CU8F_T04_T06_RE §3.5 [H]): the spread's victim filter only (candidate type
     // CategoryMask & mask != 0; 0 = nothing catches it by proximity); a direct Causes_Infection hit is not filtered.
     uint64_t categories = 0;
+    TossFields toss{};
 };
 
 }  // namespace alamo::tactical::abilities
