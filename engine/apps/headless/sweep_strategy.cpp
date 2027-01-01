@@ -155,9 +155,14 @@ std::string production_probe(const Data& d, const Args& a, uint32_t type) {
             if (frames < expected || frames > static_cast<int64_t>(expected) + 2) failed.emplace_back("build_time");
         }
         if (completed && !t.advances_tech) {
+            if (d.synthetic && t.name == "SWP_Lost_Ship") sim.destroy_object(probe.built_unit(type, first));
             const auto unit = probe.built_unit(type, first);
-            if (!probe.store.alive(unit)) failed.emplace_back("spawn");
-            else {
+            if (!probe.store.alive(unit)) {
+                // Retail 0x400b40 creates nothing without a galactic dummy. An allocated product that
+                // disappeared still needs investigation, regardless of the declared behaviours.
+                const bool no_dummy = t.dummy == 0 && probe.ids.next() == first;
+                failed.emplace_back(no_dummy ? "no_galactic_dummy" : "spawn");
+            } else {
                 // Starbases reserve population in the queue and leave the live count unchanged.
                 if (sim.population_used(0, false) - population != (is_star_base_type(t) ? 0 : t.population))
                     failed.emplace_back("population");
