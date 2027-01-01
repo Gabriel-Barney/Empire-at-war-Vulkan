@@ -400,7 +400,10 @@ std::vector<ScriptStep> parse_ab_script(std::string_view text, std::string& erro
     if (!version || version->as_number() != 1) root.reject("expected version 1");
     root.text("scenario", true);
     const auto* list = root.take("steps");
-    if (!list || list->items().empty()) root.reject("steps must be a nonempty array");
+    if (!list || list->items().empty()) {
+        root.reject("steps must be a nonempty array");
+        return {};
+    }
     root.finish();
     if (!error.empty()) return {};
     std::vector<ScriptStep> steps;

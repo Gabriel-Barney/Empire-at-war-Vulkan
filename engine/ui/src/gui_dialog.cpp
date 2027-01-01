@@ -1901,7 +1901,7 @@ void GuiManager::build(HudDrawList& dl, double now) {
         const GuiRect all{{-0.5f * canvas_.width, -0.5f * canvas_.height}, {0.5f * canvas_.width, 0.5f * canvas_.height}};
         fill(dl, 0, all, {0, 0, 0, 255});
         quad(dl, 0, backdrop_, all);
-        if (!version_text_.empty() && fonts_) {
+        if (!version_text_.empty()) {
             HudTextStyle st;
             st.font = fonts_->font("Arial", 8.0f, canvas_.font_height());
             if (st.font >= 0) {

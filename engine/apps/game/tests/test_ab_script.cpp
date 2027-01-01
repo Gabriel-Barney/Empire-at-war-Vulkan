@@ -25,6 +25,7 @@ ALAMO_TEST_MAIN("alamo_game_ab_script_tests") {
     reject("{", "JSON offset");
     reject("{}", "schema");
     reject(R"({"schema":"alamo.ab-script","version":2,"steps":[]})", "version");
+    reject(R"({"schema":"alamo.ab-script","version":1})", "steps");
     reject(R"({"schema":"alamo.ab-script","version":1,"steps":{}})", "steps");
     reject(R"({"schema":"alamo.ab-script","version":1,"steps":[{"action":"menu_wait"}]})", "shot");
     auto bad_step = [&](std::string_view step, std::string_view why) {
