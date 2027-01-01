@@ -13,11 +13,13 @@
 #include "alamo/core/log_file.hpp"
 #include "alamo/test/support.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <charconv>
 #include <thread>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -312,6 +314,8 @@ int check_headless_log(const fs::path& exe) {
         SetEnvironmentVariableW(L"ALAMO_CRASHDUMP_DIR", nullptr);
         const long fs_code = run_child(t1, "diag-fs");
         std::printf("diag fs in this exe: 0x%lX: %s\n", fs_code, alamo::test::read_file(t1 / kErrors).c_str());
+        const long hand_code = run_child(t1, "diag-hand");
+        std::printf("diag by hand in this exe: 0x%lX: %s\n", hand_code, alamo::test::read_file(t1 / kErrors).c_str());
         SetEnvironmentVariableW(L"ALAMO_CRASHDUMP_DIR", t2.c_str());
         SetEnvironmentVariableA("ALAMO_CRASH_TEST", "throw");
         std::printf("diag headless runtime_error, TEMP missing\n");
@@ -403,7 +407,50 @@ int main(int argc, char** argv) {
         }
         if (kind == "early") alamo::crash::crash_now("access");
         if (kind == "hostile") throw std::runtime_error(hostile_message());
-        if (kind == "diag-fs") (void)fs::temp_directory_path();
+        if (kind.starts_with("diag-")) {
+            auto heap = [](const char* at) {
+                std::fprintf(stderr, "diag: %s %s\n", at, HeapValidate(GetProcessHeap(), 0, nullptr) ? "ok" : "!!");
+                std::fflush(stderr);
+            };
+            heap("start");
+            using Get = DWORD(WINAPI*)(DWORD, LPWSTR);
+            for (const char* name : {"GetTempPathW", "GetTempPath2W"}) {
+                const auto get = reinterpret_cast<Get>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), name)));
+                static wchar_t room[1024];
+                std::fill(std::begin(room), std::end(room), L'\x5A5A');
+                const DWORD n = get ? get(261, room) : 0;
+                size_t last = std::size(room);
+                while (last > 0 && room[last - 1] == L'\x5A5A') --last;
+                std::fprintf(stderr, "diag: %s returned %lu, wrote up to %zu of 261\n", name, n, last);
+            }
+            heap("after the calls");
+            std::error_code ec;
+            { const fs::path p = fs::temp_directory_path(ec); }
+            heap("after temp_directory_path(ec)");
+            const fs::path q = "some folder of a length that is not stored in the string itself";
+            {
+                std::exception_ptr e;
+                try {
+                    throw fs::filesystem_error("diag", q, std::make_error_code(std::errc::not_a_directory));
+                } catch (...) {
+                    e = std::current_exception();
+                }
+                heap("made by hand, caught and copied");
+            }
+            heap("made by hand, destroyed");
+            {
+                std::exception_ptr e;
+                try {
+                    (void)fs::temp_directory_path();
+                } catch (...) {
+                    e = std::current_exception();
+                }
+                heap("temp_directory_path(), caught and copied");
+            }
+            heap("temp_directory_path(), destroyed");
+            if (kind == "diag-hand") throw fs::filesystem_error("diag", q, std::make_error_code(std::errc::not_a_directory));
+            (void)fs::temp_directory_path();
+        }
         if (kind == "empty") throw std::runtime_error("");
         if (kind == "foreign") throw 7;
         if (kind == "thread-throw") std::thread([] { alamo::crash::crash_now("throw"); }).join();

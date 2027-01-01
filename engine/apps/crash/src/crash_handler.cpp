@@ -70,19 +70,19 @@ struct ExceptionMessage {
     char text[1024] = {};
 
     ExceptionMessage() {
-        write_stderr("diag: enter\n", 12);  // TEMPORARY
+        write_stderr(HeapValidate(GetProcessHeap(), 0, nullptr) ? "diag: enter ok\n" : "diag: enter !!\n", 15);  // TEMPORARY
         const std::exception_ptr e = std::current_exception();
-        write_stderr("diag: current\n", 14);
+        write_stderr(HeapValidate(GetProcessHeap(), 0, nullptr) ? "diag: current ok\n" : "diag: current !!\n", 17);
         if (!e) return;
         try {
             std::rethrow_exception(e);
         } catch (const std::exception& x) {
-            write_stderr("diag: caught\n", 13);
+            write_stderr(HeapValidate(GetProcessHeap(), 0, nullptr) ? "diag: caught ok\n" : "diag: caught !!\n", 16);
             std::snprintf(text, sizeof text, "%s", *x.what() ? x.what() : "no message");
         } catch (...) {
             std::snprintf(text, sizeof text, "not a std::exception");
         }
-        write_stderr("diag: left the catch\n", 21);
+        write_stderr(HeapValidate(GetProcessHeap(), 0, nullptr) ? "diag: left ok\n" : "diag: left !!\n", 14);
         for (char* c = text; *c; ++c)
             if (static_cast<unsigned char>(*c) < 0x20 || *c == 0x7F) *c = ' ';
     }
