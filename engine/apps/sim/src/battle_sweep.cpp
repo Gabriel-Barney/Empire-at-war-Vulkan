@@ -1153,10 +1153,15 @@ bool sweep_clear_sides(SimHost& host, CampaignBattles& battles, uint8_t player, 
     return true;
 }
 
-bool sweep_prepare_battle(SimHost& host, CampaignBattles& battles, uint8_t player, uint8_t enemy, uint32_t warmup_frames) {
+bool sweep_hold_battle(SimHost& host, CampaignBattles& battles) {
     TacticalBattle* b = battles.battle();
     if (!b || !host.tactical()) return false;
     b->reward_enable_victory(true, 0);
+    return true;
+}
+
+bool sweep_prepare_battle(SimHost& host, CampaignBattles& battles, uint8_t player, uint8_t enemy, uint32_t warmup_frames) {
+    if (!sweep_hold_battle(host, battles)) return false;
     sweep_clear_sides(host, battles, player, enemy);
     for (uint32_t f = 0; f < warmup_frames; ++f) host.tick_once();
     return true;

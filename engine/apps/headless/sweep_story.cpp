@@ -25,6 +25,7 @@
 #include "alamo/ai/ai_lua_runtime.hpp"
 #include "alamo/ai/perception_equations.hpp"
 #include "alamo/core/ascii.hpp"
+#include "alamo/core/hash.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/data/xml_values.hpp"
 #include "alamo/galactic/campaign.hpp"
@@ -118,7 +119,17 @@ const char* kTacticalLandPlot = R"(<Story>
   <Reward_Type>CREDITS</Reward_Type><Reward_Param1>15</Reward_Param1></Event>
 </Story>
 )";
-const char* kTacticalScript = "function Base_Definitions()\n  ServiceRate = 0.2\nend\nfunction main()\nend\nfunction Story_Event_Trigger(name)\nend\n";
+const char* kTacticalScript = R"(function Base_Definitions()
+  ServiceRate = 0.2
+end
+function main()
+end
+function Story_Event_Trigger(name)
+  if name == "SWP_Tac_Elapsed" and not Find_First_Object("SWP_Corvette") then
+    error("missing mission corvette")
+  end
+end
+)";
 
 void write_text(const fs::path& p, const char* s) {
     fs::create_directories(p.parent_path());
@@ -482,13 +493,19 @@ struct StorySweepSession {
         so.story_before_battles = true;
         sim::story_sweep(so);
         const FileProvider* files = d.files.get();
-        so.map_loader = [files](const std::string& map_name, terrain::MapData& out) {
+        so.map_loader = [files, synthetic = d.synthetic](const std::string& map_name, terrain::MapData& out) {
             if (!map_name.empty() && files && !ascii_iequals(map_name, "SWP_Space") && !ascii_iequals(map_name, "SWP_Flat_Land"))
                 if (terrain::load_map(*files, map_name, out)) return true;
             if (ascii_iequals(map_name, "SWP_Flat_Land")) flat_land_map(out);
             else {
                 out = {};
                 box_map(out);
+                if (synthetic) {
+                    terrain::ObjectPlacement actor;
+                    actor.type_crc = name_crc("SWP_Corvette");
+                    actor.owner = 0;
+                    out.objects.push_back(actor);
+                }
             }
             return true;
         };
@@ -624,10 +641,9 @@ struct StorySweepSession {
             host->tick_once();
             tracker.sync(host->story());
         }
-        if (!battles->battle()) return false;
-        sim::sweep_prepare_battle(*host, *battles, static_cast<uint8_t>(defender), static_cast<uint8_t>(attacker), 0);
+        if (!sim::sweep_hold_battle(*host, *battles)) return false;
         tracker.sync(host->story());
-        return battles->battle() != nullptr;
+        return true;
     }
 };
 

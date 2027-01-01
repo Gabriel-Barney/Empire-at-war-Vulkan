@@ -101,7 +101,10 @@ struct SweepResult {
                                       // ability_recharge:<name>, exception (never a skipped one)
 };
 
-// Readies the running battle for a sweep: holds it open (a victory hold: losing every unit does not end it) and removes
+// Keep the battle open for plot callbacks without removing the map's mission actors.
+bool sweep_hold_battle(SimHost& host, CampaignBattles& battles);
+
+// Readies the running battle for a weapon sweep: holds it open (a victory hold: losing every unit does not end it) and removes
 // the map's units of `player` and `enemy`, then runs `warmup_frames` frames: a land group ordered to move in the first
 // frames of a battle keeps its goal without moving (on Thrawn's Revenge's _MP_LAND_BLOOD_GULCH 68 of 150 types did),
 // which would report every first group as stuck. False without a battle.

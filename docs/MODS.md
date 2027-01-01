@@ -1383,7 +1383,9 @@ cannot fire (undriven trigger types, suspended plots, unmet prerequisites, missi
 `StorySession::sweep_fire` / `sweep_fire_tactical` so reward and Lua coverage does not regress, while recording
 `triggered: false` and `trigger_reason`. Tactical plot sets referenced by `STORY_SPACE_TACTICAL`, `STORY_LAND_TACTICAL`
 and `LINK_TACTICAL` (static definitions and runtime records) are deduplicated globally by plots file (persisted as
-`tactical_file|<FILE>` in `.progress` for crash/resume) and swept inside a battle held open by `sweep_prepare_battle`.
+`tactical_file|<FILE>` in `.progress` for crash/resume) and swept inside a battle. The story sweep holds victory while
+driving events and keeps the map's units available to plot scripts.
+Weapon sweeps still clear both sides before fielding their test groups.
 A reward that ends the campaign gives the next event a fresh session. `--sweep-limit N` stops after N events;
 `--sweep-exit-at EVENT` and `--sweep-resume` work per event ("Restarted sweeps"). The `alamo.sweep` v4 document adds top-level
 `undriven_triggers` (the trigger types from `story_event_types()` that the sweep cannot drive) and per-event `triggered`,
@@ -1396,8 +1398,8 @@ story did not (fully) load 4, an event that crashed or threw 5; at weight 1 it l
 (`undriven_trigger`), grouped template events, each other event that did not fire, and each inventory plot that no
 started campaign or tactical battle loaded. `--sweep story-synthetic` sweeps a synthetic galactic plot and a synthetic
 tactical plot set exercising flag, conquest, elapsed clock, prereq cascade, UI click, template skipping, undriven
-trigger (`STORY_DIFFICULTY_LEVEL`), `STORY_SPACE_TACTICAL` battle launch, tactical elapsed/destroy/victory, plus the
-planted Lua error, bad planet, unknown reward, disabled event and crash-resume cases (`alamo_headless_sweep`,
+trigger (`STORY_DIFFICULTY_LEVEL`), `STORY_SPACE_TACTICAL` battle launch, a tactical callback that looks up a map-placed corvette,
+tactical destroy and victory, plus the planted Lua error, bad planet, unknown reward, disabled event and crash-resume cases (`alamo_headless_sweep`,
 `alamo_modaudit_sweep_tests`).
 
 ### Restarted sweeps
