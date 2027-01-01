@@ -16,7 +16,15 @@
         {"file": "SKILL.md", "append": "## In this repository\n\nThis repository is already set up: `docs/agents/issue-tracker.md` (GitHub Issues), `docs/agents/triage-labels.md` (the five default labels) and `docs/agents/domain.md` exist, and `AGENTS.md` has the `## Agent skills` block. Decisions are sections of `docs/decisions/<topic>.md`, not files under `docs/adr/` (`docs/DECISIONS.md` \"Decisions live in DECISIONS.md\"), so never create `docs/adr/`. Re-run this skill only to change the tracker or the label names, and edit the existing files in place."}
       ]
     },
-    "triage": {"path": "skills/engineering/triage", "invocation": "user"},
+    "triage": {
+      "path": "skills/engineering/triage",
+      "invocation": "user",
+      "adaptations": [
+        {"file": "SKILL.md",
+         "find": "For a bug, reproduce it from the reporter's steps.",
+         "replace": "For a bug, reproduce it from the reporter's steps. When they do not reproduce it, read the evidence the bug form asks for (`.github/ISSUE_TEMPLATE/bug.yml` \"Evidence from the run\") and ask for the missing item by name: the **Copy bug report** text, the engine log, the crash report's text file, or a save with its order recording."}
+      ]
+    },
     "grill-with-docs": {"path": "skills/engineering/grill-with-docs", "invocation": "user"},
     "grilling": {"path": "skills/productivity/grilling", "invocation": "model"},
     "domain-modeling": {
