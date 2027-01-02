@@ -38,6 +38,9 @@ def main(exe: str, kind: str) -> int:
             assert abilities <= observed, (name, unit["abilities"])
             assert all("ability:" + a not in unit["failed"] for a in abilities), unit["failed"]
     else:
+        # Reopening a finished victory battle used to displace the next linked mission.
+        hunt = {e["event"] for e in doc["events"] if e["plot"].lower() == r"storyevents\tactical_holo_hunt.xml"}
+        assert "Battle_Start" in hunt and len(hunt) >= 63, ("Holo Hunt", len(hunt))
         events = {e["event"]: e for e in doc["events"] if e["plot"].lower() == r"storyevents\tactical_shipyard_struggle.xml"}
         for name in ("Victory_CIS", "Victory_Republic"):
             event = events[name]

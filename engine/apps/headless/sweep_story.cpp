@@ -1101,9 +1101,13 @@ EventRun sweep_one_event(StorySweepSession& session, const Data& d, const std::s
                 if (sim::StorySession* cur = session.host->story()) {
                     // Driving the trigger can itself replace the tactical set. Its indexes
                     // are valid only in the mission that supplied them.
-                    out.replaced = tactical && cur->tactical_set_number() != log_set_num;
+                    // A completed battle still needs its post-event ticks. Replaying its
+                    // victory can displace the next linked mission.
+                    const bool live = tactical && cur->tactical_model();
+                    out.replaced = live && cur->tactical_set_number() != log_set_num;
                     if (!out.replaced) {
-                        entry.fired = tactical ? cur->sweep_fire_tactical(plot_idx, ev_idx) : cur->sweep_fire(set_idx, plot_idx, ev_idx);
+                        entry.fired = tactical ? (live && cur->sweep_fire_tactical(plot_idx, ev_idx))
+                                               : cur->sweep_fire(set_idx, plot_idx, ev_idx);
                         session.tick_and_sync(kStoryTicks);
                     }
                 }
