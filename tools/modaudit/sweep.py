@@ -372,6 +372,11 @@ def sweep_family(report: dict, sweeps: Sweeps) -> dict:
             if "perception" in names:
                 if t.get("error", "").startswith("script "):
                     diagnostics.append("Lua evaluator failed")
+                hint = t.get("context_hint")
+                if hint == "location":
+                    diagnostics.append("token requires a location target")
+                elif hint in ("galactic", "tactical"):
+                    diagnostics.append(f"token requires {hint} context")
                 modes = passing.get(t["type"])
                 diagnostics.append("passes in " + ", ".join(modes) if modes else "no passing mode in this sweep")
             text = "; ".join(diagnostics) + (f' ({t["error"]})' if t.get("error") else "") \
@@ -745,7 +750,7 @@ def selftest(exe: str | None, out: str | None) -> int:
                 assert signals["SWP_No_Dummy"] == ("no_galactic_dummy", 1), signals
                 assert built["SWP_Misread_Factory"]["failed"] == ["build_cost"] and not built["SWP_Misread_Factory"]["sold"], built
             else:
-                assert len(cases) == 24, cases
+                assert len(cases) == 30, cases
                 assert next(x for x in cases if x["type"] == "SWP_Force" and x["context"] == "galactic")["value"] == 0
                 for context in ("galactic", "space", "land"):
                     values = {x["type"]: x for x in cases if x["context"] == context}
@@ -754,11 +759,25 @@ def selftest(exe: str | None, out: str | None) -> int:
                     assert "SWP_Absent" in values["SWP_Bad_Type"]["error"], values
                     assert values["SWP_Bad_Category"]["failed"], values
                     assert values["SWP_Overflow"]["error"] == "non-finite" and values["SWP_Overflow"]["value"] is None
+                    assert not values["SWP_Unknown"].get("context_hint")
+                    assert not values["SWP_Constant"].get("context_hint")
+                    if context == "galactic":
+                        assert values["SWP_Defender"]["context_hint"] == "tactical"
+                    else:
+                        assert values["SWP_Force"]["context_hint"] == "galactic"
+                        assert values["SWP_Location"]["context_hint"] == "location"
+                        assert values["SWP_Location"]["error"] == "token Variable_Target.EnemyForce"
+                        assert not values["SWP_Defender"]["failed"]
                     if context == "space":
                         assert values["SWP_Target"]["value"] == 1, values
             findings = sweep_family({}, Sweeps(load_documents([output])))["findings"]
             assert findings
             if mode == "perception":
+                defender = next(x for x in findings if x["name"] == "SWP_Defender")
+                assert "token requires tactical context" in defender["text"] and "passes in" in defender["text"]
+                location = [x for x in findings if x["name"] == "SWP_Location" and x["context"] != "galactic"]
+                assert len(location) == 2 and all("requires a location target" in x["text"] and
+                                                  "Variable_Target.EnemyForce" in x["text"] for x in location)
                 unknown = [x for x in findings if x["name"] == "SWP_Unknown"]
                 assert {x["context"] for x in unknown} == {"galactic", "space", "land"}
                 assert all("SWP_Missing" in x["text"] and x["file"].endswith("Sweep.xml") for x in unknown)

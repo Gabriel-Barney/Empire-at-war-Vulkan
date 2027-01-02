@@ -313,6 +313,25 @@ void enable_script_perception(Data& d, Session& session) {
     });
 }
 
+// Diagnose the failing leaf, including failures inside Function_ calls. A hint never changes the evaluation.
+static std::string_view context_hint(const ai::EvalResult& result, const ai::TokenTable& tokens, std::string_view mode) {
+    if (result.error != ai::EvalError::Token || !result.fail_expr || result.fail_node >= result.fail_expr->nodes.size()) return {};
+    const auto& expr = *result.fail_expr;
+    const auto& node = expr.nodes[result.fail_node];
+    if (node.op != ai::Op::Token) return {};
+    const auto path = std::span<const ai::TokenId>(expr.path).subspan(node.path_begin, node.path_len);
+    const bool galactic = ai::GalacticSimTokenResolver::path_registered(node.root, node.path_key);
+    using Resolver = ai::tactical::TacticalTokenResolver;
+    using Kind = ai::tactical::PerceptionTarget::Kind;
+    const bool tactical = Resolver::path_implemented(node.root, path, tokens);
+    if (mode == "galactic") return !galactic && tactical ? "tactical" : "";
+    if (!tactical) return galactic ? "galactic" : "";
+    if (node.root == ai::Root::Target && !Resolver::path_implemented(node.root, path, tokens, Kind::Unit) &&
+        Resolver::path_implemented(node.root, path, tokens, mode == "land" ? Kind::LandZone : Kind::SpaceCell))
+        return "location";
+    return {};
+}
+
 bool perception_probes(Data& d, const Args& a, std::vector<std::string>& entries, std::string& err) {
     ai::EquationSet equations;
     const auto loaded = load_equations(d, equations);
@@ -344,9 +363,11 @@ bool perception_probes(Data& d, const Args& a, std::vector<std::string>& entries
             }
             if (auto* rec = coverage::recorder(); rec && !error.empty())
                 rec->count(coverage::Table::PerceptionFailures, eq.name, error);
+            const auto hint = context_hint(result, equations.tokens(), mode);
             char value[48];
             std::snprintf(value, sizeof value, "%.17g", result.value);
             entries.push_back("{\"type\": " + json_string(eq.name) + ", \"context\": " + json_string(mode) +
+                              (hint.empty() ? "" : ", \"context_hint\": " + json_string(hint)) +
                               ", \"file\": " + json_string(eq.file) + ", \"line\": " + std::to_string(eq.line) +
                               ", \"error\": " + json_string(error) + ", \"value\": " + (error.empty() ? value : "null") +
                               ", \"failed\": " + (error.empty() ? "[]" : "[\"perception\"]") + "}");
