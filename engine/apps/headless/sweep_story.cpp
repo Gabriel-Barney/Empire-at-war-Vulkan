@@ -1032,11 +1032,12 @@ DriveOutcome drive_event_trigger(StorySweepSession& session, const Data& d, size
 struct EventRun {
     StoryEventEntry entry;
     bool opened_battle = false;
+    bool replaced = false;
 };
 
-EventRun sweep_one_event(StorySweepSession& session, const Data& d, const Args& a, const std::string& campaign_name,
+EventRun sweep_one_event(StorySweepSession& session, const Data& d, const std::string& campaign_name,
                          size_t set_idx, uint32_t log_set_num, uint32_t plot_idx, uint32_t ev_idx, bool tactical,
-                         bool is_last_victory, Progress& progress, const std::string& key) {
+                         bool is_last_victory) {
     EventRun out;
     sim::StorySession& story = *session.host->story();
     session.tracker.sync(&story);
@@ -1058,9 +1059,6 @@ EventRun sweep_one_event(StorySweepSession& session, const Data& d, const Args& 
     const double inactive_delay = def.inactive_delay;
     const bool plot_active = plot.active, armed = st.armed, disabled = !st.enabled;
     const uint64_t before = story.lua_messages_dropped() + static_cast<uint64_t>(story.lua_messages().size());
-
-    progress.note("begin\t" + key);
-    if (ascii_iequals(event_name, a.exit_at)) std::_Exit(70);
 
     if (const std::string* via = session.tracker.find(log_set_num, plot_name, event_name)) {
         entry.fired = entry.triggered = true;
@@ -1101,9 +1099,13 @@ EventRun sweep_one_event(StorySweepSession& session, const Data& d, const Args& 
                     out.opened_battle = false;
                 }
                 if (sim::StorySession* cur = session.host->story()) {
-                    entry.fired = tactical ? (cur->tactical_model() && cur->sweep_fire_tactical(plot_idx, ev_idx))
-                                           : cur->sweep_fire(set_idx, plot_idx, ev_idx);
-                    session.tick_and_sync(kStoryTicks);
+                    // Driving the trigger can itself replace the tactical set. Its indexes
+                    // are valid only in the mission that supplied them.
+                    out.replaced = tactical && cur->tactical_set_number() != log_set_num;
+                    if (!out.replaced) {
+                        entry.fired = tactical ? cur->sweep_fire_tactical(plot_idx, ev_idx) : cur->sweep_fire(set_idx, plot_idx, ev_idx);
+                        session.tick_and_sync(kStoryTicks);
+                    }
                 }
                 if (!entry.fired)
                     entry.skipped = inactive_delay > 0.0 ? "has an Inactive_Delay: fires only after that long without input" : "did not fire";
@@ -1176,15 +1178,22 @@ bool sweep_tactical_battle(StorySweepSession& session, const Data& d, const Args
         const TacEv& te = order[i];
         if (!swept.insert(plot_base(te.plot_name) + "|" + ascii_upper(te.event_name)).second) continue;
         const std::string key = "event|" + campaign_name + "|" + te.plot_name + "|" + te.event_name;
+        progress.note("begin\t" + key);
+        if (ascii_iequals(te.event_name, a.exit_at)) std::_Exit(70);
         story = session.host->story();
         session.tracker.sync(story);
-        if (story && !story->tactical_model() && !find_logged(te.plot_name, te.event_name)) {
-            if (session.start_battle(d, dt.kind, pidx, dt.map_hint, dt.plots_file, dt.owner_player) && session.host->story() &&
-                session.host->story()->tactical_model()) {
-                story = session.host->story();
-                tac_sets.push_back(story->tactical_set_number());
-            }
-        }
+        // A reward can replace the battle before the next event. Reopen the requested
+        // mission once for an unlogged event, even if another tactical model is live.
+        const auto in_mission = [&] { return story && story->tactical_set_number() == tac_sets.back(); };
+        const auto reopen = [&] {
+            const bool started = session.start_battle(d, dt.kind, pidx, dt.map_hint, dt.plots_file, dt.owner_player);
+            story = session.host->story();
+            if (!started || !story || !story->tactical_model()) return false;
+            tac_sets.push_back(story->tactical_set_number());
+            return true;
+        };
+        const bool original = in_mission();
+        if (story && !original && !find_logged(te.plot_name, te.event_name)) reopen();
         StoryEventEntry entry;
         uint32_t p_idx = 0, e_idx = 0;
         if (const std::string* via = find_logged(te.plot_name, te.event_name)) {
@@ -1194,16 +1203,22 @@ bool sweep_tactical_battle(StorySweepSession& session, const Data& d, const Args
             entry.tactical = true;
             entry.fired = entry.triggered = true;
             entry.trigger_via = *via;
-            if (story && story->tactical_model() && resolve_tac_event(*story->tactical_model(), te.plot_name, te.event_name, p_idx, e_idx)) {
+            if (in_mission() && resolve_tac_event(*story->tactical_model(), te.plot_name, te.event_name, p_idx, e_idx)) {
                 const lua::StoryEventDef& def = story->tactical_model()->plot(p_idx).events[e_idx];
                 entry.event_type = def.type;
                 entry.reward = def.reward_type;
                 entry.effect = reward_effect(def.reward_type);
             }
-            progress.note("begin\t" + key);
-            if (ascii_iequals(te.event_name, a.exit_at)) std::_Exit(70);
-        } else if (story && story->tactical_model() && resolve_tac_event(*story->tactical_model(), te.plot_name, te.event_name, p_idx, e_idx)) {
-            entry = sweep_one_event(session, d, a, campaign_name, 0, tac_sets.back(), p_idx, e_idx, true, i == last_victory_idx, progress, key).entry;
+        } else if (in_mission() && resolve_tac_event(*story->tactical_model(), te.plot_name, te.event_name, p_idx, e_idx)) {
+            const auto drive = [&] {
+                return sweep_one_event(session, d, campaign_name, 0, tac_sets.back(), p_idx, e_idx, true, i == last_victory_idx);
+            };
+            EventRun run = drive();
+            if (original && run.replaced && reopen() &&
+                resolve_tac_event(*story->tactical_model(), te.plot_name, te.event_name, p_idx, e_idx)) {
+                entry = drive().entry;
+                entry.errors.insert(entry.errors.begin(), run.entry.errors.begin(), run.entry.errors.end());
+            } else entry = std::move(run.entry);
         } else {
             entry.campaign = campaign_name;
             entry.plot = te.plot_name;
@@ -1378,7 +1393,9 @@ int story_sweep(Data& d, const Args& a, alamo_headless::AuditOut& coverage, std:
                 inline_dt.owner_player = story.model(ev.set).player_of(ev.plot);
             }
 
-            EventRun run = sweep_one_event(session, d, a, name, ev.set, static_cast<uint32_t>(ev.set), ev.plot, ev.event, false, false, progress, key);
+            progress.note("begin\t" + key);
+            if (ascii_iequals(def.name, a.exit_at)) std::_Exit(70);
+            EventRun run = sweep_one_event(session, d, name, ev.set, static_cast<uint32_t>(ev.set), ev.plot, ev.event, false, false);
             ++fired_now;
             if (!run.entry.failed.empty() || !session.host->story()) live = false;
             if (!coverage.checkpoint()) {

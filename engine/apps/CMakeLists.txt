@@ -993,6 +993,12 @@ endif()
 # commits (game data; no stored .crc). tools/goldens/mod_golden.py skips when
 # ALAMO_FOC_DATA is unset or the workshop item is not installed.
 if(ALAMO_GOLDEN_PYTHON AND _alamo_sim)
+  foreach(_kind space story)
+    add_test(NAME alamo_headless_sweep_fotr_${_kind}
+             COMMAND ${ALAMO_GOLDEN_PYTHON} -I ${CMAKE_SOURCE_DIR}/tools/modaudit/check_fotr.py
+                     $<TARGET_FILE:alamo_headless> ${_kind})
+    set_tests_properties(alamo_headless_sweep_fotr_${_kind} PROPERTIES TIMEOUT 600)
+  endforeach()
   file(GLOB _alamo_mod_goldens CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tests/goldens/mods/*.json)
   foreach(_spec ${_alamo_mod_goldens})
     get_filename_component(_mg ${_spec} NAME_WE)

@@ -61,7 +61,7 @@ struct Session {
     std::unique_ptr<sim::SimHost> host;
     std::unique_ptr<sim::CampaignBattles> battles;
 
-    bool start(Data& d, jobs::JobSystem& js, const Args& a, std::string& err);
+    bool start(Data& d, jobs::JobSystem& js, const Args& a, std::string& err, const terrain::MapData* arena = nullptr);
 };
 
 void box_map(terrain::MapData& map);

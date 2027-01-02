@@ -1020,7 +1020,17 @@ private:
                 if (why != commands::RejectReason::None) commands::record_rejection(at, why);
             }
             if (why == commands::RejectReason::None) r.abilities[index].used = true;
-            else r.abilities[index].reject_reason = commands::reject_reason_name(why);
+            else {
+                SweepAbility& ability = r.abilities[index];
+                ability.reject_reason = commands::reject_reason_name(why);
+                const auto& ab = battle()->abilities();
+                const uint32_t frame = battle()->frame();
+                if (space_ && !ability.used && std::any_of(live.begin(), live.end(), [&](ObjectId id) {
+                        return ab.has_ability(id, type) && ab.nebula_lockout(id, frame) &&
+                               ab.can_activate(id, type, true, false, frame);
+                    }))
+                    ability.nebula_blocked = true;
+            }
             read_ability_events(r);
         }
         return true;
@@ -1086,7 +1096,7 @@ private:
         if (r.lua_errors) r.failed.push_back("lua");
         for (SweepAbility& a : r.abilities) {
             if (a.used) a.reject_reason.clear();
-            else if (!skipped(r, "ability")) r.failed.push_back("ability:" + a.ability);
+            else if (!skipped(r, "ability")) r.failed.push_back(a.failure_key());
         }
         for (const SweepAbility& a : r.abilities) {
             for (const SweepAbilityStat& x : a.stats)

@@ -71,6 +71,8 @@ alamo_headless_story_esc                 retail
 alamo_headless_sweep_foc_land            retail
 alamo_headless_sweep_foc_space           retail
 alamo_headless_sweep_foc_story           retail
+alamo_headless_sweep_fotr_space          retail
+alamo_headless_sweep_fotr_story          retail
 # #1670 vanilla as a mod retail split (export + space / land / galactic).
 ^alamo_modaudit_vanilla_as_mod_retail_.*$  retail
 alamo_sim_retail_batch                   retail:foc,eaw
