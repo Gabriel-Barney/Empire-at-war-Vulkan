@@ -357,6 +357,8 @@ def sweep_family(report: dict, sweeps: Sweeps) -> dict:
         for row in doc.get("types", []):
             if row.get("context") and not row.get("failed"):
                 passing.setdefault(row["type"], []).append(row["context"])
+            if row.get("location_probe", {}).get("error") == "":
+                passing.setdefault(row["type"], []).append(row["context"] + " location")
         for t in doc.get("types", []):
             swept += 1
             failed = t.get("failed") or []
@@ -375,7 +377,10 @@ def sweep_family(report: dict, sweeps: Sweeps) -> dict:
                 hint = t.get("context_hint")
                 if hint == "location":
                     diagnostics.append("token requires a location target")
-                elif hint in ("galactic", "tactical"):
+                    retry = t.get("location_probe")
+                    if retry and retry["error"]:
+                        diagnostics.append("location failed: " + retry["error"])
+                elif hint in ("galactic", "tactical", "land", "space"):
                     diagnostics.append(f"token requires {hint} context")
                 modes = passing.get(t["type"])
                 diagnostics.append("passes in " + ", ".join(modes) if modes else "no passing mode in this sweep")
@@ -750,7 +755,7 @@ def selftest(exe: str | None, out: str | None) -> int:
                 assert signals["SWP_No_Dummy"] == ("no_galactic_dummy", 1), signals
                 assert built["SWP_Misread_Factory"]["failed"] == ["build_cost"] and not built["SWP_Misread_Factory"]["sold"], built
             else:
-                assert len(cases) == 30, cases
+                assert len(cases) == 45, cases
                 assert next(x for x in cases if x["type"] == "SWP_Force" and x["context"] == "galactic")["value"] == 0
                 for context in ("galactic", "space", "land"):
                     values = {x["type"]: x for x in cases if x["context"] == context}
@@ -762,12 +767,20 @@ def selftest(exe: str | None, out: str | None) -> int:
                     assert not values["SWP_Unknown"].get("context_hint")
                     assert not values["SWP_Constant"].get("context_hint")
                     if context == "galactic":
+                        assert values["SWP_Home"]["value"] == 1, values["SWP_Home"]
+                        assert values["SWP_Goals"]["value"] == 0, values["SWP_Goals"]
                         assert values["SWP_Defender"]["context_hint"] == "tactical"
                     else:
                         assert values["SWP_Force"]["context_hint"] == "galactic"
                         assert values["SWP_Location"]["context_hint"] == "location"
+                        assert values["SWP_Location"]["location_probe"]["error"] == ""
+                        assert values["SWP_Location"]["location_probe"]["value"] is not None
                         assert values["SWP_Location"]["error"] == "token Variable_Target.EnemyForce"
                         assert not values["SWP_Defender"]["failed"]
+                        assert values["SWP_Region"]["failed"] and not values["SWP_Region"]["location_probe"]["error"]
+                        assert values["SWP_Start"]["location_probe"]["error"] == "", values["SWP_Start"]
+                        if context == "space":
+                            assert values["SWP_Bomb"]["context_hint"] == "land"
                     if context == "space":
                         assert values["SWP_Target"]["value"] == 1, values
             findings = sweep_family({}, Sweeps(load_documents([output])))["findings"]
@@ -777,7 +790,8 @@ def selftest(exe: str | None, out: str | None) -> int:
                 assert "token requires tactical context" in defender["text"] and "passes in" in defender["text"]
                 location = [x for x in findings if x["name"] == "SWP_Location" and x["context"] != "galactic"]
                 assert len(location) == 2 and all("requires a location target" in x["text"] and
-                                                  "Variable_Target.EnemyForce" in x["text"] for x in location)
+                                                  "Variable_Target.EnemyForce" in x["text"] and
+                                                  "space location, land location" in x["text"] for x in location)
                 unknown = [x for x in findings if x["name"] == "SWP_Unknown"]
                 assert {x["context"] for x in unknown} == {"galactic", "space", "land"}
                 assert all("SWP_Missing" in x["text"] and x["file"].endswith("Sweep.xml") for x in unknown)

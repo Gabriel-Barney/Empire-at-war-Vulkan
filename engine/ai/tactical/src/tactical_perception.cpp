@@ -1142,7 +1142,8 @@ bool TacticalTokenResolver::implements(Root root, std::span<const TokenId> path,
 }
 
 bool TacticalTokenResolver::path_implemented(Root root, std::span<const TokenId> path, const TokenTable& tokens,
-                                             std::optional<PerceptionTarget::Kind> target) {
+                                             std::optional<PerceptionTarget::Kind> target,
+                                             std::optional<TacticalMode> mode) {
     if (path.empty()) return false;
     std::vector<Ev> kinds;
     switch (root) {
@@ -1168,9 +1169,10 @@ bool TacticalTokenResolver::path_implemented(Root root, std::span<const TokenId>
     }
     const Leaf l = leaf_of(path.back(), &tokens);
     for (const Ev k : kinds) {
-        if (k == Ev::Hints) return true;
+        if (k == Ev::Hints) return !mode || *mode == TacticalMode::Land;
         int32_t life = 0;
-        if (leaf_info(k, l, TacticalMode::Land, life) || leaf_info(k, l, TacticalMode::Space, life)) return true;
+        if (mode ? leaf_info(k, l, *mode, life)
+                 : leaf_info(k, l, TacticalMode::Land, life) || leaf_info(k, l, TacticalMode::Space, life)) return true;
     }
     return false;
 }

@@ -229,6 +229,8 @@ public:
     uint64_t batched_fan_outs() const;  // #635: of their batches, those that fanned out (GoalSystem::fan_outs)
     uint64_t orders_rejected() const;
     const GalacticSimTokenResolver& resolver() const;
+    // Standalone equation sweeps borrow the AI callbacks without a campaign hint map.
+    GalacticSimTokenResolver::Hooks diagnostic_hooks() const;
 
     // ---- tests / diagnostics (#828) ----
     // Each is either a read-only view of AI state or the same entry a script call takes (FreeStore.Move_Object,

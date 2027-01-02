@@ -12,6 +12,7 @@
 #include "alamo/ai/galactic_ai_tokens.hpp"
 #include "alamo/ai/tactical/tactical_perception.hpp"
 #include "alamo/core/ascii.hpp"
+#include "alamo/core/hash.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/core/run_coverage.hpp"
 #include "alamo/lua/object_bridge.hpp"
@@ -326,8 +327,14 @@ static std::string_view context_hint(const ai::EvalResult& result, const ai::Tok
     const bool tactical = Resolver::path_implemented(node.root, path, tokens);
     if (mode == "galactic") return !galactic && tactical ? "tactical" : "";
     if (!tactical) return galactic ? "galactic" : "";
-    if (node.root == ai::Root::Target && !Resolver::path_implemented(node.root, path, tokens, Kind::Unit) &&
-        Resolver::path_implemented(node.root, path, tokens, mode == "land" ? Kind::LandZone : Kind::SpaceCell))
+    using ai::tactical::TacticalMode;
+    const auto battle = mode == "land" ? TacticalMode::Land : TacticalMode::Space;
+    if (!Resolver::path_implemented(node.root, path, tokens, std::nullopt, battle))
+        return mode == "land" ? "space" : "land";
+    const bool needs_region = node.root == ai::Root::Location ||
+                              (node.root == ai::Root::Target && !Resolver::path_implemented(node.root, path, tokens, Kind::Unit, battle));
+    if (needs_region &&
+        Resolver::path_implemented(node.root, path, tokens, mode == "land" ? Kind::LandZone : Kind::SpaceCell, battle))
         return "location";
     return {};
 }
@@ -346,14 +353,13 @@ bool perception_probes(Data& d, const Args& a, std::vector<std::string>& entries
     context.human = 0;
     context.target = context.location = 0;
     context.game_seed = a.seed;
-    const auto evaluate = [&](const char* mode, const ai::TokenResolver& resolver) {
-        for (uint32_t i = 0; i < equations.size() && (!a.limit || i < a.limit); ++i) {
+    const auto evaluate = [&](const char* mode, const ai::TokenResolver& resolver, int32_t location = -1) {
+        const auto probe = [&](uint32_t i, const ai::EvalContext& ctx, ai::EvalResult& result) {
             const auto& eq = equations.equation(i);
-            ai::EvalResult result;
             std::string error;
             if (!eq.parsed) error = eq.error.message;
             else {
-                result = ai::evaluate(equations, i, context, resolver);
+                result = ai::evaluate(equations, i, ctx, resolver);
                 if (!result.ok) {
                     error = ai::eval_error_name(result.error);
                     const auto site = ai::eval_failure_site(equations, result);
@@ -361,37 +367,64 @@ bool perception_probes(Data& d, const Args& a, std::vector<std::string>& entries
                 } else if (!std::isfinite(result.value)) error = "non-finite";
                 else error = unresolved_parameter(d, eq.expr);
             }
+            return error;
+        };
+        const auto fields = [](double value, const std::string& error) {
+            char number[48];
+            std::snprintf(number, sizeof number, "%.17g", value);
+            return "\"error\": " + json_string(error) + ", \"value\": " + (error.empty() ? number : "null");
+        };
+        const size_t first = entries.size();
+        std::vector<std::pair<uint32_t, bool>> retry;
+        for (uint32_t i = 0; i < equations.size() && (!a.limit || i < a.limit); ++i) {
+            const auto& eq = equations.equation(i);
+            ai::EvalResult result;
+            const auto error = probe(i, context, result);
             if (auto* rec = coverage::recorder(); rec && !error.empty())
                 rec->count(coverage::Table::PerceptionFailures, eq.name, error);
             const auto hint = context_hint(result, equations.tokens(), mode);
-            char value[48];
-            std::snprintf(value, sizeof value, "%.17g", result.value);
+            if (hint == "location" && location >= 0)
+                retry.emplace_back(i, result.fail_expr->nodes[result.fail_node].root == ai::Root::Target);
             entries.push_back("{\"type\": " + json_string(eq.name) + ", \"context\": " + json_string(mode) +
                               (hint.empty() ? "" : ", \"context_hint\": " + json_string(hint)) +
                               ", \"file\": " + json_string(eq.file) + ", \"line\": " + std::to_string(eq.line) +
-                              ", \"error\": " + json_string(error) + ", \"value\": " + (error.empty() ? value : "null") +
+                              ", " + fields(result.value, error) +
                               ", \"failed\": " + (error.empty() ? "[]" : "[\"perception\"]") + "}");
+        }
+        // Run after all unit probes so an extra Lua call cannot change their results.
+        auto region = context;
+        region.location = location;
+        for (const auto& [i, replace_target] : retry) {
+            region.target = replace_target ? location : context.target;
+            ai::EvalResult result;
+            const auto error = probe(i, region, result);
+            auto& row = entries[first + i];
+            row.pop_back();
+            row += ", \"location_probe\": {" + fields(result.value, error) + "}}";
         }
     };
     {
         auto probe = std::make_unique<SweepGalaxy>(d, a.seed);
         d.setup.leaning = {0, 0, 1};
+        d.setup.players[0].home = 0;
+        d.setup.players[1].home = 2;
         if (!probe->galaxy.start(d.setup)) {
             err = "galaxy failed to start";
             return false;
         }
         GameRandom random(a.seed, a.seed);
         ai::AiDefinitions defs;
+        defs.players.emplace_back().name = "Sweep";
+        ai::GalacticAiConfig config;
+        config.players.push_back({0, "Sweep"});
         const auto types = ai::make_galactic_ai_type_info(d.types);
-        ai::GalacticAiWorld world(probe->galaxy, probe->store, &d.types, d.files.get(), random, defs, equations, types, {}, {});
-        world.start();
+        ai::GalacticAiWorld world(probe->galaxy, probe->store, &d.types, d.files.get(), random, defs, equations, types, {}, config);
+        if (!world.start()) {
+            err = "galactic perception context failed to start";
+            return false;
+        }
         world.update_player(0, 0, true, false);
-        // Only borrow the script callback. A synthetic galaxy has no campaign hint map.
-        ai::GalacticSimTokenResolver::Hooks hooks;
-        hooks.script = [&world](const ai::EvalContext& c, std::string_view name, std::span<const ai::Param> params, double& out) {
-            return world.resolver().resolve_script(c, name, params, out);
-        };
-        auto resolver = std::make_unique<ai::GalacticSimTokenResolver>(probe->galaxy, types, std::move(hooks));
+        auto resolver = std::make_unique<ai::GalacticSimTokenResolver>(probe->galaxy, types, world.diagnostic_hooks());
         resolver->set_category_enum(&d.types.enums().get(objects::EnumId::GameObjectCategory));
         resolver->refresh(probe->galaxy.frame());
         evaluate("galactic", *resolver);
@@ -407,11 +440,20 @@ bool perception_probes(Data& d, const Args& a, std::vector<std::string>& entries
     setup.constants.load(d.db.constants());
     setup.ai_type = [](int32_t player, const galactic::GalacticSim&) { return player == 1 ? "Sweep" : ""; };
     jobs::JobSystem js(jobs::JobSystemConfig{a.workers});
+    const auto add_marker = [&](std::string_view name, float x) {
+        auto& marker = d.map.objects.emplace_back();
+        marker.type_crc = name_crc(name);
+        marker.object_id = static_cast<uint32_t>(d.map.objects.size());
+        marker.position[0] = x;
+    };
+    add_marker("Defending Forces Position", -2000.0f);
+    add_marker("Attacker Entry Position", 2000.0f);
     for (bool land : {false, true}) {
         d.land = land;
         d.map_name = land ? "SWP_Land" : "SWP_Space";
         d.map.space.present = !land;
         d.map.terrain.present = land;
+        if (land) d.map.zones.emplace_back().name = "Sweep";
         Session session;
         if (!session.start(d, js, a, err)) return false;
         auto& battle = *session.battles->battle();
@@ -455,7 +497,7 @@ bool perception_probes(Data& d, const Args& a, std::vector<std::string>& entries
         auto resolver = world.diagnostic_resolver(id, context.target);
         const char* kind = land ? "land" : "space";
         if (context.target < 0) log::warnf("sweep", "no paired %s force available for perception", kind);
-        evaluate(kind, resolver);
+        evaluate(kind, resolver, world.diagnostic_location(1));
         if (world.orders_issued()) {
             err = "unexpected AI order in perception sweep";
             return false;

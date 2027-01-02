@@ -479,6 +479,8 @@ public:
     // For directed equation sweeps only. Borrows the last update's snapshot and Lua evaluators until the next update.
     // The handle belongs to this resolver, or -1 when the snapshot has no such object.
     TacticalTokenResolver diagnostic_resolver(int32_t target_object, int32_t& handle);
+    // First live zone or cell in the player's target list, or -1 if there is none.
+    int32_t diagnostic_location(int32_t player) const;
     // q6 land end (diagnostics only, never hashed): the value of perception equation `equation` for AI player `player`
     // with Variable_Target = that player's live unit target of object `target_object` (-1: no target), on the last
     // update's PerceptionWorld. The leaf cache is read, never written (LeafCacheReadOnly); no RNG (an equation that
