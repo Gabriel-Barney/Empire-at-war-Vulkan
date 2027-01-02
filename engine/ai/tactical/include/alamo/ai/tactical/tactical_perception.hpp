@@ -128,7 +128,8 @@ public:
     bool implements(Root root, std::span<const TokenId> path, const TokenTable& tokens) const override;
     // implements() without a resolver (it reads only the leaf tables): the load report's ai.token_coverage.
     static bool path_implemented(Root root, std::span<const TokenId> path, const TokenTable& tokens,
-                                 std::optional<PerceptionTarget::Kind> target = std::nullopt);
+                                 std::optional<PerceptionTarget::Kind> target = std::nullopt,
+                                 std::optional<TacticalMode> mode = std::nullopt);
     // Script_<File>.Evaluate (AI_GALACTIC_2 §4.4, unchanged in tactical): TacticalPerception's script evaluator
     // (fails without one). Serial callers only.
     bool resolve_script(const EvalContext& ctx, std::string_view name, std::span<const Param> params,

@@ -523,6 +523,15 @@ const std::map<std::string, uint32_t>& GalacticAiWorld::proposal_stats() const {
     return impl_->stats;
 }
 uint64_t GalacticAiWorld::orders_rejected() const { return impl_->rejected; }
+GalacticSimTokenResolver::Hooks GalacticAiWorld::diagnostic_hooks() const {
+    auto live = impl_->make_hooks();
+    GalacticSimTokenResolver::Hooks hooks;
+    hooks.script = std::move(live.script);
+    hooks.active_goals = std::move(live.active_goals);
+    hooks.budget_weight = std::move(live.budget_weight);
+    return hooks;
+}
+
 const GalacticSimTokenResolver& GalacticAiWorld::resolver() const { return impl_->res; }
 
 bool GalacticAiWorld::free_store_move(int32_t player, objects::ObjectHandle unit, PlanetIndex dest) {

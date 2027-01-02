@@ -585,6 +585,13 @@ TacticalTokenResolver TacticalAiWorld::diagnostic_resolver(int32_t target_object
     return w.perc.resolver(w.w);
 }
 
+int32_t TacticalAiWorld::diagnostic_location(int32_t player) const {
+    if (const auto* pa = impl_->player_ai(player))
+        for (const Slot& slot : pa->slots)
+            if (slot.alive && !slot.t.is_unit()) return slot.handle;
+    return -1;
+}
+
 bool TacticalAiWorld::diagnostic_value(int32_t player, std::string_view equation, int32_t target_object, double& out) const {
     const Impl& w = *impl_;
     const PlayerAi* pa = w.player_ai(player);

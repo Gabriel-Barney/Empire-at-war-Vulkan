@@ -1176,8 +1176,17 @@ missing tokens, unresolved references, evaluator errors and non-finite values ar
 one mode or a particular target may legitimately fail in another context. The audit reports which other modes
 passed without dropping failures. On a failed token the optional `context_hint` names the other resolver
 (`galactic` or `tactical`) when only that resolver supports the path. A `location` hint means the tactical
-target path requires a zone or cell and cannot resolve on a unit, even when one is available. These hints describe the first failing
-token, including inside a called equation. They do not guarantee that the whole equation can pass.
+probe needs a zone or cell for `Variable_Target` or the unbound `Variable_Location`. Within tactical modes, a path supported
+only in the other battle mode gets a `land` or `space` hint. These hints describe the first failing token,
+including inside a called equation. They do not guarantee that the whole equation can pass.
+
+The fixture gives each side a home planet, supplies a galactic AI with an empty goal list and places
+defender and attacker markers on the battle maps. After the unit probes, a `location` failure gets a
+second evaluation on the first live land zone or space cell when available. Its `location_probe` records
+a separate value or error. The audit lists successful location contexts alongside passing modes and
+retains the original failures. The synthetic zone has no authored hints. A missing `Parameter_Type`
+means the name was absent from the loaded rules. Check the mod's definitions and callers before inferring
+a gameplay defect.
 
 Each mode runs Script_ evaluators through its AI Lua runtime. A missing
 file, Lua error or nonnumeric result can still fail the equation. The galaxy has no campaign hint map or
