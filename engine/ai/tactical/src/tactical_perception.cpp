@@ -1141,13 +1141,18 @@ bool TacticalTokenResolver::implements(Root root, std::span<const TokenId> path,
     return path_implemented(root, path, tokens);
 }
 
-bool TacticalTokenResolver::path_implemented(Root root, std::span<const TokenId> path, const TokenTable& tokens) {
+bool TacticalTokenResolver::path_implemented(Root root, std::span<const TokenId> path, const TokenTable& tokens,
+                                             std::optional<PerceptionTarget::Kind> target) {
     if (path.empty()) return false;
     std::vector<Ev> kinds;
     switch (root) {
         case Root::Game: kinds = {Ev::Game}; break;
         case Root::Self: case Root::Enemy: case Root::Human: kinds = {Ev::Player}; break;
-        case Root::Target: case Root::Location: kinds = {Ev::Unit, Ev::Zone, Ev::Cell}; break;
+        case Root::Target: case Root::Location:
+            if (!target || *target == PerceptionTarget::Kind::Unit) kinds.push_back(Ev::Unit);
+            if (!target || *target == PerceptionTarget::Kind::LandZone) kinds.push_back(Ev::Zone);
+            if (!target || *target == PerceptionTarget::Kind::SpaceCell) kinds.push_back(Ev::Cell);
+            break;
     }
     for (size_t i = 0; i + 1 < path.size(); ++i) {
         const Leaf sub = leaf_of(path[i], &tokens);

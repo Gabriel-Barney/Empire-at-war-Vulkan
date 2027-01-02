@@ -338,6 +338,8 @@ bool synthetic_files(Data& d, const Args& a) {
     if (!a.production() && !d.story) {
         write_file(x / "AI/PerceptualEquations/Sweep.xml", "<Equations><SWP_Constant>3+4</SWP_Constant>"
                    "<SWP_Force>Variable_Target.EnemyForce.SpaceTotalUnnormalized</SWP_Force>"
+                   "<SWP_Defender>Variable_Self.IsDefender</SWP_Defender>"
+                   "<SWP_Location>Variable_Target.EnemyForce</SWP_Location>"
                    "<SWP_Overflow>1e200*1e200</SWP_Overflow>"
                    "<SWP_Bad_Type>Variable_Target.Type.IsType {Parameter_Type = \"SWP_Absent\"}</SWP_Bad_Type>"
                    "<SWP_Target>Variable_Target.Type.IsType {Parameter_Type = \"SWP_Frigate\"}</SWP_Target>"

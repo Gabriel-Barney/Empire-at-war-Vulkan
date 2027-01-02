@@ -1174,7 +1174,12 @@ The probe stops after 128 copies or 108,000 galactic updates per type. The `limi
 snapshots. Each equation appears under `types` once per context with its source, value or error. Parse failures,
 missing tokens, unresolved references, evaluator errors and non-finite values are leads. Equations designed for
 one mode or a particular target may legitimately fail in another context. The audit reports which other modes
-passed without dropping failures. Each mode runs Script_ evaluators through its AI Lua runtime. A missing
+passed without dropping failures. On a failed token the optional `context_hint` names the other resolver
+(`galactic` or `tactical`) when only that resolver supports the path. A `location` hint means the tactical
+target path requires a zone or cell and cannot resolve on a unit, even when one is available. These hints describe the first failing
+token, including inside a called equation. They do not guarantee that the whole equation can pass.
+
+Each mode runs Script_ evaluators through its AI Lua runtime. A missing
 file, Lua error or nonnumeric result can still fail the equation. The galaxy has no campaign hint map or
 story progression. Script fallbacks such as a default year measure this fixture only.
 
