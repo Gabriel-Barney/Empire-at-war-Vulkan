@@ -1391,7 +1391,8 @@ and `LINK_TACTICAL` (static definitions and runtime records) are deduplicated gl
 `tactical_file|<FILE>` in `.progress` for crash/resume) and swept inside a battle. The story sweep holds victory while
 driving events and keeps the map's units available to plot scripts. If the tactical set ends or changes,
 the sweep checks the mission's recorded triggers before reopening the requested battle once for the pending
-event. A replacement set cannot receive a forced event by an index from the previous set.
+event. A replacement set cannot receive a forced event by an index from the previous set. When driving a
+trigger ends the battle normally, the sweep advances the session without replaying the ending event.
 Weapon sweeps still clear both sides before fielding their test groups.
 A reward that ends the campaign gives the next event a fresh session. `--sweep-limit N` stops after N events;
 `--sweep-exit-at EVENT` and `--sweep-resume` work per event ("Restarted sweeps"). The `alamo.sweep` v4 document adds top-level
