@@ -70,6 +70,8 @@ struct SweepAbility {
     SweepMeasure duration{};  // frames: on until it ran out, against Expiration_Seconds through the countdown
     SweepMeasure recharge{};  // frames: from running out (or going off) to recharged, against Recharge_Seconds x (1 + list 9)
     std::vector<SweepAbilityStat> stats{};  // in kind order
+    std::string failure_key() const { return "ability:" + ability; }
+    bool nebula_blocked = false;  // an otherwise eligible member was locked out on the original map
 };
 struct SweepResult {
     std::string type;

@@ -559,7 +559,7 @@ std::vector<std::pair<uint32_t, bool>> sweep_types(const Data& d, const Args& a,
     return out;
 }
 
-bool Session::start(Data& d, jobs::JobSystem& js, const Args& a, std::string& err) {
+bool Session::start(Data& d, jobs::JobSystem& js, const Args& a, std::string& err, const terrain::MapData* arena) {
     battles.reset();
     host.reset();
     sim::SessionOptions so;
@@ -571,7 +571,7 @@ bool Session::start(Data& d, jobs::JobSystem& js, const Args& a, std::string& er
         so.scoring_files = d.files.get();
         so.scoring_script = std::string(*scoring);
     }
-    sim::sweep_battle(so, d.map);
+    sim::sweep_battle(so, arena ? *arena : d.map);
     sim::SessionHooks hooks;
     hooks.battle_options = [&d](sim::SimHost&, galactic::GalacticSim&, sim::CampaignBattleOptions& b) {
         sim::load_battle_data(b, *d.files, d.rules, d.db.constants(), nullptr, headless::clash_speech_frames(*d.files));
@@ -654,6 +654,7 @@ std::string result_json(const sim::SweepResult& r) {
         const sim::SweepAbility& a = r.abilities[i];
         o += (i ? ", " : "") + std::string("{\"ability\": ") + json_string(a.ability) + ", \"used\": " + (a.used ? "true" : "false") +
              ", \"reject_reason\": " + json_string(a.reject_reason) +
+             (a.nebula_blocked ? ", \"nebula_blocked\": true" : "") +
              ", \"duration\": " + measure_json(a.duration) + ", \"recharge\": " + measure_json(a.recharge) + ", \"stats\": [";
         for (size_t k = 0; k < a.stats.size(); ++k)
             o += (k ? ", " : "") + std::string("{\"stat\": ") + json_string(a.stats[k].stat) + ", \"change\": " + measure_json(a.stats[k].change) + "}";
@@ -720,6 +721,36 @@ int strategy_sweep(Data& d, const Args& a, const AuditOut& coverage) {
     for (size_t i = 0; i < entries.size(); ++i) out << (i ? ",\n" : "\n") << entries[i];
     out << "], \"scripts\": [], \"campaigns\": [], \"events\": []}\n";
     return out.flush() ? 0 : 2;
+}
+
+// Keep the original battle and all its measurements. Only an observed use in the
+// empty arena can clear the corresponding failure on the map.
+static void retry_nebula_abilities(Data& d, jobs::JobSystem& js, const Args& a, uint32_t type, bool company,
+                                   const sim::SweepLimits& lim, sim::SweepResult& result) {
+    const auto blocked = [](const sim::SweepAbility& ability) { return ability.nebula_blocked && !ability.used; };
+    if (std::none_of(result.abilities.begin(), result.abilities.end(), blocked)) return;
+
+    terrain::MapData arena;
+    box_map(arena);
+    Session retry;
+    std::string error;
+    if (!retry.start(d, js, a, error, &arena)) {
+        std::fprintf(stderr, "sweep %s: clear arena failed: %s\n", d.rules.types[type].name.c_str(), error.c_str());
+        return;
+    }
+    const auto control = sim::sweep_group(*retry.host, *retry.battles, type, company, type, company, lim);
+    if (!control.error.empty()) {
+        std::fprintf(stderr, "sweep %s: clear arena failed: %s\n", d.rules.types[type].name.c_str(), control.error.c_str());
+        return;
+    }
+    for (auto& ability : result.abilities) {
+        if (!blocked(ability)) continue;
+        const auto used = [&](const sim::SweepAbility& other) { return other.ability == ability.ability && other.used; };
+        if (std::none_of(control.abilities.begin(), control.abilities.end(), used)) continue;
+        ability.used = true;
+        ability.reject_reason.clear();
+        std::erase(result.failed, ability.failure_key());
+    }
 }
 
 int run(const Args& a) {
@@ -799,6 +830,7 @@ int run(const Args& a) {
             return Outcome{script_json(r), r.error, r.failed};
         }
         sim::SweepResult r = sim::sweep_group(*session.host, *session.battles, type, company, type, company, lim);
+        if (!d.land && r.error.empty()) retry_nebula_abilities(d, js, a, type, company, lim, r);
         if (auto* rec = alamo::coverage::recorder())
             for (const auto& invariant : r.skipped) rec->count(alamo::coverage::Table::InvariantSkips, names[i], invariant);
         r.type = names[i];

@@ -1217,6 +1217,11 @@ any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod argument
    damage it cannot survive (a survivor with `Redirect_Damage_To_Teammates`, which passed that hit on, once more), then removes
    every live unit of both sides (what the group spawned or left behind included).
 
+If a space ability remains unused and a member would otherwise pass activation during a nebula lockout,
+`nebula_blocked` is true on that ability. The sweep fields the group once more in a separate empty space arena.
+Only a successful use there clears the corresponding `ability` failure and rejection. The original map supplies
+all combat measurements. Coverage includes both attempts.
+
 | Invariant | Fails when |
 |---|---|
 | `created` | the spawn made no battle unit |
@@ -1384,7 +1389,9 @@ cannot fire (undriven trigger types, suspended plots, unmet prerequisites, missi
 `triggered: false` and `trigger_reason`. Tactical plot sets referenced by `STORY_SPACE_TACTICAL`, `STORY_LAND_TACTICAL`
 and `LINK_TACTICAL` (static definitions and runtime records) are deduplicated globally by plots file (persisted as
 `tactical_file|<FILE>` in `.progress` for crash/resume) and swept inside a battle. The story sweep holds victory while
-driving events and keeps the map's units available to plot scripts.
+driving events and keeps the map's units available to plot scripts. If the tactical set ends or changes,
+the sweep checks the mission's recorded triggers before reopening the requested battle once for the pending
+event. A replacement set cannot receive a forced event by an index from the previous set.
 Weapon sweeps still clear both sides before fielding their test groups.
 A reward that ends the campaign gives the next event a fresh session. `--sweep-limit N` stops after N events;
 `--sweep-exit-at EVENT` and `--sweep-resume` work per event ("Restarted sweeps"). The `alamo.sweep` v4 document adds top-level
