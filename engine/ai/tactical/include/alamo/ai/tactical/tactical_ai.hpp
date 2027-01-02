@@ -123,6 +123,8 @@ class PlanPrebuild;  // ai_lua_runtime.hpp
 
 namespace alamo::ai::tactical {
 
+class TacticalTokenResolver;
+
 // Per-object facts the AI needs beyond PerceptionObject (same index as PerceptionWorld::objects).
 struct TacticalAiObject {
     objects::ObjectHandle handle;
@@ -474,6 +476,9 @@ public:
     // the UnitAI attack-positioning flag (data pack +0x38) of object `object_id`, set by a land task force's
     // Enable_Attack_Positioning (legacy docs/re/LUA_API.md). The formation re-path veto 0x4f5780 reads it (BattleAi::follow_service).
     bool attack_positioning(int32_t object_id) const;
+    // For directed equation sweeps only. Borrows the last update's snapshot and Lua evaluators until the next update.
+    // The handle belongs to this resolver, or -1 when the snapshot has no such object.
+    TacticalTokenResolver diagnostic_resolver(int32_t target_object, int32_t& handle);
     // q6 land end (diagnostics only, never hashed): the value of perception equation `equation` for AI player `player`
     // with Variable_Target = that player's live unit target of object `target_object` (-1: no target), on the last
     // update's PerceptionWorld. The leaf cache is read, never written (LeafCacheReadOnly); no RNG (an equation that

@@ -1174,9 +1174,14 @@ The probe stops after 128 copies or 108,000 galactic updates per type. The `limi
 snapshots. Each equation appears under `types` once per context with its source, value or error. Parse failures,
 missing tokens, unresolved references, evaluator errors and non-finite values are leads. Equations designed for
 one mode or a particular target may legitimately fail in another context. The audit reports which other modes
-passed and flags unavailable script hooks without dropping failures. Tactical probes use the battle frame
-after warmup and try to field the same positive-power UNIT_AI type on both sides. The enemy is the target.
-The log reports when no pair can be placed. These probes have no campaign-specific target or script environment.
+passed without dropping failures. Each mode runs Script_ evaluators through its AI Lua runtime. A missing
+file, Lua error or nonnumeric result can still fail the equation. The galaxy has no campaign hint map or
+story progression. Script fallbacks such as a default year measure this fixture only.
+
+Tactical probes use the battle frame after warmup and try to field the same positive-power UNIT_AI type on
+both sides. They prefer units with an evaluator for that mode so Lua can access the enemy through Target.
+A player with no plans, goals or free-store script registers the AI targets. The log reports when no pair
+can be placed. Without an eligible target, object tokens can work while Lua Target is unavailable.
 
 Unit and scripted-object sweeps let Lua query a read-only perception snapshot without starting AI controllers.
 The first query each frame refreshes the snapshot, as does a query for a newly spawned target. Unresolved

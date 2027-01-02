@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <set>
 
+#include "alamo/ai/ai_definitions.hpp"
+#include "alamo/ai/galactic_ai.hpp"
 #include "alamo/ai/galactic_ai_tokens.hpp"
 #include "alamo/ai/tactical/tactical_perception.hpp"
 #include "alamo/core/ascii.hpp"
@@ -16,6 +18,7 @@
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/sim/battle_ai.hpp"
 #include "alamo/sim/battle_object_bridge.hpp"
+#include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/battle_recipe.hpp"
 
 namespace alamo_headless::sweep {
@@ -356,14 +359,32 @@ bool perception_probes(Data& d, const Args& a, std::vector<std::string>& entries
             err = "galaxy failed to start";
             return false;
         }
+        GameRandom random(a.seed, a.seed);
+        ai::AiDefinitions defs;
         const auto types = ai::make_galactic_ai_type_info(d.types);
-        auto resolver = std::make_unique<ai::GalacticSimTokenResolver>(probe->galaxy, types, ai::GalacticSimTokenResolver::Hooks{});
+        ai::GalacticAiWorld world(probe->galaxy, probe->store, &d.types, d.files.get(), random, defs, equations, types, {}, {});
+        world.start();
+        world.update_player(0, 0, true, false);
+        // Only borrow the script callback. A synthetic galaxy has no campaign hint map.
+        ai::GalacticSimTokenResolver::Hooks hooks;
+        hooks.script = [&world](const ai::EvalContext& c, std::string_view name, std::span<const ai::Param> params, double& out) {
+            return world.resolver().resolve_script(c, name, params, out);
+        };
+        auto resolver = std::make_unique<ai::GalacticSimTokenResolver>(probe->galaxy, types, std::move(hooks));
         resolver->set_category_enum(&d.types.enums().get(objects::EnumId::GameObjectCategory));
         resolver->refresh(probe->galaxy.frame());
         evaluate("galactic", *resolver);
+        for (const auto& e : world.lua_errors()) log::warnf("sweep", "galactic %s", e.c_str());
     }
-    ai::tactical::TacticalAiConstants constants;
-    constants.load(d.db.constants());
+    ai::AiDefinitions defs;
+    // A player with no plans, goals or free-store script provides the AI target list for Lua.
+    defs.players.emplace_back().name = "Sweep";
+    sim::TacticalAiSetup setup;
+    setup.defs = &defs;
+    setup.equations = &equations;
+    setup.files = d.files.get();
+    setup.constants.load(d.db.constants());
+    setup.ai_type = [](int32_t player, const galactic::GalacticSim&) { return player == 1 ? "Sweep" : ""; };
     jobs::JobSystem js(jobs::JobSystemConfig{a.workers});
     for (bool land : {false, true}) {
         d.land = land;
@@ -379,11 +400,16 @@ bool perception_probes(Data& d, const Args& a, std::vector<std::string>& entries
         // Game.ForceVisibility and force ratios need registered units on both sides.
         const auto set = land ? objects::BehaviorSet::Land : objects::BehaviorSet::Space;
         const auto unit_ai = objects::behavior_type_id("UNIT_AI");
+        const auto& evaluator = land ? objects::tags::Has_Land_Evaluator : objects::tags::Has_Space_Evaluator;
+        std::vector<uint32_t> candidates;
+        for (uint32_t type = 0; type < d.rules.types.size() && type < d.types.size(); ++type)
+            if (unit_fits(d, type) && d.types.object_has_behavior(type, set, unit_ai) &&
+                d.types.get(type, objects::tags::CategoryMask) && d.types.get(type, objects::tags::AI_Combat_Power) > 0)
+                candidates.push_back(type);
+        // Lua needs a target-list slot. Keep the old fallback for data with no eligible Lua targets.
+        std::stable_partition(candidates.begin(), candidates.end(), [&](uint32_t type) { return d.types.get(type, evaluator); });
         objects::ObjectHandle enemy;
-        for (uint32_t type = 0; type < d.rules.types.size() && type < d.types.size(); ++type) {
-            if (!unit_fits(d, type) || !d.types.object_has_behavior(type, set, unit_ai) ||
-                !d.types.get(type, objects::tags::CategoryMask) || d.types.get(type, objects::tags::AI_Combat_Power) <= 0)
-                continue;
+        for (const auto type : candidates) {
             objects::SpawnParams target;
             target.type = type;
             target.owner = 1;
@@ -395,15 +421,25 @@ bool perception_probes(Data& d, const Args& a, std::vector<std::string>& entries
             spawner.destroy_object(enemy);
             enemy = {};
         }
-        auto read = sim::BattleAi::snapshot_reader(battle, mode, *session.host);
-        ai::tactical::PerceptionWorld world;
-        read(world);
-        ai::tactical::TacticalPerception perception;
-        prepare_perception(d, constants, world, perception);
-        context.target = enemy && mode.primary().alive(enemy) ? perception.register_unit(world, mode.primary().id(enemy)) : -1;
-        if (context.target < 0) log::warnf("sweep", "no paired %s force available for perception", land ? "land" : "space");
+        auto bridge = std::make_unique<sim::BattleAi>(battle, mode, *session.host, setup);
+        auto& world = bridge->world();
+        if (!world.start()) {
+            err = "tactical perception context failed to start";
+            return false;
+        }
+        const int32_t id = enemy && mode.primary().alive(enemy) ? mode.primary().id(enemy) : -1;
+        const auto frame = sim::LiveBattleReadView(battle).frame();
+        world.update(frame, frame);  // first service registers the AI target slots
         context.location = -1;
-        evaluate(land ? "land" : "space", perception.resolver(world));
+        auto resolver = world.diagnostic_resolver(id, context.target);
+        const char* kind = land ? "land" : "space";
+        if (context.target < 0) log::warnf("sweep", "no paired %s force available for perception", kind);
+        evaluate(kind, resolver);
+        if (world.orders_issued()) {
+            err = "unexpected AI order in perception sweep";
+            return false;
+        }
+        for (const auto& e : world.lua_errors()) log::warnf("sweep", "%s %s", kind, e.c_str());
     }
     return true;
 }

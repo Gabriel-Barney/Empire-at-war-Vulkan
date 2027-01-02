@@ -332,7 +332,8 @@ bool synthetic_files(Data& d, const Args& a) {
     if (a.perception()) {
         for (const char* unit : {"SWP_Frigate", "SWP_Tank"})
             types.insert(types.find("SELECTABLE, DAMAGE_TRACKING", types.find(unit)), "UNIT_AI, ");
-        types.insert(types.find("<LandBehavior>"), "<AI_Combat_Power>500</AI_Combat_Power>");
+        types.insert(types.find("<LandBehavior>"), "<AI_Combat_Power>500</AI_Combat_Power><Has_Land_Evaluator>Yes</Has_Land_Evaluator>");
+        types.insert(types.find("<SpaceBehavior>"), "<Has_Space_Evaluator>Yes</Has_Space_Evaluator>");
     }
     if (!a.production() && !d.story) {
         write_file(x / "AI/PerceptualEquations/Sweep.xml", "<Equations><SWP_Constant>3+4</SWP_Constant>"
