@@ -579,6 +579,12 @@ bool TacticalAiWorld::evaluate_object(std::string_view name, int32_t player, obj
     return impl_->evaluate_perception(-1, name, player, target, value);
 }
 
+TacticalTokenResolver TacticalAiWorld::diagnostic_resolver(int32_t target_object, int32_t& handle) {
+    Impl& w = *impl_;
+    handle = w.w.object(target_object) ? w.perc.register_unit(w.w, target_object) : -1;
+    return w.perc.resolver(w.w);
+}
+
 bool TacticalAiWorld::diagnostic_value(int32_t player, std::string_view equation, int32_t target_object, double& out) const {
     const Impl& w = *impl_;
     const PlayerAi* pa = w.player_ai(player);

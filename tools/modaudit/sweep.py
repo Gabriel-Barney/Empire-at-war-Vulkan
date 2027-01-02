@@ -371,7 +371,7 @@ def sweep_family(report: dict, sweeps: Sweeps) -> dict:
             diagnostics = [measured_text(t, f) for f in failed]
             if "perception" in names:
                 if t.get("error", "").startswith("script "):
-                    diagnostics.append("script hooks unavailable in standalone probe")
+                    diagnostics.append("Lua evaluator failed")
                 modes = passing.get(t["type"])
                 diagnostics.append("passes in " + ", ".join(modes) if modes else "no passing mode in this sweep")
             text = "; ".join(diagnostics) + (f' ({t["error"]})' if t.get("error") else "") \
