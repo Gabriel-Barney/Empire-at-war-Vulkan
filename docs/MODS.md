@@ -1173,8 +1173,21 @@ The probe stops after 128 copies or 108,000 galactic updates per type. The `limi
 `--sweep perception` evaluates each loaded AI equation against a live galaxy and live space and land battle
 snapshots. Each equation appears under `types` once per context with its source, value or error. Parse failures,
 missing tokens, unresolved references, evaluator errors and non-finite values are leads. Equations designed for
-one mode or a particular target may legitimately fail in another context. The tactical probes use the first
-unit they can place in each battle and have no campaign-specific target or script environment.
+one mode or a particular target may legitimately fail in another context. The audit reports which other modes
+passed and flags unavailable script hooks without dropping failures. Tactical probes use the battle frame
+after warmup and try to field the same positive-power UNIT_AI type on both sides. The enemy is the target.
+The log reports when no pair can be placed. These probes have no campaign-specific target or script environment.
+
+Unit and scripted-object sweeps let Lua query a read-only perception snapshot without starting AI controllers.
+The first query each frame refreshes the snapshot, as does a query for a newly spawned target. Unresolved
+queries still return nil and the log records each distinct equation and failure reason once. Land sweeps include
+the data's multiplayer extra factions for native players. Demo and instant-action scripts with known map
+anchors run in separate batches with faction slots and temporary markers. The two combatants stay the same.
+
+For FOTR skirmish comparisons use the corpus setting `--human Rebel`. Keep AI-only results separate.
+The retail player lookup (0x294a00) can return no human and the unbound root fails (0x4dd1d0).
+The FOTR land and space defender scripts can then compare a number with nil. Inspect `lua_errors` and
+`lua_texts` in the skirmish document even when the process exits successfully.
 
 Use `python -I tools/modaudit/sweep.py --kind galactic --setup KEY` (or `--kind perception`) and read the
 results with `run_audit.py --setup KEY` or `--sweep FILE`. Both modes write one complete document at the end,

@@ -124,6 +124,14 @@ void CampaignBattles::ai_script_hooks(BattleScriptHookSource& src, SimHost& host
     };
 }
 
+void CampaignBattles::set_sweep_perception(ScriptPerception evaluate) {
+    if (!story_bridge_ || ai_) return;
+    story_bridge_->evaluate_player = [evaluate](std::string_view name, int32_t player, double& value) {
+        return evaluate(name, player, {}, value);
+    };
+    story_bridge_->evaluate_object = std::move(evaluate);
+}
+
 void CampaignBattles::ai_update() {
     ALAMO_PROFILE_SCOPE("tac.ai");  // the battle's tactical AI (inside T5.battles)
     if (ai_) ai_->update();

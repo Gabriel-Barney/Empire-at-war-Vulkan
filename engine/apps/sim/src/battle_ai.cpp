@@ -186,8 +186,20 @@ void load_tactical_ai_data(TacticalAiSetup& s, const FileProvider& files, const 
     if (gc) s.constants.load(*gc);
 }
 
+BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host)
+    : b_(&battle), mode_(&mode), host_(&host) {}
+
+std::function<void(at::PerceptionWorld&)> BattleAi::snapshot_reader(TacticalBattle& battle, TacticalMode& mode, SimHost& host) {
+    auto reader = std::shared_ptr<BattleAi>(new BattleAi(battle, mode, host));
+    return [reader, objects = std::vector<at::TacticalAiObject>{}](at::PerceptionWorld& w) mutable {
+        reader->fill(w, objects);
+        w.frame = reader->b_->frame();
+        w.index();
+    };
+}
+
 BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, const TacticalAiSetup& setup)
-    : b_(&battle), mode_(&mode), host_(&host) {
+    : BattleAi(battle, mode, host) {
     // #414: map objects drew both stamps at UNIT_AI vf7 Attach. A save can precede the first
     // perception fill, so put them in battle.ai now. Loading replaces the rebuild's stamps.
     for (const auto& stamp : battle.take_unit_ai_stamps()) {
@@ -455,6 +467,7 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
 }
 
 BattleAi::~BattleAi() {
+    if (!world_) return;
     try {
         lane_join();  // #636: never destroy the world under a running job
     } catch (...) {  // a job's exception: the destructor does not throw

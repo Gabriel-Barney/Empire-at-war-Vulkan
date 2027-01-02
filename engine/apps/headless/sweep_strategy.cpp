@@ -5,13 +5,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <set>
 
-#include "alamo/ai/ai_definitions.hpp"
 #include "alamo/ai/galactic_ai_tokens.hpp"
 #include "alamo/ai/tactical/tactical_perception.hpp"
 #include "alamo/core/ascii.hpp"
+#include "alamo/core/log.hpp"
 #include "alamo/core/run_coverage.hpp"
 #include "alamo/lua/object_bridge.hpp"
+#include "alamo/objects/behaviors.hpp"
 #include "alamo/sim/battle_ai.hpp"
 #include "alamo/sim/battle_object_bridge.hpp"
 #include "alamo/sim/battle_recipe.hpp"
@@ -235,11 +237,82 @@ std::string unresolved_parameter(const Data& d, const ai::Expression& expr) {
     return {};
 }
 
-bool perception_probes(Data& d, const Args& a, std::vector<std::string>& entries, std::string& err) {
+struct SweepEquations {
     ai::EquationSet equations;
+    ai::tactical::TacticalAiConstants constants;
+    std::set<std::pair<std::string, std::string>> reported;
+
+    bool failure(std::string_view name, std::string_view reason) {
+        const auto [it, first] = reported.emplace(name, reason);
+        if (first) log::warnf("sweep", "perception %s failed (%s)", it->first.c_str(), it->second.c_str());
+        return false;
+    }
+};
+
+auto load_equations(Data& d, ai::EquationSet& equations) {
     const auto paths = d.vfs ? d.vfs->list(ai::kPerceptionEquationGlob)
                              : std::vector<std::string>{"Data\\XML\\AI\\PerceptualEquations\\Sweep.xml"};
-    const auto loaded = ai::load_equation_files(*d.files, paths, equations);
+    return ai::load_equation_files(*d.files, paths, equations);
+}
+
+void prepare_perception(const Data& d, const ai::tactical::TacticalAiConstants& constants,
+                        const ai::tactical::PerceptionWorld& world, ai::tactical::TacticalPerception& perception) {
+    perception.init(world.mode, constants, world.map, world.player_count(), {}, {ai::tactical::category_mask_from(d.types.enums())});
+    for (const auto& obj : world.objects) perception.grid().register_object(world, obj.id, 1);
+}
+
+struct ScriptPerception {
+    std::function<void(ai::tactical::PerceptionWorld&)> read;
+    ai::tactical::PerceptionWorld world;
+    ai::tactical::TacticalPerception perception;
+    uint64_t frame = UINT64_MAX;
+};
+
+void enable_script_perception(Data& d, Session& session) {
+    auto state = std::make_shared<ScriptPerception>();
+    auto* host = session.host.get();
+    auto& mode = *host->tactical();
+    state->read = sim::BattleAi::snapshot_reader(*session.battles->battle(), mode, *host);
+    session.battles->set_sweep_perception([state, host, &mode, &d](std::string_view name, int32_t player,
+                                                                  objects::ObjectHandle target, double& value) {
+        if (!d.perception) {
+            d.perception = std::make_shared<SweepEquations>();
+            const auto loaded = load_equations(d, d.perception->equations);
+            if (loaded.files_failed)
+                log::warnf("sweep", "%zu perception file(s) failed to load", static_cast<size_t>(loaded.files_failed));
+            d.perception->constants.load(d.db.constants());
+        }
+        const auto& equations = d.perception->equations;
+        const auto equation = equations.find(name);
+        if (equation == ai::kUnresolved) return d.perception->failure(name, "unknown equation");
+        if (target && !mode.primary().alive(target)) return d.perception->failure(name, "dead target");
+        auto& w = state->world;
+        auto& p = state->perception;
+        const int32_t id = target ? mode.primary().id(target) : -1;
+        if (state->frame != host->frame() || (target && !w.object(id))) {
+            state->read(w);
+            state->frame = host->frame();
+            prepare_perception(d, d.perception->constants, w, p);
+        }
+        if (!w.is_player(player)) return d.perception->failure(name, "missing player");
+        if (target && !w.object(id)) return d.perception->failure(name, "missing target");
+        ai::EvalContext ctx;
+        ctx.self = player;
+        ctx.enemy = player == 0 ? 1 : player == 1 ? 0 : -1;
+        ctx.human = 0;  // make_galaxy gives the first slot to the human
+        ctx.game_seed = host->session_seed();
+        if (target) ctx.target = ctx.location = p.register_unit(w, id);
+        const auto result = p.evaluate(equations, equation, ctx, w);
+        if (!result.ok) return d.perception->failure(name, ai::eval_error_name(result.error));
+        if (!std::isfinite(result.value)) return d.perception->failure(name, "non-finite");
+        value = result.value;
+        return true;
+    });
+}
+
+bool perception_probes(Data& d, const Args& a, std::vector<std::string>& entries, std::string& err) {
+    ai::EquationSet equations;
+    const auto loaded = load_equations(d, equations);
     if (loaded.files_failed) {
         err = std::to_string(loaded.files_failed) + " perception file(s) failed to load";
         if (!loaded.messages.empty()) err += ": " + loaded.messages.front();
@@ -289,16 +362,8 @@ bool perception_probes(Data& d, const Args& a, std::vector<std::string>& entries
         resolver->refresh(probe->galaxy.frame());
         evaluate("galactic", *resolver);
     }
-    ai::AiDefinitions defs;
-    sim::TacticalAiSetup setup;
-    setup.defs = &defs;
-    setup.equations = &equations;
-    setup.files = d.files.get();
-    if (d.vfs) {
-        const auto list = [&](std::string_view glob) { return d.vfs->list(glob); };
-        ai::load_ai_definitions(*d.files, ai::list_ai_data(list), defs);
-        sim::load_tactical_ai_data(setup, *d.files, &d.db.constants(), list);
-    }
+    ai::tactical::TacticalAiConstants constants;
+    constants.load(d.db.constants());
     jobs::JobSystem js(jobs::JobSystemConfig{a.workers});
     for (bool land : {false, true}) {
         d.land = land;
@@ -311,23 +376,32 @@ bool perception_probes(Data& d, const Args& a, std::vector<std::string>& entries
         auto& mode = *session.host->tactical();
         lua::ObjectBridge spawner;
         sim::make_object_bridge(battle, [&] { return &mode; }, spawner);
-        for (uint32_t type = 0; type < d.rules.types.size(); ++type) {
-            if (!unit_fits(d, type) || d.types.get(type, land ? objects::tags::LandBehavior : objects::tags::SpaceBehavior).empty())
+        // Game.ForceVisibility and force ratios need registered units on both sides.
+        const auto set = land ? objects::BehaviorSet::Land : objects::BehaviorSet::Space;
+        const auto unit_ai = objects::behavior_type_id("UNIT_AI");
+        objects::ObjectHandle enemy;
+        for (uint32_t type = 0; type < d.rules.types.size() && type < d.types.size(); ++type) {
+            if (!unit_fits(d, type) || !d.types.object_has_behavior(type, set, unit_ai) ||
+                !d.types.get(type, objects::tags::CategoryMask) || d.types.get(type, objects::tags::AI_Combat_Power) <= 0)
                 continue;
             objects::SpawnParams target;
             target.type = type;
             target.owner = 1;
+            enemy = spawner.spawn(target, lua::ScriptSpawn::PlacedUnit);
+            if (!enemy) continue;
+            target.owner = 0;
+            target.position.x += 100.0f;
             if (spawner.spawn(target, lua::ScriptSpawn::PlacedUnit)) break;
+            spawner.destroy_object(enemy);
+            enemy = {};
         }
-        auto bridge = std::make_unique<sim::BattleAi>(battle, mode, *session.host, setup);
+        auto read = sim::BattleAi::snapshot_reader(battle, mode, *session.host);
         ai::tactical::PerceptionWorld world;
-        std::vector<ai::tactical::TacticalAiObject> objects;
-        bridge->fill(world, objects);
+        read(world);
         ai::tactical::TacticalPerception perception;
-        world.index();
-        perception.init(world.mode, setup.constants, world.map, world.player_count(), {}, {ai::tactical::category_mask_from(d.types.enums())});
-        for (const auto& obj : world.objects) perception.grid().register_object(world, obj.id, 1);
-        context.target = world.objects.empty() ? -1 : perception.register_unit(world, world.objects.front().id);
+        prepare_perception(d, constants, world, perception);
+        context.target = enemy && mode.primary().alive(enemy) ? perception.register_unit(world, mode.primary().id(enemy)) : -1;
+        if (context.target < 0) log::warnf("sweep", "no paired %s force available for perception", land ? "land" : "space");
         context.location = -1;
         evaluate(land ? "land" : "space", perception.resolver(world));
     }

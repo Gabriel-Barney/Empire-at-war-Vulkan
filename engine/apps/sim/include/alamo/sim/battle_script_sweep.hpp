@@ -6,6 +6,7 @@
 // session the game set up, the scoring script's GlobalValues included, so an ordering fault of the loader shows (#1855).
 #pragma once
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,7 @@ struct ScriptSweepResult {
 // middle of the playable box, `frames` ticks, combat with a plain enemy, scripted damage and death, then every live
 // unit of `player` and `enemy` removed and one more tick (the release's Flush_G / Base_Definitions). Never throws.
 ScriptSweepResult sweep_script(SimHost& host, CampaignBattles& battles, uint32_t type, bool company, uint32_t frames,
-                               const SweepTarget& opponent, uint8_t player = 0, uint8_t enemy = 1);
+                               const SweepTarget& opponent, std::span<const uint32_t> markers = {},
+                               uint8_t player = 0, uint8_t enemy = 1);
 
 }  // namespace alamo::sim

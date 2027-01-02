@@ -83,7 +83,7 @@ void field(SimHost& host, CampaignBattles& battles, uint32_t type, bool company,
 }  // namespace
 
 ScriptSweepResult sweep_script(SimHost& host, CampaignBattles& battles, uint32_t type, bool company, uint32_t frames,
-                               const SweepTarget& opponent, uint8_t player, uint8_t enemy) {
+                               const SweepTarget& opponent, std::span<const uint32_t> markers, uint8_t player, uint8_t enemy) {
     ScriptSweepResult r;
     const ObjectScriptHost* scripts = host.object_scripts();
     if (!battles.battle() || !host.tactical() || !scripts) {
@@ -93,7 +93,20 @@ ScriptSweepResult sweep_script(SimHost& host, CampaignBattles& battles, uint32_t
     }
     const std::map<std::string, uint64_t> before = scripts->error_counts();
     try {
+        auto* battle = battles.battle();
+        auto* mode = host.tactical();
+        std::vector<objects::ObjectHandle> placed;
+        for (const auto type_index : markers) {
+            objects::SpawnParams p;
+            p.type = type_index;
+            p.owner = player;
+            p.position.x = static_cast<float>(placed.size()) * 40.0f;
+            if (!battle->is_space_battle()) p.position.z = battle->ground_height(p.position.x, p.position.y);
+            if (auto h = battle->script_spawn(*mode, p, true)) placed.push_back(h);
+        }
         field(host, battles, type, company, frames, player, enemy, opponent, r);
+        if (battles.battle() == battle && host.tactical() == mode)
+            for (const auto h : placed) battle->script_despawn(*mode, h);
         sweep_clear_sides(host, battles, player, enemy);
         host.tick_once();  // the removed object's script is released at this service
     } catch (const std::exception& e) {

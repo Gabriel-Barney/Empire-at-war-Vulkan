@@ -105,7 +105,7 @@ void BattleAi::fill_relations(at::PerceptionWorld& w) {
             uint8_t& known = w.relation[a * n + q];
             if (known == now) continue;
             known = now;
-            if (!first)
+            if (!first && world_)
                 world_->player_world().set_relation(p, other, now == 0   ? lua::PlayerRelation::Ally
                                                               : now == 1 ? lua::PlayerRelation::Enemy
                                                                          : lua::PlayerRelation::Neutral);
@@ -209,14 +209,14 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
             // skm2 t03 (AI_TACTICAL_PERCEPTION IsDifficulty 0x6e0620): the AI player's difficulty (AIPlayer +0x58); none for a
             // human or a player without a tactical AI here.
             static constexpr const char* kLevels[3] = {"Easy", "Normal", "Hard"};
-            const int32_t d = pi.is_human ? -1 : world_->difficulty(static_cast<int32_t>(a));
+            const int32_t d = pi.is_human || !world_ ? -1 : world_->difficulty(static_cast<int32_t>(a));
             pi.ai_difficulty = d >= 0 && d <= 2 ? kLevels[d] : "";
         }
         // S9 hard points (AI_TACTICAL_PERCEPTION �sec. 4): kind, weapon range, health; power = the unit's AI_Combat_Power
         // shared by its weapon hard points [port M].
         const tc::CombatSystem* cs = &c;
         TacticalBattle* bt = b_;
-        if (world_->ai_lane()) {  // the capture's copy
+        if (world_ && world_->ai_lane()) {  // the capture's copy
             w.hard_points = [this](int32_t id, std::vector<at::PerceptionHardPoint>& hps) {
                 hps.clear();
                 const auto& ix = view_.hp_index;
@@ -305,7 +305,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
     // strike validity test. `inside_shield` (IsInside*Shield) stays unset: always 0 in shipped data.
     if (!b_->is_space() && !w.in_active_base_shield) {
         const TacticalBattle* sb = b_;
-        if (world_->ai_lane()) {
+        if (world_ && world_->ai_lane()) {
             // ref5 t06 (TRU1_A_RE_ANSWERS A1): l1_base_shield_covers on the shields the capture found on (combat's
             // shield state); before, the lane counted every live BASE_SHIELD of the snapshot store.
             w.in_active_base_shield = [this](const at::Vec3f& p) {
@@ -327,7 +327,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
     // tests (threat-grid fog memory). fow_active = the battle's FOW-active flag. ---
     if (const tactical::fog::FogOfWar* fog = b_->fog()) {
         w.fow_active = fog->fow_active();
-        if (!w.object_fogged && world_->ai_lane()) {  // sp3 slice 4f: the view's bits and grid copies (AI lane)
+        if (!w.object_fogged && world_ && world_->ai_lane()) {  // sp3 slice 4f: the view's bits and grid copies (AI lane)
             w.object_fogged = [this](int32_t player, int32_t id) {
                 const auto pk = std::find(view_.fog_players.begin(), view_.fog_players.end(), player);
                 if (pk == view_.fog_players.end()) return false;
@@ -595,6 +595,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
     host_->parallel_for()(static_cast<uint32_t>(listed.size()), 64, [&build](uint32_t b, uint32_t e) {
         for (uint32_t i = b; i < e; ++i) build(i);
     });
+    if (!world_) return;  // snapshot readers must not advance the simulation RNG
     // UnitAI data pack (A1_READINGS §14): two synced draws per UNIT_AI object, F + Get_Int(0, 300) - 300 then
     // F + Get_Int(0, 150) - 150. Map objects already have both stamps. For later spawns, draw them
     // in store order when fill() first lists the object.
