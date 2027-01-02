@@ -40,8 +40,10 @@ struct Args {
     bool perception() const { return kind == "perception" || kind == "perception-synthetic"; }
 };
 
+struct SweepEquations;
 struct Data {
     std::unique_ptr<FileProvider> files;
+    std::shared_ptr<SweepEquations> perception;
     data::GameDatabase db;
     objects::ObjectTypeDatabase raw;
     objects::GameObjectTypes types;
@@ -78,6 +80,7 @@ void write_synthetic_story_files(const std::filesystem::path& root);
 int story_sweep(Data& d, const Args& a, alamo_headless::AuditOut& coverage, std::string& err);
 
 std::string production_probe(const Data& d, const Args& a, uint32_t type);
+void enable_script_perception(Data& d, Session& session);
 bool perception_probes(Data& d, const Args& a, std::vector<std::string>& entries, std::string& err);
 
 }  // namespace alamo_headless::sweep

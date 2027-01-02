@@ -353,6 +353,10 @@ def sweep_family(report: dict, sweeps: Sweeps) -> dict:
     findings, swept, kinds = [], 0, []
     for doc in sweeps.docs:
         kinds.append(doc.get("kind", "?") + (" scripts" if doc.get("scripts") else ""))
+        passing = {}
+        for row in doc.get("types", []):
+            if row.get("context") and not row.get("failed"):
+                passing.setdefault(row["type"], []).append(row["context"])
         for t in doc.get("types", []):
             swept += 1
             failed = t.get("failed") or []
@@ -365,6 +369,11 @@ def sweep_family(report: dict, sweeps: Sweeps) -> dict:
             if t.get("context"):
                 file, line = t.get("file", file), t.get("line", line)
             diagnostics = [measured_text(t, f) for f in failed]
+            if "perception" in names:
+                if t.get("error", "").startswith("script "):
+                    diagnostics.append("script hooks unavailable in standalone probe")
+                modes = passing.get(t["type"])
+                diagnostics.append("passes in " + ", ".join(modes) if modes else "no passing mode in this sweep")
             text = "; ".join(diagnostics) + (f' ({t["error"]})' if t.get("error") else "") \
                 + (f' Lua: {" | ".join(t["lua_texts"])}' if t.get("lua_texts") else "")
             findings.append({"weight": max(WEIGHT.get(k, 1) for k in names), "kind": names[0], "file": file, "line": line,

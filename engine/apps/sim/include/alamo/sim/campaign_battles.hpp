@@ -204,6 +204,9 @@ public:
     // the tactical AI's object bridge), for the binding ledger's host test (lua::unwired_full_binding_hooks). Empty without
     // a battle.
     lua::BridgeHookSets script_hook_sets() const;
+    // Directed sweeps have no AI issuing orders. Supply perception for this battle's scripts only.
+    using ScriptPerception = std::function<bool(std::string_view, int32_t, objects::ObjectHandle, double&)>;
+    void set_sweep_perception(ScriptPerception evaluate);
     // STY1 t06 / mcx6: the battle rewards of the story (StorySession::set_tactical_reward_hook calls it; public for tests):
     // CHANGE_OWNER / DESTROY_OBJECT / BOMBARD_DELAY of the tactical plot set and FORCE_RETREAT / SET_HEALTH / SET_SPAWN /
     // DISABLE_SPECIAL_STRUCTURE of any plot set, on the running battle, Reward_Param1..N as text (the story session checked

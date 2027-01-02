@@ -132,6 +132,8 @@ class BattleAi final : public ai::tactical::TacticalAiHost, private AiOrderIssue
 public:
     BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, const TacticalAiSetup& setup);
     ~BattleAi() override;
+    // For probes without an AI participant. Valid for the lifetime of this battle and mode.
+    static std::function<void(ai::tactical::PerceptionWorld&)> snapshot_reader(TacticalBattle&, TacticalMode&, SimHost&);
     BattleAi(const BattleAi&) = delete;
     BattleAi& operator=(const BattleAi&) = delete;
 
@@ -396,6 +398,7 @@ private:
     // #147: TacticalBattle::apply_order with this issuer (the AI's order rules are TacticalBattle::ai_order)
     commands::RejectReason execute_order(uint8_t player, const commands::EventData& ev);
 
+    BattleAi(TacticalBattle&, TacticalMode&, SimHost&);  // shared state before controller and battle hooks
     TacticalBattle* b_;
     TacticalMode* mode_;
     SimHost* host_;

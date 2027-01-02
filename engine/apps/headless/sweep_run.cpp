@@ -330,6 +330,11 @@ bool synthetic_files(Data& d, const Args& a) {
 )");
     }
     if (a.perception()) {
+        for (const char* unit : {"SWP_Frigate", "SWP_Tank"})
+            types.insert(types.find("SELECTABLE, DAMAGE_TRACKING", types.find(unit)), "UNIT_AI, ");
+        types.insert(types.find("<LandBehavior>"), "<AI_Combat_Power>500</AI_Combat_Power>");
+    }
+    if (!a.production() && !d.story) {
         write_file(x / "AI/PerceptualEquations/Sweep.xml", "<Equations><SWP_Constant>3+4</SWP_Constant>"
                    "<SWP_Force>Variable_Target.EnemyForce.SpaceTotalUnnormalized</SWP_Force>"
                    "<SWP_Overflow>1e200*1e200</SWP_Overflow>"
@@ -354,6 +359,14 @@ bool synthetic_files(Data& d, const Args& a) {
     box_map(d.map);
     d.map_name = "SWP_Space";
     return true;
+}
+
+void add_player(galactic::GalacticSetup& g, uint32_t faction) {
+    if (faction == galactic::kNoIndex || std::ranges::any_of(g.players, [faction](const auto& p) { return p.faction == faction; }))
+        return;
+    galactic::PlayerSetup extra;
+    extra.faction = faction;
+    g.players.push_back(extra);
 }
 
 // 3 planets in a row, no forces: player 0 and 1 are the two sides, then the neutral player.
@@ -406,6 +419,10 @@ bool make_galaxy(Data& d, const Args& a, std::string& err) {
     galactic::PlayerSetup n;
     n.faction = d.rules.neutral_faction();
     g.players.push_back(n);
+    // Land scripts use the non-participating multiplayer players for native objects.
+    if (a.kind == "land")
+        for (const auto faction : d.rules.multiplayer_extra_factions())
+            add_player(g, faction);
     return true;
 }
 
@@ -479,6 +496,23 @@ std::string script_of(const Data& d, uint32_t t) {
     if (n.size() > 4 && ascii_iends_with(n, ".lua")) n.remove_suffix(4);
     return std::string(n);
 }
+
+// Some scenario scripts run on a skirmish map in the sweep. Supply only their missing map anchors.
+// [name-ok-begin: marker names and Lua entry points required by the demo and instant-action scenarios]
+std::vector<uint32_t> script_markers(const Data& d, std::string_view script) {
+    std::vector<uint32_t> markers;
+    if (ascii_iequals(script, "Demo_Attract_Controller")) {
+        for (const char* name : {"STORY_TRIGGER_ZONE_00", "STORY_TRIGGER_ZONE_01", "STORY_TRIGGER_ZONE_02"}) {
+            const auto type = d.rules.find_type(name);
+            if (type != galactic::kNoIndex) markers.insert(markers.end(), 3, type);
+        }
+    } else if (ascii_istarts_with(script, "Add_InstantActionUnit_")) {
+        for (uint32_t type = 0; type < d.rules.types.size(); ++type)
+            if (ascii_istarts_with(d.rules.types[type].name, "InstantAction_Marker_")) markers.push_back(type);
+    }
+    return markers;
+}
+// [name-ok-end]
 
 // Scripted props, markers and upgrades can also be spawned. A type without a mode-specific behaviour fits both.
 bool script_fits(const Data& d, uint32_t t) {
@@ -564,7 +598,7 @@ bool Session::start(Data& d, jobs::JobSystem& js, const Args& a, std::string& er
     host.reset();
     sim::SessionOptions so;
     so.config.seed = a.seed;
-    so.config.players = 4;
+    so.config.players = d.setup.players.size() <= 4 ? 4 : sim::session_players(d.setup.players.size());
     so.config.object_scripts = true;  // object scripts' Lua errors are counted per group
     so.object_script_files = d.files.get();
     if (const auto scoring = d.db.constants().get("Game_Scoring_Script_Name")) {  // the mod's GlobalValues (MOD_ID ...)
@@ -608,6 +642,7 @@ bool Session::start(Data& d, jobs::JobSystem& js, const Args& a, std::string& er
         err = "map battle on " + d.map_name + " did not start";
         return false;
     }
+    if (!a.perception() && !d.story) enable_script_perception(d, *this);
     return true;
 }
 
@@ -814,6 +849,11 @@ int run(const Args& a) {
     std::vector<std::string> names;
     for (const auto& [type, company] : types) names.push_back(d.rules.types[type].name);
 
+    // Scenario scripts look up factions beyond the two combatants. Keep those slots out of ordinary batches.
+    std::vector<std::vector<uint32_t>> anchors(types.size());
+    if (a.scripts)
+        for (size_t i = 0; i < types.size(); ++i) anchors[i] = script_markers(d, script_of(d, types[i].first));
+    const auto players = d.setup.players;
     Session session;
     struct Outcome {
         std::string entry, error;
@@ -824,7 +864,7 @@ int run(const Args& a) {
         if (ascii_iequals(names[i], a.exit_at)) std::_Exit(70);  // --sweep-exit-at: as a crash while the group is fielded
         if (a.scripts) {
             const auto target = lim.plain_targets.empty() ? sim::SweepTarget{objects::kNone} : lim.plain_targets.front();
-            sim::ScriptSweepResult r = sim::sweep_script(*session.host, *session.battles, type, company, kScriptFrames, target);
+            sim::ScriptSweepResult r = sim::sweep_script(*session.host, *session.battles, type, company, kScriptFrames, target, anchors[i]);
             r.type = names[i];
             r.script = script_of(d, type);
             return Outcome{script_json(r), r.error, r.failed};
@@ -836,7 +876,10 @@ int run(const Args& a) {
         r.type = names[i];
         return Outcome{result_json(r), r.error, r.failed};
     };
-    const auto start_battle = [&] {
+    const auto start_battle = [&](size_t i) {
+        d.setup.players = players;
+        if (!anchors[i].empty())
+            for (uint32_t f = 0; f < d.rules.factions.size(); ++f) add_player(d.setup, f);
         if (!session.start(d, js, a, err)) {
             std::fprintf(stderr, "sweep %s: %s\n", a.kind.c_str(), err.c_str());
             return false;
@@ -870,7 +913,7 @@ int run(const Args& a) {
     for (size_t i = 0; i < types.size(); ++i) {
         const std::string& name = names[i];
         // a fresh battle every --sweep-batch groups: a long one slows down
-        if (due_ended || i - due >= a.batch) due = i;
+        if (due_ended || i - due >= a.batch || anchors[i].empty() != anchors[due].empty()) due = i;
         if (const auto it = progress.done.find(name); it != progress.done.end()) {
             entries.push_back(it->second);
             failed += it->second.find("\"failed\": []") == std::string::npos;
@@ -886,13 +929,13 @@ int run(const Args& a) {
         }
         if (due == i || !live) {
             const size_t n = due == i ? 0 : progress.replayable(names, i - 1, inputs);
-            if (!start_battle()) return 2;
+            if (!start_battle(i)) return 2;
             fielded_from = i - n;
             if (n) {
                 const bool restored = replay(i, n);
                 coverage.exclude_recorded();
                 if (!restored) {
-                    if (!start_battle()) return 2;
+                    if (!start_battle(i)) return 2;
                     fielded_from = i;
                 }
             }
